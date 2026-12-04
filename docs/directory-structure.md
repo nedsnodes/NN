@@ -1,47 +1,76 @@
 # NN directory structure
 
-Working draft for review. NN has its own repository and will use Python. Settle the layout and naming before adding modules.
+Index: [NN Home](./README.md)
 
-## Proposed layout
+## The main checkout is at \~/NN.
 
-Give each workflow one directory under `machines/`. Keep its machine definition, workflow-specific nodes, prompts, and tests together so a reader can understand one workflow in one place. The tree shows where files would go as we build.
+NN uses long lived named agents. See NN-named-agents\_\_overview
 
-```text
-NN/
-  README.md
-  AGENTS.md
-  docs/
-    directory-structure.md
-  machines/
-    background-work-handoff/
-      machine.json
-      nodes/
-        check_background_task.py
-      tests/
-        test_machine.py
-        test_check_background_task.py
-  nodes/    # Nodes shared by multiple machines
-  runner/   # Code that runs and resumes machines
-```
+The original remote control name of named agents sets their worktree folder name. While remote control names can change we don’t plan to change their worktree folder names. Put the agent worktrees at \~/NN-worktrees/.
 
-Start a node inside the workflow that uses it. Move it to top-level `nodes/` when a second workflow needs the same job. Keep run records and logs outside the tracked source tree.
+\----
 
-## Naming
+* How to Add a named agent and create its worktree  
+* How to change a display name.  
+* How to retire an agent, after saving its work and handoff.   
+  * Use Git’s worktree operation to remove a checkout so Git updates its records.  
+  * The old agent-seat model is a reference for what we already preserve. [https\://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
-| Item | Convention | Example |
-| --- | --- | --- |
-| Machine and step IDs | Lowercase words joined by hyphens. The machine ID matches its directory. Name a step for the work it does. | `background-work-handoff`, `check-background-task` |
-| Output states | Name the result in lowercase, using hyphens between words. | `running`, `finished`, `could-not-run` |
-| Python and tests | Use `snake_case` and the `test_` prefix for tests. | `check_background_task.py`, `test_check_background_task.py` |
-| Node prompts | Put the prompt beside the implementation with the same stem and a `.prompt.md` suffix. | `review_change.py`, `review_change.prompt.md` |
+\---------
 
-## Formalize as each workflow moves
+Here is the list of long-lived agent names. These names are used both for Claude remote-control and their worktree name.  See [NN Long-Lived Agent Names (Roster)](./named-agents-roster.md).
 
-- **A machine owns the order.** Its `machine.json` declares the starting step, the steps it can run, and where each output state leads. The runner records where a machine is waiting so it can resume when an event or a person's answer arrives.
-- **A node owns one job.** It runs independently with typed JSON input and output. Its `output_state` names one result from a fixed list. Record any side effects and whether the job can safely run again after interruption. That gives us a boundary we can test as we clean up each piece.
-- **Keep prompts at the point of judgment.** Add a prompt beside the node that uses it. Put decisions such as which step to run next or how many attempts remain in the machine and runner.
-- **Bring code over in working pieces.** Start with the existing behavior of one workflow. Wrap or simplify its tools as you bring them over, and test the transitions that workflow uses. A tool can stay a standalone program until a machine needs to call it.
+\[what about \] [Existing NedsNodes machine setup](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-mac-and-ned-box-machine-setup.md) \[needs updating\]
 
-## Example for the layout discussion
+## Inside the repo
 
-The background-work handoff is the first example from the existing design. A node checks the status of a task. If it returns `running`, the machine records where to wait. If it returns `finished`, the successor gets the result. The test exercises those transitions across a handoff. That example is small enough to see whether the directory structure makes the whole workflow easy to find. [Existing NedsNodes draft, sections 3–5 and 10–12](https://github.com/nedsnodes/nedsnodes/pull/5404)
+Use standard source Python layout. [https\://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)
+
+NN/  
+  AGENTS.md  
+  docs/  
+    directory-structure.md  
+  src/  
+    pull\_requests/  
+  tests/
+
+\[please explain here what would be in a pull\_requests directory. Use concrete examples, real ones if you have them. Is this really needed or are we over designing? 
+
+## Software Development as a State Machine
+
+NN's goal is to formalize a software development state machine. Nodes are built from tools, custom code, AI prompts, MD files, logs, and CPC, a tight blend of code and prompts, and human user interactions, which could be CLI or web page based. Neds Nodes should be designed to fit into the relevant NN state machines that formalize SDLC.
+
+In NN's state machines, a node does one job and reports a named result through a typed JSON interface. The machine's JSON definition says where each result leads.
+
+When files are only used on a single node, they should all be contained in that node's directory. We group related nodes under a system or subsystem directory.
+
+## Naming Rules
+
+See [NN Naming Rules](./naming-rules.md).
+
+Name Structures Rules
+
+Use underscores between words in Python module and package names. 
+
+* For a file with a distinct role, append \_\_\<role\> to its name before the extension.Prefix subtypes of Python, MD or other file types with double underscores.   
+* Prefix named node output states with \$.  
+* Use \# to prefix tags  \[i'd like a list of all tags we used in the old nedsnodes\]  
+* Keep a node’s input prompt beside the node asIf a node needs a input\_prompt, keep it beside the node as \<node\_name\>\_\_prompt.md.
+
+Need list of all python and MD file types and subtypes.
+
+### AGY suggested this \- but I don't know if it's useful One key AGENTS.md tip for src layout
+
+The main mistake agents make with src layout is running bare pytest or python src/my\_pkg/foo.py, hitting ModuleNotFoundError, and "fixing" it by injecting sys.path.insert(...) hacks. Prevent that upfront in your root AGENTS.md:
+
+markdown
+
+\#\# Commands
+
+\- Install / sync deps: \`uv sync\`
+
+\- Run tests: \`uv run pytest\`
+
+\- Run app/module: \`uv run python \-m my\_pkg\`
+
+\- Never run bare \`python src/...\` or modify \`sys.path\` in code or tests.  
