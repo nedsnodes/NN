@@ -3,7 +3,7 @@
 **Docs Index:** [NN Home](docs/README.md)
 
 ### 1. Commands & Python `src/` Layout
-- Install / sync deps: `uv sync` *(on SMB shares, keep the venv on local disk by prefixing `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-venv"` on `uv` commands—never export it globally in `~/.zshrc` or it will collide with other repos like `nn-gdocs`)*
+- Install / sync deps: `uv sync` — creates a local `.venv/` in each worktree (`~/NN` and `~/NN-worktrees/*` are on local disk). Never share one venv across worktrees, and never set `UV_PROJECT_ENVIRONMENT` for NN; only repos on SMB mounts (like `nn-gdocs`) scope it to their own `uv sync`, never exported globally.
 - Run tests: `uv run pytest` · Lint: `uv run ruff check src tests`
 - Run module: `uv run python -m <pkg>`
 - **Never** run bare `pytest` or `python src/...`, or inject `sys.path.insert(...)` hacks in code or tests.
