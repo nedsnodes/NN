@@ -2,28 +2,27 @@ Index: [NN Home](docs/README.md)
 
 # **SDLC 2.0 \= AI+BI+CI+HI**
 
-Since Grace Hopper's invention of the compiler in 1951, software development has been based on two types of intelligence: **humans** and **code**. Pre-AI, the software development life cycle, **SDLC 1.0,** used code to automate purely mechanical operations, like compiling, linking, or  linting, and some test, merge, build, deployment or data gathering steps. Humans handled the rest. 
+Since Grace Hopper's invention of the compiler in 1951, software development has been based on two types of intelligence: **humans** and **code**. Pre-AI, the software development life cycle, **SDLC 1.0,** used code to automate purely mechanical operations, like compiling, linking, or linting, and some test, merge, build, deployment or data gathering steps. Humans handled the rest. 
 
 **AI** is a new, third type of intelligence, and we introduce Code-Prompt-Code (CPC), a powerful **blend** of code and prompts as a hybrid fourth. NedsNodes (**NN**) is a novel, highly automated software development system (SDLC) built around these four types of intelligence, **AI**, **BI** (**B**lended **I**ntelligence), **CI** (**C**ode **I**ntelligence), and **HI** (**H**uman **I**ntelligence). NN is the first draft of SDLC 2.0. 
 
-Without NedsNodes, AIs write code and prompts quickly but sloppily. They disgorge a mass of hard-to-understand, low-quality work just good enough to pass acceptance tests. This overwhelms existing systems and the human experts who are responsible for them.
+NedsNodes (NN) **replaces the 1964 console/tty/teletype interface with an interface based on Google Docs.** Using NN, humans or agents create, edit, suggest, or comment in *Google Docs,* exactly **how over 1 billion humans co-work today.** Like any Google Docs all changes are visible (to agents or humans) as they happen. The user chooses when they want to submit their changes to the agentic review and response process. Then agents read the updates and act on them. If there is a single sentence update, they see that and act on it. If there are thousands of changes across hundreds of documents, they act on that. This is a **far superior UX to the command line interface (CLI)**, and is **faster and token efficient** than interacting with agents one line at a time. 
 
-NedsNodes is an attempt to rationalize software development for this new era. NN:
-
-* Builds modular tools and prompts to enable AIs to handle a broad range of software development tasks at superhuman speed, including cleaning up AIs’ worst habits.  
-* Improves how AIs respond to humans, and how humans manage AIs.  
-* Improves itself under expert human guidance.
+NedsNodes also attempts to clean up AI’s worst habits. AIs write code and prose quickly but sloppily. They disgorge a mass of hard-to-understand, low-quality work just good enough to pass acceptance tests. This overwhelms existing systems and the human experts who are responsible for them. NN builds modular tools and prompts to improve AI behavior wherever we can. 
 
 NN is rebuilding SDLC the way UNIX rebuilt the operating system, with many modular building blocks that fit together. Each block or node is one documented step in a big state machine, assigned to the actor that handles that step best.
 
 1. **Code** runs everything mechanical. Code is fast, precise and testable.  
 2. **AIs** handle the steps that need flexibility.   
-3. **BI/CPC** blends code and prompts, so rules or prompts can scale like code.   
+3. **BI/CPC** (Code, Prompt, Code) blends code and prompts, so rules or prompts can scale like code.   
 4. **Humans** supply wisdom, judgment and common sense. Humans have the first and last say, **as we can react immediately to the unforeseen (first line of defense),** and **only humans can be legally responsible (last line of defense).\***
 
-Two new and two old ideas, both powered by modern AIs, make SDLC 2.0 possible. **Cold-read** supplies the theory of mind AIs lack, so every prompt makes sense to a reader with minimal context. **Detect-instruct-correct** swaps unsolvable precognition for post-cognition: watch or detect, revert, insert the right prompt, try again. And roughly half our time and tokens are for **maintenance** and **data-driven internal improvements**, replacing slow decay with steady progress. 
+Besides changing AI’s UI from CLI to Google Docs. NN is built around two other novel ideas: 
 
-SDLC 2.0 needs \>1,000 nodes. NedsNodes has \~100. It is young, open-source, and being upgraded nearly 24x7. *Want to see how it works? Read on or ask your agent to read [https\://github.com/nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) and tell you.*
+* **Cold-read** supplies the theory of mind AIs lack, so every sentence or prompt makes sense to a reader with minimal context.   
+* **Detect-instruct-correct** swaps unsolvable precognition for post-cognition: watch or detect, revert, insert the right prompt, try again. 
+
+*Want to see how it works? Read on or ask your agent to read [https\://github.com/nedsnodes/nn](https://github.com/nedsnodes/nn) and tell you.*
 
 *\* Like pilots flying highly automated aircraft.*
 
@@ -40,21 +39,21 @@ Since Konrad Zuse (1941), software development best practices have advanced as c
 1. Humans are supremely flexible, grounded in reality, expert in human interactions, but not particularly precise, reliable or predictable.   
 2. Code is cheap, fast, precise and reliable, but inflexible.  
 3. AIs are slower and less reliable than code, but faster and more predictable than humans.  
-4. We use a hack we call **code-prompt-code (CPC)** to create a Blended Intelligence (BI) that combines the scalability of code and the flexibility of AIs. 
+4. We use a hack we call **code-prompt-code (CPC)** to create a **Blended Intelligence (BI)** that combines the scalability of code and the flexibility of AIs. 
 
-NedsNodes uses Blended Intelligence to enable a new, more powerful SDLC 2.0.
+NedsNodes leverages Blended Intelligence to enable a new, more powerful SDLC 2.0.
 
 ## **Divide & Conquer**
 
 To solve a big problem, break it into small, tractable steps. A checklist demystifies a complex process by turning it into a series of unmissable steps, reducing errors. When a step can circle back to a previous step, that’s a ‘loop’. If a system branches when it reaches a specific, named situation or state (e.g. a pull request is open, reviewed or merged) and this determines the next step (*in review*, an approval moves it to *merged* and a rejection moves it to *fix-round*) it is a state machine.
 
-NedsNodes is a Claude plugin that formalizes SDLC. It breaks software development into discrete steps or states. This modularity makes it very AI friendly. We assign the best ‘actor’ for each step, a human, an AI agent, code, or CPC. Humans set direction and make design decisions, advised by agents. AIs write (and rewrite) code and prose modules. Code runs the tests and the state machine, and CPC helps agents process a host of tasks, fast, reliably and efficiently. Humans, AIs and code/tools work together to review the designs, test plans and code. 
+NedsNodes is a Claude plugin that formalizes and modernizes SDLC. It breaks software development into discrete steps or states. This modularity makes it very AI friendly. We assign the best ‘actor’ for each step, a human, an AI agent, code, or CPC. Humans set direction and make design decisions, advised by agents. AIs write (and rewrite) code and prose modules. Code runs the tests and the state machine, and CPC helps agents process a host of tasks, fast, reliably and efficiently. Humans, AIs and code/tools using Google Docs work together to review the designs, test plans and code. 
 
 **We estimate that a robust SDLC needs \>1,000 nodes**, 1,000+ formalized building blocks. NedsNodes currently has \~100 nodes, but it’s young, and growing and improving day by day.
 
 ### **The future of software development** 
 
-AI companies focus on whales, the customers that spend the most on software; companies with large software systems and teams. AIs are designed to work non-disruptively with these systems. AIs write code, but do not attempt to take over software development. They do not try to change (or even suggest changes to) their user’s software development life cycle. 
+AI companies focus on whales, the customers that spend the most on software; companies with large software systems and teams. AIs are designed to work non-disruptively with these systems. AIs write code, but do not attempt to take over software development. They do not try to change (or even suggest changes to) their user’s software development life cycle. They simply plug into the user’s Visual Studio, IntelliJ or a CLI (bare text box). 
 
 This leaves a void for users without a professional SDLC. AIs won’t build one for you, but without one they will burn all your tokens and time to make a sand castle that will crumble in the first tide. AIs are trained to write code, based on reading billions of lines of code. Unfortunately, well-designed, well-documented SDLCs are rare. There is not enough data to train AIs to write SDLCs, and so they don't. 
 
@@ -165,8 +164,6 @@ Even with smart agents names are important. Think of every token as its own spid
 
 Another early module was the 'find it' module. It helps agents find things that are somewhere, but not in the places the agent looks.
 
-Arguably our most important modules are the ones that facilitate the human to agent, or agent to human connections, like cold-read and perfect-name.
-
 # **How to Make AIs Smarter**
 
 * Computers are great at remembering stuff. The problem isn't writing the book or wiki. It's knowing how to insert the right memory or prompt exactly when and where it’s needed.  
@@ -194,7 +191,7 @@ Arguably our most important modules are the ones that facilitate the human to ag
 
 Agents love to patch. During training they are rewarded for solving problems quick & cheap, probably with sloppy, shallow solutions. Thoughtful, clean and deep solutions are valued equally with horrible code that barely passes the test. Most benchmarks grade on ‘binary resolve rate’, that is pass/fail, not quality. Modularity and maintainability are ignored. Today’s agents fix today’s problems while creating future problems. Things are changing. [SlopCodeBench](https://www.scbench.ai/) measures the real job of engineering teams, an ever-escalating series of changes. 
 
-[We had to hunt to find a benchmark for technical editing and rewriting](https://arxiv.org/abs/2606.08878). That’s one reason AIs stink at writing clear explanations and instructions, which is what both humans and agents need to do today’s job, and learn to do better tomorrow. Instead AIs blather and BS. Often the key point is missing, or hiding inside some badly structured, muddy, overly qualified explanation. 
+[We had to hunt to find a benchmark for technical editing and rewriting](https://arxiv.org/abs/2606.08878). That’s one reason AIs stink at writing clear explanations and instructions, which is what both humans and agents need to do today’s job, and learn to do better tomorrow. Instead AIs blather and BS or produce techno-babble. Often the key point is missing, or hiding inside some badly structured, muddy, overly qualified explanation. 
 
 Each sloppy patch or edit adds more 'tech debt'. Eventually slop slows progress to a crawl. Even human teams focus on short term visible wins, and defer hard to address fundamentals. No one wants to tell their leader that things suck, that they are being led in the wrong direction, that the team needs to back up and redo ‘done’ work to move forward faster.
 
