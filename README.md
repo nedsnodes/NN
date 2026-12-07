@@ -1,4 +1,4 @@
-Index: [NN Home](docs/README.md)
+Index: [NN Home](docs/README.md) \#aspirational
 
 # **SDLC 2.0 \= AI+BI+CI+HI**
 
@@ -17,10 +17,10 @@ NN is rebuilding SDLC the way UNIX rebuilt the operating system, with many modul
 * **BI/CPC** (Code, Prompt, Code) blends code and prompts, so rules or prompts can scale like code.   
 * **Humans** supply wisdom, judgment and common sense. Humans have the first and last say, **as we can react immediately to the unforeseen (first line of defense),** and **only humans can be legally responsible (last line of defense).\***
 
-Besides changing AI’s UI from CLI to Google Docs. NN is built around two other novel ideas: 
+NN is built around two other powerful, novel ideas: 
 
-* **Cold-read** supplies the theory of mind AIs lack, so every sentence or prompt makes sense to a reader with minimal context.   
-* **Detect-instruct-correct** swaps unsolvable precognition for post-cognition: watch or detect, revert, insert the right prompt, try again. 
+* **Cold-read.** Agents need a theory of mind to communicate clearly. Cold-read gives it to them, so every sentence or prompt makes sense to a reader with minimal context. Cold-read lets us split messy and complex problems into many clean and simple ones.   
+* **Detect-instruct-correct (DIC)** teaches the power of post-cognition, a simple way to give agents the right instructions at the right time:  Watch or detect, revert, insert the right prompt, try again. DIC enables an almost unlimited number of rules to be invoked after (or sometime before) any change. 
 
 *Want to see how it works? Read on or ask your agent to read [https\://github.com/nedsnodes/nn](https://github.com/nedsnodes/nn) and tell you.*
 
@@ -32,7 +32,7 @@ Besides changing AI’s UI from CLI to Google Docs. NN is built around two other
 
 ## **SDLC 2.0**
 
-Since Konrad Zuse (1941), software development best practices have advanced as computers improve and software multiplies. **S**oftware **D**evelopment **L**ife **C**ycle (SDLC 1.0) is rooted in this 85-year tradition. Before 2025 every SDLC step was handled by either humans or code. *Now AIs can handle many manual SDLC steps, better and cheaper than humans. Many SDLC best practices are now obsolete.* It's time to rethink the SDLC to fully leverage the near-infinite patience, scalability and flexibility of AIs.
+Since Konrad Zuse (1941), software development best practices have advanced as computers improve and software multiplies. **S**oftware **D**evelopment **L**ife **C**ycle (SDLC 1.0) is rooted in this 85-year tradition. Before 2025 SDLC humans or code did all the work. *Now AIs can handle many manual SDLC steps, better and cheaper than humans. Many SDLC best practices are now obsolete.* It's time to rethink the SDLC to fully leverage the near-infinite patience, scalability and flexibility of AIs.
 
 *Human, code and artificial intelligence are three complementary types or dimensions of intelligence. SDLC 2.0 also needs a novel, fourth type, BI, blended intelligence:*
 
@@ -106,7 +106,7 @@ A module is the basic building block or *node* of any software development syste
 
 Claude, Codex and other AIs were trained on whatever random code they could scavenge. Unfortunately most code is neither modular nor elegant. It’s just good enough to get the job done without failing acceptance tests. AIs trained on slop code will write slop code. NN needs nodes to bring that code up to our standards.
 
-Modules should have precise inputs and outputs, the more precise, the more state machine like, the better. NN follows and enforces UNIX best practices as our human+agents team creates code and tools. We use stdin, stdout, stderr, POSIX flag conventions, \-help. But UNIX was designed for C, not strongly typed languages managed by agents. It lacks helpful error responses, so agents learn, safely, from their mistakes. We are investigating [NU](https://www.nushell.sh/) and other modernizing tools like typer, griffe, tsc, clap, … And we are integrating the best SDLC tools (Linters, Code Coverage, Logging, …). AIs can use these at a super human level, but only if you ask.
+Modules should have precise inputs and outputs, the more precise, the more state machine like, the better. NN follows and enforces UNIX best practices as our human+agents team creates code and tools. We use stdin, stdout, stderr, POSIX flag conventions, \-help. But UNIX was designed for assembly/C, not strongly typed languages managed by agents. It lacks helpful error responses, so agents learn, safely, from their mistakes. We are investigating [NU](https://www.nushell.sh/) and other modernizing tools like typer, griffe, tsc, clap, … And we are integrating the best SDLC tools (Linters, Code Coverage, Logging, …). AIs can use these at a super human level, but only if you ask.
 
 AIs are not trained to alter or optimize the software development process. While they have learned from bulk ingesting GitHub and other repos, those just contain code, not complete SDLCs. SDLCs are rarely documented or tracked. Lacking training data, AI companies instead train their AIs to work with whatever SDLC hodgepodge they have been inserted into.
 
@@ -134,7 +134,7 @@ AIs lack common sense. While they are very skilled within the virtual and timele
 
 ## **Code-Prompt-Code (CPC): The Fourth Type of Node**
 
-CPC maximizes the use of classic, non-AI code and tools to minimize natural language/AI components. For repeated tasks, we replace a complex prompt (“blah, blah, blah, …”) with a custom tool call (“run [blah.py](http://x.py)”). CPC turns pure prompts or ‘skills’ into an optimized blend of code and prompts, typically organized as a state machine. Not only is CPC faster and more context and token efficient than pure prompts, AIs can write, read, test, and optimize code far more precisely than prose, making CPC more reliable than pure English prompting.\*
+CPC maximizes the use of deterministic, non-AI code and tools to minimize natural language/AI components. For repeated tasks, we replace a complex prompt (“blah, blah, blah, …”) with a custom tool call (“run [blah.py](http://x.py)”). Our CPC-tools rewrite pure prompts or ‘skills’ into an optimized blend of code and prompts, typically organized as a state machine. Since running code is zero token, very reliable and fast, CPC is safer, faster and cheaper than pure prompts, as AIs can read, write, test, and optimize code far more precisely than prose.\* Unlike Claude’s experimental [*Code Mode*](https://code.claude.com/docs/en/code-mode), CPC is fully tested and reviewed before landing on main, so all agents can use it. Nor is it locked to Claude. 
 
 Prose is imprecise. Its meaning depends on the context of the reader: *"A well regulated Militia, being necessary to the security of a free State, the right of the people to keep and bear Arms, shall not be infringed."* Who are ‘**the people’**? State militias or anyone, even kids? What is ‘**to bear Arms’**? To own military grade weapons like long range missiles?
 
@@ -160,7 +160,7 @@ Every program should auto-restart after a crash or reboot. If your machine or yo
 
 The second module we created was a naming module. Gene, the best programmer I've ever worked with, carefully named every directory, file, function, global variable, PR, issue, or anything he, or someone else, would have to find or look at and figure out what it did tomorrow or in ten years. He realized that typing time was not the critical path in software development. By making every name nicely self-documenting, we made 20x fewer errors and could understand code 10x faster, all for a few extra seconds of typing (or less with auto-complete). Of course 'perfect' names explain themselves and are perfectly searchable, grep-able and glob-able. *(Theory of mind … write for them or your future you, not for the present you).*
 
-Even with smart agents names are important. Think of every token as its own spider web with thousands of delicate connections. The clearer the right and wrong connections are, the stronger the web. Want to know how our 'perfect' name module works? Ask your agent to look at the nedsnodes repo and tell you.
+Even with smart agents names are important. Think of every token as its own spider web with thousands of delicate connections. The clearer the right and wrong connections are, the stronger the web. Want to know how our 'perfect' name module works? Ask your agent to look at the nedsnodes/nn repo and tell you.
 
 Another early module was the 'find it' module. It helps agents find things that are somewhere, but not in the places the agent looks.
 
