@@ -12,10 +12,10 @@ NedsNodes also attempts to clean up AI’s worst habits. AIs write code and pros
 
 NN is rebuilding SDLC the way UNIX rebuilt the operating system, with many modular building blocks that fit together. Each block or node is one documented step in a big state machine, assigned to the actor that handles that step best.
 
-1. **Code** runs everything mechanical. Code is fast, precise and testable.  
-2. **AIs** handle the steps that need flexibility.   
-3. **BI/CPC** (Code, Prompt, Code) blends code and prompts, so rules or prompts can scale like code.   
-4. **Humans** supply wisdom, judgment and common sense. Humans have the first and last say, **as we can react immediately to the unforeseen (first line of defense),** and **only humans can be legally responsible (last line of defense).\***
+* **Code** runs everything mechanical. Code is fast, precise and testable.  
+* **AIs** handle the steps that need flexibility.   
+* **BI/CPC** (Code, Prompt, Code) blends code and prompts, so rules or prompts can scale like code.   
+* **Humans** supply wisdom, judgment and common sense. Humans have the first and last say, **as we can react immediately to the unforeseen (first line of defense),** and **only humans can be legally responsible (last line of defense).\***
 
 Besides changing AI’s UI from CLI to Google Docs. NN is built around two other novel ideas: 
 
@@ -36,12 +36,12 @@ Since Konrad Zuse (1941), software development best practices have advanced as c
 
 *Human, code and artificial intelligence are three complementary types or dimensions of intelligence. SDLC 2.0 also needs a novel, fourth type, BI, blended intelligence:*
 
-1. Humans are supremely flexible, grounded in reality, expert in human interactions, but not particularly precise, reliable or predictable.   
-2. Code is cheap, fast, precise and reliable, but inflexible.  
-3. AIs are slower and less reliable than code, but faster and more predictable than humans.  
-4. We use a hack we call **code-prompt-code (CPC)** to create a **Blended Intelligence (BI)** that combines the scalability of code and the flexibility of AIs. 
+* Humans are supremely flexible, grounded in reality, expert in human interactions, but not particularly precise, reliable or predictable.   
+* Code is cheap, fast, precise and reliable, but inflexible.  
+* AIs are slower and less reliable than code, but faster and more predictable than humans.  
+* We use a hack we call **code-prompt-code (CPC)** to create a **Blended Intelligence (BI)** that combines the scalability of code and the flexibility of AIs. 
 
-NedsNodes leverages Blended Intelligence to enable a new, more powerful SDLC 2.0.
+Combining these in a modular way enables building SDLC 2.0. 
 
 ## **Divide & Conquer**
 
@@ -199,4 +199,4 @@ At least agents aren’t afraid of getting fired because they speak truth to pow
 
 Be prepared to spend a third of your time and tokens on adding new features, a third on cleaning up the side effects these changes introduce, and a third strengthening your SDLC to work better in the future. Retrospective vigilance, postmortems, root cause analysis, maintenance and repair systems are vital to sane development, even if your boss’s boss or your users don’t care. 
 
-A robust SDLC needs \>1,000 nodes. NedsNodes has \~100. It is young, open-source, and adding nodes as needed, as proven by real world use. *Want to see how it works? Ask your agent to read [https\://github.com/nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) and tell you. (Sorry \- it’s still under rapid development. Now that I’ve put my thoughts on ‘paper’, **I know what we need to do. Smart, nice hackers wanted... :)***
+A robust SDLC needs \>1,000 nodes. NedsNodes has \~100. It is young, open-source, and adding nodes as needed, as proven by real world use. *Want to see how it works? Ask your agent to read [https\://github.com/nedsnodes/nn](https://github.com/nedsnodes/nn) and tell you. (Sorry \- it’s still under rapid development. Now that I’ve put my thoughts on ‘paper’, **I know what we need to do. Smart, nice hackers wanted... :)***
