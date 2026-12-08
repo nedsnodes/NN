@@ -43,9 +43,7 @@ def read_claude_json_settings(claude_json: Path) -> dict:
     except ValueError as error:
         raise ClaudeJsonNotAJsonObjectError(f"{claude_json} is not valid JSON ({error})") from error
     if not isinstance(settings, dict):
-        raise ClaudeJsonNotAJsonObjectError(
-            f"{claude_json} holds a JSON {type(settings).__name__}, not an object"
-        )
+        raise ClaudeJsonNotAJsonObjectError(f"{claude_json} holds a JSON {type(settings).__name__}, not an object")
     return settings
 
 
@@ -74,9 +72,7 @@ def replace_claude_json_settings(claude_json: Path, settings: dict) -> None:
         raise
 
 
-def write_claude_json_folder_trust_and_onboarding_presets(
-    claude_json: Path, folder: Path, *, dry_run: bool = False
-) -> bool:
+def write_claude_json_folder_trust_and_onboarding_presets(claude_json: Path, folder: Path, *, dry_run: bool = False) -> bool:
     """Write the presets for folder into claude_json; return True if the file changed.
 
     With dry_run, read the file and return whether a real run would change it,

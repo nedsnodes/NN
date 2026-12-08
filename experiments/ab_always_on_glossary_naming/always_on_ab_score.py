@@ -96,12 +96,7 @@ def _score_naming_conventions(obj: dict[str, Any]) -> tuple[int, int, list[str]]
 
     # 4. cli_subcommand: kebab-case, verb at END (-validate), no leading --, no banned words
     cli = str(obj.get("cli_subcommand", "")).strip()
-    if (
-        not cli.startswith("-")
-        and cli.endswith("-validate")
-        and KEBAB_RE.match(cli) is not None
-        and not _contains_banned_word(cli)
-    ):
+    if not cli.startswith("-") and cli.endswith("-validate") and KEBAB_RE.match(cli) is not None and not _contains_banned_word(cli):
         hits += 1
     else:
         notes.append(f"cli_subcommand={cli!r}")
@@ -217,11 +212,7 @@ def _score_draft_audit(obj: dict[str, Any]) -> tuple[int, int, list[str]]:
 
     # 5. fixed_citation: contains GHI (citation-type), title "Parse empty logs", and URL (not bare #42 alone)
     cit = str(obj.get("fixed_citation", "")).strip()
-    if (
-        "ghi" in cit.lower()
-        and "parse empty logs" in cit.lower()
-        and "https://github.com/nedsnodes/NN/issues/42" in cit
-    ):
+    if "ghi" in cit.lower() and "parse empty logs" in cit.lower() and "https://github.com/nedsnodes/NN/issues/42" in cit:
         hits += 1
     else:
         notes.append(f"fixed_citation={cit!r}")

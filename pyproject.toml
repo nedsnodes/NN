@@ -28,6 +28,9 @@ testpaths = ["src"]
 python_files = ["*__test.py"]
 addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]
 
+[tool.ruff]
+line-length = 160
+
 [tool.ruff.lint]
 extend-select = ["TID251"]
 

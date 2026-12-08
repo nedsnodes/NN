@@ -248,11 +248,7 @@ def _build_visible_projection(
     `insertion` spans when `write_mode="SUGGEST"` or `comment` (`skip_suggested_insertions=False`),
     while skipping them when `write_mode="EDIT"` (`skip_suggested_insertions=True`).
     """
-    deleted_ranges = [
-        (s.base_char_start, s.base_char_end)
-        for s in protected_spans
-        if s.kind == "deletion" and s.base_char_end > s.base_char_start
-    ]
+    deleted_ranges = [(s.base_char_start, s.base_char_end) for s in protected_spans if s.kind == "deletion" and s.base_char_end > s.base_char_start]
     insertions_at: dict[int, list[str]] = {}
     if include_suggested_insertions:
         for s in protected_spans:
@@ -402,20 +398,14 @@ def _plan_paragraph_word_ops(
     b_urls = [url for _, url in b_line.links]
     e_urls = [url for _, url in e_line.links]
     if b_urls != e_urls:
-        needs_human.append(
-            f"Line {b_line.line_index + 1} added, removed, or changed inline link URLs; "
-            "use edit-link or replace_all for link URL changes."
-        )
+        needs_human.append(f"Line {b_line.line_index + 1} added, removed, or changed inline link URLs; use edit-link or replace_all for link URL changes.")
         return ops, blocked, needs_human
 
     if b_line.plain_text == e_line.plain_text:
         return ops, blocked, needs_human
 
     if not b_line.plain_text:
-        needs_human.append(
-            f"Line {b_line.line_index + 1} replaced an empty line with text; insert after a "
-            "non-empty paragraph instead."
-        )
+        needs_human.append(f"Line {b_line.line_index + 1} replaced an empty line with text; insert after a non-empty paragraph instead.")
         return ops, blocked, needs_human
 
     if not e_line.plain_text:
@@ -428,9 +418,7 @@ def _plan_paragraph_word_ops(
         vis_pos = base_to_vis.get(b_start)
         occ = _occurrence_at_visible_pos(visible_text, b_line.plain_text, vis_pos) if vis_pos is not None else None
         if occ is None:
-            needs_human.append(
-                f"Line {b_line.line_index + 1} could not be mapped to a contiguous visible span in the doc."
-            )
+            needs_human.append(f"Line {b_line.line_index + 1} could not be mapped to a contiguous visible span in the doc.")
             return ops, blocked, needs_human
         ops.append(
             BridgeOperation(
@@ -469,18 +457,13 @@ def _plan_paragraph_word_ops(
                     anchor_tok_start -= 1
                 # Include a second preceding non-whitespace word if the single anchor token is tiny
                 # and doesn't cross a protected span, keeping anchors readable.
-                if (
-                    len("".join(b_tokens[anchor_tok_start:a1]).strip()) < 4
-                    and anchor_tok_start >= 2
-                ):
+                if len("".join(b_tokens[anchor_tok_start:a1]).strip()) < 4 and anchor_tok_start >= 2:
                     cand_start = anchor_tok_start - 1
                     while cand_start > 0 and not b_tokens[cand_start].strip():
                         cand_start -= 1
                     cand_base_start = b_line.plain_to_base[tok_starts[cand_start]]
                     cand_base_end = b_line.plain_to_base[tok_starts[a1] - 1] + 1
-                    if not _find_overlapping_protected_spans(
-                        cand_base_start, cand_base_end, protected_spans, is_point_insert=True
-                    ):
+                    if not _find_overlapping_protected_spans(cand_base_start, cand_base_end, protected_spans, is_point_insert=True):
                         anchor_tok_start = cand_start
 
                 anchor_text = "".join(b_tokens[anchor_tok_start:a1])
@@ -494,28 +477,14 @@ def _plan_paragraph_word_ops(
                     gap_end = b_end
                     if a1 < len(b_tokens) and not b_tokens[a1].strip():
                         gap_end = b_line.plain_to_base[tok_starts[a1 + 1] - 1] + 1
-                    hits = _find_overlapping_protected_spans(
-                        b_start, gap_end, protected_spans, is_point_insert=True
-                    )
+                    hits = _find_overlapping_protected_spans(b_start, gap_end, protected_spans, is_point_insert=True)
                     if hits:
-                        blocked.extend(
-                            _format_protected_span_reason(
-                                h, f"Insertion on line {b_line.line_index + 1} ({ins_text!r})"
-                            )
-                            for h in hits
-                        )
+                        blocked.extend(_format_protected_span_reason(h, f"Insertion on line {b_line.line_index + 1} ({ins_text!r})") for h in hits)
                         continue
                     vis_pos = base_to_vis.get(b_start)
-                    occ = (
-                        _occurrence_at_visible_pos(visible_text, anchor_text, vis_pos)
-                        if vis_pos is not None
-                        else None
-                    )
+                    occ = _occurrence_at_visible_pos(visible_text, anchor_text, vis_pos) if vis_pos is not None else None
                     if occ is None:
-                        needs_human.append(
-                            f"Insertion on line {b_line.line_index + 1} ({ins_text!r}) could not be "
-                            "anchored cleanly in visible doc text."
-                        )
+                        needs_human.append(f"Insertion on line {b_line.line_index + 1} ({ins_text!r}) could not be anchored cleanly in visible doc text.")
                         continue
                     ops.append(
                         BridgeOperation(
@@ -541,19 +510,12 @@ def _plan_paragraph_word_ops(
             b_end = b_line.plain_to_base[rel_end - 1] + 1
             hits = _find_overlapping_protected_spans(b_start, b_end, protected_spans)
             if hits:
-                blocked.extend(
-                    _format_protected_span_reason(
-                        h, f"Insertion at start of line {b_line.line_index + 1} ({ins_text!r})"
-                    )
-                    for h in hits
-                )
+                blocked.extend(_format_protected_span_reason(h, f"Insertion at start of line {b_line.line_index + 1} ({ins_text!r})") for h in hits)
                 continue
             vis_pos = base_to_vis.get(b_start)
             occ = _occurrence_at_visible_pos(visible_text, find_text, vis_pos) if vis_pos is not None else None
             if occ is None:
-                needs_human.append(
-                    f"Insertion at start of line {b_line.line_index + 1} could not be anchored cleanly."
-                )
+                needs_human.append(f"Insertion at start of line {b_line.line_index + 1} could not be anchored cleanly.")
                 continue
             ops.append(
                 BridgeOperation(
@@ -586,21 +548,13 @@ def _plan_paragraph_word_ops(
 
         hits = _find_overlapping_protected_spans(b_start, b_end, protected_spans)
         if hits:
-            blocked.extend(
-                _format_protected_span_reason(
-                    h, f"Edit on line {b_line.line_index + 1} ({find_text!r} -> {rep_text!r})"
-                )
-                for h in hits
-            )
+            blocked.extend(_format_protected_span_reason(h, f"Edit on line {b_line.line_index + 1} ({find_text!r} -> {rep_text!r})") for h in hits)
             continue
 
         vis_pos = base_to_vis.get(b_start)
         occ = _occurrence_at_visible_pos(visible_text, find_text, vis_pos) if vis_pos is not None else None
         if occ is None:
-            needs_human.append(
-                f"Edit on line {b_line.line_index + 1} ({find_text!r}) could not be mapped to a "
-                "contiguous visible span in the doc."
-            )
+            needs_human.append(f"Edit on line {b_line.line_index + 1} ({find_text!r}) could not be mapped to a contiguous visible span in the doc.")
             continue
 
         ops.append(
@@ -624,9 +578,7 @@ def _load_actions_list(actions_path: Path) -> list[dict[str, Any]]:
     elif isinstance(raw, dict) and isinstance(raw.get("actions"), list):
         items = raw["actions"]
     else:
-        raise GdocsBridgeError(
-            f"Actions file {actions_path} must be a JSON list or an object with an 'actions' list."
-        )
+        raise GdocsBridgeError(f"Actions file {actions_path} must be a JSON list or an object with an 'actions' list.")
     for idx, entry in enumerate(items):
         if not isinstance(entry, dict):
             raise GdocsBridgeError(f"Actions file entry #{idx + 1} must be a JSON object.")
@@ -682,9 +634,7 @@ def _plan_sidecar_actions(
             has_c = isinstance(comment_id, str) and bool(comment_id.strip())
             has_s = isinstance(suggestion_id, str) and bool(suggestion_id.strip())
             if has_c == has_s:
-                blocked.append(
-                    f"Action #{idx} (reply) must set exactly one non-empty 'comment_id' or 'suggestion_id'."
-                )
+                blocked.append(f"Action #{idx} (reply) must set exactly one non-empty 'comment_id' or 'suggestion_id'.")
                 continue
             if not isinstance(text, str) or not text.strip():
                 blocked.append(f"Action #{idx} (reply) missing non-empty 'text'.")
@@ -731,10 +681,7 @@ def _plan_sidecar_actions(
                 search_from = found_pos + 1
 
             if found_pos == -1:
-                needs_human.append(
-                    f"Action #{idx} (comment) quote {quote!r} (occurrence {occ_req}) was not found "
-                    "in exported base text."
-                )
+                needs_human.append(f"Action #{idx} (comment) quote {quote!r} (occurrence {occ_req}) was not found in exported base text.")
                 continue
 
             q_base_start = base_plain_to_base[found_pos]
@@ -742,20 +689,14 @@ def _plan_sidecar_actions(
             del_hits = _find_overlapping_protected_spans(q_base_start, q_base_end, deletion_spans)
             if del_hits:
                 blocked.extend(
-                    _format_protected_span_reason(
-                        h, f"Action #{idx} (comment quote {quote!r})"
-                    )
+                    _format_protected_span_reason(h, f"Action #{idx} (comment quote {quote!r})")
                     + " Google Docs rejects comments anchored inside a suggested deletion."
                     for h in del_hits
                 )
                 continue
 
             vis_pos = comment_base_to_vis.get(q_base_start)
-            vis_occ = (
-                _occurrence_at_visible_pos(comment_visible_text, quote, vis_pos)
-                if vis_pos is not None
-                else None
-            )
+            vis_occ = _occurrence_at_visible_pos(comment_visible_text, quote, vis_pos) if vis_pos is not None else None
             if vis_occ is None:
                 needs_human.append(
                     f"Action #{idx} (comment) quote {quote!r} crosses a non-contiguous span "
@@ -829,10 +770,7 @@ def _extract_replace_all_body(
         return remainder[1:], None
     return (
         None,
-        (
-            "Header lines above the first horizontal rule were modified (text appended on the "
-            "header line); replace_all cannot edit the header."
-        ),
+        ("Header lines above the first horizontal rule were modified (text appended on the header line); replace_all cannot edit the header."),
     )
 
 
@@ -888,14 +826,10 @@ def plan_bridge_write(
 
     parent_dir = meta_path.parent
     md_file = markdown_path or (
-        parent_dir / str(meta_raw["markdown_file"])
-        if meta_raw.get("markdown_file")
-        else parent_dir / f"{meta_path.name.removesuffix('.meta.json')}.md"
+        parent_dir / str(meta_raw["markdown_file"]) if meta_raw.get("markdown_file") else parent_dir / f"{meta_path.name.removesuffix('.meta.json')}.md"
     )
     base_file = base_path or (
-        parent_dir / str(meta_raw["base_file"])
-        if meta_raw.get("base_file")
-        else parent_dir / f"{meta_path.name.removesuffix('.meta.json')}.base.md"
+        parent_dir / str(meta_raw["base_file"]) if meta_raw.get("base_file") else parent_dir / f"{meta_path.name.removesuffix('.meta.json')}.base.md"
     )
 
     if actions_path is None:
@@ -927,9 +861,7 @@ def plan_bridge_write(
     blocked_reasons: list[str] = []
     needs_human_reasons: list[str] = []
 
-    actions_data: list[dict[str, Any]] | None = (
-        _load_actions_list(actions_path) if actions_path is not None else None
-    )
+    actions_data: list[dict[str, Any]] | None = _load_actions_list(actions_path) if actions_path is not None else None
 
     # Fast path for whole-body working-doc rewrites (e.g. NN Agent State docs).
     if write_mode == "replace_all":
@@ -937,22 +869,14 @@ def plan_bridge_write(
         replace_body: str | None = None
         if text_changed:
             if protected_spans:
-                blocked_reasons.extend(
-                    _format_protected_span_reason(span, "replace_all would overwrite")
-                    for span in protected_spans
-                )
+                blocked_reasons.extend(_format_protected_span_reason(span, "replace_all would overwrite") for span in protected_spans)
             raw_hdr = meta_raw.get("header_before_first_hr")
             header_prefix = raw_hdr if isinstance(raw_hdr, str) else None
             replace_body, header_err = _extract_replace_all_body(header_prefix, edited_md)
             if header_err:
                 needs_human_reasons.append(header_err)
-            elif replace_body is not None and any(
-                _is_table_line(line) for line in replace_body.splitlines()
-            ):
-                needs_human_reasons.append(
-                    "Markdown table detected in replace_all body; edit-replace-all renders tables "
-                    "as literal pipe text."
-                )
+            elif replace_body is not None and any(_is_table_line(line) for line in replace_body.splitlines()):
+                needs_human_reasons.append("Markdown table detected in replace_all body; edit-replace-all renders tables as literal pipe text.")
 
         if actions_data is not None:
             # Comments after replace_all anchor against the rewritten doc (no pending suggestions remain).
@@ -1059,22 +983,16 @@ def plan_bridge_write(
         for tag, i1, i2, j1, j2 in opcodes:
             if tag == "equal":
                 continue
-            if any(_is_table_line(line) for line in base_lines[i1:i2]) or any(
-                _is_table_line(line) for line in edited_lines[j1:j2]
-            ):
+            if any(_is_table_line(line) for line in base_lines[i1:i2]) or any(_is_table_line(line) for line in edited_lines[j1:j2]):
                 needs_human_reasons.append(
-                    f"Markdown table edit detected near base line {i1 + 1}; table edits cannot be "
-                    "mapped deterministically via text diff."
+                    f"Markdown table edit detected near base line {i1 + 1}; table edits cannot be mapped deterministically via text diff."
                 )
 
         # Check for moved paragraphs.
         moved = _detect_moved_paragraphs(opcodes, base_lines, edited_lines)
         for moved_para in moved:
             preview = moved_para if len(moved_para) <= 50 else moved_para[:47] + "..."
-            needs_human_reasons.append(
-                f"Moved paragraph detected ({preview!r}); reordering paragraphs requires manual "
-                "review or prompt-assisted mapping."
-            )
+            needs_human_reasons.append(f"Moved paragraph detected ({preview!r}); reordering paragraphs requires manual review or prompt-assisted mapping.")
 
         if not needs_human_reasons:
             for tag, i1, i2, j1, j2 in opcodes:
@@ -1106,8 +1024,7 @@ def plan_bridge_write(
                     non_empty = [idx for idx in range(i1, i2) if base_projected[idx].plain_text]
                     if not non_empty:
                         needs_human_reasons.append(
-                            f"Deleting only blank line(s) at base line {i1 + 1} cannot be anchored "
-                            "safely without crossing paragraph boundaries."
+                            f"Deleting only blank line(s) at base line {i1 + 1} cannot be anchored safely without crossing paragraph boundaries."
                         )
                         continue
                     for b_idx in non_empty:
@@ -1116,17 +1033,11 @@ def plan_bridge_write(
                         b_end = pline.plain_to_base[-1] + 1
                         hits = _find_overlapping_protected_spans(b_start, b_end, protected_spans)
                         if hits:
-                            blocked_reasons.extend(
-                                _format_protected_span_reason(h, f"Deleting line {b_idx + 1}")
-                                for h in hits
-                            )
+                            blocked_reasons.extend(_format_protected_span_reason(h, f"Deleting line {b_idx + 1}") for h in hits)
                             continue
                         # Delete through the paragraph newline so no empty paragraph/heading remains,
                         # unless doing so would cross a table or protected final body newline.
-                        has_safe_trailing_nl = (
-                            b_idx + 1 < len(base_projected)
-                            and not base_projected[b_idx + 1].is_table
-                        )
+                        has_safe_trailing_nl = b_idx + 1 < len(base_projected) and not base_projected[b_idx + 1].is_table
                         has_safe_leading_nl = (
                             b_idx == len(base_projected) - 1
                             and b_idx > 0
@@ -1146,20 +1057,12 @@ def plan_bridge_write(
                             span_start, span_end = b_start - 1, b_end
                         else:
                             needs_human_reasons.append(
-                                f"Deleting line {b_idx + 1} would cross a protected table or "
-                                "document-end boundary or leave an empty paragraph."
+                                f"Deleting line {b_idx + 1} would cross a protected table or document-end boundary or leave an empty paragraph."
                             )
                             continue
-                        occ = (
-                            _occurrence_at_visible_pos(visible_text, find_str, vis_pos)
-                            if vis_pos is not None
-                            else None
-                        )
+                        occ = _occurrence_at_visible_pos(visible_text, find_str, vis_pos) if vis_pos is not None else None
                         if occ is None:
-                            needs_human_reasons.append(
-                                f"Deleted line {b_idx + 1} could not be mapped to a contiguous "
-                                "visible span in the doc."
-                            )
+                            needs_human_reasons.append(f"Deleted line {b_idx + 1} could not be mapped to a contiguous visible span in the doc.")
                             continue
                         text_ops.append(
                             BridgeOperation(
@@ -1177,15 +1080,13 @@ def plan_bridge_write(
                     inserted_slice = edited_projected[j1:j2]
                     if any(pl.heading_level > 0 for pl in inserted_slice):
                         needs_human_reasons.append(
-                            f"Inserted heading near base line {i1 + 1}; creating formatted headings "
-                            "requires replace_all or direct Docs formatting."
+                            f"Inserted heading near base line {i1 + 1}; creating formatted headings requires replace_all or direct Docs formatting."
                         )
                         continue
                     is_end_append = i1 == len(base_lines)
                     if not is_end_append and any(pl.links for pl in inserted_slice):
                         needs_human_reasons.append(
-                            f"Inserted paragraph with inline link near base line {i1 + 1}; "
-                            "suggest-insert/edit-insert does not create clickable hyperlinks."
+                            f"Inserted paragraph with inline link near base line {i1 + 1}; suggest-insert/edit-insert does not create clickable hyperlinks."
                         )
                         continue
                     inserted_joined = "\n".join(edited_lines[j1:j2])
@@ -1213,10 +1114,7 @@ def plan_bridge_write(
                         continue
 
                     if i1 == 0 or not base_projected[i1 - 1].plain_text or base_projected[i1 - 1].is_table:
-                        needs_human_reasons.append(
-                            f"Inserting lines before base line {i1 + 1} has no non-empty paragraph "
-                            "anchor immediately above it."
-                        )
+                        needs_human_reasons.append(f"Inserting lines before base line {i1 + 1} has no non-empty paragraph anchor immediately above it.")
                         continue
 
                     anchor_line = base_projected[i1 - 1]
@@ -1231,28 +1129,14 @@ def plan_bridge_write(
 
                     a_start = anchor_line.plain_to_base[0]
                     a_end = anchor_line.plain_to_base[-1] + 1
-                    hits = _find_overlapping_protected_spans(
-                        a_start, a_end, protected_spans, is_point_insert=True
-                    )
+                    hits = _find_overlapping_protected_spans(a_start, a_end, protected_spans, is_point_insert=True)
                     if hits:
-                        blocked_reasons.extend(
-                            _format_protected_span_reason(
-                                h, f"Inserting paragraph after base line {i1}"
-                            )
-                            for h in hits
-                        )
+                        blocked_reasons.extend(_format_protected_span_reason(h, f"Inserting paragraph after base line {i1}") for h in hits)
                         continue
                     vis_pos = base_to_vis.get(a_start)
-                    occ = (
-                        _occurrence_at_visible_pos(visible_text, anchor_line.plain_text, vis_pos)
-                        if vis_pos is not None
-                        else None
-                    )
+                    occ = _occurrence_at_visible_pos(visible_text, anchor_line.plain_text, vis_pos) if vis_pos is not None else None
                     if occ is None:
-                        needs_human_reasons.append(
-                            f"Anchor paragraph on base line {i1} could not be mapped to a "
-                            "contiguous visible span in the doc."
-                        )
+                        needs_human_reasons.append(f"Anchor paragraph on base line {i1} could not be mapped to a contiguous visible span in the doc.")
                         continue
                     text_ops.append(
                         BridgeOperation(
@@ -1323,12 +1207,7 @@ def plan_bridge_write(
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     """Resolve the `nn-gdocs` CLI binary without hardcoding machine-specific paths."""
     default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    exe = (
-        explicit
-        or os.environ.get("NN_GDOCS_BIN")
-        or (str(default_venv_bin) if default_venv_bin.exists() else None)
-        or shutil.which("nn-gdocs")
-    )
+    exe = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.exists() else None) or shutil.which("nn-gdocs")
     if not exe:
         raise GdocsBridgeError("Could not find nn-gdocs executable; pass --nn-gdocs-bin or set NN_GDOCS_BIN.")
     return exe
@@ -1581,9 +1460,7 @@ def apply_bridge_write(
             live_rev = current_rev
             if current_rev != expected_rev:
                 context = (
-                    "Document changed since export"
-                    if applied == 0
-                    else f"Mid-write revision drift detected before operation {idx}/{len(plan.operations)}"
+                    "Document changed since export" if applied == 0 else f"Mid-write revision drift detected before operation {idx}/{len(plan.operations)}"
                 )
                 return BridgeWriteResult(
                     output_state="needs_human",
@@ -1594,12 +1471,7 @@ def apply_bridge_write(
                     planned_operations=len(plan.operations),
                     applied_operations=applied,
                     operations=serialized_ops,
-                    reasons=(
-                        (
-                            f"{context} (expected revision {expected_rev!r}, live revision "
-                            f"{current_rev!r}). Re-export and merge your remaining changes."
-                        ),
-                    ),
+                    reasons=((f"{context} (expected revision {expected_rev!r}, live revision {current_rev!r}). Re-export and merge your remaining changes."),),
                 )
 
         cmd = _build_nn_gdocs_argv(
@@ -1622,12 +1494,7 @@ def apply_bridge_write(
                 planned_operations=len(plan.operations),
                 applied_operations=applied,
                 operations=serialized_ops,
-                reasons=(
-                    (
-                        f"Operation {idx}/{len(plan.operations)} ({op.kind}) timed out after "
-                        f"{_SUBPROCESS_TIMEOUT_S}s."
-                    ),
-                ),
+                reasons=((f"Operation {idx}/{len(plan.operations)} ({op.kind}) timed out after {_SUBPROCESS_TIMEOUT_S}s."),),
             )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:400]
@@ -1669,10 +1536,7 @@ def apply_bridge_write(
 def run_gdocs_bridge_write_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m nn.gdocs_bridge.gdocs_bridge_write",
-        description=(
-            "Diff an exported Google Doc working copy against its base snapshot and apply "
-            "word-level edits, comments, and replies via nn-gdocs."
-        ),
+        description=("Diff an exported Google Doc working copy against its base snapshot and apply word-level edits, comments, and replies via nn-gdocs."),
     )
     parser.add_argument("--meta", type=Path, required=True, help="Path to `<slug>.meta.json`.")
     parser.add_argument("--md", type=Path, help="Optional override path to edited `<slug>.md`.")

@@ -56,10 +56,7 @@ def test_claude_command_matches_the_launch_proven_live():
         "--remote-control-session-name-prefix=nn-leader",
         "--append-system-prompt-file",
         "/i/nn-leader__instructions.md",
-        (
-            "Start up as nn-leader.\n\nThe text above this line came from named_agent_start's "
-            "launch command; Ned did not type it."
-        ),
+        ("Start up as nn-leader.\n\nThe text above this line came from named_agent_start's launch command; Ned did not type it."),
     ]
 
 
@@ -68,10 +65,25 @@ def test_start_writes_presets_then_starts_tmux_running_this_module_inside(paths)
     start_named_agent("nn-trial", "mac-claude", paths, run=run, python="/NN/.venv/bin/python")
     assert run.commands == [
         ["tmux", "has-session", "-t", "=nn-trial"],
-        ["tmux", "new-session", "-d", "-s", "nn-trial", "-c", str(paths.worktree("nn-trial")),
-         "-x", "200", "-y", "50",
-         "/NN/.venv/bin/python", "-m", "nn.named_agents.named_agent_start", "--inside-tmux",
-         "nn-trial", "mac-claude"],
+        [
+            "tmux",
+            "new-session",
+            "-d",
+            "-s",
+            "nn-trial",
+            "-c",
+            str(paths.worktree("nn-trial")),
+            "-x",
+            "200",
+            "-y",
+            "50",
+            "/NN/.venv/bin/python",
+            "-m",
+            "nn.named_agents.named_agent_start",
+            "--inside-tmux",
+            "nn-trial",
+            "mac-claude",
+        ],
     ]
     settings = json.loads(paths.claude_json.read_text())
     assert settings["projects"][str(paths.worktree("nn-trial").resolve())]["hasTrustDialogAccepted"]
@@ -149,7 +161,10 @@ def test_start_refuses_a_name_or_account_that_is_not_a_plain_word(paths, name, a
 def test_inside_tmux_sets_token_and_demo_mode_then_execs_claude(paths):
     calls = []
     exec_named_agent_claude(
-        "nn-trial", "mac-claude", paths, environment={"PATH": "/bin"},
+        "nn-trial",
+        "mac-claude",
+        paths,
+        environment={"PATH": "/bin"},
         execvpe=lambda file, args, env: calls.append((file, args, env)),
     )
     [(file, args, env)] = calls
@@ -186,10 +201,17 @@ def test_main_usage_error_prints_nothing_on_stdout_and_exits_2(arguments, paths,
     assert run.commands == []
 
 
-@pytest.mark.parametrize("name, account", [
-    ("", "mac-claude"), ("nn:trial", "mac-claude"), ("nn.trial", "mac-claude"),
-    ("../nn-trial", "mac-claude"), ("nn-trial", "../mac-claude"), ("nn-trial", "mac claude"),
-])
+@pytest.mark.parametrize(
+    "name, account",
+    [
+        ("", "mac-claude"),
+        ("nn:trial", "mac-claude"),
+        ("nn.trial", "mac-claude"),
+        ("../nn-trial", "mac-claude"),
+        ("nn-trial", "../mac-claude"),
+        ("nn-trial", "mac claude"),
+    ],
+)
 def test_main_refuses_a_name_or_account_that_is_not_a_plain_word_as_a_usage_error(paths, capsys, name, account):
     run = RecordingRun()
     with pytest.raises(SystemExit) as exit_info:
@@ -309,9 +331,7 @@ def test_dry_run_checks_everything_writes_nothing_and_starts_nothing(paths, caps
     assert "watch" not in output
     assert [command[1] for command in run.commands] == ["has-session"]
     assert not paths.claude_json.exists()
-    assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command(
-        "nn-trial", "mac-claude", paths, sys.executable
-    )
+    assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command("nn-trial", "mac-claude", paths, sys.executable)
     assert len(output["planned_actions"]) == 2
     assert err == ""
 
@@ -336,9 +356,11 @@ def test_dry_run_exits_as_the_real_run_would(paths, capsys):
 
 def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, capsys):
     calls = []
-    monkeypatch.setattr(named_agent_start, "exec_named_agent_claude",
-                        lambda name, account, paths: exec_named_agent_claude(
-                            name, account, paths, execvpe=lambda *call: calls.append(call)))
+    monkeypatch.setattr(
+        named_agent_start,
+        "exec_named_agent_claude",
+        lambda name, account, paths: exec_named_agent_claude(name, account, paths, execvpe=lambda *call: calls.append(call)),
+    )
     assert main(["--inside-tmux", "nn-trial", "mac-claude"], paths, run=RecordingRun()) == 0
     assert calls[0][0] == "claude"
     assert capsys.readouterr().out == ""
@@ -347,7 +369,10 @@ def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, ca
 def test_module_help_runs_as_a_process_and_exits_0():
     done = subprocess.run(
         [sys.executable, "-m", "nn.named_agents.named_agent_start", "--help"],
-        check=False, capture_output=True, text=True, timeout=30,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert done.returncode == 0
     assert done.stdout.startswith("usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start")
@@ -357,7 +382,10 @@ def test_module_help_runs_as_a_process_and_exits_0():
 def test_running_the_presets_helper_directly_refuses_with_exit_2_and_names_the_tool():
     done = subprocess.run(
         [sys.executable, "-m", "nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write"],
-        check=False, capture_output=True, text=True, timeout=30,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert done.returncode == 2
     assert done.stdout == ""

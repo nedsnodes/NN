@@ -117,9 +117,7 @@ TYPED_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 REPO_QUALIFIED_REFERENCE = re.compile(rf"(?<![\w/])(?P<repo>{REPO})#(?P<ref>\d+)\b")
-PLURAL_REFERENCE = re.compile(
-    r"\b(?:PRs|pull requests|GHIs|issues|commits)\s+#?\d+(?:(?:,\s*|\s+and\s+)#?\d+)+", re.IGNORECASE
-)
+PLURAL_REFERENCE = re.compile(r"\b(?:PRs|pull requests|GHIs|issues|commits)\s+#?\d+(?:(?:,\s*|\s+and\s+)#?\d+)+", re.IGNORECASE)
 UNTYPED_NUMBER = re.compile(r"(?<![\w#&/\\])#(?P<ref>\d+)\b")
 BARE_HEX = re.compile(r"(?<![\w#/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])")
 BARE_LINK_TEXT = re.compile(r"\s*(?:(?:PR|GHI|issue|pull request|commit)\s*)?#?[0-9a-f]{1,40}\s*", re.IGNORECASE)
@@ -160,9 +158,7 @@ def format_nn_citation(item: GitHubItem, url: str | None = None) -> str:
     return f"{label} [{title}]({url})"
 
 
-def rewrite_bare_citations(
-    text: str, default_repo: str | None, lookup: GitHubLookup = fetch_github_item
-) -> BareCitationRewriteResult:
+def rewrite_bare_citations(text: str, default_repo: str | None, lookup: GitHubLookup = fetch_github_item) -> BareCitationRewriteResult:
     """Rewrite every bare citation that can be identified for certain; report the rest."""
     rewriter = _Rewriter(default_repo, lookup)
     pieces: list[str] = []

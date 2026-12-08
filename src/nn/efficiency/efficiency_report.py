@@ -143,10 +143,26 @@ def render_markdown(summaries: list[VariantSummary], failures: list[RunRecord], 
 
 def _empty_summary(variant: str, runs: list[RunRecord]) -> VariantSummary:
     return VariantSummary(
-        variant=variant, harness=runs[0].harness, model=runs[0].model, ok_runs=0, failed_runs=len(runs),
-        quality_mean=None, quality_min=None, quality_max=None, tokens_spent_mean=0.0, fresh_input_mean=0.0,
-        cache_read_mean=0.0, cost_usd_mean=None, context_start_mean=0.0, context_end_mean=0.0, context_fraction_mean=0.0, context_growth_mean=0.0, context_peak_max=0,
-        compactions_total=0, wall_s_mean=0.0, context_weighted_cost_mean=0.0,
+        variant=variant,
+        harness=runs[0].harness,
+        model=runs[0].model,
+        ok_runs=0,
+        failed_runs=len(runs),
+        quality_mean=None,
+        quality_min=None,
+        quality_max=None,
+        tokens_spent_mean=0.0,
+        fresh_input_mean=0.0,
+        cache_read_mean=0.0,
+        cost_usd_mean=None,
+        context_start_mean=0.0,
+        context_end_mean=0.0,
+        context_fraction_mean=0.0,
+        context_growth_mean=0.0,
+        context_peak_max=0,
+        compactions_total=0,
+        wall_s_mean=0.0,
+        context_weighted_cost_mean=0.0,
     )
 
 

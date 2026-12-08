@@ -66,12 +66,7 @@ def _sample_read_doc() -> dict:
 def test_strip_inline_suggestions_preserves_base_text_and_tracks_protected_spans() -> None:
     raw = _sample_read_doc()["text"]
     base, spans = strip_inline_suggestions_to_base(raw)
-    assert base == (
-        "# NN Naming Rules\n"
-        "Owner: documentation-expert\n"
-        "See details.\n"
-        "Link: Glossary and OldLink.\n"
-    )
+    assert base == ("# NN Naming Rules\nOwner: documentation-expert\nSee details.\nLink: Glossary and OldLink.\n")
     assert [s.kind for s in spans] == ["deletion", "insertion", "insertion", "style_add", "style_remove"]
     # Verify exact character offsets in base text
     del_span = spans[0]

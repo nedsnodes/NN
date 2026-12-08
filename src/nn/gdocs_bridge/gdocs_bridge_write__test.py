@@ -41,14 +41,10 @@ def _ok_proc(stdout: str = "{}") -> subprocess.CompletedProcess[str]:
 
 
 def test_word_level_typo_diff_is_minimal_and_preserves_mid_paragraph_link(tmp_path: Path) -> None:
-    raw = (
-        "## Overview\n"
-        "Read [NN Home](https://example.com/home) before making teh small change here.\n"
-    )
+    raw = "## Overview\nRead [NN Home](https://example.com/home) before making teh small change here.\n"
     meta, md, _ = _export_sample(tmp_path, raw)
     md.write_text(
-        "## Overview\n"
-        "Read [NN Home](https://example.com/home) before making the small change here.\n",
+        "## Overview\nRead [NN Home](https://example.com/home) before making the small change here.\n",
         encoding="utf-8",
     )
 
@@ -75,16 +71,10 @@ def test_heading_text_edit_strips_markdown_prefix_and_keeps_heading(tmp_path: Pa
 
 
 def test_multiple_edits_ordered_bottom_to_top_with_exact_occurrence(tmp_path: Path) -> None:
-    raw = (
-        "Alpha foo beta.\n"
-        "Gamma foo delta.\n"
-        "Epsilon foo zeta.\n"
-    )
+    raw = "Alpha foo beta.\nGamma foo delta.\nEpsilon foo zeta.\n"
     meta, md, _ = _export_sample(tmp_path, raw)
     md.write_text(
-        "Alpha bar beta.\n"
-        "Gamma foo delta.\n"
-        "Epsilon baz zeta.\n",
+        "Alpha bar beta.\nGamma foo delta.\nEpsilon baz zeta.\n",
         encoding="utf-8",
     )
 
@@ -101,15 +91,11 @@ def test_multiple_edits_ordered_bottom_to_top_with_exact_occurrence(tmp_path: Pa
 
 
 def test_occurrence_accounts_for_earlier_pending_suggestions_by_mode(tmp_path: Path) -> None:
-    raw = (
-        "Earlier [-SUGGESTED_DEL:token][+SUGGESTED_INS:token] stays pending.\n"
-        "Target token gets edited.\n"
-    )
+    raw = "Earlier [-SUGGESTED_DEL:token][+SUGGESTED_INS:token] stays pending.\nTarget token gets edited.\n"
     meta, md, _ = _export_sample(tmp_path, raw)
     # Base exported text has "Earlier token stays pending.\nTarget token gets edited.\n"
     md.write_text(
-        "Earlier token stays pending.\n"
-        "Target value gets edited.\n",
+        "Earlier token stays pending.\nTarget value gets edited.\n",
         encoding="utf-8",
     )
 
@@ -143,17 +129,10 @@ def test_inline_word_insertion_uses_clean_insert_after(tmp_path: Path) -> None:
 
 
 def test_pure_paragraph_insert_mid_doc_and_append_and_delete(tmp_path: Path) -> None:
-    raw = (
-        "First paragraph.\n"
-        "Obsolete paragraph.\n"
-        "Last paragraph.\n"
-    )
+    raw = "First paragraph.\nObsolete paragraph.\nLast paragraph.\n"
     meta, md, _ = _export_sample(tmp_path, raw)
     md.write_text(
-        "First paragraph.\n"
-        "Inserted middle paragraph.\n"
-        "Last paragraph.\n"
-        "Appended tail paragraph.\n",
+        "First paragraph.\nInserted middle paragraph.\nLast paragraph.\nAppended tail paragraph.\n",
         encoding="utf-8",
     )
 
@@ -186,15 +165,11 @@ def test_pure_paragraph_insert_mid_doc_and_append_and_delete(tmp_path: Path) -> 
 
 
 def test_blocked_when_edit_overlaps_deletion_or_zero_width_insertion_span(tmp_path: Path) -> None:
-    raw = (
-        "Owner: [-SUGGESTED_DEL:old-role][+SUGGESTED_INS:new-role]\n"
-        "Check [+SUGGESTED_INS:extra ]details here.\n"
-    )
+    raw = "Owner: [-SUGGESTED_DEL:old-role][+SUGGESTED_INS:new-role]\nCheck [+SUGGESTED_INS:extra ]details here.\n"
     meta, md, _ = _export_sample(tmp_path, raw)
     # Touch the deleted span on line 1.
     md.write_text(
-        "Owner: another-role\n"
-        "Check details here.\n",
+        "Owner: another-role\nCheck details here.\n",
         encoding="utf-8",
     )
     calls: list[list[str]] = []
@@ -210,8 +185,7 @@ def test_blocked_when_edit_overlaps_deletion_or_zero_width_insertion_span(tmp_pa
 
     # Touch the zero-width insertion point on line 2 (inserting right at "Check |details").
     md.write_text(
-        "Owner: old-role\n"
-        "Check more details here.\n",
+        "Owner: old-role\nCheck more details here.\n",
         encoding="utf-8",
     )
     res2 = apply_bridge_write(
@@ -226,8 +200,7 @@ def test_blocked_when_edit_overlaps_deletion_or_zero_width_insertion_span(tmp_pa
 
     # Editing a disjoint word further right on the same line succeeds cleanly.
     md.write_text(
-        "Owner: old-role\n"
-        "Check details there.\n",
+        "Owner: old-role\nCheck details there.\n",
         encoding="utf-8",
     )
     disjoint = plan_bridge_write(meta_path=meta, write_mode="suggest")
@@ -301,12 +274,7 @@ def test_needs_human_on_live_revision_mismatch(tmp_path: Path) -> None:
 def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_guards(
     tmp_path: Path,
 ) -> None:
-    header = (
-        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
-        "\n"
-        "Related: [NN Goals](https://example.com/goals)\n"
-        "\n"
-    )
+    header = "Index: [NN Home](https://example.com/home) · Owner: agent\n\nRelated: [NN Goals](https://example.com/goals)\n\n"
     raw = f"{header}\n## Current State\nOld summary.\n"
     meta, md, _ = _export_sample(
         tmp_path / "hdr",
@@ -426,16 +394,10 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
 def test_sidecar_actions_comment_and_reply_run_before_text_edits_and_block_deleted_quote(
     tmp_path: Path,
 ) -> None:
-    raw = (
-        "Keep this anchor text.\n"
-        "Pending [-SUGGESTED_DEL:gone phrase] here.\n"
-        "Fix teh typo.\n"
-    )
+    raw = "Keep this anchor text.\nPending [-SUGGESTED_DEL:gone phrase] here.\nFix teh typo.\n"
     meta, md, _ = _export_sample(tmp_path, raw, revision_id="rev-20")
     md.write_text(
-        "Keep this anchor text.\n"
-        "Pending gone phrase here.\n"
-        "Fix the typo.\n",
+        "Keep this anchor text.\nPending gone phrase here.\nFix the typo.\n",
         encoding="utf-8",
     )
 

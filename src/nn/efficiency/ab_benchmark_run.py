@@ -154,9 +154,7 @@ def resolve_context_window(
     for prefix, window in MODEL_CONTEXT_WINDOWS.items():
         if model.startswith(prefix):
             return window
-    raise ABPlanError(
-        f"unknown context window for model {model!r}; add it to MODEL_CONTEXT_WINDOWS or window_overrides"
-    )
+    raise ABPlanError(f"unknown context window for model {model!r}; add it to MODEL_CONTEXT_WINDOWS or window_overrides")
 
 
 def compute_prereq_bundle(prereq_files: tuple[str, ...], *, base_dir: Path | None = None) -> tuple[str, str]:
@@ -273,9 +271,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         for spec in raw_mcp:
             parts = spec.split("/")
             if len(parts) != 2 or not parts[0] or not parts[1] or "*" in spec:
-                raise ABPlanError(
-                    f"variants[{i}].allowed_mcp_tools entry {spec!r} must be '<server>/<tool>' with no wildcards"
-                )
+                raise ABPlanError(f"variants[{i}].allowed_mcp_tools entry {spec!r} must be '<server>/<tool>' with no wildcards")
         if tool_mode == "read_only_mcp" and not raw_mcp:
             raise ABPlanError(f"variants[{i}].allowed_mcp_tools must be non-empty when tool_mode='read_only_mcp'")
         variants.append(
@@ -348,13 +344,9 @@ class _SubprocessExecutor:
             prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
             return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
-            return self._run_claude_subprocess(
-                variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at
-            )
+            return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
         if variant.harness == "codex":
-            return self._run_codex_subprocess(
-                variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at
-            )
+            return self._run_codex_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
         raise ABPlanError(f"unsupported harness {variant.harness!r}")
 
     def _run_claude_subprocess(
@@ -778,12 +770,7 @@ def _run_agy_subprocess(
     response_text = str(result_ev.get("response", ""))
     denied = result_ev.get("denied_actions")
     if isinstance(denied, list) and denied and not response_text.strip():
-        labels = [
-            f"{d.get('action', '?')} ({d.get('display_name', '')})".strip()
-            if isinstance(d, dict)
-            else str(d)
-            for d in denied
-        ]
+        labels = [f"{d.get('action', '?')} ({d.get('display_name', '')})".strip() if isinstance(d, dict) else str(d) for d in denied]
         return ExecutionOutcome(
             status="error",
             started_at=started_at,
@@ -930,7 +917,7 @@ def _build_run_record(
         status = "error"
         error = f"no readable harness log produced for {variant.harness}"
 
-    model_name = (reading.model if reading and reading.model else variant.model)
+    model_name = reading.model if reading and reading.model else variant.model
     window = resolve_context_window(model_name, reading.window if reading else None, window_overrides)
 
     if reading is not None:

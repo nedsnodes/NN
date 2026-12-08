@@ -350,12 +350,7 @@ def fetch_doc_via_nn_gdocs_cli(
 ) -> dict[str, Any]:
     """Fetch a full `read_doc` JSON dict by invoking the `nn-gdocs` CLI."""
     default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    exe = (
-        nn_gdocs_bin
-        or os.environ.get("NN_GDOCS_BIN")
-        or (str(default_venv_bin) if default_venv_bin.exists() else None)
-        or shutil.which("nn-gdocs")
-    )
+    exe = nn_gdocs_bin or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.exists() else None) or shutil.which("nn-gdocs")
     if not exe:
         raise GdocsBridgeError("Could not find nn-gdocs executable; pass --nn-gdocs-bin or set NN_GDOCS_BIN.")
 
