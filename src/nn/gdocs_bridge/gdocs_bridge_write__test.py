@@ -14,8 +14,14 @@ from nn.gdocs_bridge.gdocs_bridge_write import (
 )
 
 
-def _export_sample(tmp_path: Path, raw_text: str, *, revision_id: str = "rev-10") -> tuple[Path, Path, Path]:
-    payload = {
+def _export_sample(
+    tmp_path: Path,
+    raw_text: str,
+    *,
+    revision_id: str = "rev-10",
+    header_before_first_hr: str | None = None,
+) -> tuple[Path, Path, Path]:
+    payload: dict[str, object] = {
         "document_id": "DOC_WRITE_TEST_1",
         "title": "Bridge Write Test",
         "revision_id": revision_id,
@@ -24,6 +30,8 @@ def _export_sample(tmp_path: Path, raw_text: str, *, revision_id: str = "rev-10"
         "comments": [],
         "suggestion_threads": [],
     }
+    if header_before_first_hr is not None:
+        payload["header_before_first_hr"] = header_before_first_hr
     exported = export_gdoc_working_copy(payload, output_dir=tmp_path, allow_tracked_git_dir=True)
     return exported.meta_path, exported.markdown_path, exported.base_path
 
@@ -290,25 +298,23 @@ def test_needs_human_on_live_revision_mismatch(tmp_path: Path) -> None:
     assert calls[0][:4] == ["/fake/nn-gdocs", "--account", "agy", "read"]
 
 
-def test_replace_all_strips_header_checks_spans_tables_and_orders_actions_after_rewrite(
+def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_guards(
     tmp_path: Path,
 ) -> None:
-    raw = (
+    header = (
         "Index: [NN Home](https://example.com/home) · Owner: agent\n"
+        "\n"
         "Related: [NN Goals](https://example.com/goals)\n"
-        "\n"
-        "\n"
-        "## Current State\n"
-        "Old summary.\n"
     )
-    meta, md, _ = _export_sample(tmp_path / "hdr", raw, revision_id="rev-77")
+    raw = f"{header}\n\n## Current State\nOld summary.\n"
+    meta, md, _ = _export_sample(
+        tmp_path / "hdr",
+        raw,
+        revision_id="rev-77",
+        header_before_first_hr=header,
+    )
     md.write_text(
-        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
-        "Related: [NN Goals](https://example.com/goals)\n"
-        "\n"
-        "\n"
-        "## Current State\n"
-        "Fresh summary.\n",
+        f"{header}\n\n## Current State\nFresh summary.\n",
         encoding="utf-8",
     )
     actions_path = meta.parent / "bridge-write-test.actions.json"
@@ -336,7 +342,7 @@ def test_replace_all_strips_header_checks_spans_tables_and_orders_actions_after_
     )
     assert res.output_state == "applied"
     assert res.applied_operations == 2
-    # Header above the blank gap was stripped; replace_all runs FIRST, then read+comment on new body.
+    # Exact recorded header (including internal blank line) stripped; replace_all runs FIRST.
     assert calls[0] == [
         "/fake/nn-gdocs",
         "--account",
@@ -353,23 +359,37 @@ def test_replace_all_strips_header_checks_spans_tables_and_orders_actions_after_
     assert calls[1][:4] == ["/fake/nn-gdocs", "--account", "agy", "read"]
     assert calls[2][:4] == ["/fake/nn-gdocs", "--account", "agy", "comment"]
 
+    # Missing header_before_first_hr in meta.json escalates safely to needs_human (no heuristics).
+    meta_missing, md_missing, _ = _export_sample(
+        tmp_path / "missing_hdr",
+        "Index: foo\n\nBody.\n",
+        revision_id="rev-79",
+    )
+    md_missing.write_text("Index: foo\n\nBody updated.\n", encoding="utf-8")
+    assert plan_bridge_write(meta_path=meta_missing, write_mode="replace_all").output_state == "needs_human"
+
+    # Literal "---" in a body with header_before_first_hr="" is NEVER treated as a rule separator.
+    meta_nohr, md_nohr, _ = _export_sample(
+        tmp_path / "nohr",
+        "Alpha\nBeta\n",
+        revision_id="rev-81",
+        header_before_first_hr="",
+    )
+    md_nohr.write_text("Alpha\n---\nBeta2\n", encoding="utf-8")
+    plan_nohr = plan_bridge_write(meta_path=meta_nohr, write_mode="replace_all")
+    assert plan_nohr.output_state == "ready"
+    assert plan_nohr.operations[0].text == "Alpha\n---\nBeta2\n"
+
     # Modifying the header above the rule in replace_all mode escalates to needs_human.
     md.write_text(
-        "Index: [NN Home](https://example.com/home) · Owner: DIFFERENT\n"
-        "Related: [NN Goals](https://example.com/goals)\n"
-        "\n"
-        "## Current State\n"
-        "Fresh summary.\n",
+        header.replace("Owner: agent", "Owner: DIFFERENT") + "\n\n## Current State\nFresh summary.\n",
         encoding="utf-8",
     )
     assert plan_bridge_write(meta_path=meta, write_mode="replace_all").output_state == "needs_human"
 
     # Tables in replace_all body escalate to needs_human.
     md.write_text(
-        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
-        "Related: [NN Goals](https://example.com/goals)\n"
-        "\n"
-        "| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+        f"{header}\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
         encoding="utf-8",
     )
     plan_tbl = plan_bridge_write(meta_path=meta, write_mode="replace_all")
@@ -381,6 +401,7 @@ def test_replace_all_strips_header_checks_spans_tables_and_orders_actions_after_
         tmp_path / "span",
         "Body [-SUGGESTED_DEL:old] text.\n",
         revision_id="rev-80",
+        header_before_first_hr="",
     )
     md_s.write_text("Body new text.\n", encoding="utf-8")
     plan_s = plan_bridge_write(meta_path=meta_s, write_mode="replace_all")
@@ -509,6 +530,7 @@ def test_missing_or_empty_revision_id_refuses_to_write(tmp_path: Path) -> None:
     # Also test null revision_id in replace_all mode.
     meta_data = json.loads(meta.read_text(encoding="utf-8"))
     meta_data["revision_id"] = None
+    meta_data["header_before_first_hr"] = ""
     meta.write_text(json.dumps(meta_data), encoding="utf-8")
     res_ra = apply_bridge_write(
         meta_path=meta,
@@ -520,22 +542,16 @@ def test_missing_or_empty_revision_id_refuses_to_write(tmp_path: Path) -> None:
     assert calls == []
 
 
-def test_insert_after_heading_prepends_next_normal_paragraph_and_append_after_heading_escalates(
-    tmp_path: Path,
-) -> None:
-    # Inserting after "# Title" before "Body text." must NOT use insert_after on Title
-    # (which would inherit HEADING_1 style); instead it prepends inside "Body".
+def test_insert_or_append_after_heading_escalates_to_needs_human(tmp_path: Path) -> None:
+    # Inserting immediately after "# Title" escalates to needs_human so it neither inherits
+    # HEADING_1 style nor picks up links/formatting from the next paragraph's first word.
     meta, md, _ = _export_sample(tmp_path / "mid", "# Title\nBody text.\n")
     md.write_text("# Title\nNew intro paragraph.\nBody text.\n", encoding="utf-8")
     plan = plan_bridge_write(meta_path=meta, write_mode="suggest")
-    assert plan.output_state == "ready"
-    assert len(plan.operations) == 1
-    op = plan.operations[0]
-    assert op.kind == "replace"
-    assert op.find == "Body"
-    assert op.replace == "New intro paragraph.\nBody"
+    assert plan.output_state == "needs_human"
+    assert any("heading style" in r.lower() for r in plan.reasons)
 
-    # Appending after a trailing heading escalates to needs_human so it doesn't inherit heading style.
+    # Appending after a trailing heading also escalates to needs_human.
     meta_end, md_end, _ = _export_sample(tmp_path / "end", "Intro.\n## End\n")
     md_end.write_text("Intro.\n## End\nTrailing text.\n", encoding="utf-8")
     plan_end = plan_bridge_write(meta_path=meta_end, write_mode="suggest")
@@ -543,10 +559,10 @@ def test_insert_after_heading_prepends_next_normal_paragraph_and_append_after_he
     assert any("heading style" in r.lower() for r in plan_end.reasons)
 
 
-def test_delete_heading_and_final_line_removes_newline_and_table_boundary_escalates(
+def test_delete_heading_and_final_line_removes_newline_and_final_heading_or_table_boundary_escalates(
     tmp_path: Path,
 ) -> None:
-    # Deleting a heading removes its trailing newline too (no empty heading left behind).
+    # Deleting a non-final heading removes its trailing newline too (no empty heading left behind).
     meta_h, md_h, _ = _export_sample(tmp_path / "h", "## Old Heading\nBody stays.\n")
     md_h.write_text("Body stays.\n", encoding="utf-8")
     plan_h = plan_bridge_write(meta_path=meta_h)
@@ -554,13 +570,19 @@ def test_delete_heading_and_final_line_removes_newline_and_table_boundary_escala
     assert plan_h.operations[0].find == "Old Heading\n"
     assert plan_h.operations[0].replace == ""
 
-    # Deleting the final line deletes "\nLast line." to avoid touching the protected final newline.
+    # Deleting a normal final line deletes "\nLast line." to avoid touching the protected final newline.
     meta_last, md_last, _ = _export_sample(tmp_path / "last", "First line.\nLast line.\n")
     md_last.write_text("First line.\n", encoding="utf-8")
     plan_last = plan_bridge_write(meta_path=meta_last)
     assert plan_last.output_state == "ready"
     assert plan_last.operations[0].find == "\nLast line."
     assert plan_last.operations[0].replace == ""
+
+    # Deleting a final HEADING escalates cleanly to needs_human (avoiding style merge ambiguity).
+    meta_fh, md_fh, _ = _export_sample(tmp_path / "fh", "Normal paragraph.\n## Final Heading\n")
+    md_fh.write_text("Normal paragraph.\n", encoding="utf-8")
+    plan_fh = plan_bridge_write(meta_path=meta_fh)
+    assert plan_fh.output_state == "needs_human"
 
     # Deleting a paragraph immediately preceding a table escalates cleanly to needs_human.
     meta_tbl, md_tbl, _ = _export_sample(

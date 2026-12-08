@@ -16,8 +16,12 @@ Key guarantees:
     the exported base), then applies text operations in reverse document offset order so
     earlier edits never shift occurrence indices of later edits.
   - Fast `replace_all` path: delegates whole-body working-doc rewrites to
-    `nn-gdocs edit-replace-all --expected-revision-id`, which enforces sole-editor safety
-    and preserves everything up to and including the first horizontal rule.
+    `nn-gdocs edit-replace-all --expected-revision-id` using the explicit
+    `header_before_first_hr` prefix recorded in `meta.json` (never text heuristics).
+  - Revision drift guard: re-checks live revision before every sequential operation and
+    halts on mid-write drift; a narrow TOCTOU window remains between each pre-op `read`
+    check and the subsequent `nn-gdocs` write call's own internal read until `nn-gdocs`
+    accepts `--expected-revision-id` on incremental commands.
 """
 
 from __future__ import annotations
@@ -52,8 +56,6 @@ CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 _HEADING_RE = re.compile(r"^(#{1,4}) (.*)$")
 _INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _TABLE_SEP_RE = re.compile(r"^\|(\s*:?-{3,}:?\s*\|)+$")
-_HR_LINE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
-_NN_HEADER_LINE_RE = re.compile(r"^(?:Index|Related):\s")
 _TOKEN_RE = re.compile(r"\S+|\s+")
 
 
@@ -777,61 +779,39 @@ def _plan_sidecar_actions(
     return ops, blocked, needs_human
 
 
-def _split_leading_header_block(lines: list[str]) -> tuple[list[str], list[str]] | None:
-    """Split a leading header block (through `---` or NN `Index:`/`Related:` + blank gap) from body lines."""
-    for idx, line in enumerate(lines[:15]):
-        if _HR_LINE_RE.match(line):
-            header = lines[:idx]
-            body_start = idx + 1
-            while body_start < len(lines) and not lines[body_start].strip():
-                body_start += 1
-            return header, lines[body_start:]
+def _extract_replace_all_body(
+    header_before_first_hr: str | None,
+    edited_md: str,
+) -> tuple[str | None, str | None]:
+    """Strip the exact exported `header_before_first_hr` prefix with zero text heuristics.
 
-    if lines and _NN_HEADER_LINE_RE.match(lines[0]):
-        idx = 0
-        while idx < len(lines) and lines[idx].strip():
-            idx += 1
-        if idx < len(lines):
-            header = lines[:idx]
-            body_start = idx
-            while body_start < len(lines) and not lines[body_start].strip():
-                body_start += 1
-            return header, lines[body_start:]
-
-    return None
-
-
-def _extract_replace_all_body(base_md: str, edited_md: str) -> tuple[str | None, str | None]:
-    """Strip any header block up through the first rule so `edit-replace-all` doesn't duplicate it."""
-    base_lines = base_md.splitlines()
-    edited_lines = edited_md.splitlines()
-    base_split = _split_leading_header_block(base_lines)
-    edited_split = _split_leading_header_block(edited_lines)
-
-    if base_split is not None and edited_split is not None:
-        base_header, _ = base_split
-        edited_header, edited_body = edited_split
-        if edited_header != base_header:
-            return (
-                None,
-                (
-                    "Header lines above the first horizontal rule were modified; replace_all preserves "
-                    "everything up to and including the first horizontal rule and cannot edit the header."
-                ),
-            )
-        body = "\n".join(edited_body)
-        if edited_md.endswith("\n") and body:
-            body += "\n"
-        return body, None
-
-    if edited_split is not None:
-        _, edited_body = edited_split
-        body = "\n".join(edited_body)
-        if edited_md.endswith("\n") and body:
-            body += "\n"
-        return body, None
-
-    return edited_md, None
+    - `None`: export did not record a horizontal-rule boundary -> escalate (`needs_human`) so
+      we never guess on `---` or `Index:` and risk duplicating headers or wiping body text.
+    - `""`: export explicitly recorded that the doc has no horizontal rule -> send `edited_md`
+      as-is (never treating `---` in the body as a separator).
+    - Non-empty string `H`: require `edited_md` to start with exact prefix `H`, strip `H`
+      (and the blank lines separating header and body), and return the body below the rule.
+    """
+    if header_before_first_hr is None:
+        return (
+            None,
+            (
+                "replace_all requires an explicit 'header_before_first_hr' boundary in meta.json "
+                "(re-export with horizontal-rule metadata so header stripping does not guess)."
+            ),
+        )
+    if header_before_first_hr == "":
+        return edited_md, None
+    if not edited_md.startswith(header_before_first_hr):
+        return (
+            None,
+            (
+                "Header lines above the first horizontal rule were modified; replace_all preserves "
+                "everything up to and including the first horizontal rule and cannot edit the header."
+            ),
+        )
+    body = edited_md[len(header_before_first_hr) :].lstrip("\r\n")
+    return body, None
 
 
 def _detect_moved_paragraphs(
@@ -939,7 +919,9 @@ def plan_bridge_write(
                     _format_protected_span_reason(span, "replace_all would overwrite")
                     for span in protected_spans
                 )
-            replace_body, header_err = _extract_replace_all_body(base_md, edited_md)
+            raw_hdr = meta_raw.get("header_before_first_hr")
+            header_prefix = raw_hdr if isinstance(raw_hdr, str) else None
+            replace_body, header_err = _extract_replace_all_body(header_prefix, edited_md)
             if header_err:
                 needs_human_reasons.append(header_err)
             elif replace_body is not None and any(
@@ -1126,6 +1108,7 @@ def plan_bridge_write(
                         has_safe_leading_nl = (
                             b_idx == len(base_projected) - 1
                             and b_idx > 0
+                            and pline.heading_level == 0
                             and not base_projected[b_idx - 1].is_table
                             and base_projected[b_idx - 1].heading_level == 0
                             and bool(base_projected[b_idx - 1].plain_text)
@@ -1215,55 +1198,12 @@ def plan_bridge_write(
                         continue
 
                     anchor_line = base_projected[i1 - 1]
-                    # Inserting immediately after a heading via insert_after inherits the heading's
-                    # paragraph style in Google Docs. Prepend inside the following NORMAL_TEXT
-                    # paragraph instead so the new paragraph gets NORMAL_TEXT style.
                     if anchor_line.heading_level > 0:
-                        next_line = base_projected[i1]
-                        if next_line.heading_level > 0 or next_line.is_table or not next_line.plain_text:
-                            needs_human_reasons.append(
-                                f"Inserting paragraph immediately after heading on base line {i1} "
-                                "without a following normal paragraph would inherit heading style "
-                                "in Google Docs."
-                            )
-                            continue
-                        next_tokens = _TOKEN_RE.findall(next_line.plain_text)
-                        r_end = 1
-                        while r_end < len(next_tokens) and not "".join(next_tokens[:r_end]).strip():
-                            r_end += 1
-                        first_chunk = "".join(next_tokens[:r_end])
-                        n_start = next_line.plain_to_base[0]
-                        n_end = next_line.plain_to_base[len(first_chunk) - 1] + 1
-                        hits = _find_overlapping_protected_spans(n_start, n_end, protected_spans)
-                        if hits:
-                            blocked_reasons.extend(
-                                _format_protected_span_reason(
-                                    h, f"Inserting paragraph before base line {i1 + 1}"
-                                )
-                                for h in hits
-                            )
-                            continue
-                        vis_pos = base_to_vis.get(n_start)
-                        occ = (
-                            _occurrence_at_visible_pos(visible_text, first_chunk, vis_pos)
-                            if vis_pos is not None
-                            else None
-                        )
-                        if occ is None:
-                            needs_human_reasons.append(
-                                f"Following paragraph on base line {i1 + 1} could not be anchored "
-                                "cleanly in visible doc text."
-                            )
-                            continue
-                        text_ops.append(
-                            BridgeOperation(
-                                kind="replace",
-                                base_char_start=n_start,
-                                base_char_end=n_end,
-                                find=first_chunk,
-                                replace=inserted_joined + "\n" + first_chunk,
-                                occurrence=occ,
-                            )
+                        needs_human_reasons.append(
+                            f"Inserting a paragraph immediately after heading on base line {i1} "
+                            "would inherit heading style in Google Docs (or formatting/links if "
+                            "rewritten into the next paragraph); requires a dedicated paragraph-insert "
+                            "operation or manual edit."
                         )
                         continue
 
