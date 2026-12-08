@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 
 RUN_HARNESSES = ("claude-code", "codex", "agy")
@@ -189,3 +190,38 @@ def _number(data: dict, name: str, where: str = "", optional: bool = False) -> f
     if value < 0:
         raise RunRecordError(f"{where}{name} must not be negative, got {value}")
     return float(value)
+
+
+@dataclass(frozen=True)
+class HarnessLogReading:
+    """What one harness log says about one session: the part of a RunRecord a log reader fills.
+
+    Every log reader (claude_log_read, codex_log_read, agy_log_read) returns one,
+    so the A/B runner treats all harnesses the same way.
+    """
+
+    harness: str
+    model: str
+    started_at: str
+    wall_s: float
+    calls: int  # model calls (API requests) in the main session, subagents excluded
+    tokens: RunTokens  # everything the session spent, subagents included
+    filled_start: int  # context after the first call
+    filled_end: int  # context after the last call
+    filled_peak: int
+    compactions: int
+    window: int | None  # the context window, when the log reports it
+    source_log: str
+
+
+class HarnessLogError(ValueError):
+    """A harness log has no usable usage data, or its records don't have the expected shape."""
+
+
+def seconds_between(start: str, end: str) -> float:
+    """Seconds from one ISO 8601 timestamp to another (a trailing Z means UTC)."""
+
+    def parse(stamp: str) -> datetime:
+        return datetime.fromisoformat(stamp)
+
+    return (parse(end) - parse(start)).total_seconds()
