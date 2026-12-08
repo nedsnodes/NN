@@ -8,7 +8,8 @@ This tool merges for them, as ned-review-merge, once a PR is ready:
     unless --no-checks-required is given for a repo with no CI);
   - the latest review of at least one account other than the PR's author is an
     approval of the current head commit, and no account's latest review asks
-    for changes.
+    for changes. Only reviews by the repo's owner, org members and
+    collaborators count: on a public repo anyone can leave a review.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
@@ -30,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
+TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 class GhError(Exception):
@@ -83,6 +85,9 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
 
     latest: dict[str, dict] = {}
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        # On a public repo anyone can leave a review; only people with access count.
+        if review.get("author_association") not in TRUSTED_REVIEWERS:
+            continue
         if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[review["user"]["login"]] = review
     for login, review in latest.items():
@@ -123,7 +128,7 @@ def merge_pull_request(
         )
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
-        if pr["head"].get("repo", {}).get("full_name") == repo:
+        if (pr["head"].get("repo") or {}).get("full_name") == repo:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
                 result.branch_deleted = True

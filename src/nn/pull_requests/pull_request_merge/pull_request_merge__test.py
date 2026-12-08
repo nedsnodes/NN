@@ -18,12 +18,12 @@ def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
         "state": state,
         "draft": draft,
         "user": {"login": author},
-        "head": {"sha": HEAD, "ref": "claude/topic", "repo": {"full_name": head_repo}},
+        "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
     }
 
 
-def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z"):
-    return {"user": {"login": login}, "state": state, "commit_id": commit, "submitted_at": at}
+def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR"):
+    return {"user": {"login": login}, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association}
 
 
 def check(name="lint-and-test", status="completed", conclusion="success"):
@@ -151,3 +151,15 @@ def test_cli_exit_codes_follow_the_output_state(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(node, "run_gh", FakeGh(pr(), [], [check()]))
     assert node.run_pull_request_merge_cli([REPO, "7", "--token-file", str(token)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "blocked"
+
+
+def test_an_outsiders_approval_does_not_count():
+    blockers = find_merge_blockers(pr(), [review("passerby", "APPROVED", association="NONE")], [check()])
+    assert any("no approval from an account other than the author" in b for b in blockers)
+
+
+def test_pr_from_a_deleted_fork_merges_without_deleting_a_branch():
+    gh = FakeGh(pr(head_repo=None), [review("ubuntu-claude", "APPROVED")], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "merged"
+    assert not result.branch_deleted
