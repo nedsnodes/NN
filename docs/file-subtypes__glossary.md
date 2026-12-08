@@ -1,0 +1,47 @@
+**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary__hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags__glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
+
+---
+
+## Core Rule
+
+Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`, `glob`, and pre-tool hooks can classify files reliably across `nedsnodes/NN`.
+
+- **Casing rule:** Python modules and node artifacts use `snake_case` stems (`<node_name>__<subtype>.py`, `<node_name>__prompt.md`); standalone human-facing Markdown docs use `kebab-case` stems (`<doc-name>__<subtype>.md`).  
+- **Pytest discovery boundary:** Both `*__test.py` and `*__canary_test.py` match pytest's default `*_test.py` pattern. Default `uv run pytest` runs unit and integration `*__test.py` files while **excluding `*__canary_test.py`** via `pyproject.toml` (`addopts = ["--ignore-glob=*__canary_test.py"]`). Run canary tests explicitly with `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py`.
+
+## 1. Python File Subtypes
+
+| Subtype Suffix | Purpose | Example |
+| :---- | :---- | :---- |
+| `__canary_test.py` | Contract test running a real external program/API (e.g., real `git` or `gh` subprocess); excluded from default `uv run pytest` and invoked explicitly | `git_merge__canary_test.py` |
+| `__cli.py` | Command-line entrypoint (`argparse` / `uv run python -m ...`) | `nn_gdocs__cli.py` |
+| `__hack.py` | Intentional best-effort component (not a workaround; see hack in NN Glossary) isolated in its own file—no non-`__hack` file may contain hack code. Must meet the hack conditions defined in [NN Glossary](./glossary.md) (the only definition of those conditions) | `smb_lock__hack.py` |
+| `__main__.py` | Python standard package entrypoint (`python -m <pkg>`); double underscores on both sides (Python built-in exception to NN `__<subtype>`) | `nn_gdocs/__main__.py` |
+| `__shared.py` | Shared helper library imported by sibling modules inside the same subsystem | `review_loop__shared.py` |
+| `__test.py` | Unit or integration test file co-located beside its node under src/nn/\<system\>/\<node\>/ and discovered by default uv run pytest (testpaths = ["src"], --import-mode=importlib; top-level tests/ is reserved for tests that don't fit in one system) | `doc_id_validator__test.py` |
+
+## 2. CPC & Agent Artifact Subtypes
+
+| Subtype Suffix | Purpose | Example |
+| :---- | :---- | :---- |
+| `__instructions.md` | Standing role instructions loaded for a named agent (see [NN Named Agents Roster](./named-agents-roster.md)) | `pr-reviewer__instructions.md` |
+| `__prompt.md` | Prompt template read by a Code-Prompt-Code (`CPC`) node at runtime (Code track in [NN Prose Code Data HLD](./prose-code-data-hld.md)) | `pr_reviewer__prompt.md` |
+| `__schema.json` | JSON Schema validating structured input/output of a `CPC` node (node output states like `$pass`/`$fail` are serialized without `$` in JSON—see [NN Glossary](./glossary.md)) | `pr_reviewer__schema.json` |
+| `__state_machine.json` | Executable JSON state-machine definition wiring typed Python nodes and `CPC` prompts | `code_review__state_machine.json` |
+
+## 3. Markdown & Review Artifact Subtypes
+
+| Subtype Suffix | Purpose | Example |
+| :---- | :---- | :---- |
+| `__candidate.md` | Proposed replacement rewrite awaiting review/promotion (e.g., from a 3-Round Clean Rewrite) | `naming-rules__candidate.md` |
+| `__cold_read.md` | Independent fresh-session prose review output (see [NN Prose Review__runbook](./prose-review__runbook.md)) | `setup-checklist__cold_read.md` |
+| `__contract.md` | A system's testable promises, one req (requirement) per entry, each with an ID req-\<name\>; the only place reqs are defined | `code_review__contract.md` |
+| `__design_contract.md` | Settled machine-checked interface or behavioral contract consumed by code/tests (Code track) | `state-machine-runner__design_contract.md` |
+| `__design_requirements.md` | Pre-implementation goals, constraints, and non-goals for a subsystem or node | `merge-lane__design_requirements.md` |
+| `__draft.md` | Work-in-progress Markdown draft not yet promoted to its canonical filename | `machine-setup__draft.md` |
+| `__glossary.md` | Companion glossary of canonical term definitions (or syntax index pointing to NN Glossary); used in both Google Doc titles and exported docs/ | `tags__glossary.md` |
+| `__hld.md` | High-level design (HLD) of one system or living doc: what it is, its parts, boundaries, and why it is built that way | `glossary__hld.md` |
+| `__runbook.md` | Step-by-step procedure (runbook) for one repeated task: when to read it, who does it, done when, numbered steps with why, and gotchas (replaces retired __how_to) | `code-review__runbook.md` |
+| `__readme.md` | Code-adjacent landing page inside a module's directory: what the module does, why and when to use it, its high-level architecture and key entry points, with links to the relevant source files | `code_review__readme.md (the repo's top-level README.md keeps its standard name)` |
+| `__test_plan.md` | A system's test approach and all of its test cases (each tc-\<name\> lists the req IDs it covers, how they are verified, and the expected result); defines no reqs | `code_review__test_plan.md` |
+| `__test_requirements.md` | Explicit test matrix and error-path scenarios required before a feature merges | `nn-gdocs__test_requirements.md` |

@@ -1,0 +1,34 @@
+Index: [NN Home](./README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+
+Related: [NN Glossary](./glossary.md) · [NN File Subtypes__glossary](./file-subtypes__glossary.md) · [NN Agents Roster](./named-agents-roster.md) · [NN Working with Other Agents HLD](./working-with-other-agents-hld.md)
+
+---
+
+## 1. What Agent Instructions Are
+
+Agent-instructions are the prompts and Markdown files that instruct agents: AGENTS.md, CLAUDE.md, skills, __instructions.md and __prompt.md files, initial-agent-instructions, CPC prompts, and one-off prompts. Choose where an instruction lives by how long it must last and who must see it.
+
+## 2. Where Each Instruction Belongs
+
+| Kind | Where it lives | Use it when |
+| :---- | :---- | :---- |
+| **CPC prompt** | **A __prompt.md file read by a CPC node at runtime (see NN File Subtypes__glossary)** | **The instruction is one judgment step inside a code-driven workflow; the code does the mechanical steps** |
+| Durable (long-term) | The agent's local AGENTS.md or CLAUDE.md | The rule applies to every session in that checkout |
+| Initial-agent-instructions | The prompt that starts an agent or subagent | You want the instruction forgotten once it no longer applies |
+| One-off prompt | A single-use prompt, such as a brief to a subagent or another agent; never committed to Git | A one-time task; opening briefs get a fast cold-read first |
+| Per-launch (headless) | Claude: --append-system-prompt, or -p with a prompt, from the CLI | Scripted or headless runs that launch the same agent with varying instructions; store them in __instructions.md files, or build them from __instructions.md or __prompt.md files |
+| Skill | A named, reusable procedure an agent invokes as /\<skill-name\> (see NN Skills List) | The same multi-step procedure is needed again and again, by any agent |
+| Task file | A task Markdown file the agent is pointed at (for Claude, @\<task-name\>.md) | The instructions are long, the work spans several sessions or a restart, or the agent should update the file as it goes (checking off steps, noting decisions) |
+
+A task file survives context compaction because the agent can re-read it, and edit it mid-task if it has the right tools. It is a good choice for long, complex tasks. Archive the task file when the task is done.
+
+## 3. Rules That Apply to All Kinds
+
+- Write for a fresh reader: an instruction must not depend on context the agent will not have (see [NN Goals](./goals.md) › NN Principles).  
+- Prefer enforcement over prose: if an instruction is a do-or-don't rule that keeps being broken, move it up the [NN Enforcement Ladder](./enforcement-ladder.md).  
+- Opening briefs to another agent get a fast cold-read (see [NN Working with Other Agents HLD](./working-with-other-agents-hld.md)).
+
+- ## 4. Keep AGENTS.md Lean
+
+- Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a CPC node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation HLD](./documentation-hld.md) › Exporting Instruction Files).  
+-
