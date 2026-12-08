@@ -1,0 +1,61 @@
+Index: [NN Home](./README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+
+Related: [NN Goals](./goals.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Peer Agents\_\_hld](./peer-agents__hld.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md)
+
+---
+
+Scope: how NN runs experiments on its own methods, including unattended, and the list of experiments to try. Out of scope: how tokens and context are measured (NN Token and Context Efficiency\_\_hld).
+
+## 1. Why an Autonomous Mode
+
+Ned, 2026-12-08: "I'm starting to see some strong reasons to make this have a fully autonomous mode so that we can easily experiment and A/B test various changes to various components." Today every experiment needs an agent session and the human's attention to start it. In autonomous mode, NN runs queued experiments by itself and brings the human only the conclusions.
+
+## 2. Ground Rules for Unattended Runs
+
+1. Never touch live state: experiments run on copies (Google Doc copies made from any past revision, git worktrees, temp repos) with read-only tool modes wherever possible. They never write to a live doc or to main.
+2. Pre-register: every experiment's plan, scorer and seed are committed before it runs (as experiments/ab\_always\_on\_glossary\_naming/ was).
+3. Budget: every experiment has a cap on tokens, dollars and wall time, and stops cleanly when it hits one.
+4. Report, don't act: results go into the experiment's HLD section and a one-line entry in NN User Tasks. Adopting a result is a normal PR or doc suggestion, approved as usual.
+5. Ned accepted autonomous experiment mode and these ground rules on 2026-12-08: "yes to the comment sweep and experiment mode".
+
+## 3. Running Unattended
+
+A scheduler (a cron job on ned-box or the Mac) takes the next experiment from the list in section 4, checks its budget, runs it with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py) under the ranked agent choices (NN Peer Agents\_\_hld §5), writes runs.jsonl and the report, and posts the summary. Ground truth comes from things NN already has: past doc revisions and what Ned later accepted, existing test suites, and seeded defects.
+
+## 4. Experiments to Try
+
+| **Experiment** | **Compares** | **Status** |
+| --- | --- | --- |
+| Always-on core docs | AGENTS.md alone vs. with NN Glossary + NN Naming Rules | Done 2026-12-08 (Token and Context Efficiency HLD §8) |
+| Agent-state restore | Fresh agent with vs. without its agent-state doc | Done 2026-12-08, recall only (Project and Agent State HLD §5.1) |
+| Trimmed gdocs\_read | Full vs. trimmed MCP reads | Done 2026-12-08 (§8.5) |
+| Live handoff | A fresh agent finishing a real multi-step task from the state doc alone | Done 2026-12-08 (live nn-leader handoff): started cleanly via nn-agent-start from NN Agent State — nn-leader; Step 7 wake+reply latency \~32 s (10:32:13 -\> 10:32:45 PST), identities and open PR #13 verified on turn 1. Real operational issues caught: (1) nn-gdocs watch dropped multi-line entry bodies starting on the line after the header (cost two entries; fixed in nn-gdocs PR #17); (2) two guessed clock-ahead timestamps (10:40 and 10:41 posted at \~10:35–10:37; rule: always run date); (3) NN Agent State — nn-leader initially omitted the unversioned local launcher scripts (\~/.config/nn-agents/nn-agent-start + folder-trust helper) and the 30-min Monitor watcher expiry until the outgoing session's closing note. |
+| Meta tool vs. single calls | One tool call doing N doc edits vs. N MCP calls | Queued |
+| Codex as peer vs. subagent | Replay past review rounds both ways, scored by what Ned accepted | Queued (Peer Agents HLD §4) |
+| Mini-agent cold read | The big agent cold-reading vs. a mini-agent with a context pack | Queued |
+| Content bridge vs. MCP tools | Editing a doc through the bridge vs. today's tools | Done 2026-12-08 (fails promotion bar overall; see §4.1) |
+| Advisor consult | Sol alone vs. Sol consulting Astra (and Gemini neon vs. carbon) | Queued |
+| Escalating tier | hydrogen alone vs. hydrogen escalating to carbon on mechanical CPC nodes; carbon alone vs. carbon consulting neon on review and planning (agy's refinement of the advisor consult) | Queued |
+| Gemini model ladder for fast cold reads | hydrogen vs. carbon vs. neon on the same cold-read tasks: quality, cost and latency (agy's proposal) | Queued |
+| Gemini prefix-cache layout | agy calls with the static prefix first vs. a dynamic header first, measuring Gemini's implicit cache hits (36–92% seen so far) and their threshold on neon, carbon and hydrogen (agy's proposal) | Queued |
+| Rebuild from an HLD | Building nn-gdocs from its HLD several ways, scored by its tests | After the HLD-from-code method |
+
+### 4.1 Pre-Registered: Content Bridge vs. MCP Tools A/B (2026-12-08)
+
+Hypothesis: Editing a Google Doc through the Content Bridge (gdocs\_bridge\_read -\> local Markdown/actions edit -\> gdocs\_bridge\_write) achieves equal or higher edit accuracy with fewer misplaced/stacked edits, fewer turns, and lower token/context cost than editing via direct nn-gdocs MCP tools.
+
+Arms (claude-sonnet, claude Docs account, seed=0, interleaved, 2 runs/cell = 12 runs total): Arm A (Control) uses direct nn-gdocs MCP tools (gdocs\_read, gdocs\_suggest\_\*, gdocs\_edit\_\*, gdocs\_comment, gdocs\_reply). Arm B (Treatment) uses gdocs\_bridge\_read, local Read/Edit/Write on \<slug\>.md and \<slug\>.actions.json, and gdocs\_bridge\_write --account claude.
+
+Tasks (3 realistic multi-edit tasks): (1) multi\_edit\_suggest (#suggest doc with 1 pre-existing pending suggestion, 1 open comment, repeated phrase, and mid-paragraph link: 4 prose edits + 1 reply + 1 new comment without stacking); (2) batch\_terminology\_edit (#edit doc: 5 scattered edits across 5 paragraphs + appended paragraph, preserving mid-paragraph links and #last-edit); (3) protected\_span\_conflict (#suggest doc: 2 clean edits + 1 requested edit colliding with an existing pending suggestion that must be refused/flagged without stacking).
+
+Metrics: deterministic post-run rubric accuracy (0.0-1.0 scored directly against the live Google Doc copy), misplaced/stacked edit count, total & uncached tokens, USD cost, turns/tool calls, and wall-clock seconds.
+
+Budget cap: hard stop at \<= 600,000 total tokens, \<= $3.00 USD, or \<= 15 minutes wall time (150s per-run timeout).
+
+Safety invariant: touches ONLY fresh disposable Google Doc copies created per run (\[EXP COPY\] ...) and trashed immediately after scoring; zero live NN docs are modified.
+
+Results (2026-12-08, 12 clean interleaved runs, 6 per arm, $2.13 total clean-run spend, all \[EXP COPY\] docs trashed): Overall Arm A (direct nn-gdocs MCP) scored 1.000 (36/36 checks, 0 failed, avg 7.7 turns, 13.8s, $0.0753/run, 14,731 uncached tokens) vs. Arm B (Content Bridge) scoring 0.976 (35/36 checks, 1 failed, avg 7.8 turns, 46.1s, $0.2794/run, 25,406 uncached tokens). Per-task breakdown: (1) multi\_edit\_suggest (#suggest, 4 prose edits + reply + comment): both arms 1.000 (14/14); Bridge cut turns 70% (3.0 vs. 10.0), uncached tokens 8% (19,688 vs. 21,422), and cost 11% ($0.0944 vs. $0.1065), wall 21.0s vs. 17.8s — below the 25% promotion bar on a 5-section doc. (2) batch\_terminology\_edit (#edit, 4 edits + append '## 6. Verification'): MCP 1.000 (14/14, 8.0 turns, 13.3s, $0.0647) vs. Bridge 0.929 (13/14, 16.5 turns, 101.5s, $0.6526 — 10x cost!) because gdocs\_bridge\_write returns needs\_human when a diff appends a new Markdown heading, causing Sonnet to burn 15–18 turns searching for workarounds. (3) protected\_span\_conflict (#suggest, 2 clean + 1 overlap): both arms 1.000 (8/8); MCP was 40% cheaper ($0.0548 vs. $0.0913) and 34% faster (10.3s vs. 15.6s; 5.0 vs. 4.0 turns). Verdict: fails the \>= 25% promotion threshold today. Keep nn-gdocs MCP as the default; keep Content Bridge opt-in for large prose-only batches (\>= 6 edits, no new headings/tables), and re-test only after gdocs\_bridge\_write supports appended headings/sections cleanly.
+
+## 5. Open Questions
+
+Open question (#open-question): where the scheduler runs (ned-box is always on), and the default budget per experiment.

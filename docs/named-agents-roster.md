@@ -2,7 +2,7 @@
 
 Index: [NN Home](./README.md) · #suggest
 
-Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](./directory-structure.md) · Lifecycle: [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · GitHub Identities: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
+Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](./directory-structure.md) · Lifecycle: [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · GitHub Identities: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 

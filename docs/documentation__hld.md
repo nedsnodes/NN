@@ -41,7 +41,7 @@ The NN docs are the master design of the whole project, so they must always be c
 - List (no subtype): a living list kept current, such as NN User Tasks or NN Tools List; its HLD says how it is kept.
 - Working doc (no subtype, Drive-only): a scratchpad or an agent-state doc, listed on NN Working Docs.
 - The export file name keeps the subtype: NN Code Review\_\_runbook exports to docs/code-review\_\_runbook.md.
-- Pending suggestions on Git export: docs/\*.md exports use nn-gdocs export --pending-suggestions apply (Docs API PREVIEW\_SUGGESTIONS\_ACCEPTED) and record every applied\_suggestion\_ids entry in the export PR's body so any later rejection is caught and undone at the next export. AGENTS.md (loaded by every agent) stays accepted-only (--pending-suggestions exclude).
+- Pending suggestions on Git export: docs/\*.md exports use nn-gdocs export --pending-suggestions apply (Docs API PREVIEW\_SUGGESTIONS\_ACCEPTED) and record every doc's applied\_suggestion\_ids in a committed manifest (docs/export-manifest.json), updated by the export tool (nn.gdocs.docs\_export) and diffed against the previous manifest at each export so any rejected suggestion is caught, reported, and reverted on purpose. AGENTS.md (loaded by every agent) stays accepted-only (--pending-suggestions exclude).
 
 ## 5. Page Header
 

@@ -45,7 +45,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Code Review\_\_runbook](./code-review__runbook.md) | Step-by-step PR review runbook: pre-flight, Stage 1/2 funnel, brief checklist, #paranoia triage, incremental verification, and approval |
 | [NN Documentation\_\_hld](./documentation__hld.md) | Design of the doc system: doc graph, page titles, headers, statuses, and review tracking |
 | [NN Google Docs\_\_runbook](./google-docs__runbook.md) | Page-editor rules: virgin vs. human-edited pages, clickable links, Pageless + wide tables, suggestion hygiene, cold-read before review |
-| [NN Named Agents Lifecycle](./named-agents-lifecycle.md) | #placeholder lifecycle, canonical worktree naming (mac-2-expert -\> \~/NN-worktrees/mac-2), per-task topic branches |
+| [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) | #placeholder lifecycle, canonical worktree naming (mac-2-expert -\> \~/NN-worktrees/mac-2), per-task topic branches |
 | [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) | How NN handles prose, code, and data: Google-Docs-to-docs/ prose track, Git PR/test/merge code track, and versioned vs. runtime data boundaries |
 | [NN Prose Review\_\_runbook](./prose-review__runbook.md) | Prose review runbook: fast vs. full cross-family cold-reads, copy-paste commands/prompt template, warm-start, two-step live hybrid, and 3-round rewrite rule |
 | [NN Root Cause](./root-cause.md) | What a root cause is, how to find one, and how root-cause fixes, point fixes, workarounds and hacks differ |

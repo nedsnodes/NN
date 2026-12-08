@@ -1,6 +1,6 @@
 Index: [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) (this doc exports to docs/agent-reincarnation\_\_runbook.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · [NN Agents Roster](./named-agents-roster.md) · [NN Tools List](./tools-list.md)
+Related: [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Agents Roster](./named-agents-roster.md) · [NN Tools List](./tools-list.md)
 
 ---
 

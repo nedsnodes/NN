@@ -34,11 +34,11 @@ The expert that owns each system is listed in the roster:  [NN Agents Roster](./
 
 \----
 
-- How to add, rename, or retire a named agent: see [NN Named Agents Lifecycle](./named-agents-lifecycle.md).
+- How to add, rename, or retire a named agent: see [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md).
 
 \---------
 
-See [NN Named Agents Lifecycle](./named-agents-lifecycle.md) and [NN Agents Roster](./named-agents-roster.md).
+See [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) and [NN Agents Roster](./named-agents-roster.md).
 
 [NN Machine Setup (Mac & ned-box)](./machine-setup.md)
 

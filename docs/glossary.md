@@ -48,7 +48,7 @@ Project-terms shared across systems.
 | context-pack | The stable, shared part of a mini-agent's context, assembled by code from a recipe in a fixed order and identified by its sha256, so the provider's cache serves it cheaply on every later start. |
 | initial-agent-instructions | The instructions in the prompt that starts an agent or subagent; best for short-term instructions that should be forgotten once they no longer apply. Where each kind of instruction belongs: [NN Agent Instructions](./agent-instructions.md). |
 | mini-agent | A short-lived agent started by a tool or a larger agent to do one job, with only the context that job needs: a context-pack plus a task-brief. Replaces fresh-agent (Ned, 2026-12-08). See NN Mini-Agent HLD. |
-| named-agent | A named, persistent agent with a defined area of responsibility, listed in [NN Agents Roster](./named-agents-roster.md). The roster grows as the number of top-level systems grows. Its permanent Git worktree folder follows the naming rule in [NN Named Agents Lifecycle](./named-agents-lifecycle.md). |
+| named-agent | A named, persistent agent with a defined area of responsibility, listed in [NN Agents Roster](./named-agents-roster.md). The roster grows as the number of top-level systems grows. Its permanent Git worktree folder follows the naming rule in [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md). |
 | NN-reincarnate | The process that gives long-lived agents long-term continuity, so their relevant context and work survive crashes and running out of context, and bridge multiple sessions. The agent-reincarnator tool does it (see [NN Tools List](./tools-list.md)). |
 | one-off-prompt | A single-use prose prompt (for example a subagent brief) that is never committed to Git. Opening briefs get a fast cold-read. |
 | reusable-prompt | A committed \_\_prompt.md or \_\_instructions.md file, or a prompt string in code, reused across sessions. |
@@ -114,7 +114,7 @@ Project-terms shared across systems.
 | hand-merge | A merge of main into a conflicting PR branch, with conflicts resolved by hand and nothing else changed, pushed on top of the frozen-head. |
 | head-commit | The newest commit of a branch. |
 | topic-branch | A feature or fix branch cut from origin/main, one per task. |
-| topic-worktree | A Git worktree per task, holding that task's topic-branch (see [NN Named Agents Lifecycle](./named-agents-lifecycle.md)). |
+| topic-worktree | A Git worktree per task, holding that task's topic-branch (see [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)). |
 
 ## prose-review-manager: Prose Review & Cold Reads
 

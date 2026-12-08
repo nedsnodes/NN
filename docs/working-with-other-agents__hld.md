@@ -1,6 +1,6 @@
 Index: [NN Home](./README.md) (this doc exports to docs/working-with-other-agents\_\_hld.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · [NN Named Agents Roster](./named-agents-roster.md) · [NN Setup Checklist](./setup-checklist.md)
+Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Named Agents Roster](./named-agents-roster.md) · [NN Setup Checklist](./setup-checklist.md)
 
 Detailed Operating Notes & Wrappers (Predecessor Repo): [nedsnodes-codex-and-gemini-operating-notes.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-codex-and-gemini-operating-notes.md) · [run-codex-task-from-brief.py](https://github.com/nedsnodes/nedsnodes/blob/main/scripts/run-codex-task-from-brief.py) · [agy-print-prompt-run-in-empty-home-sandbox.py](https://github.com/nedsnodes/nedsnodes/blob/main/nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py) · [cold-read-agy-cell.py](https://github.com/nedsnodes/nedsnodes/blob/main/nn-systems/cold-read/cold-read-agy-cell.py)
 
