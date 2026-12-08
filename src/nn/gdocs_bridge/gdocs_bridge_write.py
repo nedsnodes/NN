@@ -52,6 +52,8 @@ CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 _HEADING_RE = re.compile(r"^(#{1,4}) (.*)$")
 _INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _TABLE_SEP_RE = re.compile(r"^\|(\s*:?-{3,}:?\s*\|)+$")
+_HR_LINE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+_NN_HEADER_LINE_RE = re.compile(r"^(?:Index|Related):\s")
 _TOKEN_RE = re.compile(r"\S+|\s+")
 
 
@@ -775,6 +777,63 @@ def _plan_sidecar_actions(
     return ops, blocked, needs_human
 
 
+def _split_leading_header_block(lines: list[str]) -> tuple[list[str], list[str]] | None:
+    """Split a leading header block (through `---` or NN `Index:`/`Related:` + blank gap) from body lines."""
+    for idx, line in enumerate(lines[:15]):
+        if _HR_LINE_RE.match(line):
+            header = lines[:idx]
+            body_start = idx + 1
+            while body_start < len(lines) and not lines[body_start].strip():
+                body_start += 1
+            return header, lines[body_start:]
+
+    if lines and _NN_HEADER_LINE_RE.match(lines[0]):
+        idx = 0
+        while idx < len(lines) and lines[idx].strip():
+            idx += 1
+        if idx < len(lines):
+            header = lines[:idx]
+            body_start = idx
+            while body_start < len(lines) and not lines[body_start].strip():
+                body_start += 1
+            return header, lines[body_start:]
+
+    return None
+
+
+def _extract_replace_all_body(base_md: str, edited_md: str) -> tuple[str | None, str | None]:
+    """Strip any header block up through the first rule so `edit-replace-all` doesn't duplicate it."""
+    base_lines = base_md.splitlines()
+    edited_lines = edited_md.splitlines()
+    base_split = _split_leading_header_block(base_lines)
+    edited_split = _split_leading_header_block(edited_lines)
+
+    if base_split is not None and edited_split is not None:
+        base_header, _ = base_split
+        edited_header, edited_body = edited_split
+        if edited_header != base_header:
+            return (
+                None,
+                (
+                    "Header lines above the first horizontal rule were modified; replace_all preserves "
+                    "everything up to and including the first horizontal rule and cannot edit the header."
+                ),
+            )
+        body = "\n".join(edited_body)
+        if edited_md.endswith("\n") and body:
+            body += "\n"
+        return body, None
+
+    if edited_split is not None:
+        _, edited_body = edited_split
+        body = "\n".join(edited_body)
+        if edited_md.endswith("\n") and body:
+            body += "\n"
+        return body, None
+
+    return edited_md, None
+
+
 def _detect_moved_paragraphs(
     opcodes: list[tuple[str, int, int, int, int]],
     base_lines: list[str],
@@ -866,30 +925,64 @@ def plan_bridge_write(
     blocked_reasons: list[str] = []
     needs_human_reasons: list[str] = []
 
-    if actions_path is not None:
-        actions_data = _load_actions_list(actions_path)
-        action_ops, act_blocked, act_human = _plan_sidecar_actions(
-            actions_data,
-            base_projected=base_projected,
-            protected_spans=protected_spans,
-            comment_visible_text=comment_visible,
-            comment_base_to_vis=comment_base_to_vis,
-        )
-        blocked_reasons.extend(act_blocked)
-        needs_human_reasons.extend(act_human)
+    actions_data: list[dict[str, Any]] | None = (
+        _load_actions_list(actions_path) if actions_path is not None else None
+    )
 
     # Fast path for whole-body working-doc rewrites (e.g. NN Agent State docs).
     if write_mode == "replace_all":
         text_changed = edited_md != base_md
-        ops: list[BridgeOperation] = list(action_ops)
+        replace_body: str | None = None
         if text_changed:
+            if protected_spans:
+                blocked_reasons.extend(
+                    _format_protected_span_reason(span, "replace_all would overwrite")
+                    for span in protected_spans
+                )
+            replace_body, header_err = _extract_replace_all_body(base_md, edited_md)
+            if header_err:
+                needs_human_reasons.append(header_err)
+            elif replace_body is not None and any(
+                _is_table_line(line) for line in replace_body.splitlines()
+            ):
+                needs_human_reasons.append(
+                    "Markdown table detected in replace_all body; edit-replace-all renders tables "
+                    "as literal pipe text."
+                )
+
+        if actions_data is not None:
+            # Comments after replace_all anchor against the rewritten doc (no pending suggestions remain).
+            target_projected = _project_document_lines(edited_md) if text_changed else base_projected
+            target_spans = [] if text_changed else protected_spans
+            target_visible, target_base_to_vis = _build_visible_projection(
+                target_projected,
+                target_spans,
+                include_suggested_insertions=True,
+            )
+            action_ops, act_blocked, act_human = _plan_sidecar_actions(
+                actions_data,
+                base_projected=target_projected,
+                protected_spans=target_spans,
+                comment_visible_text=target_visible,
+                comment_base_to_vis=target_base_to_vis,
+            )
+            blocked_reasons.extend(act_blocked)
+            needs_human_reasons.extend(act_human)
+
+        ops: list[BridgeOperation] = []
+        if text_changed and replace_body is not None:
             ops.append(
                 BridgeOperation(
                     kind="replace_all",
+                    text=replace_body,
                     expected_revision_id=str(revision_id) if revision_id else None,
-                    markdown_path=str(md_file),
                 )
             )
+        # Apply replace_all BEFORE replies/comments so a failed rewrite never leaves stray comments
+        # and comments anchor to the newly written text.
+        ops.extend(op for op in action_ops if op.kind == "reply")
+        ops.extend(op for op in action_ops if op.kind == "comment")
+
         if blocked_reasons:
             return BridgeWritePlan(
                 output_state="blocked",
@@ -929,6 +1022,17 @@ def plan_bridge_write(
             operations=tuple(ops),
             reasons=(),
         )
+
+    if actions_data is not None:
+        action_ops, act_blocked, act_human = _plan_sidecar_actions(
+            actions_data,
+            base_projected=base_projected,
+            protected_spans=protected_spans,
+            comment_visible_text=comment_visible,
+            comment_base_to_vis=comment_base_to_vis,
+        )
+        blocked_reasons.extend(act_blocked)
+        needs_human_reasons.extend(act_human)
 
     # Incremental `suggest` / `edit` path.
     visible_text, base_to_vis = _build_visible_projection(
@@ -1013,9 +1117,36 @@ def plan_bridge_write(
                                 for h in hits
                             )
                             continue
-                        vis_pos = base_to_vis.get(b_start)
+                        # Delete through the paragraph newline so no empty paragraph/heading remains,
+                        # unless doing so would cross a table or protected final body newline.
+                        has_safe_trailing_nl = (
+                            b_idx + 1 < len(base_projected)
+                            and not base_projected[b_idx + 1].is_table
+                        )
+                        has_safe_leading_nl = (
+                            b_idx == len(base_projected) - 1
+                            and b_idx > 0
+                            and not base_projected[b_idx - 1].is_table
+                            and base_projected[b_idx - 1].heading_level == 0
+                            and bool(base_projected[b_idx - 1].plain_text)
+                        )
+                        if has_safe_trailing_nl:
+                            find_str = pline.plain_text + "\n"
+                            vis_pos = base_to_vis.get(b_start)
+                            span_start, span_end = b_start, b_end + 1
+                        elif has_safe_leading_nl:
+                            find_str = "\n" + pline.plain_text
+                            vis_line_start = base_to_vis.get(b_start)
+                            vis_pos = (vis_line_start - 1) if vis_line_start is not None else None
+                            span_start, span_end = b_start - 1, b_end
+                        else:
+                            needs_human_reasons.append(
+                                f"Deleting line {b_idx + 1} would cross a protected table or "
+                                "document-end boundary or leave an empty paragraph."
+                            )
+                            continue
                         occ = (
-                            _occurrence_at_visible_pos(visible_text, pline.plain_text, vis_pos)
+                            _occurrence_at_visible_pos(visible_text, find_str, vis_pos)
                             if vis_pos is not None
                             else None
                         )
@@ -1028,9 +1159,9 @@ def plan_bridge_write(
                         text_ops.append(
                             BridgeOperation(
                                 kind="replace",
-                                base_char_start=b_start,
-                                base_char_end=b_end,
-                                find=pline.plain_text,
+                                base_char_start=span_start,
+                                base_char_end=span_end,
+                                find=find_str,
                                 replace="",
                                 occurrence=occ,
                             )
@@ -1052,8 +1183,20 @@ def plan_bridge_write(
                             "suggest-insert/edit-insert does not create clickable hyperlinks."
                         )
                         continue
-                    inserted_block = "\n" + "\n".join(edited_lines[j1:j2])
+                    inserted_joined = "\n".join(edited_lines[j1:j2])
+                    inserted_block = "\n" + inserted_joined
                     if is_end_append:
+                        last_non_empty = next(
+                            (pl for pl in reversed(base_projected) if pl.plain_text),
+                            None,
+                        )
+                        if last_non_empty is not None and last_non_empty.heading_level > 0:
+                            needs_human_reasons.append(
+                                f"Appending paragraph after trailing heading on base line "
+                                f"{last_non_empty.line_index + 1} would inherit heading style in "
+                                "Google Docs; use replace_all or add a normal paragraph first."
+                            )
+                            continue
                         text_ops.append(
                             BridgeOperation(
                                 kind="append",
@@ -1072,6 +1215,58 @@ def plan_bridge_write(
                         continue
 
                     anchor_line = base_projected[i1 - 1]
+                    # Inserting immediately after a heading via insert_after inherits the heading's
+                    # paragraph style in Google Docs. Prepend inside the following NORMAL_TEXT
+                    # paragraph instead so the new paragraph gets NORMAL_TEXT style.
+                    if anchor_line.heading_level > 0:
+                        next_line = base_projected[i1]
+                        if next_line.heading_level > 0 or next_line.is_table or not next_line.plain_text:
+                            needs_human_reasons.append(
+                                f"Inserting paragraph immediately after heading on base line {i1} "
+                                "without a following normal paragraph would inherit heading style "
+                                "in Google Docs."
+                            )
+                            continue
+                        next_tokens = _TOKEN_RE.findall(next_line.plain_text)
+                        r_end = 1
+                        while r_end < len(next_tokens) and not "".join(next_tokens[:r_end]).strip():
+                            r_end += 1
+                        first_chunk = "".join(next_tokens[:r_end])
+                        n_start = next_line.plain_to_base[0]
+                        n_end = next_line.plain_to_base[len(first_chunk) - 1] + 1
+                        hits = _find_overlapping_protected_spans(n_start, n_end, protected_spans)
+                        if hits:
+                            blocked_reasons.extend(
+                                _format_protected_span_reason(
+                                    h, f"Inserting paragraph before base line {i1 + 1}"
+                                )
+                                for h in hits
+                            )
+                            continue
+                        vis_pos = base_to_vis.get(n_start)
+                        occ = (
+                            _occurrence_at_visible_pos(visible_text, first_chunk, vis_pos)
+                            if vis_pos is not None
+                            else None
+                        )
+                        if occ is None:
+                            needs_human_reasons.append(
+                                f"Following paragraph on base line {i1 + 1} could not be anchored "
+                                "cleanly in visible doc text."
+                            )
+                            continue
+                        text_ops.append(
+                            BridgeOperation(
+                                kind="replace",
+                                base_char_start=n_start,
+                                base_char_end=n_end,
+                                find=first_chunk,
+                                replace=inserted_joined + "\n" + first_chunk,
+                                occurrence=occ,
+                            )
+                        )
+                        continue
+
                     a_start = anchor_line.plain_to_base[0]
                     a_end = anchor_line.plain_to_base[-1] + 1
                     hits = _find_overlapping_protected_spans(
@@ -1245,7 +1440,11 @@ def _build_nn_gdocs_argv(
         return cmd
 
     if op.kind == "replace_all":
-        cmd.extend(["edit-replace-all", document_id, "--from-md", op.markdown_path or ""])
+        cmd.extend(["edit-replace-all", document_id])
+        if op.text is not None:
+            cmd.extend(["--text", op.text])
+        else:
+            cmd.extend(["--from-md", op.markdown_path or ""])
         if op.expected_revision_id:
             cmd.extend(["--expected-revision-id", op.expected_revision_id])
         if tab_id:
@@ -1336,12 +1535,29 @@ def apply_bridge_write(
             reasons=(),
         )
 
+    if not skip_revision_check and (not plan.revision_id or not str(plan.revision_id).strip()):
+        return BridgeWriteResult(
+            output_state="blocked",
+            document_id=plan.document_id,
+            revision_id=plan.revision_id,
+            write_mode=plan.write_mode,
+            planned_operations=len(plan.operations),
+            applied_operations=0,
+            operations=serialized_ops,
+            reasons=(
+                (
+                    "Metadata missing non-empty 'revision_id'; refusing to write without a base "
+                    "revision guard (re-export the doc or pass --skip-revision-check explicitly)."
+                ),
+            ),
+        )
+
     exe = resolve_nn_gdocs_bin(nn_gdocs_bin)
     exec_fn = runner or _default_runner
     live_rev: str | None = None
+    expected_rev: str | None = str(plan.revision_id) if plan.revision_id else None
 
-    # Verify the live doc revision hasn't drifted before applying incremental operations.
-    if plan.write_mode != "replace_all" and plan.revision_id and not skip_revision_check:
+    def _read_live_revision() -> tuple[str | None, BridgeWriteResult | None]:
         read_cmd = [exe]
         if account:
             read_cmd.extend(["--account", account])
@@ -1351,62 +1567,79 @@ def apply_bridge_write(
         try:
             read_proc = exec_fn(read_cmd)
         except subprocess.TimeoutExpired:
-            return BridgeWriteResult(
+            return None, BridgeWriteResult(
                 output_state="error",
                 document_id=plan.document_id,
                 revision_id=plan.revision_id,
+                live_revision_id=live_rev,
                 write_mode=plan.write_mode,
                 planned_operations=len(plan.operations),
-                applied_operations=0,
+                applied_operations=applied,
                 operations=serialized_ops,
                 reasons=(f"nn-gdocs read timed out after {_SUBPROCESS_TIMEOUT_S}s during revision check.",),
             )
         if read_proc.returncode != 0:
             err = (read_proc.stderr or read_proc.stdout or f"exit {read_proc.returncode}").strip()[:400]
-            return BridgeWriteResult(
+            return None, BridgeWriteResult(
                 output_state="error",
                 document_id=plan.document_id,
                 revision_id=plan.revision_id,
+                live_revision_id=live_rev,
                 write_mode=plan.write_mode,
                 planned_operations=len(plan.operations),
-                applied_operations=0,
+                applied_operations=applied,
                 operations=serialized_ops,
                 reasons=(f"nn-gdocs read failed during revision check: {err}",),
             )
         try:
             live_payload = json.loads(read_proc.stdout)
         except json.JSONDecodeError as exc:
-            return BridgeWriteResult(
+            return None, BridgeWriteResult(
                 output_state="error",
                 document_id=plan.document_id,
                 revision_id=plan.revision_id,
+                live_revision_id=live_rev,
                 write_mode=plan.write_mode,
                 planned_operations=len(plan.operations),
-                applied_operations=0,
+                applied_operations=applied,
                 operations=serialized_ops,
                 reasons=(f"nn-gdocs read returned invalid JSON during revision check: {exc}",),
             )
-        live_rev = live_payload.get("revision_id") if isinstance(live_payload, dict) else None
-        if live_rev != plan.revision_id:
-            return BridgeWriteResult(
-                output_state="needs_human",
-                document_id=plan.document_id,
-                revision_id=plan.revision_id,
-                live_revision_id=str(live_rev) if live_rev is not None else None,
-                write_mode=plan.write_mode,
-                planned_operations=len(plan.operations),
-                applied_operations=0,
-                operations=serialized_ops,
-                reasons=(
-                    (
-                        f"Document changed since export (base revision {plan.revision_id!r}, "
-                        f"live revision {live_rev!r}). Re-export and merge your changes before applying."
-                    ),
-                ),
-            )
+        rev = live_payload.get("revision_id") if isinstance(live_payload, dict) else None
+        return (str(rev) if rev is not None else None), None
 
     applied = 0
     for idx, op in enumerate(plan.operations, start=1):
+        # Check live revision before every non-replace_all op so mid-write human edits
+        # cannot silently shift occurrence numbers onto the wrong text.
+        if not skip_revision_check and op.kind != "replace_all" and expected_rev is not None:
+            current_rev, read_err = _read_live_revision()
+            if read_err is not None:
+                return read_err
+            live_rev = current_rev
+            if current_rev != expected_rev:
+                context = (
+                    "Document changed since export"
+                    if applied == 0
+                    else f"Mid-write revision drift detected before operation {idx}/{len(plan.operations)}"
+                )
+                return BridgeWriteResult(
+                    output_state="needs_human",
+                    document_id=plan.document_id,
+                    revision_id=plan.revision_id,
+                    live_revision_id=current_rev,
+                    write_mode=plan.write_mode,
+                    planned_operations=len(plan.operations),
+                    applied_operations=applied,
+                    operations=serialized_ops,
+                    reasons=(
+                        (
+                            f"{context} (expected revision {expected_rev!r}, live revision "
+                            f"{current_rev!r}). Re-export and merge your remaining changes."
+                        ),
+                    ),
+                )
+
         cmd = _build_nn_gdocs_argv(
             op,
             exe=exe,
@@ -1449,6 +1682,14 @@ def apply_bridge_write(
                 reasons=(f"Operation {idx}/{len(plan.operations)} ({op.kind}) failed: {err}",),
             )
         applied += 1
+        # Advance expected_rev from WriteResult JSON so the next op detects mid-write drift.
+        try:
+            op_payload = json.loads(proc.stdout) if proc.stdout.strip() else None
+        except json.JSONDecodeError:
+            op_payload = None
+        if isinstance(op_payload, dict) and isinstance(op_payload.get("revision_id"), str) and op_payload["revision_id"]:
+            expected_rev = op_payload["revision_id"]
+            live_rev = expected_rev
 
     return BridgeWriteResult(
         output_state="applied",

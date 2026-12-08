@@ -168,9 +168,9 @@ def test_pure_paragraph_insert_mid_doc_and_append_and_delete(tmp_path: Path) -> 
     plan2 = plan_bridge_write(meta_path=meta2, write_mode="suggest")
     assert plan2.output_state == "ready"
     assert len(plan2.operations) == 2
-    # Reverse order: deleting line 3 runs before inserting after line 1.
+    # Reverse order: deleting line 3 (through its newline) runs before inserting after line 1.
     assert plan2.operations[0].kind == "replace"
-    assert plan2.operations[0].find == "Drop me."
+    assert plan2.operations[0].find == "Drop me.\n"
     assert plan2.operations[0].replace == ""
     assert plan2.operations[1].kind == "insert_after"
     assert plan2.operations[1].after == "Keep one."
@@ -290,14 +290,41 @@ def test_needs_human_on_live_revision_mismatch(tmp_path: Path) -> None:
     assert calls[0][:4] == ["/fake/nn-gdocs", "--account", "agy", "read"]
 
 
-def test_replace_all_fast_path_passes_expected_revision_id_and_from_md(tmp_path: Path) -> None:
-    meta, md, _ = _export_sample(tmp_path, "## Current State\nOld summary.\n", revision_id="rev-77")
-    md.write_text("## Current State\nFresh summary.\n", encoding="utf-8")
+def test_replace_all_strips_header_checks_spans_tables_and_orders_actions_after_rewrite(
+    tmp_path: Path,
+) -> None:
+    raw = (
+        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
+        "Related: [NN Goals](https://example.com/goals)\n"
+        "\n"
+        "\n"
+        "## Current State\n"
+        "Old summary.\n"
+    )
+    meta, md, _ = _export_sample(tmp_path / "hdr", raw, revision_id="rev-77")
+    md.write_text(
+        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
+        "Related: [NN Goals](https://example.com/goals)\n"
+        "\n"
+        "\n"
+        "## Current State\n"
+        "Fresh summary.\n",
+        encoding="utf-8",
+    )
+    actions_path = meta.parent / "bridge-write-test.actions.json"
+    actions_path.write_text(
+        json.dumps([{"action": "comment", "quote": "Fresh summary.", "text": "Updated!"}]),
+        encoding="utf-8",
+    )
 
     calls: list[list[str]] = []
 
     def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
+        if "edit-replace-all" in cmd:
+            return _ok_proc(json.dumps({"revision_id": "rev-78"}))
+        if "read" in cmd:
+            return _ok_proc(json.dumps({"document_id": "DOC_WRITE_TEST_1", "revision_id": "rev-78"}))
         return _ok_proc()
 
     res = apply_bridge_write(
@@ -308,22 +335,57 @@ def test_replace_all_fast_path_passes_expected_revision_id_and_from_md(tmp_path:
         runner=fake_runner,
     )
     assert res.output_state == "applied"
-    assert res.applied_operations == 1
-    assert calls == [
-        [
-            "/fake/nn-gdocs",
-            "--account",
-            "agy",
-            "edit-replace-all",
-            "DOC_WRITE_TEST_1",
-            "--from-md",
-            str(md),
-            "--expected-revision-id",
-            "rev-77",
-            "--tab",
-            "t.0",
-        ]
+    assert res.applied_operations == 2
+    # Header above the blank gap was stripped; replace_all runs FIRST, then read+comment on new body.
+    assert calls[0] == [
+        "/fake/nn-gdocs",
+        "--account",
+        "agy",
+        "edit-replace-all",
+        "DOC_WRITE_TEST_1",
+        "--text",
+        "## Current State\nFresh summary.\n",
+        "--expected-revision-id",
+        "rev-77",
+        "--tab",
+        "t.0",
     ]
+    assert calls[1][:4] == ["/fake/nn-gdocs", "--account", "agy", "read"]
+    assert calls[2][:4] == ["/fake/nn-gdocs", "--account", "agy", "comment"]
+
+    # Modifying the header above the rule in replace_all mode escalates to needs_human.
+    md.write_text(
+        "Index: [NN Home](https://example.com/home) · Owner: DIFFERENT\n"
+        "Related: [NN Goals](https://example.com/goals)\n"
+        "\n"
+        "## Current State\n"
+        "Fresh summary.\n",
+        encoding="utf-8",
+    )
+    assert plan_bridge_write(meta_path=meta, write_mode="replace_all").output_state == "needs_human"
+
+    # Tables in replace_all body escalate to needs_human.
+    md.write_text(
+        "Index: [NN Home](https://example.com/home) · Owner: agent\n"
+        "Related: [NN Goals](https://example.com/goals)\n"
+        "\n"
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+        encoding="utf-8",
+    )
+    plan_tbl = plan_bridge_write(meta_path=meta, write_mode="replace_all")
+    assert plan_tbl.output_state == "needs_human"
+    assert any("table" in r.lower() for r in plan_tbl.reasons)
+
+    # Pending suggestions in replace_all mode are blocked.
+    meta_s, md_s, _ = _export_sample(
+        tmp_path / "span",
+        "Body [-SUGGESTED_DEL:old] text.\n",
+        revision_id="rev-80",
+    )
+    md_s.write_text("Body new text.\n", encoding="utf-8")
+    plan_s = plan_bridge_write(meta_path=meta_s, write_mode="replace_all")
+    assert plan_s.output_state == "blocked"
+    assert any("deletion" in r for r in plan_s.reasons)
 
 
 def test_sidecar_actions_comment_and_reply_run_before_text_edits_and_block_deleted_quote(
@@ -381,11 +443,12 @@ def test_sidecar_actions_comment_and_reply_run_before_text_edits_and_block_delet
     )
     assert res.output_state == "applied"
     assert res.applied_operations == 3
-    # calls[0] = revision check read; calls[1] = reply; calls[2] = comment; calls[3] = suggest-replace
-    assert [c[3] for c in calls] == ["read", "reply", "comment", "suggest-replace"]
-    assert "--resolve" in calls[1]
-    assert "--quote" in calls[2] and "Keep this anchor" in calls[2]
-    assert "--find" in calls[3] and "teh" in calls[3]
+    # Pre-op revision check runs before each op: reply, comment, then suggest-replace.
+    write_cmds = [c for c in calls if c[3] != "read"]
+    assert [c[3] for c in write_cmds] == ["reply", "comment", "suggest-replace"]
+    assert "--resolve" in write_cmds[0]
+    assert "--quote" in write_cmds[1] and "Keep this anchor" in write_cmds[1]
+    assert "--find" in write_cmds[2] and "teh" in write_cmds[2]
 
 
 def test_dry_run_no_changes_base_sha_mismatch_and_timeout(tmp_path: Path) -> None:
@@ -426,3 +489,113 @@ def test_dry_run_no_changes_base_sha_mismatch_and_timeout(tmp_path: Path) -> Non
     base.write_text("Tampered base.\n", encoding="utf-8")
     with pytest.raises(GdocsBridgeError, match="SHA-256 mismatch"):
         plan_bridge_write(meta_path=meta)
+
+
+def test_missing_or_empty_revision_id_refuses_to_write(tmp_path: Path) -> None:
+    meta, md, _ = _export_sample(tmp_path, "Alpha beta.\n", revision_id="")
+    md.write_text("Alpha gamma.\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    res = apply_bridge_write(
+        meta_path=meta,
+        write_mode="edit",
+        nn_gdocs_bin="/fake/nn-gdocs",
+        runner=lambda cmd: (calls.append(cmd), _ok_proc())[1],
+    )
+    assert res.output_state == "blocked"
+    assert calls == []
+    assert any("revision_id" in r for r in res.reasons)
+
+    # Also test null revision_id in replace_all mode.
+    meta_data = json.loads(meta.read_text(encoding="utf-8"))
+    meta_data["revision_id"] = None
+    meta.write_text(json.dumps(meta_data), encoding="utf-8")
+    res_ra = apply_bridge_write(
+        meta_path=meta,
+        write_mode="replace_all",
+        nn_gdocs_bin="/fake/nn-gdocs",
+        runner=lambda cmd: (calls.append(cmd), _ok_proc())[1],
+    )
+    assert res_ra.output_state == "blocked"
+    assert calls == []
+
+
+def test_insert_after_heading_prepends_next_normal_paragraph_and_append_after_heading_escalates(
+    tmp_path: Path,
+) -> None:
+    # Inserting after "# Title" before "Body text." must NOT use insert_after on Title
+    # (which would inherit HEADING_1 style); instead it prepends inside "Body".
+    meta, md, _ = _export_sample(tmp_path / "mid", "# Title\nBody text.\n")
+    md.write_text("# Title\nNew intro paragraph.\nBody text.\n", encoding="utf-8")
+    plan = plan_bridge_write(meta_path=meta, write_mode="suggest")
+    assert plan.output_state == "ready"
+    assert len(plan.operations) == 1
+    op = plan.operations[0]
+    assert op.kind == "replace"
+    assert op.find == "Body"
+    assert op.replace == "New intro paragraph.\nBody"
+
+    # Appending after a trailing heading escalates to needs_human so it doesn't inherit heading style.
+    meta_end, md_end, _ = _export_sample(tmp_path / "end", "Intro.\n## End\n")
+    md_end.write_text("Intro.\n## End\nTrailing text.\n", encoding="utf-8")
+    plan_end = plan_bridge_write(meta_path=meta_end, write_mode="suggest")
+    assert plan_end.output_state == "needs_human"
+    assert any("heading style" in r.lower() for r in plan_end.reasons)
+
+
+def test_delete_heading_and_final_line_removes_newline_and_table_boundary_escalates(
+    tmp_path: Path,
+) -> None:
+    # Deleting a heading removes its trailing newline too (no empty heading left behind).
+    meta_h, md_h, _ = _export_sample(tmp_path / "h", "## Old Heading\nBody stays.\n")
+    md_h.write_text("Body stays.\n", encoding="utf-8")
+    plan_h = plan_bridge_write(meta_path=meta_h)
+    assert plan_h.output_state == "ready"
+    assert plan_h.operations[0].find == "Old Heading\n"
+    assert plan_h.operations[0].replace == ""
+
+    # Deleting the final line deletes "\nLast line." to avoid touching the protected final newline.
+    meta_last, md_last, _ = _export_sample(tmp_path / "last", "First line.\nLast line.\n")
+    md_last.write_text("First line.\n", encoding="utf-8")
+    plan_last = plan_bridge_write(meta_path=meta_last)
+    assert plan_last.output_state == "ready"
+    assert plan_last.operations[0].find == "\nLast line."
+    assert plan_last.operations[0].replace == ""
+
+    # Deleting a paragraph immediately preceding a table escalates cleanly to needs_human.
+    meta_tbl, md_tbl, _ = _export_sample(
+        tmp_path / "tbl",
+        "Before table.\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+    )
+    md_tbl.write_text("| A | B |\n| --- | --- |\n| 1 | 2 |\n", encoding="utf-8")
+    plan_tbl = plan_bridge_write(meta_path=meta_tbl)
+    assert plan_tbl.output_state == "needs_human"
+
+
+def test_mid_write_revision_drift_halts_before_second_operation(tmp_path: Path) -> None:
+    meta, md, _ = _export_sample(tmp_path, "First foo.\nSecond foo.\n", revision_id="rev-1")
+    md.write_text("First bar.\nSecond baz.\n", encoding="utf-8")
+
+    read_revs = iter(["rev-1", "rev-human-edit"])
+    calls: list[list[str]] = []
+
+    def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "read" in cmd:
+            return _ok_proc(json.dumps({"document_id": "DOC_WRITE_TEST_1", "revision_id": next(read_revs)}))
+        return _ok_proc(json.dumps({"revision_id": "rev-2"}))
+
+    res = apply_bridge_write(
+        meta_path=meta,
+        write_mode="suggest",
+        account="agy",
+        nn_gdocs_bin="/fake/nn-gdocs",
+        runner=fake_runner,
+    )
+    assert res.output_state == "needs_human"
+    assert res.applied_operations == 1
+    assert res.planned_operations == 2
+    assert res.live_revision_id == "rev-human-edit"
+    assert any("mid-write revision drift" in r.lower() for r in res.reasons)
+    # Only op 1 ran; op 2 was stopped after the 2nd read saw rev-human-edit instead of rev-2.
+    assert [c[3] for c in calls] == ["read", "suggest-replace", "read"]
