@@ -177,7 +177,7 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
     )
     assert direct.returncode == 2
     assert direct.stdout == ""
-    assert "python -m nn.pull_requests.pull_request_merge" in direct.stderr
+    assert direct.stderr == "Run the package instead: uv run python -m nn.pull_requests.pull_request_merge\n"
 
     pkg = subprocess.run(
         [sys.executable, "-m", "nn.pull_requests.pull_request_merge", "--help"],
@@ -187,4 +187,4 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
         timeout=30,
     )
     assert pkg.returncode == 0
-    assert "python -m nn.pull_requests.pull_request_merge" in pkg.stdout
+    assert "uv run python -m nn.pull_requests.pull_request_merge" in pkg.stdout
