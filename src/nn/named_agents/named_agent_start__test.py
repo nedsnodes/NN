@@ -84,8 +84,9 @@ def test_missing_instructions_are_refused(paths):
         start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun())
 
 
-def test_empty_token_is_refused(paths):
-    paths.github_token("mac-claude").write_text("")
+@pytest.mark.parametrize("token", ["", "\n", "  \n"])
+def test_blank_token_is_refused(paths, token):
+    paths.github_token("mac-claude").write_text(token)
     with pytest.raises(NamedAgentStartError, match="no token file"):
         start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun())
 
@@ -149,9 +150,13 @@ def test_main_prints_usage_for_wrong_argument_count(arguments, capsys):
     assert "usage:" in capsys.readouterr().err
 
 
-def test_main_refuses_an_option_as_a_name(paths, capsys):
-    assert main(["--help", "mac-claude"], paths) == 1
-    assert "can't start with '-'" in capsys.readouterr().err
+@pytest.mark.parametrize("name, account", [
+    ("--help", "mac-claude"), ("", "mac-claude"), ("nn:trial", "mac-claude"), ("nn.trial", "mac-claude"),
+    ("../nn-trial", "mac-claude"), ("nn-trial", "../mac-claude"), ("nn-trial", "mac claude"),
+])
+def test_main_refuses_a_name_or_account_that_is_not_a_plain_word(paths, capsys, name, account):
+    assert main([name, account], paths) == 1
+    assert "isn't a valid NAME or GITHUB_ACCOUNT" in capsys.readouterr().err
 
 
 def test_main_reports_a_refusal_and_exits_1(paths, capsys):

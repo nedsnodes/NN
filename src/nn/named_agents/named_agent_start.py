@@ -26,6 +26,7 @@ claude.ai Remote Control.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -47,6 +48,8 @@ NAMED_AGENT_FIRST_PROMPT_TEMPLATE = (
     "\n"
     "The text above this line came from named_agent_start's launch command; Ned did not type it."
 )
+# Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
+NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
 
@@ -91,15 +94,19 @@ def build_named_agent_claude_command(name: str, instructions: Path) -> list[str]
 
 
 def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentStartPaths) -> None:
-    if name.startswith("-") or account.startswith("-"):
-        raise NamedAgentStartError(f"NAME and GITHUB_ACCOUNT can't start with '-'.\n{NAMED_AGENT_START_USAGE}")
+    for argument in (name, account):
+        if not NAMED_AGENT_START_ARGUMENT_PATTERN.fullmatch(argument):
+            raise NamedAgentStartError(
+                f"{argument!r} isn't a valid NAME or GITHUB_ACCOUNT: use letters, digits, '-' and '_', "
+                f"starting with a letter or digit.\n{NAMED_AGENT_START_USAGE}"
+            )
     if not paths.worktree(name).is_dir():
         raise NamedAgentStartError(
             f"no worktree {paths.worktree(name)}: create it first (NN Named Agents Lifecycle)."
         )
     for label, path in (("instructions", paths.instructions(name)), ("token", paths.github_token(account))):
-        if not path.is_file() or path.stat().st_size == 0:
-            raise NamedAgentStartError(f"no {label} file {path}, or it is empty.")
+        if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+            raise NamedAgentStartError(f"no {label} file {path}, or it is blank.")
 
 
 def start_named_agent(
