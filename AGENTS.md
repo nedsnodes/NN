@@ -1,6 +1,6 @@
 # Working in NN (`AGENTS.md`)
 
-**Docs Index:** [NN Home](docs/README.md) · **Live Docs Notice:** During early NN 2.0 design, **Google Drive** (via `nn-gdocs` MCP/CLI) is the live source of truth for NN docs, while `docs/*.md` in Git is a periodic export snapshot. Read `NN Goals` and `NN Editing Google Docs` in Google Drive first, and do not edit `docs/*.md` directly unless asked to run an export.
+**Docs Index:** [NN Home](docs/README.md) · **Live Docs Notice:** During early NN 2.0 design, **Google Drive** is the live source of truth for NN docs, while `docs/*.md` in Git is a periodic export snapshot (fine for quick offline reading, but always check live Google Drive before editing docs or relying on changing policy). Call `gdocs_list_folder()` via `nn-gdocs` MCP (using the shared folder configured in your MCP env or task brief) to resolve doc titles like `NN Goals` and `NN Editing Google Docs` to live IDs, and do not edit `docs/*.md` directly unless asked to run an export.
 
 **Doc Statuses (`#placeholder` / `#aspirational` / `#live`):**
 - `#placeholder`: Not yet edited by the human; agents may edit directly in Google Docs only when verified unedited by the human (fail closed to Suggested Edits whenever unsure).
@@ -15,7 +15,7 @@
   - Clean up after merge: `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`, then `git -C ~/NN worktree remove ~/NN-worktrees/<agent-or-task>` and `git -C ~/NN branch -d <topic-branch>`.
 - **Venvs:** Each local-disk worktree uses its own `.venv/` via `uv sync`. Never share one venv across worktrees or export `UV_PROJECT_ENVIRONMENT` globally (only SMB-mounted repos like `nn-gdocs` scope it to their own `uv sync`).
 - **Python layout & commands** *(target layout `#aspirational` in `nedsnodes/NN` until `pyproject.toml` and `src/nn/` land; live today in `nedsnodes/nn-gdocs`)*: `src/nn/<system>/<node>/` with co-located `<module>__test.py` (`--import-mode=importlib`; top-level `tests/` reserved strictly for cross-system tests).
-  - Run tests: `uv run pytest` (excludes `*__canary_test.py` by default; run affected canaries explicitly when touching external-program contracts) · Lint: `uv run ruff check .` · Run module: `uv run python -m nn.<system>.<module>`
+  - Run tests: `uv run pytest` (excludes `*__canary_test.py` by default; run affected canaries explicitly via `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py` when touching external-program contracts) · Lint: `uv run ruff check .` · Run module: `uv run python -m nn.<system>.<node>.<module>` (or `nn.<system>.<module>` for system-level modules)
   - **Never** run bare `pytest` or `python src/...`, or inject `sys.path.insert(...)` hacks in code or tests.
 
 ### 2. Single Definition, Naming, Tags & States
@@ -32,7 +32,7 @@
 - **2-Condition Guard Rule:** Do not add a guard, validation, retry, or fallback unless **(1)** the failure can actually happen today and **(2)** its harm outweighs the added complexity. Fail loudly rather than hiding corrupt/missing inputs behind empty fallbacks.
 - **Root Cause & Simplification:** Look as hard for what can be simplified or deleted as for what is broken. Fix root causes; only apply a point fix to stop an active outage or when repair is still needed after the root-cause fix (and label both explicitly).
 - **Test Every Error Path:** Any code that handles a failure (`except` block, nonzero exit check, fallback path) must have a test that triggers that failure.
-- **Obvious-Error Fixes:** Fix unambiguous typos, broken links, and local test breakages directly without waiting for confirmation.
+- **Obvious-Error Fixes:** Fix unambiguous typos, broken links, and local test breakages directly in editable Git code/config files (excluding `docs/*.md` snapshots) and unedited `#placeholder` Google Docs without waiting for confirmation; on `#aspirational`/`#live`/human-edited Google Docs, submit obvious fixes as Suggested Edits.
 
 ### 5. Fresh-Context & Public-Repo Privacy
 - Standing instructions, error messages, and code comments must explain **what failed and how to recover** for a context-free reader — never embed PR numbers, commit history, or chat-session backstory.
