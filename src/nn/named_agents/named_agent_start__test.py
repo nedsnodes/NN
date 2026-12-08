@@ -1,11 +1,13 @@
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
 from nn.named_agents import named_agent_start
 from nn.named_agents.named_agent_start import (
+    NamedAgentAlreadyRunningError,
     NamedAgentStartError,
     NamedAgentStartPaths,
     build_named_agent_claude_command,
@@ -34,13 +36,16 @@ def paths(tmp_path):
 class RecordingRun:
     """Stands in for subprocess.run: records each command and answers with set return codes."""
 
-    def __init__(self, has_session_returncode=1, new_session_returncode=0):
+    def __init__(self, has_session_returncode=1, new_session_returncode=0, error=None):
         self.commands = []
         self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode}
+        self.error = error
 
     def __call__(self, command, **options):
         self.commands.append(command)
-        return subprocess.CompletedProcess(command, self.returncodes[command[1]], "", "tmux said no")
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(command, self.returncodes[command[1]], "", "tmux said no\nsecond line")
 
 
 def test_claude_command_matches_the_launch_proven_live():
@@ -101,7 +106,7 @@ def test_missing_token_is_refused_before_tmux_or_claude_json_are_touched(paths):
 
 def test_running_session_is_refused_without_writing_claude_json(paths):
     run = RecordingRun(has_session_returncode=0)
-    with pytest.raises(NamedAgentStartError, match="already running"):
+    with pytest.raises(NamedAgentAlreadyRunningError, match="already running"):
         start_named_agent("nn-trial", "mac-claude", paths, run=run)
     assert len(run.commands) == 1
     assert not paths.claude_json.exists()
@@ -128,8 +133,17 @@ def test_unwritable_claude_json_stops_the_launch(paths, monkeypatch):
 
 
 def test_tmux_failure_is_reported(paths):
-    with pytest.raises(NamedAgentStartError, match="tmux could not start session nn-trial: tmux said no"):
+    with pytest.raises(NamedAgentStartError, match="tmux could not start session nn-trial: tmux said no") as error:
         start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun(new_session_returncode=1))
+    assert error.value.presets_written is True
+
+
+@pytest.mark.parametrize("name, account", [("nn:trial", "mac-claude"), ("nn-trial", "../mac-claude")])
+def test_start_refuses_a_name_or_account_that_is_not_a_plain_word(paths, name, account):
+    run = RecordingRun()
+    with pytest.raises(NamedAgentStartError, match="isn't a valid NAME or GITHUB_ACCOUNT"):
+        start_named_agent(name, account, paths, run=run)
+    assert run.commands == []
 
 
 def test_inside_tmux_sets_token_and_demo_mode_then_execs_claude(paths):
@@ -144,39 +158,196 @@ def test_inside_tmux_sets_token_and_demo_mode_then_execs_claude(paths):
     assert env == {"PATH": "/bin", "GH_TOKEN": "github_pat_secret", "IS_DEMO": "1"}
 
 
-@pytest.mark.parametrize("arguments", [[], ["nn-trial"], ["nn-trial", "mac-claude", "extra"]])
-def test_main_prints_usage_for_wrong_argument_count(arguments, capsys):
-    assert main(arguments) == 2
-    assert "usage:" in capsys.readouterr().err
+EXIT_CODE_FOR_OUTPUT_STATE = {"started": 0, "already_running": 1, "error": 2}
+
+
+def run_main(capsys, arguments, paths, run):
+    """Run main and check the contract every call keeps: one JSON object on stdout whose
+    output_state agrees with the exit code, and every stderr line starting with the tool's name."""
+    code = main(arguments, paths, run=run)
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)
+    assert code == EXIT_CODE_FOR_OUTPUT_STATE[output["output_state"]]
+    assert all(line.startswith("named_agent_start: ") for line in captured.err.splitlines())
+    assert "github_pat_secret" not in captured.out + captured.err
+    return code, output, captured.err
+
+
+@pytest.mark.parametrize("arguments", [[], ["nn-trial"], ["nn-trial", "mac-claude", "extra"], ["nn-trial", "mac-claude", "--x"]])
+def test_main_usage_error_prints_nothing_on_stdout_and_exits_2(arguments, paths, capsys):
+    run = RecordingRun()
+    with pytest.raises(SystemExit) as exit_info:
+        main(arguments, paths, run=run)
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 2
+    assert captured.out == ""
+    assert captured.err.startswith("usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start")
+    assert captured.err.splitlines()[-1].startswith("named_agent_start: error: ")
+    assert run.commands == []
 
 
 @pytest.mark.parametrize("name, account", [
-    ("--help", "mac-claude"), ("", "mac-claude"), ("nn:trial", "mac-claude"), ("nn.trial", "mac-claude"),
+    ("", "mac-claude"), ("nn:trial", "mac-claude"), ("nn.trial", "mac-claude"),
     ("../nn-trial", "mac-claude"), ("nn-trial", "../mac-claude"), ("nn-trial", "mac claude"),
 ])
-def test_main_refuses_a_name_or_account_that_is_not_a_plain_word(paths, capsys, name, account):
-    assert main([name, account], paths) == 1
-    assert "isn't a valid NAME or GITHUB_ACCOUNT" in capsys.readouterr().err
-
-
-def test_main_reports_a_refusal_and_exits_1(paths, capsys):
-    assert main(["nobody", "mac-claude"], paths) == 1
-    assert "named_agent_start: no worktree" in capsys.readouterr().err
-
-
-def test_main_starts_the_agent(paths, monkeypatch, capsys):
+def test_main_refuses_a_name_or_account_that_is_not_a_plain_word_as_a_usage_error(paths, capsys, name, account):
     run = RecordingRun()
-    monkeypatch.setattr(named_agent_start, "start_named_agent",
-                        lambda name, account, paths: start_named_agent(name, account, paths, run=run))
-    assert main(["nn-trial", "mac-claude"], paths) == 0
-    assert "started nn-trial in tmux" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exit_info:
+        main([name, account], paths, run=run)
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 2
+    assert captured.out == ""
+    assert "isn't a valid NAME or GITHUB_ACCOUNT" in captured.err
+    assert run.commands == []
+    assert not paths.claude_json.exists()
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_main_help_prints_the_exit_question_on_stdout_and_exits_0(flag, paths, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([flag], paths, run=RecordingRun())
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 0
+    assert "Exit 0 if the named agent started" in " ".join(captured.out.split())
+    assert "--dry-run" in captured.out
+    assert captured.err == ""
+
+
+def test_main_missing_worktree_is_an_error_exit_2(paths, capsys):
+    code, output, err = run_main(capsys, ["nobody", "mac-claude"], paths, RecordingRun())
+    assert code == 2
+    assert output["output_state"] == "error" and output["changed"] is False
+    assert output["name"] == "nobody" and output["account"] == "mac-claude"
+    assert output["reasons"][0].startswith("no worktree")
+    assert err.startswith("named_agent_start: error: no worktree")
+
+
+def test_main_missing_token_is_an_error_exit_2(paths, capsys):
+    code, output, _ = run_main(capsys, ["nn-trial", "ubuntu-claude"], paths, RecordingRun())
+    assert code == 2 and "no token file" in output["reasons"][0]
+
+
+def test_main_unwritable_claude_json_is_an_error_exit_2(paths, monkeypatch, capsys):
+    def failing_replace(source, target):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun())
+    assert code == 2 and "could not write" in output["reasons"][0]
+
+
+def test_main_tmux_failure_is_an_error_exit_2_and_says_the_presets_were_written(paths, capsys):
+    code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(new_session_returncode=1))
+    assert code == 2
+    assert output["changed"] is True and output["presets_written"] is True
+    assert "tmux could not start session nn-trial" in output["reasons"][0]
+    assert err == "named_agent_start: error: tmux could not start session nn-trial: tmux said no second line\n"
+
+
+def test_main_running_session_is_already_running_exit_1(paths, capsys):
+    code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(has_session_returncode=0))
+    assert code == 1
+    assert output["output_state"] == "already_running" and output["changed"] is False
+    assert "tmux attach -t nn-trial" in output["reasons"][0]
+    assert err.startswith("named_agent_start: already_running: tmux session nn-trial is already running")
+    assert not paths.claude_json.exists()
+
+
+def test_main_starts_the_agent(paths, capsys):
+    run = RecordingRun()
+    code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, run)
+    assert code == 0
+    assert output["output_state"] == "started"
+    assert output["name"] == "nn-trial" and output["account"] == "mac-claude"
+    assert output["worktree"] == str(paths.worktree("nn-trial"))
+    assert output["dry_run"] is False and output["changed"] is True and output["presets_written"] is True
+    assert output["tmux_command"] == run.commands[-1]
+    assert "tmux attach -t nn-trial" in output["watch"]
+    assert err == ""
     assert run.commands[-1][1] == "new-session"
 
 
-def test_main_inside_tmux_execs_claude(paths, monkeypatch):
+def test_main_without_tmux_is_an_error_exit_2_that_wrote_nothing(paths, capsys):
+    run = RecordingRun(error=FileNotFoundError(2, "No such file", "tmux"))
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, run)
+    assert code == 2 and output["changed"] is False
+    assert output["reasons"][0].startswith("tmux is not on PATH, so nothing was written or started")
+    assert not paths.claude_json.exists()
+
+
+def test_main_catches_an_unexpected_exception_and_exits_2(paths, capsys):
+    error = RuntimeError("something nobody planned for")
+    code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(error=error))
+    assert code == 2
+    assert output["output_state"] == "error" and output["changed"] is None
+    assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
+    assert "tmux has-session -t =nn-trial" in output["reasons"][0]
+    assert len(err.splitlines()) == 1 and err.startswith("named_agent_start: error: unexpected")
+
+
+def test_dry_run_checks_everything_writes_nothing_and_starts_nothing(paths, capsys):
+    run = RecordingRun()
+    code, output, err = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, run)
+    assert code == 0
+    assert output["output_state"] == "started"
+    assert output["dry_run"] is True and output["changed"] is True
+    assert output["presets_written"] is False and output["presets_needed"] is True
+    assert "watch" not in output
+    assert [command[1] for command in run.commands] == ["has-session"]
+    assert not paths.claude_json.exists()
+    assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command(
+        "nn-trial", "mac-claude", paths, sys.executable
+    )
+    assert len(output["planned_actions"]) == 2
+    assert err == ""
+
+
+def test_dry_run_with_presets_already_written_plans_only_the_tmux_session(paths, capsys):
+    run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun())
+    before = paths.claude_json.read_bytes()
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, RecordingRun())
+    assert code == 0 and output["presets_needed"] is False
+    assert output["planned_actions"] == [f"start tmux session nn-trial running claude in {paths.worktree('nn-trial')}"]
+    assert paths.claude_json.read_bytes() == before
+
+
+def test_dry_run_exits_as_the_real_run_would(paths, capsys):
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, RecordingRun(has_session_returncode=0))
+    assert code == 1 and output["output_state"] == "already_running" and output["dry_run"] is True
+    paths.claude_json.write_text("{broken")
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, RecordingRun())
+    assert code == 2 and "holds the Claude Code login" in output["reasons"][0]
+    assert paths.claude_json.read_text() == "{broken"
+
+
+def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(named_agent_start, "exec_named_agent_claude",
                         lambda name, account, paths: exec_named_agent_claude(
                             name, account, paths, execvpe=lambda *call: calls.append(call)))
-    assert main(["--inside-tmux", "nn-trial", "mac-claude"], paths) == 0
+    assert main(["--inside-tmux", "nn-trial", "mac-claude"], paths, run=RecordingRun()) == 0
     assert calls[0][0] == "claude"
+    assert capsys.readouterr().out == ""
+
+
+def test_module_help_runs_as_a_process_and_exits_0():
+    done = subprocess.run(
+        [sys.executable, "-m", "nn.named_agents.named_agent_start", "--help"],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 0
+    assert done.stdout.startswith("usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start")
+    assert done.stderr == ""
+
+
+def test_running_the_presets_helper_directly_refuses_with_exit_2_and_names_the_tool():
+    done = subprocess.run(
+        [sys.executable, "-m", "nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write"],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 2
+    assert done.stdout == ""
+    assert done.stderr == (
+        "named_agent_start: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )

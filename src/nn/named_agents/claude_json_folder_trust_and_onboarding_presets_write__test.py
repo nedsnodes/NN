@@ -79,3 +79,13 @@ def test_failed_replace_removes_the_temporary_file(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         write_claude_json_folder_trust_and_onboarding_presets(claude_json, tmp_path)
     assert [path.name for path in tmp_path.iterdir()] == [".claude.json"]
+
+
+def test_dry_run_reports_the_change_without_writing(tmp_path):
+    claude_json = tmp_path / ".claude.json"
+    assert write_claude_json_folder_trust_and_onboarding_presets(claude_json, tmp_path, dry_run=True) is True
+    assert not claude_json.exists()
+    write_claude_json_folder_trust_and_onboarding_presets(claude_json, tmp_path)
+    before = claude_json.read_bytes()
+    assert write_claude_json_folder_trust_and_onboarding_presets(claude_json, tmp_path, dry_run=True) is False
+    assert claude_json.read_bytes() == before
