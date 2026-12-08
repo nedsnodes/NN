@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import inspect
 import json
 import os
 import random
@@ -29,6 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol
 
 from nn.efficiency.agy_log_read import read_agy_log
 from nn.efficiency.claude_log_read import read_claude_log
@@ -118,7 +118,10 @@ class ExecutionOutcome:
     fallback_reading: HarnessLogReading | None = None
 
 
-LogReader = Callable[[Path], HarnessLogReading]
+class LogReader(Protocol):
+    def __call__(self, path: Path, since: str | None = None) -> HarnessLogReading: ...
+
+
 VariantExecutor = Callable[[ABVariant, ABTask, int, Path, str | None], ExecutionOutcome]
 QualityScorer = Callable[[ABTask, str], RunQuality]
 
@@ -825,12 +828,6 @@ def run_ab_benchmark(
     return records
 
 
-def _invoke_log_reader(reader: LogReader, path: Path, *, since: str | None) -> HarnessLogReading:
-    if since is not None and "since" in inspect.signature(reader).parameters:
-        return reader(path, since=since)  # type: ignore[call-arg]
-    return reader(path)
-
-
 def _build_run_record(
     *,
     variant: ABVariant,
@@ -854,7 +851,7 @@ def _build_run_record(
             read_error = f"harness log path does not exist: {outcome.log_path}"
         else:
             try:
-                reading = _invoke_log_reader(reader, outcome.log_path, since=since)
+                reading = reader(outcome.log_path, since=since)
             except HarnessLogError as exc:
                 read_error = str(exc)
     elif outcome.fallback_reading is not None:

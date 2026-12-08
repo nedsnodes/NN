@@ -385,7 +385,7 @@ def test_read_error_does_not_fall_back_and_timeout_status_is_preserved(tmp_path:
             error="claude timed out after 180.0s",
         )
 
-    def failing_reader(path: Path) -> HarnessLogReading:
+    def failing_reader(path: Path, since: str | None = None) -> HarnessLogReading:
         raise HarnessLogError(f"corrupt log at {path.name}")
 
     records = run_ab_benchmark(

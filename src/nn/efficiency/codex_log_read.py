@@ -17,6 +17,7 @@ one per response. A compaction is a record of type compacted.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from nn.efficiency.run_record__shared import (
@@ -27,7 +28,7 @@ from nn.efficiency.run_record__shared import (
 )
 
 
-def read_codex_log(path: Path) -> HarnessLogReading:
+def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     timestamps: list[str] = []
     filled: list[int] = []
     first_total: dict | None = None
@@ -37,6 +38,7 @@ def read_codex_log(path: Path) -> HarnessLogReading:
     model = ""
     calls = 0
     compactions = 0
+    cutoff = datetime.fromisoformat(since) if since is not None else None
     with path.open(encoding="utf-8") as lines:
         for number, line in enumerate(lines, start=1):
             if not line.strip():
@@ -45,8 +47,11 @@ def read_codex_log(path: Path) -> HarnessLogReading:
                 record = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
-            if record.get("timestamp"):
-                timestamps.append(record["timestamp"])
+            stamp = record.get("timestamp")
+            if cutoff is not None and (not stamp or datetime.fromisoformat(stamp) < cutoff):
+                continue
+            if stamp:
+                timestamps.append(stamp)
             kind, payload = record.get("type"), record.get("payload") or {}
             if kind == "compacted":
                 compactions += 1
@@ -66,7 +71,7 @@ def read_codex_log(path: Path) -> HarnessLogReading:
                 filled.append(last.get("input_tokens", 0))
                 window = info.get("model_context_window") or window
     if not timestamps:
-        raise HarnessLogError(f"{path}: no timestamps; can't time the session")
+        raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if last_total is None or first_total is None or first_last is None:
         raise HarnessLogError(f"{path}: no token_count events")
     # The first event's total already includes its own response, so start from just before it.

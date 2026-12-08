@@ -240,3 +240,38 @@ def test_error_paths_raise_loud_harness_log_error(tmp_path: Path) -> None:
     )
     with pytest.raises(HarnessLogError, match="backward"):
         read_agy_log(backward)
+
+
+def test_read_agy_transcript_filters_records_before_since(tmp_path: Path) -> None:
+    log = _write_jsonl(
+        tmp_path / "transcript.jsonl",
+        [
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-12-08T01:00:00Z",
+                "model": "gemini-4-neon-high",
+                "input_tokens": 5000,
+                "cache_read_tokens": 0,
+                "output_tokens": 50,
+            },
+            {
+                "type": "CHECKPOINT",
+                "created_at": "2026-12-08T01:01:00Z",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-12-08T01:05:00Z",
+                "model": "gemini-4-neon-high",
+                "input_tokens": 1200,
+                "cache_read_tokens": 8000,
+                "output_tokens": 90,
+            },
+        ],
+    )
+    reading = read_agy_log(log, since="2026-12-08T01:02:00Z")
+    assert reading.calls == 1
+    assert reading.compactions == 0
+    assert reading.tokens.input_uncached == 1200
+    assert reading.tokens.cache_read == 8000
+    assert reading.filled_start == 9200
+    assert reading.started_at == "2026-12-08T01:05:00Z"

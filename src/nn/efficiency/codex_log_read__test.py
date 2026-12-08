@@ -67,3 +67,18 @@ def test_log_without_timestamps_is_an_error(tmp_path):
     del record["timestamp"]
     with pytest.raises(HarnessLogError, match="no timestamps"):
         read_codex_log(write_log(tmp_path, [record]))
+
+
+def test_since_skips_earlier_codex_records(tmp_path):
+    records = [
+        {"type": "turn_context", "timestamp": "2026-12-08T10:00:00Z", "payload": {"model": "gpt-6.2-sol"}},
+        token_count("2026-12-08T10:00:05Z", tokens(1000, 0, 100, 20), tokens(1000, 0, 100, 20)),
+        {"type": "turn_context", "timestamp": "2026-12-08T10:05:00Z", "payload": {"model": "gpt-6.2-sol"}},
+        token_count("2026-12-08T10:05:10Z", tokens(1500, 800, 200, 40), tokens(2500, 800, 300, 60)),
+    ]
+    reading = read_codex_log(write_log(tmp_path, records), since="2026-12-08T10:04:00Z")
+    assert reading.started_at == "2026-12-08T10:05:00Z"
+    assert reading.calls == 1
+    assert reading.filled_start == 1500
+    assert reading.tokens.cache_read == 800
+    assert reading.tokens.input_uncached == 700

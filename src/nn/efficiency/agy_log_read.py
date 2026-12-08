@@ -23,6 +23,7 @@ report).
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from nn.efficiency.run_record__shared import (
@@ -33,8 +34,12 @@ from nn.efficiency.run_record__shared import (
 )
 
 
-def read_agy_log(path: Path, *, started_at: str = "") -> HarnessLogReading:
+def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") -> HarnessLogReading:
     """Read an agy transcript.jsonl or stream-json NDJSON log into a HarnessLogReading.
+
+    When `since` (ISO-8601 timestamp) is given for a `transcript.jsonl` log,
+    only records with `created_at >= since` are counted (stream-json logs do
+    not carry per-event timestamps and ignore `since`).
 
     Raises HarnessLogError naming `path` (and line number on malformed JSON or
     invalid fields) when the log has no usable usage data or reports an error.
@@ -50,7 +55,7 @@ def read_agy_log(path: Path, *, started_at: str = "") -> HarnessLogReading:
     if has_event:
         return _read_stream_json(path, records, started_at=started_at)
     if has_type:
-        return _read_transcript(path, records)
+        return _read_transcript(path, records, since=since)
     raise HarnessLogError(f"{path}: unrecognized agy log format (expected 'type' or 'event' records)")
 
 
@@ -74,7 +79,7 @@ def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     return records
 
 
-def _read_transcript(path: Path, records: list[tuple[int, dict]]) -> HarnessLogReading:
+def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str | None = None) -> HarnessLogReading:
     timestamps: list[str] = []
     compactions = 0
     calls = 0
@@ -83,11 +88,21 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]]) -> HarnessLogR
     output = 0
     filled_values: list[int] = []
     model = ""
+    cutoff = datetime.fromisoformat(since) if since is not None else None
 
     for line_no, rec in records:
         stamp = rec.get("created_at")
-        if isinstance(stamp, str) and stamp.strip():
-            timestamps.append(stamp.strip())
+        clean_stamp = stamp.strip() if isinstance(stamp, str) and stamp.strip() else ""
+        if cutoff is not None:
+            if not clean_stamp:
+                continue
+            try:
+                if datetime.fromisoformat(clean_stamp) < cutoff:
+                    continue
+            except ValueError as exc:
+                raise HarnessLogError(f"{path}:{line_no}: invalid created_at timestamp: {exc}") from exc
+        if clean_stamp:
+            timestamps.append(clean_stamp)
 
         rec_type = rec.get("type")
         if rec_type == "CHECKPOINT":
