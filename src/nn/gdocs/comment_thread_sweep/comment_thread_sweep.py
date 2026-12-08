@@ -5,14 +5,15 @@ deterministic order, always skipping the read-only manifesto by configured doc I
 (and title). Dry-run is the default; pass ``--apply`` to resolve threads.
 Touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
   1. The final reply is an agent reply (not a REOPEN/system action, not deleted) whose
-     stripped text starts with case-sensitive "Done" followed by word boundary/punctuation.
-     ("Suggested" replies stay out of scope even after acceptance.)
+     stripped text starts with case-sensitive "Done" or "Suggested" followed by word
+     boundary/punctuation. A "Suggested" reply must name at least one suggest.<id>, so
+     condition 2 can verify that the suggestion it points to was accepted.
   2. Every suggest.<id> named in agent replies since the last human post exists in
      suggestion_threads with status == ACCEPTED (and not in pending inline suggestions),
      AND the tool fails closed if any remaining text after stripping those IDs still
      mentions a suggestion in prose.
   3. No human reply, REOPEN, or post-Done edit of the head comment or a human reply
-     occurred after that agent Done reply, and every reply author is known.
+     occurred after that agent Done or Suggested reply, and every reply author is known.
   4. At least 48 hours (hard floor) have elapsed since max(last_agent_reply.createTime,
      latest named suggestion ACCEPT reply createTime). If an accepted suggestion lacks an
      explicit ACCEPT reply timestamp, fail closed with unknown_accept_time.
@@ -53,7 +54,7 @@ _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
 
-_DONE_PREFIX_RE = re.compile(r"^Done(?:\b|[:.\-—\s])")
+_STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
 _PROSE_SUGGESTION_RE = re.compile(r"\bsuggest(?:ed|ion|ions)\b", re.IGNORECASE)
 _VALID_TZ_RE = re.compile(r"^[A-Za-z]{2,5}$")
@@ -273,6 +274,7 @@ def _format_audit_reply(
     run_now: datetime,
     agent_handle: str,
     last_reply_dt: datetime,
+    status_word: str,
     named_suggestions: list[str],
     age_hours: float,
     min_age_hours: float,
@@ -286,7 +288,7 @@ def _format_audit_reply(
         suggestion_clause = "no suggestions named"
     return (
         f"Auto-resolved by comment-thread-sweep ({run_ts}): last agent reply "
-        f"({agent_handle}, {reply_ts}) starts with Done, {suggestion_clause}, "
+        f"({agent_handle}, {reply_ts}) starts with {status_word}, {suggestion_clause}, "
         f"no human reply since, and {age_hours:.1f}h elapsed (>= {min_age_hours:g}h). "
         "Reopen anytime if anything still needs attention."
     )
@@ -401,11 +403,11 @@ def evaluate_thread(
     if any(_author_user_id(reply) not in known_users for _dt, _pid, reply in parsed_replies):
         reasons.append("reply_unknown_author")
 
-    # Deleted Done reply fails closed.
+    # Deleted final status reply fails closed.
     if last_reply.get("deleted") is True:
         reasons.append("last_reply_deleted")
 
-    # Head comment or any human reply edited strictly after the Done reply fails closed.
+    # Head comment or any human reply edited strictly after the final status reply fails closed.
     # (Google Docs sets headPost.updateTime == latest reply createTime when a reply is posted,
     # so only strictly greater updateTime indicates a subsequent edit.)
     head_update_dt = _parse_iso_utc(head_post.get("updateTime"))
@@ -419,7 +421,7 @@ def evaluate_thread(
                 break
 
     # Condition 1 + Condition 3: final entry must be an agent comment post (not human, not REOPEN,
-    # not unknown) starting with case-sensitive Done.
+    # not unknown) starting with case-sensitive Done or Suggested.
     if last_action == "REOPEN":
         reasons.append("last_reply_is_reopen")
     elif last_action != "NO_COMMENT_ACTION_CHANGE":
@@ -429,8 +431,10 @@ def evaluate_thread(
         reasons.append("last_reply_is_human")
     elif last_author not in config.agent_user_ids:
         reasons.append("last_reply_unknown_author")
-    elif not _DONE_PREFIX_RE.match(last_content):
-        reasons.append("last_reply_not_done")
+    status_match = _STATUS_PREFIX_RE.match(last_content)
+    if last_author in config.agent_user_ids and status_match is None:
+        reasons.append("last_reply_not_done_or_suggested")
+    status_word = status_match.group(1) if status_match else ""
 
     # Condition 2: inspect all agent replies since the last human post in this thread.
     last_human_idx = -1
@@ -476,9 +480,19 @@ def evaluate_thread(
         else:
             accept_dts.append(max(accept_times))
 
+    if status_word == "Suggested" and not named_suggestions:
+        reasons.append("suggested_reply_names_no_suggestion")
+
     # Always run prose-mention check on the text remaining AFTER removing named suggest.<id> tokens,
-    # so "Done: suggest.x accepted; I also left a suggestion on para 3" fails closed.
-    if any(_PROSE_SUGGESTION_RE.search(_SUGGESTION_ID_RE.sub("", text)) for text in agent_tail_texts):
+    # so "Done: suggest.x accepted; I also left a suggestion on para 3" fails closed. A leading
+    # status word is stripped only from a reply that names a suggest.<id>, so "Suggested: suggest.x"
+    # passes while an unindexed "Suggested. Left an edit." anywhere in the tail still fails closed.
+    def _prose_after_ids(text: str) -> str:
+        if _SUGGESTION_ID_RE.search(text):
+            text = _STATUS_PREFIX_RE.sub("", text.strip(), count=1)
+        return _SUGGESTION_ID_RE.sub("", text)
+
+    if any(_PROSE_SUGGESTION_RE.search(_prose_after_ids(text)) for text in agent_tail_texts):
         reasons.append("unverifiable_suggestion_mention")
 
     # Condition 4: at least min_age_hours (>= 48h) elapsed since anchor_time.
@@ -506,6 +520,7 @@ def evaluate_thread(
         run_now=run_now,
         agent_handle=agent_handle,
         last_reply_dt=last_reply_dt,
+        status_word=status_word,
         named_suggestions=named_suggestions,
         age_hours=age_hours,
         min_age_hours=min_age_hours,
@@ -799,7 +814,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="uv run python -m nn.gdocs.comment_thread_sweep",
         description=(
             "Auto-resolve open human comment threads in the NN Drive folder that meet all "
-            "four safety conditions (Done reply, accepted suggestions, no human activity "
+            "four safety conditions (Done or Suggested reply, accepted suggestions, no human activity "
             "since, >= 48h elapsed). Dry-run is the default; pass --apply to resolve. "
             "Exit 0 if the sweep completed cleanly, 1 if a requested --doc was not found "
             "in the folder, 2 on usage error, bad config, API failure, or partial failure."
