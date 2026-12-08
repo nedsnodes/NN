@@ -1,33 +1,44 @@
 # Working in NN (`AGENTS.md`)
 
-**Docs Index:** [NN Home](docs/README.md)
+**Docs Index:** [NN Home](docs/README.md) · **Live Docs Notice:** During early NN 2.0 design, **Google Drive** is the live source of truth for NN docs, while `docs/*.md` in Git is a periodic export snapshot (fine for quick offline reading, but always check live Google Drive before editing docs or relying on changing policy). Call `gdocs_list_folder()` via `nn-gdocs` MCP (using the shared folder configured in your MCP env or task brief) to resolve doc titles like `NN Goals` and `NN Editing Google Docs` to live IDs, and do not edit `docs/*.md` directly unless asked to run an export.
 
-### 1. Commands & Python `src/` Layout
-- Install / sync deps: `uv sync` — creates a local `.venv/` in each worktree (`~/NN` and `~/NN-worktrees/*` are on local disk). Never share one venv across worktrees, and never set `UV_PROJECT_ENVIRONMENT` for NN; only repos on SMB mounts (like `nn-gdocs`) scope it to their own `uv sync`, never exported globally.
-- Run tests: `uv run pytest` · Lint: `uv run ruff check src tests`
-- Run module: `uv run python -m <pkg>`
-- **Never** run bare `pytest` or `python src/...`, or inject `sys.path.insert(...)` hacks in code or tests.
+**Doc Statuses (`#placeholder` / `#aspirational` / `#live`):**
+- `#placeholder`: Not yet edited by the human; agents may edit directly in Google Docs only when verified unedited by the human (fail closed to Suggested Edits whenever unsure).
+- `#aspirational`: Real NN 2.0 target design not yet fully built or enforced — verify what actually exists before assuming paths, accounts, or hooks are live; use Suggested Edits + comments only.
+- `#live`: Operational today — agents can follow it literally; use Suggested Edits + comments only.
 
-### 2. Single Definition, Naming & Glossary
-- Follow [NN Naming Rules](docs/naming-rules.md) and [NN Glossary](docs/glossary.md): every public/shared name (files, dirs, global symbols, `$states`, `#tags`, PRs) must be globally unique for `grep`/`glob` and clear to a fresh reader.
-- Define each shared rule or term **once** in its canonical doc and link to it—never duplicate definitions. Flag contradictions between docs instead of silently overriding one.
-- Write fixed shared names whole (never split strings like `"agent" + "-seat"`).
+### 1. Git Worktrees, Branch Sync & Python `src/` Layout
+- **Keep `~/NN` clean on `main`:** Never commit directly on `main` in `~/NN`. Sync the mirror with `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`.
+- **One worktree + topic branch per agent/task:**
+  - Start work: `git -C ~/NN fetch origin && git -C ~/NN worktree add ~/NN-worktrees/<agent-or-task> -b <topic-branch> origin/main`
+  - Sync an active branch with `main` (before new work and before opening/updating a PR): `git fetch origin && git rebase origin/main` (resolve conflicts cleanly, re-run tests/lint, then `git push --force-with-lease` on your own topic branch — never force-push `main`).
+  - Clean up after merge: `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`, then `git -C ~/NN worktree remove ~/NN-worktrees/<agent-or-task>` and `git -C ~/NN branch -d <topic-branch>`.
+- **Venvs:** Each local-disk worktree uses its own `.venv/` via `uv sync`. Never share one venv across worktrees or export `UV_PROJECT_ENVIRONMENT` globally (only SMB-mounted repos like `nn-gdocs` scope it to their own `uv sync`).
+- **Python layout & commands** *(target layout `#aspirational` in `nedsnodes/NN` until `pyproject.toml` and `src/nn/` land; live today in `nedsnodes/nn-gdocs`)*: `src/nn/<system>/<node>/` with co-located `<module>__test.py` (`--import-mode=importlib`; top-level `tests/` reserved strictly for cross-system tests).
+  - Run tests: `uv run pytest` (excludes `*__canary_test.py` by default; run affected canaries explicitly via `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py` when touching external-program contracts) · Lint: `uv run ruff check .` · Run module: `uv run python -m nn.<system>.<node>.<module>` (or `nn.<system>.<module>` for system-level modules)
+  - **Never** run bare `pytest` or `python src/...`, or inject `sys.path.insert(...)` hacks in code or tests.
+
+### 2. Single Definition, Naming, Tags & States
+- Follow [NN Naming Rules](docs/naming-rules.md), [NN Glossary](docs/glossary.md), `NN Tags (Glossary)`, and `NN File Subtypes (Glossary)`: every public/shared name (files, dirs, global symbols, `#tags`, custom `$states`, PRs) must be globally unique for `grep`/`glob` and clear to a fresh reader.
+- **Word order:** Names browsed in sorted lists (files, dirs, modules, CLI subcommands, MCP tools, `$states`, `#tags`) use `[<system>] -> <object> -> <action>`; Python functions and methods put the verb first (`<action> -> [<system>] -> <object>`).
+- **Syntax & JSON boundary:** Tags are lowercase `#kebab-case` with no closing `#` (never at column 0 in Markdown; `#` stripped in JSON). Node output states use `$snake_case` (`$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`; `$` stripped in JSON keys and values).
+- Define each shared rule or term **once** in its canonical doc and link to it — never duplicate definitions. Write fixed shared names whole (never split strings like `"agent" + "-seat"`).
 
 ### 3. Code-Prompt-Code (CPC)
-- Put mechanical, deterministic work (git, GitHub API, file I/O, counting, schema validation, branching) in typed Python code—never ask a prompt to do mechanical bookkeeping reliably.
-- Give models **judgment only**, returning one schema-checked `$state` that code branches on. Keep plain linear judgment steps in a single prompt rather than splitting them into 1-turn-per-step state nodes.
+- Put mechanical, deterministic work (git, GitHub API, file I/O, counting, schema validation, branching) in typed Python code — never ask a prompt to do mechanical bookkeeping reliably.
+- Give models **judgment only**, returning one schema-checked `$state` (stripped of `$` in JSON) that code branches on. Keep plain linear judgment steps in a single prompt rather than splitting them into 1-turn-per-step state nodes.
 
 ### 4. Engineering Discipline
 - **2-Condition Guard Rule:** Do not add a guard, validation, retry, or fallback unless **(1)** the failure can actually happen today and **(2)** its harm outweighs the added complexity. Fail loudly rather than hiding corrupt/missing inputs behind empty fallbacks.
 - **Root Cause & Simplification:** Look as hard for what can be simplified or deleted as for what is broken. Fix root causes; only apply a point fix to stop an active outage or when repair is still needed after the root-cause fix (and label both explicitly).
 - **Test Every Error Path:** Any code that handles a failure (`except` block, nonzero exit check, fallback path) must have a test that triggers that failure.
-- **Obvious-Error Fixes:** Fix unambiguous typos, broken links, and local test breakages directly without waiting for confirmation.
+- **Obvious-Error Fixes:** Fix unambiguous typos, broken links, and local test breakages directly in editable Git code/config files (excluding `docs/*.md` snapshots) and unedited `#placeholder` Google Docs without waiting for confirmation; on `#aspirational`/`#live`/human-edited Google Docs, submit obvious fixes as Suggested Edits.
 
-### 5. Fresh-Context & No History in Standing Text
-- Standing instructions, error messages, and code comments must explain **what failed and how to recover** for a context-free reader—never embed PR numbers, commit history, or chat-session backstory.
+### 5. Fresh-Context & Public-Repo Privacy
+- Standing instructions, error messages, and code comments must explain **what failed and how to recover** for a context-free reader — never embed PR numbers, commit history, or chat-session backstory.
 - **Public-repo privacy:** Never commit personal emails, local user/volume paths (`/Users/...`, `/Volumes/...`), private Drive IDs, or OAuth secrets to public repos.
 
-### 6. Collaboration, Reviews & Topic Branches
-- **Prose vs. Code:** Draft and review human-facing prose in Google Docs via `nn-gdocs` (always using your own agent account, never the human's); build code and executable prompts on atomic Git topic branches with tests and updated callers bundled. See [NN Prose vs Code](docs/prose-vs-code-workflow.md).
-- **Reviews & Cold-Reads:** Cold-read opening cross-agent briefs and all substantial prose before finalizing ([NN How to Do a Prose Review](docs/how-to-prose-review.md)). Use independent cross-family reviewers for non-trivial code PRs ([NN How to Do a Code Review](docs/how-to-code-review.md)).
+### 6. Collaboration, Google Docs & Reviews
+- **Prose vs. Code:** Draft and review human-facing prose in Google Docs via `nn-gdocs` — always verify `gdocs_whoami` is your own agent account (`agy`, `claude`, or `codex`), never the human's. Follow `NN Editing Google Docs` (clickable `[Title](url)` links only, Pageless + wide tables on new docs, never hyperlink Drive-only working docs from publishable docs, never touch the read-only `What is NedsNodes (NN)` manifesto, and never resolve the human's comment threads). Build code and executable prompts on atomic Git topic branches with tests and updated callers bundled ([NN Prose vs Code](docs/prose-vs-code-workflow.md)).
+- **Reviews & Cold-Reads:** Cold-read opening cross-agent briefs and substantial prose in a fresh session — never `--resume` for a cold read (see `NN How to Do a Cold Read` and [NN How to Do a Prose Review](docs/how-to-prose-review.md)). Use independent cross-family reviewers (`gemini-4-neon-xhigh`, `gpt-6.2-sol --effort xhigh`, Claude Opus) for non-trivial code PRs ([NN How to Do a Code Review](docs/how-to-code-review.md)).
 - **3-Round Clean Rewrite Rule:** After ~3 substantive review/edit rounds, commission a fresh agent to rewrite cleanly for clarity and low duplication, then re-review / re-cold-read.
