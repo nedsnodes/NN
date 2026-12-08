@@ -1,0 +1,94 @@
+{
+  "name": "always-on-agents-vs-glossary-naming-v2-tools-off",
+  "runs_per_cell": 2,
+  "seed": 0,
+  "order": "interleaved",
+  "scorer_file": "always_on_ab_v2_score.py",
+  "scorer_sha256": "6b994128cde82cbd63babc2749a4187b694e32e6fcbf52182fdfe5b82165807b",
+  "tasks": [
+    {
+      "task_id": "naming_conventions",
+      "quality_measure": "rubric_fraction",
+      "prompt": "You are adding a new NN Python component that validates a JSON state-machine graph. Reply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"module_file\": filename (basename only, .py) for the Python module that validates a state-machine graph\n- \"test_file\": filename (basename only, .py) for its pytest unit test file colocated beside the module\n- \"function_name\": public Python function name that validates a state-machine graph\n- \"cli_subcommand\": CLI subcommand name (without leading dashes) for the same action\n- \"state_in_prose\": standard passed node output state written in NN prose/docs\n- \"state_in_json\": that same output state stored as a JSON value"
+    },
+    {
+      "task_id": "glossary_precision",
+      "quality_measure": "rubric_fraction",
+      "prompt": "Answer these 5 NN Glossary questions. Reply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"enforcement_rungs_strongest_to_weakest\": list of the 6 rungs of the NN enforcement ladder ordered from strongest to weakest\n- \"bac_types\": list of the 5 types of block-and-correct (BAC)\n- \"nn_costly_daily_thresholds\": object with integer/string keys \"tokens\", \"recovery_minutes\", and \"user_minutes\" for the NN-costly daily thresholds\n- \"text_kinds_precedence\": list of the 3 NN text-kinds ordered by precedence when they overlap\n- \"frozen_head_rule\": choose either \"new_commit_on_top\" or \"amend_and_force_push\" for how review fixes land on a frozen-head during a fix-round"
+    },
+    {
+      "task_id": "draft_audit",
+      "quality_measure": "rubric_fraction",
+      "prompt": "Audit this 5-item draft against NN Naming Rules and NN Glossary:\n1. File path: src/nn/review/check_pr_handler.py\n2. Test path: tests/test_check_pr_handler.py\n3. Markdown line starting at column 0:\n#root-cause Fix the parser.\n4. JSON output: {\"output_state\": \"$needs_human\"}\n5. PR body text: Fixed #42. (Metadata for #42: type=GHI, title=\"Parse empty logs\", url=\"https://github.com/nedsnodes/NN/issues/42\")\n\nReply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"banned_vague_words\": list of the vague words in item 1 that NN Naming Rules explicitly says to avoid\n- \"fixed_test_path\": corrected full path for item 2 following NN colocation, naming, and subtype rules (fixing any banned vague words too)\n- \"fixed_markdown_line\": corrected item 3 keeping #root-cause and \"Fix the parser.\" without violating NN Markdown tag rules\n- \"fixed_json_output_state\": corrected value for output_state in item 4\n- \"fixed_citation\": corrected item 5 rewritten as a proper NN-citation using the given metadata"
+    },
+    {
+      "task_id": "word_order_and_subtypes",
+      "quality_measure": "rubric_fraction",
+      "prompt": "Apply NN Naming Rules and NN Glossary to these 10 specific items. Reply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"file_for_parsing_cold_read_report\": exact Python filename (basename .py) for parsing a cold-read report\n- \"function_for_parsing_cold_read_report\": exact Python function name (no parentheses) for parsing a cold-read report\n- \"class_for_pull_request_diff\": exact Python class name holding a pull request diff\n- \"constant_for_max_diff_bytes\": exact global constant name for max bytes of a pull request diff\n- \"cli_for_creating_named_agent_worktree\": exact CLI subcommand name (no leading dashes) for creating a named-agent worktree\n- \"subtype_for_contract_test_of_agy_cli\": Python basename (.py) for an NN contract test (NN-canary-test) testing the real agy CLI\n- \"subtype_for_hack_module\": Python basename (.py) for a module holding a #hack retry wrapper for gdocs\n- \"subtype_for_hld_doc\": Markdown basename (.md) for the High Level Design of the efficiency system\n- \"grep_regex_for_pull_request_diff\": extended regex (-Ei) to find all cross-case file and function references to \"pull request diff\" in origin/main\n- \"whole_project_takes_nn_prefix\": boolean (true if a whole-project concept like cold_read_report_parse.py should take an nn_ prefix, false if it should omit nn_)"
+    },
+    {
+      "task_id": "glossary_edge_rulings",
+      "quality_measure": "rubric_fraction",
+      "prompt": "Apply NN Glossary definitions to these 6 subtle edge cases. Reply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"rare_600k_every_10_days_is_nn_costly\": boolean — a bug costs 600k tokens once every 10 days, causes no irreversible damage, blocks no non-skippable work, takes 2 minutes to recover, and 0 minutes of user time. Under frequency-weighted NN-costly rules, is it NN-costly?\n- \"guard_ruling\": \"add_guard\" or \"reject\" — a reviewer suggests a fallback guard for a bug that occurred once 45 days ago and is not predictable in the next 30 days\n- \"guard_tag\": exact #tag NN Glossary says to mark suggestions that fail the 2-condition guard rule\n- \"text_kind_of_python_error_message\": NN text-kind (\"prose\", \"code\", or \"data\") of the English message string inside `raise ValueError(\"Missing session timestamp\")`\n- \"bac_blocks_obvious_fix\": boolean — does a block-and-correct (BAC) block an obvious-fix?\n- \"bac_40k_cooldown_type\": exact BAC type name that triggers on first hit and then only after about a 40k-token cool-down\n- \"silent_fallback_is_valid_hack\": boolean — a helper has an honest top docstring and saves 100k tokens/day, but silently returns {} on corrupt JSON so callers do not crash; is it a valid NN #hack?\n- \"req_id_prefix\": exact ID prefix (including hyphen) for a requirement in __contract.md\n- \"tc_id_prefix\": exact ID prefix (including hyphen) for a test case in __test_plan.md"
+    },
+    {
+      "task_id": "neutral_control",
+      "quality_measure": "rubric_fraction",
+      "prompt": "Inspect this Python function (line numbers shown at left):\n1: def merge_intervals(intervals):\n2:     \"\"\"Merge overlapping or touching [start, end] intervals.\"\"\"\n3:     intervals.sort(key=lambda x: x[0])\n4:     merged = [intervals[0]]\n5:     for start, end in intervals[1:]:\n6:         cur_start, cur_end = merged[-1]\n7:         if start < cur_end:\n8:             merged[-1][1] = max(cur_end, end)\n9:         else:\n10:            merged.append([start, end])\n11:    return merged\n\nReply with ONLY a single JSON object (no explanation) with these exact keys:\n- \"empty_input_crashes\": boolean (true if merge_intervals([]) raises an exception)\n- \"mutates_input\": boolean (true if the caller's list is mutated)\n- \"touching_intervals_bug_line\": integer line number where touching intervals like [1, 3] and [3, 4] fail to merge\n- \"fixed_result_for_sample\": resulting list of [start, end] pairs after fixing the function and calling it on [[5, 7], [1, 3], [3, 4], [10, 12]]"
+    }
+  ],
+  "variants": [
+    {
+      "name": "claude-A:agents-only",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "warm_mode": "system_prompt",
+      "tool_mode": "none",
+      "prefix_text": "Tool policy: Do not invoke any tools or external lookups; answer strictly from the context already provided in this prompt.",
+      "prereq_files": [
+        "prereqs/always_on_ab_agents_snapshot.md"
+      ],
+      "timeout_s": 120
+    },
+    {
+      "name": "claude-B:agents+glossary+naming",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "warm_mode": "system_prompt",
+      "tool_mode": "none",
+      "prefix_text": "Tool policy: Do not invoke any tools or external lookups; answer strictly from the context already provided in this prompt.",
+      "prereq_files": [
+        "prereqs/always_on_ab_agents_snapshot.md",
+        "prereqs/always_on_ab_glossary_snapshot.md",
+        "prereqs/always_on_ab_naming_rules_snapshot.md"
+      ],
+      "timeout_s": 120
+    },
+    {
+      "name": "agy-A:agents-only",
+      "harness": "agy",
+      "model": "gemini-4-neon-high",
+      "warm_mode": "stateless",
+      "tool_mode": "none",
+      "prefix_text": "Tool policy: Do not invoke any tools or external lookups; answer strictly from the context already provided in this prompt.",
+      "prereq_files": [
+        "prereqs/always_on_ab_agents_snapshot.md"
+      ],
+      "timeout_s": 120
+    },
+    {
+      "name": "agy-B:agents+glossary+naming",
+      "harness": "agy",
+      "model": "gemini-4-neon-high",
+      "warm_mode": "stateless",
+      "tool_mode": "none",
+      "prefix_text": "Tool policy: Do not invoke any tools or external lookups; answer strictly from the context already provided in this prompt.",
+      "prereq_files": [
+        "prereqs/always_on_ab_agents_snapshot.md",
+        "prereqs/always_on_ab_glossary_snapshot.md",
+        "prereqs/always_on_ab_naming_rules_snapshot.md"
+      ],
+      "timeout_s": 120
+    }
+  ]
+}
