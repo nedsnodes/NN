@@ -241,6 +241,8 @@ def build_bridge_artifacts(
         )
 
     ts = exported_at or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    raw_header_prefix = read_doc_payload.get("header_before_first_hr")
+    header_before_first_hr = raw_header_prefix if isinstance(raw_header_prefix, str) else None
     meta: dict[str, Any] = {
         "schema_version": 1,
         "document_id": doc_id,
@@ -249,6 +251,7 @@ def build_bridge_artifacts(
         "tab_id": read_doc_payload.get("tab_id"),
         "exported_at": ts,
         "base_markdown_sha256": base_sha,
+        "header_before_first_hr": header_before_first_hr,
         "counts": {
             "open_comments": len(open_comments),
             "open_suggestion_threads": len(open_suggestion_threads),
