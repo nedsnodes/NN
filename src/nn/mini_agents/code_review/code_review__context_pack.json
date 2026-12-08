@@ -1,0 +1,13 @@
+{
+  "kind": "code-review",
+  "model": "claude-sonnet-5-5",
+  "files": [
+    "AGENTS.md",
+    "docs/code-review__runbook.md",
+    "docs/tool-writing__runbook.md",
+    "docs/naming-rules.md",
+    "docs/python-tooling-and-pre-tool-hooks.md"
+  ],
+  "tools": ["Read", "Grep", "Glob"],
+  "timeout_s": 900
+}
