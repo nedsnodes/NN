@@ -16,7 +16,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 
 | **Document** | **Summary** |
 | --- | --- |
-| NN User Tasks | **Everything that needs Ned: docs to open, decisions waiting, things only he can do, and what was done today. Kept by nn-leader. Drive-only: left out of the Git export.** |
+| NN User Tasks | **Everything that needs Ned: docs to open, decisions waiting, things only he can do, and what was done today. Kept by nn-leader. See** [**NN User Tasks\_\_runbook**](./user-tasks__runbook.md)**. Drive-only: left out of the Git export.** |
 | [What is NedsNodes (NN)](../README.md) | SDLC 2.0 overview (AI + BI/CPC + CI + HI) and why NN rebuilds SDLC as modular state machines |
 | [NN AGENTS.md (Draft)](../AGENTS.md) | Concise standing agent rules destined for \~/NN/AGENTS.md (shrinks as ruff/CI take over) |
 | [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (CPC, nodes, $states, cold-read, guard rules, hack) |
@@ -44,7 +44,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Code Review\_\_hld](./code-review__hld.md) | Design of NN's code review system: two-stage cross-family funnel, separation of duties, #paranoia triage, and 3-round rewrite rule |
 | [NN Code Review\_\_runbook](./code-review__runbook.md) | Step-by-step PR review runbook: pre-flight, Stage 1/2 funnel, brief checklist, #paranoia triage, incremental verification, and approval |
 | [NN Documentation\_\_hld](./documentation__hld.md) | Design of the doc system: doc graph, page titles, headers, statuses, and review tracking |
-| [NN Google Docs\_\_runbook](./google-docs__runbook.md) | Page-editor rules: virgin vs. human-edited pages, clickable links, Pageless + wide tables, suggestion hygiene, cold-read before review |
+| [NN Google Docs\_\_runbook](./google-docs__runbook.md) | Page-editor rules: virgin vs. human-edited pages, clickable links, Pageless + wide tables, suggestion hygiene, cold-read before review; batch bridge design in [NN Google Docs Content Bridge\_\_hld](./google-docs-content-bridge__hld.md) |
 | [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) | #placeholder lifecycle, canonical worktree naming (mac-2-expert -\> \~/NN-worktrees/mac-2), per-task topic branches |
 | [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) | How NN handles prose, code, and data: Google-Docs-to-docs/ prose track, Git PR/test/merge code track, and versioned vs. runtime data boundaries |
 | [NN Prose Review\_\_runbook](./prose-review__runbook.md) | Prose review runbook: fast vs. full cross-family cold-reads, copy-paste commands/prompt template, warm-start, two-step live hybrid, and 3-round rewrite rule |

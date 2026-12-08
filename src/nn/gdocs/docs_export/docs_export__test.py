@@ -1,21 +1,25 @@
-"""Unit tests for ``nn.gdocs.docs_export`` (export, manifest diffing, link rewriting, and export gate)."""
+"""Unit tests for ``nn.gdocs.docs_export`` (export, manifest diffing, link rewriting, error paths, and export gate)."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nn.gdocs.docs_export import docs_export as mod
 from nn.gdocs.docs_export.docs_export import (
     MANIFEST_REL_PATH,
+    DocsExportError,
     ExportConfig,
-    ExportConfigError,
     diff_manifests,
     export_docs,
     load_export_config,
     load_manifest,
+    make_subprocess_runner,
+    resolve_nn_gdocs_bin,
     rewrite_links,
     run_docs_export_cli,
     verify_export_gate,
@@ -69,7 +73,6 @@ def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(
     retired.parent.mkdir(parents=True)
     retired.write_text("stale\n", encoding="utf-8")
 
-    # Seed a prior manifest containing a suggestion that will be rejected/removed on the next export.
     (tmp_path / MANIFEST_REL_PATH).write_text(
         json.dumps(
             {
@@ -116,18 +119,41 @@ def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(
         "docs/README.md": [],
         "docs/goals.md": ["suggest.kept", "suggest.new1"],
     }
-    # Manifest must never contain private Drive doc IDs.
     manifest_raw = (tmp_path / MANIFEST_REL_PATH).read_text(encoding="utf-8")
     assert "DOC_GOALS" not in manifest_raw
     assert "DOC_HOME" not in manifest_raw
 
-    # Offline gate passes 100% cleanly on the exported tree.
     gate = verify_export_gate(repo_root=tmp_path, config=cfg)
     assert gate["ok"] is True
     assert gate["errors"] == []
 
 
-def test_verify_export_gate_catches_all_failure_modes(tmp_path: Path) -> None:
+def test_export_docs_error_paths_preserve_retired_files(tmp_path: Path) -> None:
+    cfg = _sample_config()
+    retired = tmp_path / "docs" / "old-retired.md"
+    retired.parent.mkdir(parents=True)
+    retired.write_text("keep me if export fails\n", encoding="utf-8")
+
+    # Wrong export_mode fails closed BEFORE touching disk or deleting retired files.
+    with pytest.raises(DocsExportError, match="docs_suggestions_applied"):
+        export_docs(
+            repo_root=tmp_path,
+            config=cfg,
+            runner=lambda _args: {"export_mode": "docs_accepted_only", "markdown": "# X\n"},
+        )
+    assert retired.exists()
+
+    # Missing markdown fails closed BEFORE deleting retired files.
+    with pytest.raises(DocsExportError, match="Missing markdown string"):
+        export_docs(
+            repo_root=tmp_path,
+            config=cfg,
+            runner=lambda _args: {"export_mode": "docs_suggestions_applied", "markdown": None},
+        )
+    assert retired.exists()
+
+
+def test_verify_export_gate_catches_all_failure_modes_including_corrupt_manifest_and_both_mash_orders(tmp_path: Path) -> None:
     cfg = _sample_config()
     (tmp_path / "AGENTS.md").write_text("# Agents\n\nLeaked pending insertion that must not appear here.\n", encoding="utf-8")
     docs = tmp_path / "docs"
@@ -141,11 +167,11 @@ def test_verify_export_gate_catches_all_failure_modes(tmp_path: Path) -> None:
         "- ## Bulleted Heading\n"
         "Bad [Placeholder](url) link\n"
         "Broken [Missing](./does-not-exist.md) link\n"
-        "old textnew text mashed\n",
+        "old textnew text mashed\n"
+        "inserted_firstdeleted_second\n",
         encoding="utf-8",
     )
     (docs / "goals.md").write_text("# Goals\n", encoding="utf-8")
-    # Manifest intentionally misses docs/goals.md and includes an orphan entry.
     (tmp_path / MANIFEST_REL_PATH).write_text(
         json.dumps({"version": 1, "files": {"docs/README.md": {"applied_suggestion_ids": []}, "docs/orphan.md": {"applied_suggestion_ids": []}}}),
         encoding="utf-8",
@@ -157,6 +183,8 @@ def test_verify_export_gate_catches_all_failure_modes(tmp_path: Path) -> None:
                 "suggestions": [
                     {"type": "deletion", "text": "old text", "ids": ["suggest.mash1"]},
                     {"type": "insertion", "text": "new text", "ids": ["suggest.mash1"]},
+                    {"type": "insertion", "text": "inserted_first", "ids": ["suggest.mash2"]},
+                    {"type": "deletion", "text": "deleted_second", "ids": ["suggest.mash2"]},
                 ]
             }
         if args[0] == "read" and args[1] == "DOC_AGENTS_12345678":
@@ -183,44 +211,159 @@ def test_verify_export_gate_catches_all_failure_modes(tmp_path: Path) -> None:
         "MANIFEST ORPHAN ENTRY",
         "DOC MISSING FROM MANIFEST",
         "MASHED SUGGESTION (suggest.mash1)",
+        "MASHED SUGGESTION (suggest.mash2)",
         "LEAKED PENDING INSERTION (suggest.leak1)",
     ]:
         assert expected in joined, f"Expected {expected!r} in errors:\n{joined}"
 
+    # Corrupt JSON manifest is reported cleanly as INVALID MANIFEST in the gate (never crashes).
+    (tmp_path / MANIFEST_REL_PATH).write_text("{corrupt json", encoding="utf-8")
+    gate_corrupt = verify_export_gate(repo_root=tmp_path, config=cfg)
+    assert gate_corrupt["ok"] is False
+    assert any("INVALID MANIFEST" in e for e in gate_corrupt["errors"])
 
-def test_load_export_config_errors_and_cli_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(ExportConfigError, match="Cannot read"):
+    # --check-drive-suggestions without config/runner raises DocsExportError.
+    with pytest.raises(DocsExportError, match="--check-drive-suggestions"):
+        verify_export_gate(repo_root=tmp_path, check_drive_suggestions=True)
+
+
+def test_resolve_nn_gdocs_bin_and_subprocess_runner_error_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("NN_GDOCS_BIN", raising=False)
+    monkeypatch.setattr(mod.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
+    with pytest.raises(DocsExportError, match="Could not find nn-gdocs"):
+        resolve_nn_gdocs_bin()
+    assert resolve_nn_gdocs_bin("/custom/nn-gdocs") == "/custom/nn-gdocs"
+
+    runner = make_subprocess_runner("/fake/nn-gdocs", "agy")
+
+    # TimeoutExpired -> DocsExportError
+    def _timeout(*_a: Any, **_kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="nn-gdocs", timeout=1)
+
+    monkeypatch.setattr(mod.subprocess, "run", _timeout)
+    with pytest.raises(DocsExportError, match="Failed to run"):
+        runner(["read", "DOC_1"])
+
+    # Non-zero exit -> DocsExportError
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="auth failed"))
+    with pytest.raises(DocsExportError, match="exited 2"):
+        runner(["read", "DOC_1"])
+
+    # Invalid JSON -> DocsExportError
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout="{bad", stderr=""))
+    with pytest.raises(DocsExportError, match="invalid JSON"):
+        runner(["read", "DOC_1"])
+
+    # Non-object JSON -> DocsExportError
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout="[1, 2]", stderr=""))
+    with pytest.raises(DocsExportError, match="non-object JSON"):
+        runner(["read", "DOC_1"])
+
+    # Valid object JSON -> parsed dict
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout='{"ok": true}', stderr=""))
+    assert runner(["read", "DOC_1"]) == {"ok": True}
+
+
+def test_load_export_config_and_load_manifest_validation_errors(tmp_path: Path) -> None:
+    with pytest.raises(DocsExportError, match="Cannot read"):
         load_export_config(tmp_path / "missing.json")
 
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")
-    with pytest.raises(ExportConfigError, match="not valid JSON"):
+    with pytest.raises(DocsExportError, match="not valid JSON"):
         load_export_config(bad)
 
-    bad.write_text(json.dumps({"account": "", "doc_export_map": {}}), encoding="utf-8")
-    with pytest.raises(ExportConfigError, match="account"):
-        load_export_config(bad)
+    for payload, match in [
+        (["not", "a", "dict"], "JSON object"),
+        ({"account": "", "doc_export_map": {"D": "docs/a.md"}}, "account"),
+        ({"account": "agy", "doc_export_map": {}}, "doc_export_map"),
+        ({"account": "agy", "doc_export_map": {"": "docs/a.md"}}, "Every entry"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "redirect_map": "bad"}, "redirect_map"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "drive_only_ids": "bad"}, "drive_only_ids"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "retired_files": "bad"}, "retired_files"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "accepted_only_files": "bad"}, "accepted_only_files"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "never_overwrite_files": "bad"}, "never_overwrite_files"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": "bad"}, "forbidden_substrings"),
+    ]:
+        bad.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(DocsExportError, match=match):
+            load_export_config(bad)
 
-    # CLI with neither --export nor --verify-gate -> exit 2
+    # Corrupt / malformed manifest raises DocsExportError (never raw json.JSONDecodeError).
+    mpath = tmp_path / "manifest.json"
+    mpath.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(DocsExportError, match="not valid JSON"):
+        load_manifest(mpath)
+
+    mpath.write_text(json.dumps(["list"]), encoding="utf-8")
+    with pytest.raises(DocsExportError, match="JSON object"):
+        load_manifest(mpath)
+
+    mpath.write_text(json.dumps({"version": 1}), encoding="utf-8")
+    with pytest.raises(DocsExportError, match="missing 'files'"):
+        load_manifest(mpath)
+
+
+def test_cli_export_verify_gate_and_exit_2_error_handling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1. Neither --export nor --verify-gate -> exit 2
     rc_usage = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(tmp_path / "none.json")])
     assert rc_usage == 2
     assert json.loads(capsys.readouterr().out)["output_state"] == "error"
 
-    # CLI --verify-gate on repo missing manifest -> exit 1 (gate_failed)
+    # 2. Missing config on --export -> exit 2 with JSON error + stderr prefix
+    rc_missing_cfg = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(tmp_path / "missing.json"), "--export"])
+    cap_missing = capsys.readouterr()
+    assert rc_missing_cfg == 2
+    assert json.loads(cap_missing.out)["output_state"] == "error"
+    assert cap_missing.err.startswith("docs_export: ")
+
+    # 3. --verify-gate on repo missing manifest -> exit 1 (gate_failed)
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "README.md").write_text("# Clean\n", encoding="utf-8")
     rc_fail = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(tmp_path / "none.json"), "--verify-gate"])
     assert rc_fail == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "gate_failed"
 
-    # Add valid manifest -> CLI --verify-gate returns 0
-    (tmp_path / MANIFEST_REL_PATH).write_text(
-        json.dumps({"version": 1, "files": {"docs/README.md": {"applied_suggestion_ids": []}}}),
+    # 4. --export happy path via mocked runner + clean gate -> exit 0
+    cfg_file = tmp_path / "cfg.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "account": "agy",
+                "doc_export_map": {"DOC_HOME_1234567890": "docs/README.md"},
+            }
+        ),
         encoding="utf-8",
     )
-    rc_ok = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(tmp_path / "none.json"), "--verify-gate"])
-    assert rc_ok == 0
-    assert json.loads(capsys.readouterr().out)["output_state"] == "ok"
+
+    def _fake_runner(args: list[str]) -> dict[str, Any]:
+        if args[0] == "export":
+            return {"export_mode": "docs_suggestions_applied", "applied_suggestion_ids": ["suggest.a1"], "markdown": "# Home\n"}
+        if args[0] == "read":
+            return {"suggestions": []}
+        raise AssertionError(args)
+
+    monkeypatch.setattr(mod, "make_subprocess_runner", lambda _bin, _acct: _fake_runner)
+    rc_exp = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(cfg_file), "--nn-gdocs-bin", "/fake/nn-gdocs", "--export"])
+    cap_exp = capsys.readouterr()
+    assert rc_exp == 0
+    out_exp = json.loads(cap_exp.out)
+    assert out_exp["output_state"] == "ok"
+    assert out_exp["export"]["exported_count"] == 1
+    assert out_exp["gate"]["ok"] is True
+
+    # 5. Corrupt manifest on --export -> caught cleanly as DocsExportError (exit 2, no traceback!)
+    (tmp_path / MANIFEST_REL_PATH).write_text("{corrupt", encoding="utf-8")
+    rc_corrupt = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(cfg_file), "--nn-gdocs-bin", "/fake/nn-gdocs", "--export"])
+    cap_corrupt = capsys.readouterr()
+    assert rc_corrupt == 2
+    assert json.loads(cap_corrupt.out)["output_state"] == "error"
+    assert "not valid JSON" in cap_corrupt.err
 
 
 def test_diff_manifests_handles_added_removed_files_and_ids() -> None:

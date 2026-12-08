@@ -54,8 +54,8 @@ INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 
-class ExportConfigError(Exception):
-    """Configuration, CLI, or nn-gdocs execution error (exit 2)."""
+class DocsExportError(Exception):
+    """Configuration, manifest, CLI, or nn-gdocs execution error (exit 2)."""
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
     chosen = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.is_file() else None) or shutil.which("nn-gdocs")
     if not chosen:
-        raise ExportConfigError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
+        raise DocsExportError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
     return chosen
 
 
@@ -84,38 +84,38 @@ def load_export_config(path: Path) -> ExportConfig:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
-        raise ExportConfigError(f"Cannot read export config {path}: {exc}") from exc
+        raise DocsExportError(f"Cannot read export config {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise ExportConfigError(f"Export config {path} is not valid JSON: {exc}") from exc
+        raise DocsExportError(f"Export config {path} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ExportConfigError(f"Export config {path} must be a JSON object.")
+        raise DocsExportError(f"Export config {path} must be a JSON object.")
 
     account = str(raw.get("account") or "").strip()
     if not account:
-        raise ExportConfigError("Export config 'account' must be a non-empty string.")
+        raise DocsExportError("Export config 'account' must be a non-empty string.")
 
     raw_map = raw.get("doc_export_map")
     if not isinstance(raw_map, dict) or not raw_map:
-        raise ExportConfigError("Export config 'doc_export_map' must be a non-empty object mapping doc_id -> repo_rel_path.")
+        raise DocsExportError("Export config 'doc_export_map' must be a non-empty object mapping doc_id -> repo_rel_path.")
     doc_export_map: dict[str, str] = {}
     for did, rel in raw_map.items():
         if not isinstance(did, str) or not did.strip() or not isinstance(rel, str) or not rel.strip():
-            raise ExportConfigError("Every entry in 'doc_export_map' must map a non-empty doc ID to a non-empty relative path.")
+            raise DocsExportError("Every entry in 'doc_export_map' must map a non-empty doc ID to a non-empty relative path.")
         doc_export_map[did.strip()] = rel.strip()
 
     raw_redir = raw.get("redirect_map") or {}
     if not isinstance(raw_redir, dict):
-        raise ExportConfigError("Export config 'redirect_map' must be a JSON object.")
+        raise DocsExportError("Export config 'redirect_map' must be a JSON object.")
     redirect_map = {str(k).strip(): str(v).strip() for k, v in raw_redir.items() if str(k).strip() and str(v).strip()}
 
     raw_drive_only = raw.get("drive_only_ids") or []
     if not isinstance(raw_drive_only, list):
-        raise ExportConfigError("Export config 'drive_only_ids' must be a list of doc IDs.")
+        raise DocsExportError("Export config 'drive_only_ids' must be a list of doc IDs.")
     drive_only_ids = frozenset(str(x).strip() for x in raw_drive_only if str(x).strip())
 
     raw_retired = raw.get("retired_files") or []
     if not isinstance(raw_retired, list):
-        raise ExportConfigError("Export config 'retired_files' must be a list of repo-relative paths.")
+        raise DocsExportError("Export config 'retired_files' must be a list of repo-relative paths.")
     retired_files = tuple(str(x).strip() for x in raw_retired if str(x).strip())
 
     raw_accepted_only = raw.get("accepted_only_files")
@@ -124,7 +124,7 @@ def load_export_config(path: Path) -> ExportConfig:
     elif isinstance(raw_accepted_only, list):
         accepted_only_files = frozenset(str(x).strip() for x in raw_accepted_only if str(x).strip())
     else:
-        raise ExportConfigError("Export config 'accepted_only_files' must be a list of paths.")
+        raise DocsExportError("Export config 'accepted_only_files' must be a list of paths.")
 
     raw_never = raw.get("never_overwrite_files")
     if raw_never is None:
@@ -132,11 +132,11 @@ def load_export_config(path: Path) -> ExportConfig:
     elif isinstance(raw_never, list):
         never_overwrite_files = frozenset(str(x).strip() for x in raw_never if str(x).strip())
     else:
-        raise ExportConfigError("Export config 'never_overwrite_files' must be a list of paths.")
+        raise DocsExportError("Export config 'never_overwrite_files' must be a list of paths.")
 
     raw_forbidden = raw.get("forbidden_substrings") or []
     if not isinstance(raw_forbidden, list):
-        raise ExportConfigError("Export config 'forbidden_substrings' must be a list of strings.")
+        raise DocsExportError("Export config 'forbidden_substrings' must be a list of strings.")
     forbidden_substrings = tuple(str(x) for x in raw_forbidden if isinstance(x, str) and x)
 
     return ExportConfig(
@@ -159,16 +159,16 @@ def make_subprocess_runner(nn_gdocs_bin: str, account: str) -> GdocsRunner:
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ExportConfigError(f"Failed to run {' '.join(cmd)}: {exc}") from exc
+            raise DocsExportError(f"Failed to run {' '.join(cmd)}: {exc}") from exc
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "").strip()
-            raise ExportConfigError(f"nn-gdocs exited {proc.returncode} for {' '.join(args)}: {err[:400]}")
+            raise DocsExportError(f"nn-gdocs exited {proc.returncode} for {' '.join(args)}: {err[:400]}")
         try:
             data = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
-            raise ExportConfigError(f"nn-gdocs returned invalid JSON for {' '.join(args)}: {exc}") from exc
+            raise DocsExportError(f"nn-gdocs returned invalid JSON for {' '.join(args)}: {exc}") from exc
         if not isinstance(data, dict):
-            raise ExportConfigError(f"nn-gdocs returned non-object JSON for {' '.join(args)}.")
+            raise DocsExportError(f"nn-gdocs returned non-object JSON for {' '.join(args)}.")
         return data
 
     return _run
@@ -246,12 +246,17 @@ def load_manifest(path: Path) -> dict[str, list[str]]:
     """Read ``docs/export-manifest.json`` into ``{repo_rel_path: sorted_suggestion_ids}``."""
     if not path.exists():
         return {}
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DocsExportError(f"Cannot read manifest {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise DocsExportError(f"Manifest {path} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ExportConfigError(f"Manifest {path} must be a JSON object.")
+        raise DocsExportError(f"Manifest {path} must be a JSON object.")
     files_obj = raw.get("files")
     if not isinstance(files_obj, dict):
-        raise ExportConfigError(f"Manifest {path} missing 'files' object.")
+        raise DocsExportError(f"Manifest {path} missing 'files' object.")
     out: dict[str, list[str]] = {}
     for rel, entry in files_obj.items():
         if isinstance(entry, dict):
@@ -311,25 +316,20 @@ def export_docs(
     manifest_path = repo_root / MANIFEST_REL_PATH
     previous_manifest = load_manifest(manifest_path)
 
-    removed_retired: list[str] = []
-    for old_rel in config.retired_files:
-        p = repo_root / old_rel
-        if p.exists():
-            p.unlink()
-            removed_retired.append(old_rel)
-
+    # Fetch and validate every Drive export before modifying disk (so a mid-run Drive error
+    # never deletes retired files or leaves a half-written tree).
+    staged_files: list[tuple[str, str]] = []
     applied_by_file: dict[str, list[str]] = {}
-    exported_files: list[str] = []
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
         if repo_rel in config.never_overwrite_files or repo_rel in config.accepted_only_files:
             continue
         res = runner(["export", doc_id, "--pending-suggestions", "apply"])
         mode = res.get("export_mode")
         if mode != "docs_suggestions_applied":
-            raise ExportConfigError(f"Expected export_mode='docs_suggestions_applied' for {repo_rel}, got {mode!r}.")
+            raise DocsExportError(f"Expected export_mode='docs_suggestions_applied' for {repo_rel}, got {mode!r}.")
         markdown = res.get("markdown")
         if not isinstance(markdown, str):
-            raise ExportConfigError(f"Missing markdown string in nn-gdocs export response for {repo_rel}.")
+            raise DocsExportError(f"Missing markdown string in nn-gdocs export response for {repo_rel}.")
         sids = sorted(str(s) for s in (res.get("applied_suggestion_ids") or []))
         applied_by_file[repo_rel] = sids
 
@@ -340,10 +340,19 @@ def export_docs(
             redirect_map=config.redirect_map,
             drive_only_ids=config.drive_only_ids,
         )
+        staged_files.append((repo_rel, rewritten))
+
+    for repo_rel, rewritten in staged_files:
         out_path = repo_root / repo_rel
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rewritten, encoding="utf-8")
-        exported_files.append(repo_rel)
+
+    removed_retired: list[str] = []
+    for old_rel in config.retired_files:
+        p = repo_root / old_rel
+        if p.exists():
+            p.unlink()
+            removed_retired.append(old_rel)
 
     manifest_diff = diff_manifests(previous_manifest, applied_by_file)
     manifest_payload = build_manifest_payload(applied_by_file, accepted_only_files=config.accepted_only_files)
@@ -351,7 +360,7 @@ def export_docs(
     manifest_path.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     return {
-        "exported_count": len(exported_files),
+        "exported_count": len(staged_files),
         "docs_with_applied_suggestions": sum(1 for v in applied_by_file.values() if v),
         "total_applied_suggestion_ids": sum(len(v) for v in applied_by_file.values()),
         "removed_retired_files": removed_retired,
@@ -430,7 +439,7 @@ def verify_export_gate(
                 errors.append(f"FORBIDDEN SUBSTRING in {MANIFEST_REL_PATH}: {needle!r}")
         try:
             manifest_files = load_manifest(manifest_path)
-        except (ExportConfigError, json.JSONDecodeError) as exc:
+        except DocsExportError as exc:
             errors.append(f"INVALID MANIFEST {MANIFEST_REL_PATH}: {exc}")
         else:
             on_disk_docs = {p.relative_to(repo_root).as_posix() for p in sorted(docs_dir.glob("*.md"))} if docs_dir.exists() else set()
@@ -442,7 +451,7 @@ def verify_export_gate(
     checked_suggestions = 0
     if check_drive_suggestions:
         if config is None or runner is None:
-            raise ExportConfigError("--check-drive-suggestions requires both export config and nn-gdocs runner.")
+            raise DocsExportError("--check-drive-suggestions requires both export config and nn-gdocs runner.")
         for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
             if repo_rel in config.never_overwrite_files:
                 continue
@@ -474,9 +483,10 @@ def verify_export_gate(
                 del_str = "".join(parts["deletion"]).strip()
                 ins_str = "".join(parts["insertion"]).strip()
                 if del_str and ins_str:
-                    mashed = f"{del_str}{ins_str}"
-                    if len(mashed) >= 8 and mashed in exported_text:
-                        errors.append(f"MASHED SUGGESTION ({sid}) in {repo_rel}: {mashed[:80]!r}")
+                    for mashed in (f"{del_str}{ins_str}", f"{ins_str}{del_str}"):
+                        if len(mashed) >= 8 and mashed in exported_text:
+                            errors.append(f"MASHED SUGGESTION ({sid}) in {repo_rel}: {mashed[:80]!r}")
+                            break
                 if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in exported_text:
                     errors.append(f"LEAKED PENDING INSERTION ({sid}) in {repo_rel}: {ins_str[:80]!r}")
 
@@ -550,7 +560,7 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
 
         print(json.dumps(result, indent=2))
         return 0
-    except ExportConfigError as exc:
+    except DocsExportError as exc:
         msg = " ".join(str(exc).split())
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         print(json.dumps({"output_state": "error", "reasons": [msg]}))
