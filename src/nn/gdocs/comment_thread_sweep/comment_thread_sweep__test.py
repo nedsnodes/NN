@@ -446,6 +446,17 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             "unverifiable_suggestion_mention",
         ),
         (
+            make_comment(
+                replies=[
+                    make_reply(author_id=CLAUDE_ID, content="Suggested. Left an edit on para 2.", create_time=iso_hours_ago(PST_NOW, 80.0)),
+                    make_reply(author_id=CLAUDE_ID, content="Done. Fixed typo.", create_time=iso_hours_ago(PST_NOW, 72.0)),
+                ]
+            ),
+            {},
+            set(),
+            "unverifiable_suggestion_mention",
+        ),
+        (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="suggested: suggest.acc1. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
             set(),

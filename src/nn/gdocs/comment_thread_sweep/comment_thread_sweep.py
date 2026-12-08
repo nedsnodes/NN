@@ -483,13 +483,16 @@ def evaluate_thread(
     if status_word == "Suggested" and not named_suggestions:
         reasons.append("suggested_reply_names_no_suggestion")
 
-    # Always run prose-mention check on the text remaining AFTER removing named suggest.<id> tokens
-    # and a leading status word, so "Done: suggest.x accepted; I also left a suggestion on para 3"
-    # fails closed while "Suggested: suggest.x" does not.
-    if any(
-        _PROSE_SUGGESTION_RE.search(_SUGGESTION_ID_RE.sub("", _STATUS_PREFIX_RE.sub("", text.strip(), count=1)))
-        for text in agent_tail_texts
-    ):
+    # Always run prose-mention check on the text remaining AFTER removing named suggest.<id> tokens,
+    # so "Done: suggest.x accepted; I also left a suggestion on para 3" fails closed. A leading
+    # status word is stripped only from a reply that names a suggest.<id>, so "Suggested: suggest.x"
+    # passes while an unindexed "Suggested. Left an edit." anywhere in the tail still fails closed.
+    def _prose_after_ids(text: str) -> str:
+        if _SUGGESTION_ID_RE.search(text):
+            text = _STATUS_PREFIX_RE.sub("", text.strip(), count=1)
+        return _SUGGESTION_ID_RE.sub("", text)
+
+    if any(_PROSE_SUGGESTION_RE.search(_prose_after_ids(text)) for text in agent_tail_texts):
         reasons.append("unverifiable_suggestion_mention")
 
     # Condition 4: at least min_age_hours (>= 48h) elapsed since anchor_time.
