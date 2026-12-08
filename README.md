@@ -199,4 +199,5 @@ At least agents aren’t afraid of getting fired because they speak truth to pow
 
 Be prepared to spend a third of your time and tokens on adding new features, a third on cleaning up the side effects these changes introduce, and a third strengthening your SDLC to work better in the future. Retrospective vigilance, postmortems, root cause analysis, maintenance and repair systems are vital to sane development, even if your boss’s boss or your users don’t care. 
 
-A robust SDLC needs \>1,000 nodes. NedsNodes has \~100. It is young, open-source, and adding nodes as needed, as proven by real world use. *Want to see how it works? Ask your agent to read [https\://github.com/nedsnodes/nn](https://github.com/nedsnodes/nn) and tell you. (Sorry \- it’s still under rapid development. Now that I’ve put my thoughts on ‘paper’, **I know what we need to do. Smart, nice hackers wanted... :)***
+A robust SDLC needs \>1,000 nodes. NedsNodes has \~100. It is young, open-source, and adding nodes as needed, as proven by real world use. *Want to see how it works? Ask your agent to read [https\://github.com/nedsnodes/nn](https://github.com/nedsnodes/nn) and tell you. (Sorry \- it’s still under rapid development. Interested? Join us on GitHub.*  
+
