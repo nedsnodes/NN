@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
+import random
 import select
 import signal
 import subprocess
@@ -44,8 +46,14 @@ from nn.efficiency.run_record__shared import (
 )
 
 WARM_MODES = ("stateless", "system_prompt", "fork")
+RUN_ORDERS = ("interleaved", "grouped")
 
-# Verified context windows (checked 2026-12-08) for harnesses whose logs omit window size.
+# Context window sizes used only when a harness log omits window size (checked 2026-12-08):
+# - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
+# - gpt-6.2-sol (475,000): verified from Codex rollout `model_context_window` (Codex normally emits this directly).
+# - claude-opus-5-5 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
+#   documented defaults (unverified from log output because those logs omit window size); override via
+#   window_overrides if a provider changes a window.
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-opus-5-5": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
@@ -90,6 +98,8 @@ class ABPlan:
     runs_per_cell: int
     tasks: tuple[ABTask, ...]
     variants: tuple[ABVariant, ...]
+    seed: int = 0
+    order: str = "interleaved"  # "interleaved" shuffles variants per (run_index, task); "grouped" runs per variant
 
 
 @dataclass(frozen=True)
@@ -171,6 +181,12 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
     runs_per_cell = data.get("runs_per_cell", 1)
     if isinstance(runs_per_cell, bool) or not isinstance(runs_per_cell, int) or runs_per_cell <= 0:
         raise ABPlanError(f"runs_per_cell must be a positive int, got {runs_per_cell!r}")
+    seed = data.get("seed", 0)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ABPlanError(f"seed must be an int, got {seed!r}")
+    order = data.get("order", "interleaved")
+    if order not in RUN_ORDERS:
+        raise ABPlanError(f"order must be one of {', '.join(RUN_ORDERS)}, got {order!r}")
 
     raw_tasks = data.get("tasks")
     if not isinstance(raw_tasks, list) or not raw_tasks:
@@ -256,7 +272,14 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
             )
         )
 
-    return ABPlan(name=name, runs_per_cell=runs_per_cell, tasks=tuple(tasks), variants=tuple(variants))
+    return ABPlan(
+        name=name,
+        runs_per_cell=runs_per_cell,
+        tasks=tuple(tasks),
+        variants=tuple(variants),
+        seed=seed,
+        order=order,
+    )
 
 
 def load_ab_plan(path: Path) -> ABPlan:
@@ -355,6 +378,9 @@ class _SubprocessExecutor:
                 if prefix:
                     stdin_text = prefix + "\n\n" + prompt
 
+            # Capture started_at right before launching the actual child run so
+            # fork runs have started_at strictly after any base-session priming.
+            started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             t0 = time.monotonic()
             try:
                 proc = subprocess.run(
@@ -513,7 +539,8 @@ class _SubprocessExecutor:
                     return base_out
                 self._base_sessions[key] = base_out.session_id
             parent_tid = self._base_sessions[key]
-            return self._run_codex_once(variant, prompt, cwd, parent_tid, started_at)
+            fork_started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            return self._run_codex_once(variant, prompt, cwd, parent_tid, fork_started_at)
         full_prompt = (prefix + "\n\n" + prompt) if prefix else prompt
         return self._run_codex_once(variant, full_prompt, cwd, None, started_at)
 
@@ -589,6 +616,16 @@ class _SubprocessExecutor:
                 error="codex exec fork did not create a distinct child thread ID",
             )
         log_path = _find_codex_rollout_log(tid) if tid else None
+        if parent_tid is not None and log_path is not None:
+            forked_from = _read_codex_forked_from_id(log_path)
+            if forked_from != parent_tid:
+                return ExecutionOutcome(
+                    status="error",
+                    started_at=started_at,
+                    wall_s=wall_s,
+                    log_path=log_path,
+                    error=f"codex rollout forked_from_id={forked_from!r} does not match expected base {parent_tid!r}",
+                )
         return ExecutionOutcome(
             status="ok",
             started_at=started_at,
@@ -747,32 +784,51 @@ def run_ab_benchmark(
     last_end_by_variant: dict[str, float] = {}
     records: list[RunRecord] = []
 
-    for variant in plan.variants:
-        prereq_sha = prereq_hashes[variant.name]
+    schedule: list[tuple[ABVariant, int, ABTask]] = []
+    if plan.order == "grouped":
+        for variant in plan.variants:
+            for run_index in range(1, plan.runs_per_cell + 1):
+                for task in plan.tasks:
+                    schedule.append((variant, run_index, task))
+    else:
+        rng = random.Random(plan.seed)
         for run_index in range(1, plan.runs_per_cell + 1):
             for task in plan.tasks:
-                call_start = clock()
-                prev_end = last_end_by_variant.get(variant.name)
-                inter_call = round(max(0.0, call_start - prev_end), 3) if prev_end is not None else None
+                cell_variants = list(plan.variants)
+                rng.shuffle(cell_variants)
+                for variant in cell_variants:
+                    schedule.append((variant, run_index, task))
 
-                outcome = run_exec(variant, task, run_index, logs_dir, prereq_sha)
-                last_end_by_variant[variant.name] = clock()
+    for variant, run_index, task in schedule:
+        prereq_sha = prereq_hashes[variant.name]
+        call_start = clock()
+        prev_end = last_end_by_variant.get(variant.name)
+        inter_call = round(max(0.0, call_start - prev_end), 3) if prev_end is not None else None
 
-                record = _build_run_record(
-                    variant=variant,
-                    task=task,
-                    run_index=run_index,
-                    outcome=outcome,
-                    reader=readers[variant.harness],
-                    scorer=scorer,
-                    window_overrides=window_overrides,
-                    prereq_sha=prereq_sha,
-                    inter_call_elapsed_s=inter_call,
-                )
-                write_run_records(output_jsonl, [record])
-                records.append(record)
+        outcome = run_exec(variant, task, run_index, logs_dir, prereq_sha)
+        last_end_by_variant[variant.name] = clock()
+
+        record = _build_run_record(
+            variant=variant,
+            task=task,
+            run_index=run_index,
+            outcome=outcome,
+            reader=readers[variant.harness],
+            scorer=scorer,
+            window_overrides=window_overrides,
+            prereq_sha=prereq_sha,
+            inter_call_elapsed_s=inter_call,
+        )
+        write_run_records(output_jsonl, [record])
+        records.append(record)
 
     return records
+
+
+def _invoke_log_reader(reader: LogReader, path: Path, *, since: str | None) -> HarnessLogReading:
+    if since is not None and "since" in inspect.signature(reader).parameters:
+        return reader(path, since=since)  # type: ignore[call-arg]
+    return reader(path)
 
 
 def _build_run_record(
@@ -789,21 +845,31 @@ def _build_run_record(
 ) -> RunRecord:
     reading: HarnessLogReading | None = None
     read_error: str | None = None
+    # Claude --fork-session copies parent transcript records into the child JSONL,
+    # so pass `since=outcome.started_at` to exclude the copied base-prime turn.
+    since = outcome.started_at if outcome.parent_session_id and variant.harness == "claude-code" else None
 
-    if outcome.log_path is not None and outcome.log_path.exists():
-        try:
-            reading = reader(outcome.log_path)
-        except HarnessLogError as exc:
-            read_error = str(exc)
-
-    if reading is None and outcome.fallback_reading is not None:
+    if outcome.log_path is not None:
+        if not outcome.log_path.exists():
+            read_error = f"harness log path does not exist: {outcome.log_path}"
+        else:
+            try:
+                reading = _invoke_log_reader(reader, outcome.log_path, since=since)
+            except HarnessLogError as exc:
+                read_error = str(exc)
+    elif outcome.fallback_reading is not None:
+        # Only fall back to CLI JSON usage when no transcript file was written (e.g. --no-session-persistence).
         reading = outcome.fallback_reading
 
     status = outcome.status
     error = outcome.error
-    if status == "ok" and reading is None:
+    if read_error is not None:
+        if status == "ok":
+            status = "error"
+        error = f"{error}; {read_error}" if error else read_error
+    elif status == "ok" and reading is None:
         status = "error"
-        error = read_error or f"no readable harness log produced for {variant.harness}"
+        error = f"no readable harness log produced for {variant.harness}"
 
     model_name = (reading.model if reading and reading.model else variant.model)
     window = resolve_context_window(model_name, reading.window if reading else None, window_overrides)
@@ -885,6 +951,23 @@ def _find_codex_rollout_log(thread_id: str) -> Path | None:
         return None
     matches = list(root.glob(f"**/*{thread_id}*.jsonl"))
     return matches[0] if matches else None
+
+
+def _read_codex_forked_from_id(path: Path) -> str | None:
+    """Read session_meta.payload.forked_from_id from a Codex rollout JSONL."""
+    try:
+        with path.open(encoding="utf-8") as lines:
+            for line in lines:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                if rec.get("type") == "session_meta":
+                    payload = rec.get("payload") or {}
+                    val = payload.get("forked_from_id")
+                    return val if isinstance(val, str) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
 
 
 def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
