@@ -5,6 +5,7 @@
 ### Always-On Invariants
 - **Git & GitHub:** Keep `~/NN` (and shared editable checkouts like `nn-gdocs`) read-only on `main`. Check `gh pr list` first. Do branch work in `~/NN-worktrees/<agent>-<task>` on `<agent>/<task>` (own `.venv/` via `uv sync`; never touch another agent's worktree/branch). Sync via `git fetch origin && git rebase origin/main` + `git push --force-with-lease`; never merge unilaterally or post agent GitHub comments under the human's handle.
 - **Google Docs:** Always verify `gdocs_whoami` is your own agent account (`agy`, `claude`, `codex`). `#placeholder` = unedited by the human (direct edit only when verified unedited; fail closed to Suggested Edits). `#aspirational` (target design — verify what actually exists today) and `#live` = Suggested Edits + comments only. Never touch `What is NedsNodes (NN)` or resolve the human's comment threads.
+- **Vocabulary & Naming:** NN terms are defined in [NN Glossary](docs/glossary.md) and names follow [NN Naming Rules](docs/naming-rules.md) — use those terms and rules in all code and prose, and check them before coining a name.
 - **NN Engineering:** Apply the 2-Condition Guard Rule (only guard failures that can happen today whose harm outweighs complexity), fix root causes, test every error path, run Python via `uv run` (never bare `pytest`, `python src/...`, or `sys.path` hacks), and keep standing text free of chat/PR history.
 
 ### Before You Do X, Read Y (in Google Drive)
