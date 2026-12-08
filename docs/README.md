@@ -1,65 +1,65 @@
-**Owner: documentation-expert · Status: #live · #suggest**  
-**Exports to:** `docs/README.md` in nedsnodes/NN.  
+**Owner: documentation-expert · Status: #live · #suggest**
+
+**Exports to:** `docs/README.md` in nedsnodes/NN.
+
 ---
 
- 
+**Summary:** This is the home page of the NN project. It lists all the top level NN documents.
 
-**Summary:** This is the home page of the NN project. It lists all the top level NN documents.   
 **Repositories:** [nedsnodes/NN](https://github.com/nedsnodes/NN) (main repo) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs) (Google Docs CLI/MCP tool) · [nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) (obsolete reference repo)
 
-How the doc system works (the doc graph, page titles and headers, statuses, and review tracking): [NN Documentation HLD](./documentation-hld.md). Status and review tags are defined in [NN Tags__glossary](./tags__glossary.md).
+How the doc system works (the doc graph, page titles and headers, statuses, and review tracking): [NN Documentation\_\_hld](./documentation__hld.md). Status and review tags are defined in [NN Tags\_\_glossary](./tags__glossary.md).
 
 ---
 
 ## Start Here
 
-| Document | Summary |
-| :---- | :---- |
+| **Document** | **Summary** |
+| --- | --- |
 | NN User Tasks | **Everything that needs Ned: docs to open, decisions waiting, things only he can do, and what was done today. Kept by nn-leader. Drive-only: left out of the Git export.** |
 | [What is NedsNodes (NN)](../README.md) | SDLC 2.0 overview (AI + BI/CPC + CI + HI) and why NN rebuilds SDLC as modular state machines |
-| [NN AGENTS.md (Draft)](../AGENTS.md) | Concise standing agent rules destined for ~/NN/AGENTS.md (shrinks as ruff/CI take over) |
-| [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (CPC, nodes, \$states, cold-read, guard rules, hack) |
+| [NN AGENTS.md (Draft)](../AGENTS.md) | Concise standing agent rules destined for \~/NN/AGENTS.md (shrinks as ruff/CI take over) |
+| [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (CPC, nodes, $states, cold-read, guard rules, hack) |
 | [NN Goals](./goals.md) | One-page agent summary of NN's goals and principles; read it first |
 
 ## Core Architecture & Naming
 
-| Document | Summary |
-| :---- | :---- |
+| **Document** | **Summary** |
+| --- | --- |
 | [NN Agents Roster](./named-agents-roster.md) | Mutable roster of long-lived named agents, areas of responsibility, and GitHub identities |
 | [NN Citations](./citations.md) | How to cite GHIs, PRs, commits, files, docs and rulings so a reader can find them in one step |
-| [NN Directory Structure](./directory-structure.md) | Checkout layout (~/NN, ~/NN-worktrees/), src/nn/\<system\>/\<node\>/ package layout, co-located tests |
+| [NN Directory Structure](./directory-structure.md) | Checkout layout (\~/NN, \~/NN-worktrees/), src/nn/\<system\>/\<node\>/ package layout, co-located tests |
 | [NN Enforcement Ladder](./enforcement-ladder.md) | The six rungs for enforcing a rule, from impossible-by-structure down to prose alone |
-| [NN File Subtypes__glossary](./file-subtypes__glossary.md) | Canonical __\<subtype\> suffixes for Python, CPC, and Markdown files |
-| [NN Glossary__hld](./glossary__hld.md) | Why and how NN builds its glossaries: single-definition rule, which glossary a term goes in, entry format |
-| [NN Naming Rules](./naming-rules.md) | Global grep/glob-unique naming rules (files, dirs, symbols, branches, PRs, __subtypes, \$states, #tags, GHIs) |
-| [NN Tags__glossary](./tags__glossary.md) | Lowercase #kebab-case tag syntax, JSON stripping rules, and core NN 2.0 tags |
+| [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) | Canonical \_\_\<subtype\> suffixes for Python, CPC, and Markdown files |
+| [NN Glossary\_\_hld](./glossary__hld.md) | Why and how NN builds its glossaries: single-definition rule, which glossary a term goes in, entry format |
+| [NN Naming Rules](./naming-rules.md) | Global grep/glob-unique naming rules (files, dirs, symbols, branches, PRs, \_\_subtypes, $states, #tags, GHIs) |
+| [NN Tags\_\_glossary](./tags__glossary.md) | Lowercase #kebab-case tag syntax, JSON stripping rules, and core NN 2.0 tags |
 | [NN Weak Names](./weak-names.md) | #placeholder log of ambiguous/conflicting names to batch-clean later |
 
 ## Reviews, Workflows & Multi-Agent Operations
 
-| Document | Summary |
-| :---- | :---- |
-| [**NN Agent Instructions**](./agent-instructions.md) | **Where each kind of agent instruction belongs (AGENTS.md, prompts, __instructions.md, task files) and when to use it** |
-| [NN Code Review__hld](./code-review__hld.md) | Design of NN's code review system: two-stage cross-family funnel, separation of duties, #paranoia triage, and 3-round rewrite rule |
-| [NN Code Review__runbook](./code-review__runbook.md) | Step-by-step PR review runbook: pre-flight, Stage 1/2 funnel, brief checklist, #paranoia triage, incremental verification, and approval |
-| [NN Documentation HLD](./documentation-hld.md) | Design of the doc system: doc graph, page titles, headers, statuses, and review tracking |
-| [NN Google Docs__runbook](./google-docs__runbook.md) | Page-editor rules: virgin vs. human-edited pages, clickable links, Pageless + wide tables, suggestion hygiene, cold-read before review |
-| [NN Named Agents Lifecycle](./named-agents-lifecycle.md) | #placeholder lifecycle, canonical worktree naming (mac-2-expert -\> ~/NN-worktrees/mac-2), per-task topic branches |
-| [NN Prose Code Data HLD](./prose-code-data-hld.md) | How NN handles prose, code, and data: Google-Docs-to-docs/ prose track, Git PR/test/merge code track, and versioned vs. runtime data boundaries |
-| [NN Prose Review__runbook](./prose-review__runbook.md) | Prose review runbook: fast vs. full cross-family cold-reads, copy-paste commands/prompt template, warm-start, two-step live hybrid, and 3-round rewrite rule |
+| **Document** | **Summary** |
+| --- | --- |
+| [**NN Agent Instructions**](./agent-instructions.md) | **Where each kind of agent instruction belongs (AGENTS.md, prompts, \_\_instructions.md, task files) and when to use it** |
+| [NN Code Review\_\_hld](./code-review__hld.md) | Design of NN's code review system: two-stage cross-family funnel, separation of duties, #paranoia triage, and 3-round rewrite rule |
+| [NN Code Review\_\_runbook](./code-review__runbook.md) | Step-by-step PR review runbook: pre-flight, Stage 1/2 funnel, brief checklist, #paranoia triage, incremental verification, and approval |
+| [NN Documentation\_\_hld](./documentation__hld.md) | Design of the doc system: doc graph, page titles, headers, statuses, and review tracking |
+| [NN Google Docs\_\_runbook](./google-docs__runbook.md) | Page-editor rules: virgin vs. human-edited pages, clickable links, Pageless + wide tables, suggestion hygiene, cold-read before review |
+| [NN Named Agents Lifecycle](./named-agents-lifecycle.md) | #placeholder lifecycle, canonical worktree naming (mac-2-expert -\> \~/NN-worktrees/mac-2), per-task topic branches |
+| [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) | How NN handles prose, code, and data: Google-Docs-to-docs/ prose track, Git PR/test/merge code track, and versioned vs. runtime data boundaries |
+| [NN Prose Review\_\_runbook](./prose-review__runbook.md) | Prose review runbook: fast vs. full cross-family cold-reads, copy-paste commands/prompt template, warm-start, two-step live hybrid, and 3-round rewrite rule |
 | [NN Root Cause](./root-cause.md) | What a root cause is, how to find one, and how root-cause fixes, point fixes, workarounds and hacks differ |
 | [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) | Zero-context vs onboarded cold readers, and warm-starting them without leakage: design, experiments and measured results |
-| [NN Working with Other Agents HLD](./working-with-other-agents-hld.md) | Calling subagents/CLIs (headless prompts, cold-read briefs), async peer coordination (scratchpad watch/entry-post), and Codex/Antigravity/Claude gotchas |
+| [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) | Calling subagents/CLIs (headless prompts, cold-read briefs), async peer coordination (scratchpad watch/entry-post), and Codex/Antigravity/Claude gotchas |
 
 ## Setup & Tooling
 
-| Document | Summary |
-| :---- | :---- |
+| **Document** | **Summary** |
+| --- | --- |
 | [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) | Rung 1 separation of duties, two main GitHub Rulesets, mac-agy, fine-grained PATs, gh auth setup-git |
 | [NN Machine Setup (Mac & ned-box)](./machine-setup.md) | Dual-machine topology (Mac + ned-box), canonical paths, per-worktree .venv/, and bootstrap order |
 | [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) | uv workflow commands, pyproject.toml (--import-mode=importlib), ruff TID251 + CI enforcement |
 | [NN Setup Checklist](./setup-checklist.md) | Human-only upfront choices, repo + OAuth/MCP bootstrap flow, and sharp gotchas (links to nedsnodes/nn-gdocs) |
 | [NN Skills List](./skills-list.md) | The /skills NN needs, what each does, and its status |
-| [NN Tool Writing__runbook](./tool-writing__runbook.md) | How to write an NN tool or cpc-tool: one entry point, JSON output and exit codes, messages to agents, dry-runs, guards, secrets and tests |
+| [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) | How to write an NN tool or cpc-tool: one entry point, JSON output and exit codes, messages to agents, dry-runs, guards, secrets and tests |
 | [NN Tools List](./tools-list.md) | The programs, hooks and wrappers NN has or needs, with status and owner |
-

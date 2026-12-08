@@ -6,8 +6,8 @@ Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN
 
 The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a CPC-based skill puts its mechanical steps in code and leaves only judgment to the model. None of these is built yet in NN 2.0.
 
-| Skill | What it does | Status |
-| :---- | :---- | :---- |
+| **Skill** | **What it does** | **Status** |
+| --- | --- | --- |
 | **/advisor-consult** | **Lets agy and codex do what Claude Code's advisor tool does: before committing to an approach and again before declaring done, send the task, plan and evidence to the strongest model in the agent's own family (for codex, gpt-6.2-astra; for agy, the top Gemini tier) and act on its advice. The skill builds the context bundle, because unlike Claude's advisor no transcript is forwarded automatically. Worth measuring like NN Warm-Start Cold Readers: with and without the consult, scored on review findings and cost** | **#aspirational** |
 | /cold-read | CPC-based skill that improves the clarity and precision of prose, regenerating sloppy prose into high-quality technical writing (see [NN How to Do a Cold Read](./prose-review__runbook.md)) | #aspirational |
 | /explain | Re-explains a message the reader couldn't follow | #aspirational |

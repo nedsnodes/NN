@@ -12,8 +12,8 @@ A rule is a do-or-don't instruction written as text. An enforcement program is c
 
 ## 2. The Six Rungs
 
-| Rung | Name | What it means | NN example |
-| :---- | :---- | :---- | :---- |
+| **Rung** | **Name** | **What it means** | **NN example** |
+| --- | --- | --- | --- |
 | 1 | Impossible | Structure or permissions prevent the bad state without a deliberate override | A GitHub ruleset that refuses direct pushes to main (#aspirational) |
 | 2 | Default | The right thing happens without anyone deciding | .gitignore keeps logs out of commits; pyproject.toml sets --import-mode=importlib |
 | 3 | Block | A program refuses at the moment of action | A pre-tool hook (a block-and-correct hard-block, soft-block or user-block); ruff TID251 failing CI |
@@ -25,14 +25,14 @@ Rungs 3 to 5 are where DIC (Detect-Instruct-Correct) and block-and-correct hooks
 
 ## 3. How to Use It
 
-- When you add a do-or-don't rule, put it on the highest rung that is practical. Rung 6 is a waiting room: a rule stays there only until it is mechanized. Governing principles, like those in [NN Goals](./goals.md), stay on rung 6 by design.  
+- When you add a do-or-don't rule, put it on the highest rung that is practical. Rung 6 is a waiting room: a rule stays there only until it is mechanized. Governing principles, like those in [NN Goals](./goals.md), stay on rung 6 by design.
 - When a rule on rung 6 keeps being broken, that is a root cause to fix by moving it up the ladder (see [NN Root Cause](./root-cause.md)).
 
 ## Gotchas
 
-- Rung 1 is "impossible by default", not absolutely impossible: any process holding an account's credentials can do what that account can.  
-- A block on file-write tools does not see writes made through the shell.  
-- Rung 5 needs an undo that exists and fast detection, before the damage is used downstream.  
+- Rung 1 is "impossible by default", not absolutely impossible: any process holding an account's credentials can do what that account can.
+- A block on file-write tools does not see writes made through the shell.
+- Rung 5 needs an undo that exists and fast detection, before the damage is used downstream.
 - AGENTS.md and CLAUDE.md are documentation, never enforcement: no program enforces them, and different machines may hold different copies.
 
 Reference (obsolete v1, for history only): [nedsnodes enforcement ladder](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-enforcement-ladder.md)

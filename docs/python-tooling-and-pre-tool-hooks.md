@@ -1,14 +1,14 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · **Status:** `#placeholder · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md (Draft)](../AGENTS.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN File Subtypes__glossary](./file-subtypes__glossary.md) · [NN Enforcement Ladder](./enforcement-ladder.md)
+**Index:** [NN Home](./README.md) *(this doc exports to* *`docs/python-tooling-and-pre-tool-hooks.md`**)* · **Owner:** `tools-manager` · **Status:** `#placeholder · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md (Draft)](../AGENTS.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Enforcement Ladder](./enforcement-ladder.md)
 
 ---
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the [NN Enforcement Ladder](./enforcement-ladder.md) and the 2-condition guard rule in [NN Glossary](./glossary.md)**, Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing__runbook](./tool-writing__runbook.md).
+**Per the** [**NN Enforcement Ladder**](./enforcement-ladder.md) **and the 2-condition guard rule in** [**NN Glossary**](./glossary.md), Python import and test rules are enforced by **`pyproject.toml`** **+** **`ruff`** **(****`TID251`****) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](./tool-writing__runbook.md).
 
-**Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md (Draft)](../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
+**Removal trigger for** **`AGENTS.md`** **Section 1:** Remove the temporary Commands block from [NN AGENTS.md (Draft)](../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 
 ## 1. Standard Commands (`nedsnodes/NN`)
 
@@ -16,26 +16,26 @@
 
 Because `~/NN` and `~/NN-worktrees/<worktree-name>` live on **local disk** (never SMB), each worktree uses its own isolated local `.venv/` via plain `uv`:
 
-| Step | Command | Notes |
-| :---- | :---- | :---- |
+| **Step** | **Command** | **Notes** |
+| --- | --- | --- |
 | **1. Install / sync deps** | `uv sync` | Creates/updates the worktree-local `.venv/` with an editable `src/nn/` install (never share one editable venv across concurrent worktrees) |
 | **2. Lint** | `uv run ruff check .` | Runs lint + `TID251` (`banned-api` banning `sys.path` mutations) across `src/nn/` and any future `tests/` |
 | **3. Run unit/integration tests** | `uv run pytest` | Discovers co-located `*__test.py` under `src/nn/<system>/<node>/` using `--import-mode=importlib`; excludes `*__canary_test.py` by default |
 | **4. Run canary tests (explicit)** | `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py` | Explicit opt-in for `*__canary_test.py` contract tests calling real external programs/APIs |
 | **5. Run module** | `uv run python -m nn.<system>.<module>` | Always run modules through `uv run`—never bare `python src/...` |
 
-- **SMB-mounted repos exception (e.g., `nn-gdocs` on a network drive):** Prefix `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/<repo>-venv"` **only** on that repo's `uv sync` command and invoke its CLI by full venv path—never export `UV_PROJECT_ENVIRONMENT` globally in `~/.zshrc` or `~/.bashrc`.
+- **SMB-mounted repos exception (e.g.,** **`nn-gdocs`** **on a network drive):** Prefix `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/<repo>-venv"` **only** on that repo's `uv sync` command and invoke its CLI by full venv path—never export `UV_PROJECT_ENVIRONMENT` globally in `~/.zshrc` or `~/.bashrc`.
 
 ## 2. Package, Test & Enforcement Configuration (`pyproject.toml` + CI)
 
-- **Package & test layout (settled):** Single top-level package `src/nn/<system>/<node>/` with co-located `<node>__test.py` beside each node's code, `<node>__prompt.md`, and `<node>__schema.json`. The top-level tests/ directory is reserved for tests that don't fit in one system.  
-- **Required `pyproject.toml` settings (to add in the first code PR):**  
-  - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]`.  
-  - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.  
-  - [tool.ruff]: line-length = 160. Run uv run ruff format . before every push, and CI checks it with uv run ruff format --check . Why 160: long lines keep a statement on one line, so grep and line-based edits see the whole call, and past 160 almost nothing changes (measured 2026-12-08: 12,583 lines at ruff's default of 88, 10,385 at 160, 10,262 at 320). Ned, 2026-12-08: "longer line limits are superior ... make it whatever is most efficient for agents to work on."  
+- **Package & test layout (settled):** Single top-level package `src/nn/<system>/<node>/` with co-located `<node>__test.py` beside each node's code, `<node>__prompt.md`, and `<node>__schema.json`. The top-level tests/ directory is reserved for tests that don't fit in one system.
+- **Required** **`pyproject.toml`** **settings (to add in the first code PR):**
+  - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]`.
+  - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.
+  - \[tool.ruff\]: line-length = 160. Run uv run ruff format . before every push, and CI checks it with uv run ruff format --check . Why 160: long lines keep a statement on one line, so grep and line-based edits see the whole call, and past 160 almost nothing changes (measured 2026-12-08: 12,583 lines at ruff's default of 88, 10,385 at 160, 10,262 at 320). Ned, 2026-12-08: "longer line limits are superior ... make it whatever is most efficient for agents to work on."
 - **Required CI status check contract (to add in the first code PR):** Define one GitHub Actions CI workflow (e.g., `.github/workflows/ci.yml` with job `lint-and-test` running `uv run ruff check .` and `uv run pytest`) and bind its exact check name into the `nn-main-review-required` ruleset (see [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)).
 
-| Check | Enforcement Layer | Scope & Rule |
-| :---- | :---- | :---- |
-| **Ban `sys.path.insert` / `sys.path.append` hacks** | `ruff` `TID251` in pre-commit + required GitHub CI check *(optional Claude `PreToolUse` for speed)* | Covers `claude`, `agy`, `codex`, and humans uniformly; fix package imports cleanly via `pyproject.toml` `src/nn/` layout |
-| **Isolate `*__canary_test.py` & prevent `sys.path` test pollution** | `pyproject.toml` (`[tool.pytest.ini_options]`) | `--import-mode=importlib` avoids pytest mutating `sys.path`; `--ignore-glob=*__canary_test.py` keeps routine `uv run pytest` fast and hermetic |
+| **Check** | **Enforcement Layer** | **Scope & Rule** |
+| --- | --- | --- |
+| **Ban** **`sys.path.insert`** **/** **`sys.path.append`** **hacks** | `ruff` `TID251` in pre-commit + required GitHub CI check *(optional Claude* *`PreToolUse`* *for speed)* | Covers `claude`, `agy`, `codex`, and humans uniformly; fix package imports cleanly via `pyproject.toml` `src/nn/` layout |
+| **Isolate** **`*__canary_test.py`** **& prevent** **`sys.path`** **test pollution** | `pyproject.toml` (`[tool.pytest.ini_options]`) | `--import-mode=importlib` avoids pytest mutating `sys.path`; `--ignore-glob=*__canary_test.py` keeps routine `uv run pytest` fast and hermetic |
