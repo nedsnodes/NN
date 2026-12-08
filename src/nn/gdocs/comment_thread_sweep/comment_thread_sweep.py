@@ -1,26 +1,30 @@
 """Auto-resolve human Google Docs comment threads that meet all four safety conditions.
 
 Plain code, no model. Scans Google Docs inside the configured NN Drive folder in
-deterministic order, always skipping the read-only manifesto ("What is NedsNodes (NN)").
+deterministic order, always skipping the read-only manifesto by configured doc ID
+(and title). Dry-run is the default; pass ``--apply`` to resolve threads.
 Touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
-  1. The final reply is an agent reply (not a REOPEN/system action) whose stripped text
-     starts with case-sensitive "Done" followed by word boundary/punctuation. ("Suggested"
-     replies stay out of scope even after acceptance.)
+  1. The final reply is an agent reply (not a REOPEN/system action, not deleted) whose
+     stripped text starts with case-sensitive "Done" followed by word boundary/punctuation.
+     ("Suggested" replies stay out of scope even after acceptance.)
   2. Every suggest.<id> named in agent replies since the last human post exists in
      suggestion_threads with status == ACCEPTED (and not in pending inline suggestions),
-     AND the tool fails closed if a Done reply mentions a suggestion in prose without
-     verifiable suggest.<id>(s) in that doc.
-  3. No human reply or REOPEN occurred after that agent Done reply.
+     AND the tool fails closed if any remaining text after stripping those IDs still
+     mentions a suggestion in prose.
+  3. No human reply, REOPEN, or post-Done edit of the head comment or a human reply
+     occurred after that agent Done reply, and every reply author is known.
   4. At least 48 hours (hard floor) have elapsed since max(last_agent_reply.createTime,
-     latest named suggestion ACCEPT time).
+     latest named suggestion ACCEPT reply createTime). If an accepted suggestion lacks an
+     explicit ACCEPT reply timestamp, fail closed with unknown_accept_time.
 
 Apply mode re-reads each doc immediately before resolving each thread and aborts that
 thread if anything changed, posts an audit reply stamped from the real system clock and
-active timezone, and caps closes per run at --max-close (default 20).
+active timezone (e.g. PST/PDT or UTC fallback), and caps closes per run at --max-close
+(default 20).
 
 Run via:
-    uv run python -m nn.gdocs.comment_thread_sweep --dry-run
-    uv run comment-thread-sweep --dry-run
+    uv run python -m nn.gdocs.comment_thread_sweep
+    uv run comment-thread-sweep --apply
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
 DEFAULT_MIN_AGE_HOURS = 48.0
@@ -46,6 +51,7 @@ DEFAULT_MAX_CLOSE = 20
 _SUBPROCESS_TIMEOUT_S = 60.0
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
+_TOOL_NAME = "comment_thread_sweep"
 
 _DONE_PREFIX_RE = re.compile(r"^Done(?:\b|[:.\-—\s])")
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
@@ -56,12 +62,17 @@ GdocsRunner = Callable[[list[str]], Any]
 
 
 class SweepError(Exception):
-    """Configuration, CLI, or nn-gdocs execution error."""
+    """Configuration, CLI, or nn-gdocs execution error (exit 2)."""
+
+
+class SweepNotFoundError(Exception):
+    """A specifically requested target (--doc) was not found in the folder (exit 1)."""
 
 
 @dataclass(frozen=True)
 class SweepConfig:
     folder_id: str
+    manifesto_doc_id: str
     human_user_ids: frozenset[str]
     agent_user_handles: dict[str, str]
     skip_doc_ids: frozenset[str] = field(default_factory=frozenset)
@@ -83,7 +94,7 @@ def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     )
     if not chosen:
         raise SweepError(
-            "Could not find nn-gdocs executable; pass --nn-gdocs-bin or set NN_GDOCS_BIN."
+            "Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN."
         )
     return chosen
 
@@ -96,7 +107,7 @@ def load_sweep_config(
     """Load and validate local comment-thread-sweep config (fails closed on bad config)."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise SweepError(f"Cannot read config file {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise SweepError(f"Config file {path} is not valid JSON: {exc}") from exc
@@ -111,6 +122,13 @@ def load_sweep_config(
     if not folder_id:
         raise SweepError("No Drive folder_id configured; set folder_id in config or pass --folder.")
 
+    manifesto_doc_id = raw.get("manifesto_doc_id")
+    if not isinstance(manifesto_doc_id, str) or not manifesto_doc_id.strip():
+        raise SweepError(
+            "Config manifesto_doc_id must be a non-empty doc ID string to protect the read-only manifesto."
+        )
+    manifesto_doc_id = manifesto_doc_id.strip()
+
     raw_humans = raw.get("human_user_ids")
     if not isinstance(raw_humans, list) or not raw_humans or not all(
         isinstance(uid, str) and uid.strip() for uid in raw_humans
@@ -119,21 +137,15 @@ def load_sweep_config(
     human_ids = frozenset(uid.strip() for uid in raw_humans)
 
     raw_agents = raw.get("agent_user_ids")
+    if not isinstance(raw_agents, dict) or not raw_agents:
+        raise SweepError(
+            "Config agent_user_ids must be a non-empty object mapping Google user IDs to agent handles."
+        )
     agent_handles: dict[str, str] = {}
-    if isinstance(raw_agents, dict):
-        for uid, handle in raw_agents.items():
-            if not isinstance(uid, str) or not uid.strip() or not isinstance(handle, str) or not handle.strip():
-                raise SweepError("Config agent_user_ids dict must map non-empty user IDs to non-empty handles.")
-            agent_handles[uid.strip()] = handle.strip()
-    elif isinstance(raw_agents, list):
-        for uid in raw_agents:
-            if not isinstance(uid, str) or not uid.strip():
-                raise SweepError("Config agent_user_ids list must contain non-empty user ID strings.")
-            agent_handles[uid.strip()] = uid.strip()
-    else:
-        raise SweepError("Config agent_user_ids must be a non-empty dict (user_id -> handle) or list.")
-    if not agent_handles:
-        raise SweepError("Config agent_user_ids must not be empty.")
+    for uid, handle in raw_agents.items():
+        if not isinstance(uid, str) or not uid.strip() or not isinstance(handle, str) or not handle.strip():
+            raise SweepError("Config agent_user_ids must map non-empty user IDs to non-empty handles.")
+        agent_handles[uid.strip()] = handle.strip()
 
     overlap = human_ids & set(agent_handles)
     if overlap:
@@ -144,7 +156,7 @@ def load_sweep_config(
     raw_skip_ids = raw.get("skip_doc_ids", [])
     if not isinstance(raw_skip_ids, list) or not all(isinstance(s, str) for s in raw_skip_ids):
         raise SweepError("Config skip_doc_ids must be a list of strings.")
-    skip_ids = frozenset(s.strip() for s in raw_skip_ids if s.strip())
+    skip_ids = frozenset(s.strip() for s in raw_skip_ids if s.strip()) | {manifesto_doc_id}
 
     raw_skip_titles = raw.get("skip_doc_titles", [])
     if not isinstance(raw_skip_titles, list) or not all(isinstance(s, str) for s in raw_skip_titles):
@@ -153,6 +165,7 @@ def load_sweep_config(
 
     return SweepConfig(
         folder_id=folder_id,
+        manifesto_doc_id=manifesto_doc_id,
         human_user_ids=human_ids,
         agent_user_handles=agent_handles,
         skip_doc_ids=skip_ids,
@@ -176,10 +189,17 @@ def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRun
                 text=True,
                 timeout=_SUBPROCESS_TIMEOUT_S,
             )
-        except FileNotFoundError as exc:
-            raise SweepError(f"nn-gdocs executable not found: {nn_gdocs_bin}") from exc
+        except OSError as exc:
+            raise SweepError(f"Failed to run nn-gdocs executable {nn_gdocs_bin}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s") from exc
+            if args and args[0] == "reply":
+                raise SweepError(
+                    f"nn-gdocs reply timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
+                    "may have already applied; run dry-run to check the thread before retrying."
+                ) from exc
+            raise SweepError(
+                f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s."
+            ) from exc
         if done.returncode != 0:
             err = (done.stderr or done.stdout).strip().splitlines()
             tail = err[-1] if err else f"exit code {done.returncode}"
@@ -205,6 +225,23 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
     if dt.tzinfo is None:
         return None
     return dt.astimezone(UTC)
+
+
+def resolve_now(now: datetime | None = None, tz_name: str | None = None) -> datetime:
+    """Resolve current wall-clock time in the requested or active timezone."""
+    tz_choice = (tz_name or os.environ.get("TZ") or "").strip()
+    target_tz: ZoneInfo | None = None
+    if tz_choice:
+        try:
+            target_tz = ZoneInfo(tz_choice)
+        except ZoneInfoNotFoundError as exc:
+            if tz_name:
+                raise SweepError(f"Invalid timezone {tz_name!r}: {exc}") from exc
+            target_tz = None
+    if now is None:
+        return datetime.now(target_tz) if target_tz is not None else datetime.now().astimezone()
+    aware = now.astimezone() if now.tzinfo is None else now
+    return aware.astimezone(target_tz) if target_tz is not None else aware
 
 
 def format_wall_timestamp(dt: datetime) -> str:
@@ -308,6 +345,18 @@ def evaluate_thread(
             },
         )
 
+    if head_post.get("deleted") is True:
+        return (
+            "skipped",
+            {
+                "doc_id": doc_id,
+                "doc_title": doc_title,
+                "comment_id": comment_id,
+                "quote_preview": quote_preview,
+                "skip_reasons": ["head_post_deleted"],
+            },
+        )
+
     raw_replies = comment.get("replies")
     replies = [r for r in raw_replies if isinstance(r, dict)] if isinstance(raw_replies, list) else []
     if not replies:
@@ -347,6 +396,28 @@ def evaluate_thread(
 
     reasons: list[str] = []
 
+    # Any unknown or empty reply author anywhere in the thread fails closed.
+    known_users = config.human_user_ids | config.agent_user_ids
+    if any(_author_user_id(reply) not in known_users for _dt, _pid, reply in parsed_replies):
+        reasons.append("reply_unknown_author")
+
+    # Deleted Done reply fails closed.
+    if last_reply.get("deleted") is True:
+        reasons.append("last_reply_deleted")
+
+    # Head comment or any human reply edited strictly after the Done reply fails closed.
+    # (Google Docs sets headPost.updateTime == latest reply createTime when a reply is posted,
+    # so only strictly greater updateTime indicates a subsequent edit.)
+    head_update_dt = _parse_iso_utc(head_post.get("updateTime"))
+    if head_update_dt is not None and head_update_dt > last_reply_dt:
+        reasons.append("head_edited_after_done")
+    for _dt, _pid, reply in parsed_replies[:-1]:
+        if _author_user_id(reply) in config.human_user_ids:
+            reply_upd = _parse_iso_utc(reply.get("updateTime"))
+            if reply_upd is not None and reply_upd > last_reply_dt:
+                reasons.append("human_reply_edited_after_done")
+                break
+
     # Condition 1 + Condition 3: final entry must be an agent comment post (not human, not REOPEN,
     # not unknown) starting with case-sensitive Done.
     if last_action == "REOPEN":
@@ -369,7 +440,7 @@ def evaluate_thread(
     agent_tail_texts = [
         str(reply.get("content") or "")
         for _dt, _pid, reply in parsed_replies[last_human_idx + 1 :]
-        if _author_user_id(reply) in config.agent_user_ids
+        if _author_user_id(reply) in config.agent_user_ids and reply.get("deleted") is not True
     ]
     named_suggestions: list[str] = []
     seen_sids: set[str] = set()
@@ -380,42 +451,35 @@ def evaluate_thread(
                 named_suggestions.append(sid)
 
     accept_dts: list[datetime] = []
-    if named_suggestions:
-        for sid in named_suggestions:
-            if sid in pending_inline_suggestion_ids:
-                reasons.append(f"named_suggestion_still_pending_inline:{sid}")
-                continue
-            sthread = suggestion_threads_by_id.get(sid)
-            if sthread is None:
-                reasons.append(f"named_suggestion_not_found:{sid}")
-                continue
-            status = str(sthread.get("status") or "UNKNOWN")
-            if status != "ACCEPTED":
-                reasons.append(f"named_suggestion_not_accepted:{sid}:{status}")
-                continue
-            s_replies = sthread.get("replies") if isinstance(sthread.get("replies"), list) else []
-            accept_times = [
-                dt
-                for sr in s_replies
-                if isinstance(sr, dict)
-                and sr.get("suggestionAction") == "ACCEPT"
-                and (dt := _parse_iso_utc(sr.get("createTime"))) is not None
-            ]
-            if accept_times:
-                accept_dts.append(max(accept_times))
-            else:
-                fallback = _parse_iso_utc(
-                    (sthread.get("headPost") or {}).get("updateTime")
-                    if isinstance(sthread.get("headPost"), dict)
-                    else None
-                )
-                if fallback is None:
-                    reasons.append(f"unparseable_suggestion_accept_time:{sid}")
-                else:
-                    accept_dts.append(fallback)
-    else:
-        if any(_PROSE_SUGGESTION_RE.search(text) for text in agent_tail_texts):
-            reasons.append("unverifiable_suggestion_mention")
+    for sid in named_suggestions:
+        if sid in pending_inline_suggestion_ids:
+            reasons.append(f"named_suggestion_still_pending_inline:{sid}")
+            continue
+        sthread = suggestion_threads_by_id.get(sid)
+        if sthread is None:
+            reasons.append(f"named_suggestion_not_found:{sid}")
+            continue
+        status = str(sthread.get("status") or "UNKNOWN")
+        if status != "ACCEPTED":
+            reasons.append(f"named_suggestion_not_accepted:{sid}:{status}")
+            continue
+        s_replies = sthread.get("replies") if isinstance(sthread.get("replies"), list) else []
+        accept_times = [
+            dt
+            for sr in s_replies
+            if isinstance(sr, dict)
+            and sr.get("suggestionAction") == "ACCEPT"
+            and (dt := _parse_iso_utc(sr.get("createTime"))) is not None
+        ]
+        if not accept_times:
+            reasons.append(f"unknown_accept_time:{sid}")
+        else:
+            accept_dts.append(max(accept_times))
+
+    # Always run prose-mention check on the text remaining AFTER removing named suggest.<id> tokens,
+    # so "Done: suggest.x accepted; I also left a suggestion on para 3" fails closed.
+    if any(_PROSE_SUGGESTION_RE.search(_SUGGESTION_ID_RE.sub("", text)) for text in agent_tail_texts):
+        reasons.append("unverifiable_suggestion_mention")
 
     # Condition 4: at least min_age_hours (>= 48h) elapsed since anchor_time.
     now_utc = now.astimezone(UTC) if now.tzinfo is not None else now.astimezone().astimezone(UTC)
@@ -509,8 +573,10 @@ def sweep_comment_threads(
     min_age_hours: float = DEFAULT_MIN_AGE_HOURS,
     doc_ids: list[str] | None = None,
     now: datetime | None = None,
+    tz_name: str | None = None,
+    closed_out: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Scan docs in ``config.folder_id`` and dry-run or apply comment thread resolution."""
+    """Scan docs in ``config.folder_id`` and dry-run (default) or apply comment resolution."""
     if max_close < 1:
         raise SweepError(f"--max-close must be >= 1, got {max_close}.")
     if not math.isfinite(min_age_hours) or min_age_hours < MIN_AGE_HOURS_FLOOR:
@@ -518,7 +584,7 @@ def sweep_comment_threads(
             f"--min-age-hours must be a finite number >= {MIN_AGE_HOURS_FLOOR:g}, got {min_age_hours!r}."
         )
 
-    run_now = datetime.now().astimezone() if now is None else (now.astimezone() if now.tzinfo is None else now)
+    run_now = resolve_now(now=now, tz_name=tz_name)
     run_at_utc = run_now.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
     folder_items = run_gdocs(["list-folder", config.folder_id])
@@ -546,8 +612,8 @@ def sweep_comment_threads(
         folder_id_set = {fid for fid, _ in docs_in_folder}
         outside = sorted(requested - folder_id_set)
         if outside:
-            raise SweepError(
-                f"Requested --doc ID(s) are not Google Docs in folder {config.folder_id}: {', '.join(outside)}"
+            raise SweepNotFoundError(
+                f"Requested --doc ID(s) not found as Google Docs in folder {config.folder_id}: {', '.join(outside)}"
             )
         docs_to_scan = [(fid, name) for fid, name in docs_in_folder if fid in requested]
     else:
@@ -556,7 +622,7 @@ def sweep_comment_threads(
     skipped_docs: list[dict[str, str]] = []
     candidates: list[dict[str, Any]] = []
     capped_candidates: list[dict[str, Any]] = []
-    closed: list[dict[str, Any]] = []
+    closed: list[dict[str, Any]] = closed_out if closed_out is not None else []
     aborted: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
@@ -602,7 +668,6 @@ def sweep_comment_threads(
                     human_open_threads += 1
                 skipped.append(record)
                 continue
-            # kind == "eligible"
             human_open_threads += 1
             if len(candidates) < max_close:
                 candidates.append(record)
@@ -614,7 +679,6 @@ def sweep_comment_threads(
             doc_id = cand["doc_id"]
             doc_title = cand["doc_title"]
             comment_id = cand["comment_id"]
-            # Re-read the doc immediately before resolving and re-verify all 4 conditions + final postId.
             try:
                 fresh_doc = run_gdocs(["read", doc_id])
             except SweepError as exc:
@@ -650,7 +714,7 @@ def sweep_comment_threads(
                 continue
 
             fresh_sthreads, fresh_pending_inline = _index_doc_suggestions(fresh_doc)
-            re_now = datetime.now().astimezone() if now is None else run_now
+            re_now = resolve_now(now=now, tz_name=tz_name)
             re_kind, re_record = evaluate_thread(
                 doc_id=doc_id,
                 doc_title=doc_title,
@@ -697,10 +761,11 @@ def sweep_comment_threads(
                 continue
             closed.append(re_record)
 
-    output_state = "error" if errors else ("dry_run" if dry_run else "applied")
+    output_state = "error" if errors else "swept"
     return {
         "output_state": output_state,
-        "mode": "dry_run" if dry_run else "apply",
+        "dry_run": dry_run,
+        "changed": len(closed) > 0,
         "run_at_utc": run_at_utc,
         "min_age_hours": min_age_hours,
         "max_close": max_close,
@@ -725,13 +790,15 @@ def sweep_comment_threads(
     }
 
 
-def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.gdocs.comment_thread_sweep",
         description=(
             "Auto-resolve open human comment threads in the NN Drive folder that meet all "
-            "four safety conditions (Done reply, accepted suggestions, no human reply since, "
-            ">= 48h elapsed). Always run --dry-run first."
+            "four safety conditions (Done reply, accepted suggestions, no human activity "
+            "since, >= 48h elapsed). Dry-run is the default; pass --apply to resolve. "
+            "Exit 0 if the sweep completed cleanly, 1 if a requested --doc was not found "
+            "in the folder, 2 on usage error, bad config, API failure, or partial failure."
         ),
     )
     parser.add_argument(
@@ -771,16 +838,35 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
         help=f"Minimum hours since last agent reply/accept (default and floor: {DEFAULT_MIN_AGE_HOURS:g}).",
     )
     parser.add_argument(
+        "--tz",
+        default=None,
+        help="Optional IANA timezone for audit reply stamps (e.g. America/Los_Angeles; falls back to TZ env or host local timezone).",
+    )
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
         "--dry-run",
         action="store_true",
-        help="List eligible candidates and skip reasons without resolving any thread.",
+        help="List eligible candidates and skip reasons without resolving any thread (default).",
+    )
+    mode_group.add_argument(
+        "--apply",
+        action="store_true",
+        help="Resolve eligible threads after live pre-resolve re-check.",
     )
     parser.add_argument(
         "--nn-gdocs-bin",
         default=None,
         help="Optional path to nn-gdocs CLI executable.",
     )
+    return parser
+
+
+def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
     args = parser.parse_args(argv)
+    dry_run = not args.apply
+    closed_so_far: list[dict[str, Any]] = []
     try:
         config = load_sweep_config(args.config, folder_override=args.folder)
         nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
@@ -788,20 +874,44 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
         result = sweep_comment_threads(
             config=config,
             run_gdocs=runner,
-            dry_run=args.dry_run,
+            dry_run=dry_run,
             max_close=args.max_close,
             min_age_hours=args.min_age_hours,
             doc_ids=args.doc_ids,
+            tz_name=args.tz,
+            closed_out=closed_so_far,
         )
-    except SweepError as exc:
-        print(json.dumps({"output_state": "error", "reasons": [str(exc)]}, indent=2))
-        print(f"Error: {exc}", file=sys.stderr)
+    except SweepNotFoundError as exc:
+        print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
+        print(
+            json.dumps(
+                {"output_state": "not_found", "dry_run": dry_run, "changed": False, "reasons": [str(exc)]},
+                indent=2,
+            )
+        )
+        return 1
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        one_line = " ".join(str(exc).split()) or type(exc).__name__
+        print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)
+        error_payload: dict[str, Any] = {
+            "output_state": "error",
+            "dry_run": dry_run,
+            "changed": len(closed_so_far) > 0,
+            "reasons": [one_line],
+            "closed": closed_so_far,
+        }
+        print(json.dumps(error_payload, indent=2, ensure_ascii=False))
         return 2
+    if result["output_state"] == "error":
+        for err in result["errors"]:
+            print(f"{_TOOL_NAME}: {err.get('error', 'unknown error')}", file=sys.stderr)
     json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return 2 if result["output_state"] == "error" else 0
 
 
 if __name__ == "__main__":
-    sys.stderr.write("Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n")
+    sys.stderr.write(
+        f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n"
+    )
     sys.exit(2)
