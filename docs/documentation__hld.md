@@ -8,6 +8,8 @@ Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Glossary\
 
 This is the high-level design (HLD) of NN's documentation system: where docs live, how they link into one graph, what every page's header says, how statuses and reviews are tracked, and how docs reach Git. Rules for the act of editing a page live in [NN Google Docs\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [NN Glossary\_\_hld](./glossary__hld.md).
 
+The NN docs are the master design of the whole project, so they must always be current. When something changes, update every doc it affects in the same pass. Delete obsolete material instead of leaving it marked as old. Aspirational content is welcome, but a reader must always be able to tell it apart from what is live (section 6 says how). Everything live describes NN as it actually is today. That makes it a claim someone can test, and it should be tested; a test that fails means the doc or the system is wrong, and one of them gets fixed.
+
 ## 2. Components
 
 | **Component** | **What it is** |
@@ -39,6 +41,7 @@ This is the high-level design (HLD) of NN's documentation system: where docs liv
 - List (no subtype): a living list kept current, such as NN User Tasks or NN Tools List; its HLD says how it is kept.
 - Working doc (no subtype, Drive-only): a scratchpad or an agent-state doc, listed on NN Working Docs.
 - The export file name keeps the subtype: NN Code Review\_\_runbook exports to docs/code-review\_\_runbook.md.
+- Pending suggestions on Git export: docs/\*.md exports use nn-gdocs export --pending-suggestions apply (Docs API PREVIEW\_SUGGESTIONS\_ACCEPTED) and record every applied\_suggestion\_ids entry in the export PR's body so any later rejection is caught and undone at the next export. AGENTS.md (loaded by every agent) stays accepted-only (--pending-suggestions exclude).
 
 ## 5. Page Header
 
@@ -53,7 +56,7 @@ Other metadata lines (for example a Predecessor reference or Builds: line) also 
 
 ## 6. Document Statuses
 
-Every page's header carries exactly one status: #placeholder (not yet edited by the user; all new docs start here), #aspirational (target design, not yet built) or #live (reflects how the system runs today). The definitions live in [NN Tags\_\_glossary](./tags__glossary.md). Only the user promotes a page out of #placeholder. Any document may refer to #aspirational or #live components; mark them when it does. #live replaces the older #active.
+Every page's header carries exactly one status, and a page climbs this ladder: #notes (raw, unsorted material collected for a future page), then #placeholder (a rough draft whose first line says what it will cover and what it won't; nobody may rely on its body), then #aspirational (target design, not yet built) or #live (reflects how the system runs today). Notes can also sit under a Notes heading at the end of any page, which readers skip. The definitions live in [NN Tags\_\_glossary](./tags__glossary.md). Only the user promotes a page to #aspirational or #live. Mark the exceptions, not the rule: in a #live doc, tag each part that isn't built yet #aspirational; in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status, so a reader knows which parts are real and testable. #live replaces the older #active.
 
 ## 7. Reviews and How They Are Tracked
 
@@ -75,7 +78,23 @@ Every page's header carries exactly one status: #placeholder (not yet edited by 
 
 ## 9. Gotchas Sections
 
-When a page has traps a reader would otherwise fall into, end it with a Gotchas section. Leave it out when there are none.
+When a page has traps a reader would otherwise fall into, end it with a Gotchas section. Leave it out when there are none. What to write down: anything a naive agent (a capable model with no NN context) would not find obvious or easy, such as a finding from an experiment, a tool or API limit someone hit, or a rule that looks arbitrary without its reason. Don't write down what such an agent already knows. Put each finding on the page a reader would open when they need it, not in a log.
+
+## 10. Exporting Instruction Files: The Extra Scrub
+
+Some exported Markdown files are functional: agents load them and follow them as instructions. These include AGENTS.md, CLAUDE.md, SKILL.md files and \_\_prompt.md files. They are on the code track (see NN Prose vs Code), so on top of the usual link rewrite and privacy grep, their export adds a scrub:
+
+Drop the header block and the Related line. In their place, put one line naming the source doc by title.
+
+Drop every #aspirational part. An agent reading an instruction file follows everything in it as if it were real.
+
+Drop text whose only reader is a human designer: history, open questions and long rationale. Keep a rule's reason only when it changes how an agent applies the rule.
+
+Replace Google Docs links with links to the exported docs/\*.md files, and never link a Drive-only working doc.
+
+Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; see NN Agent Instructions › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
+
+The scrubbed file lands through a PR and is reviewed like code. Until docs-to-Git publishing is a command (an open question in NN Prose vs Code), an agent does the scrub by hand, and the PR description says so.
 
 ## Gotchas
 

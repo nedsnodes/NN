@@ -2,10 +2,6 @@
 
 ---
 
----
-
----
-
 ## Companion Glossaries
 
 How NN's glossaries are built, and which glossary each kind of term goes in: [NN Glossary\_\_hld](./glossary__hld.md). Each companion glossary is described by the phrases it contains. There are no separate system glossaries yet.
@@ -36,7 +32,7 @@ Project-terms shared across systems.
 | frozen-copy | A snapshot of a file, taken so that concurrent processes do not interfere with edits to it. |
 | loose-end | Something asked, offered or left open that nothing routinely tracks or processes; specifically, not tracked in an NN-walk, task, GHI or PR. |
 | NN-citation | A reference to evidence (a GHI, PR, commit, file section, doc, session or ruling) written as citation-type plus title or name, so a reader can open or find it in one step. See [NN Citations](./citations.md). |
-| NN-costly (NN-cost) | A failure or mistake that meets any of 4 thresholds: irreversible damage (for instance, something needed is destroyed and cannot be recovered from a backup or by a Git operation); blocking other non-skippable, non-optional work; or, on a daily basis, spending more than 500k tokens, more than 10 minutes of recovery time, or more than 4 minutes of user time. Weight by frequency: a problem that recurs once every 10 days counts one tenth of its single-occurrence cost; one that recurs ten times a day counts ten times. NN runs for 1000 days, so price a problem over the days left: how often it will recur until day 1000, times its cost each time. A fix is paid for once. Assume anything that happened once will happen again, unless its cause is removed. |
+| NN-costly (NN-cost) | A failure or mistake that meets any of 4 thresholds: irreversible damage (for instance, something needed is destroyed and cannot be recovered from a backup or by a Git operation); blocking other non-skippable, non-optional work; or, on a daily basis, spending more than 500k tokens, more than 10 minutes of recovery time, or more than 4 minutes of user time. Weight by frequency: a problem that recurs once every 10 days counts one tenth of its single-occurrence cost; one that recurs ten times a day counts ten times. NN runs for 1000 days, so price a problem over the days left: how often it will recur until day 1000, times its cost each time. A fix is paid for once. Assume anything that happened once will happen again, unless its cause is removed. The rule in one line: minimize the total cost over days 1 to 999 from now, not today's work. Do things the best way for the future even when that's painful now. The limiting factor is not effort but serialization: every change needs team review and testing, and some need Ned's review, so the constraint is how many changes can safely move at once. |
 | NN-system | A top-level system containing related parts, held in its directory under src/nn/\<system\>/, and owned by one named agent listed in [NN Agents Roster](./named-agents-roster.md). A system may contain a tree of subsystems in its subdirectories. As NN expands, expect more systems and their named agents. |
 | NN-walk (walk) | A method to step the user through a sequence of tasks, recording the result of each step, so the session can be continued or restarted without losing context. |
 | ready-to-go | A task or change with no pending user decision, unmerged prerequisite PR, or other blocker preventing work from starting. |
@@ -49,8 +45,9 @@ Project-terms shared across systems.
 | agent-binary | The CLI an agent runs through: claude, codex or agy. |
 | agent-instructions | Prompts or Markdown files that instruct agents (AGENTS.md, CLAUDE.md, skills, \_\_prompt.md, \_\_instructions.md), including initial-agent-instructions, CPC prompts and one-off-prompts. See [NN Agent Instructions](./agent-instructions.md). |
 | agent-session | One running conversation of an agent. |
-| fresh-agent | An agent given the minimum context required to do its task. The goal is to use warm-agents to speed up the initialization of fresh-agents. |
+| context-pack | The stable, shared part of a mini-agent's context, assembled by code from a recipe in a fixed order and identified by its sha256, so the provider's cache serves it cheaply on every later start. |
 | initial-agent-instructions | The instructions in the prompt that starts an agent or subagent; best for short-term instructions that should be forgotten once they no longer apply. Where each kind of instruction belongs: [NN Agent Instructions](./agent-instructions.md). |
+| mini-agent | A short-lived agent started by a tool or a larger agent to do one job, with only the context that job needs: a context-pack plus a task-brief. Replaces fresh-agent (Ned, 2026-12-08). See NN Mini-Agent HLD. |
 | named-agent | A named, persistent agent with a defined area of responsibility, listed in [NN Agents Roster](./named-agents-roster.md). The roster grows as the number of top-level systems grows. Its permanent Git worktree folder follows the naming rule in [NN Named Agents Lifecycle](./named-agents-lifecycle.md). |
 | NN-reincarnate | The process that gives long-lived agents long-term continuity, so their relevant context and work survive crashes and running out of context, and bridge multiple sessions. The agent-reincarnator tool does it (see [NN Tools List](./tools-list.md)). |
 | one-off-prompt | A single-use prose prompt (for example a subagent brief) that is never committed to Git. Opening briefs get a fast cold-read. |
@@ -58,6 +55,7 @@ Project-terms shared across systems.
 | session-dialog | The minimized log of the dialog between user and agent, with tool calls, duplicates and other unhelpful elements removed. |
 | session-snapshot | An immutable reference to a specific turn in an agent-session. Session-snapshots enable warm-starting agents: restarting an agent with a known context without spending the time and tokens to reload that context from scratch. |
 | session-warm-start | Uses a session-snapshot to start an agent at the exact point needed to work on a single or complex task. If the earlier context or steps change, the session-warm-start must be reloaded with the updated steps. |
+| task-brief | The part of a mini-agent's context that changes each time: the job, its target and the answer format. It always follows the context-pack. |
 | warm-agent | An agent preloaded with a specific context. Initialize an agent to load its base context, save its session ID, then clone that session as needed to run its tasks. If the files a warm-agent read change after it was captured, reload it. |
 | work-snapshot | #open-question Carried over from obsolete v1: a Git commit kept under refs/work-snapshots/, never on a branch, that copies one worktree's uncommitted changes so they survive a crash. Treat as obsolete until the NN 2.0 continuity design settles it. |
 

@@ -8,8 +8,8 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 
 | **Machine** | **OS** | **Role in NN** | **Named Agents Hosted** |
 | --- | --- | --- | --- |
-| **Mac** | macOS | Human workstation, interactive UI/browser work, Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | mac-expert and agy-expert (the only long-lived named agents on Mac; agy is not installed on ned-box; ad-hoc Mac Claude/Codex review runs as needed) |
-| **`ned-box`** | Ubuntu Linux | ned-box is NN's dedicated always-on headless Ubuntu Linux server on the local LAN hosting long-lived Experts, Guides, and automated merge/CI workers | `All other long-lived Experts & Guides (including codex-expert via ubuntu-codex and code-merge-expert via ned-review-merge)` |
+| **Mac** | macOS | Human workstation, interactive UI/browser work, Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | Interactive agy, Claude Code, and Codex sessions (agy is not installed on ned-box; named agent roster is maintained exclusively in NN Agents Roster) |
+| **`ned-box`** | Ubuntu Linux | ned-box is NN's dedicated always-on headless Ubuntu Linux server on the local LAN hosting long-lived named managers, experts, and automated merge/CI workers | `Always-on named managers and experts from NN Agents Roster (plus automated Codex reviewers via ubuntu-codex and approved merges via ned-review-merge)` |
 
 - **SSH alias prerequisite:** Configure a `Host ned-box` entry in `~/.ssh/config` on the Mac (with key-based auth) so `ssh ned-box` works non-interactively.
 

@@ -19,7 +19,7 @@ When one NedsNodes (**NN**) agent needs a second opinion, code review, or specia
 
 ## Cold-Read Rule for Briefs & Docs
 
-Another agent starts **cold** with none of your chat context:
+Another agent starts cold, with none of your chat context and none of your instruction files. CLAUDE.md reaches only Claude, and Codex loads AGENTS.md only from the directory passed with -C. Never assume another agent has loaded NN's rules: either put the onboarding bundle (AGENTS.md + NN Glossary + NN Naming Rules) in the prompt, or write the brief for a zero-context reader, defining every NN term and spelling out every path and rule it needs. In addition:
 
 1. Cold-read every opening brief: Before sending the first brief in a series, have a fast naive reviewer check it for missing context, wrong paths, or ambiguous scope — use an in-harness fresh read-only subagent (agy research subagent or Claude Code fresh Agent subagent) or cold-read-agy-cell.py / fresh Codex when checking real repo files, or paste the referenced excerpts inline when using the no-tools agy-print-prompt-run-in-empty-home-sandbox.py wrapper (see [NN Prose Review\_\_runbook](./prose-review__runbook.md)).
 2. **Follow-ups normally skip cold-read:** Once a persistent session is running, short follow-ups can go straight to that session.

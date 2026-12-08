@@ -1,6 +1,6 @@
 # NN Naming Rules
 
-**Index:** [NN Home](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-expert · Status: #placeholder · #suggest · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 ·
+**Index:** [NN Home](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #placeholder · #suggest · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 ·
 
 **Related:** [NN Directory Structure](./directory-structure.md) · [NN Glossary](./glossary.md)
 
@@ -12,7 +12,7 @@
 
 The goal, `grep` and `glob` find every definition and reference cleanly with minimal false positives:
 
-**Scope:** Applies to every name visible outside the file—file names, directory names, Python modules/packages. For names within modules or programs, while languages enforce global names that are unique within that program, they do not enforce making those names grep-able or glob-able over a large repo with hundreds of programs. This needs an additional enforcement layer, so that this project’s public names: global constants, shared functions/classes, state machine states aka `$states`, hashtags aka `#tags`, github branch names, PR titles and metadata, GitHub issue titles and metadata, and glossary terms are either unique, or have a consistent meaning across all the paths and worktrees this project uses. Names required or set by some other system, hidden, local variables and file-private names are exempt.
+**Scope:** Applies to every name visible outside the file in every Ned project (nedsnodes/nn-gdocs included; Ned, 2026-12-04)—file names, directory names, Python modules/packages. For names within modules or programs, while languages enforce global names that are unique within that program, they do not enforce making those names grep-able or glob-able over a large repo with hundreds of programs. This needs an additional enforcement layer, so that this project’s public names: global constants, shared functions/classes, state machine states aka `$states`, hashtags aka `#tags`, github branch names, PR titles and metadata, GitHub issue titles and metadata, and glossary terms are either unique, or have a consistent meaning across all the paths and worktrees this project uses. Names required or set by some other system, hidden, local variables and file-private names are exempt.
 
 **Fresh-reader test:** A reader with **zero prior context** (seeing only the name + [NN Glossary](./glossary.md)) must correctly guess what this project’s public names represent, what they do, or what their purpose is. We call these names self-documenting.
 
@@ -38,11 +38,11 @@ The goal, `grep` and `glob` find every definition and reference cleanly with min
 | **File subtypes (`__<subtype>`)** | append `__<subtype>` before the extension if that file’s contents matches the definition to [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md). | `<node>__prompt.md`, `<node>__test.py` *(beside the node's code; top-level tests/ is reserved for tests that don't fit in one system)*, `<system>__overview.md`, `<node>__schema.json.` See note for Python below. |
 | **Node output states (`$<state>`)** | Prefix named node output states with `$` in docs/specs so states never collide with `#tags` or headings. Standard outcomes (`$pass`, `$fail`, `$needs_human`, `$timed_out`) are intentionally reused across nodes; node-specific custom states are globally unique. | `$pass`, `$fail`, `$needs_human`, `$timed_out`<br>*strip $ prefix in JSON keys and values (e.g., "output\_state": "pass").* |
 | **Tags (#\<kebab-case\>)** | `kebab-case.` Never put a tag at column 0 in Markdown (collides with `#` headings). Add a space if necessary. | `#root-cause`<br>*Strip # prefix in JSON keys and values. See* [*NN Tags\_\_glossary*](./tags__glossary.md)*.*<br>*see old* [*72-tag inventory*](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md)*)* |
-| **Branches** | Descriptive topic name off `origin/main`; long lived agents keep once chosen | `fix/doc-id-validation` or `ghi-5-harden-doc-id-validation` |
+| **Branches** | Descriptive topic name off `origin/main`; long lived agents keep once chosen | `<agent>/<task> (for example claude/glossary-cleanup or agy/watch-optional-time)` |
 | **PR titles** | Single atomic topic in one sentence: `<Area>: <what changed>` | `nn-gdocs: validate doc_id and skip live TOC in find_text_range` |
 | **GHI titles** | Single concrete bug, feature, or goal: \<Area\>: \<imperative summary\> (no dates, status words, or unapproved abbreviations) | `nn-gdocs: validate doc_id and skip live TOC in find_text_range` |
 
-\*Note for Python: Python's own dunder files (\_\_init\_\_.py, \_\_main\_\_.py) use leading double underscores and stay exempt; NN's middle double underscore (foo\_\_prompt.md, foo\_\_common.py) is valid in Python module names and doesn't clash.
+\*Note for Python: Python's own dunder files (\_\_init\_\_.py, \_\_main\_\_.py) use leading double underscores and stay exempt; NN's middle double underscore (foo\_\_prompt.md, foo\_\_shared.py) is valid in Python module names and doesn't clash.
 
 Google Doc titles: Use NN \<Title Case Topic\> for NN docs (Title Case without NN for non-NN shared docs), object-first so a system's pages sort together. When a doc matches a subtype in [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md), append a double underscore and lowercase subtype (\_\_hld, \_\_runbook, \_\_glossary, \_\_instructions) — never single-underscore \_HLD, uppercase \_\_HLD, space HLD, or parenthetical (Glossary). Exact lowercase handles stay lowercase (e.g. NN nn-leader\_\_instructions, NN Agent State — agy). Exported Git filenames drop the NN prefix and use lowercase kebab-case keeping the subtype (e.g. NN Code Review\_\_hld -\> docs/code-review\_\_hld.md; see [NN Documentation\_\_hld](./documentation__hld.md) §4).
 

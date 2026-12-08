@@ -10,7 +10,7 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
 
 - Standard GitHub `Write` and `Maintain` repository roles **both** allow merging eligible PRs and editing `.github/workflows/` unless restricted separately.
 - Therefore, NN enforces the merge and workflow boundaries through **three layers together**:
-  1. **Two GitHub Rulesets on `main`** *(no rulesets exist on `nedsnodes/NN` yet)*: A bypass actor skips every rule in its ruleset, and rulesets accept only **roles, teams, and apps** as bypass actors (not individual accounts). So split the rules:
+  1. **Two GitHub Rulesets on `main`** *(both rulesets are active on nedsnodes/NN and nedsnodes/nn-gdocs)*: A bypass actor skips every rule in its ruleset, and rulesets accept only **roles, teams, and apps** as bypass actors (not individual accounts). So split the rules:
      - **`nn-main-merge-restriction`:** Restrict updates, block force pushes, block deletion; bypass actors = the **Repository admin role** (`nedlern`) and an org team containing only `ned-review-merge` (e.g., `nn-mergers`).
      - **`nn-main-review-required`:** Require a pull request with 1 approving review and passing status checks; **zero bypass actors**, so the merger cannot skip review.
      - Rules from both rulesets apply together. When configuring, test both boundaries on a throwaway PR: a `write`-role account cannot merge an approved PR, and `ned-review-merge` cannot merge an unapproved one.
@@ -20,17 +20,17 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
 
 ## 2. Accounts, Hosts & Planned Repo Access (`nedsnodes/NN` & `nedsnodes/nn-gdocs`)
 
-*Provisioning status (2026-12-04): On `nedsnodes/NN` and `nedsnodes/nn-gdocs`, only `nedlern` is currently added as a repo collaborator. The accounts below are planned/unprovisioned on `NN` until multi-agent branches start. (Old v1 `ned-git-gatekeeper` / `main-gatekeeper` was dropped per Ned's ruling—`nn-main-merge-restriction` already restricts `main` updates to `ned-review-merge` + `nedlern`.)*
+*Provisioning status (2026-12-04): On `nedsnodes/NN` and `nedsnodes/nn-gdocs`, only `nedlern` is currently added as a repo collaborator. The accounts below are planned/unprovisioned on `NN` until multi-agent branches start.*
 
 | **GitHub Account** | **Host / Tool** | **Planned Repo Role** | **Token Scopes & Allowed Actions** | **Assigned Named Agents** |
 | --- | --- | --- | --- | --- |
-| `mac-agy` *(Day-1 prerequisite to create)* | Mac (`agy`) | `write` | Topic branches (`Contents: write`), PR creation & reviews (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | `agy-expert` |
-| `mac-claude` | Mac (`claude`) | `write` | Topic branches (`Contents: write`), PR creation & cross-account PR reviews (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | `mac-expert`, Mac-side Claude reviewers |
+| `mac-agy` *(Day-1 prerequisite to create)* | Mac (`agy`) | `write` | Topic branches (`Contents: write`), PR creation & reviews (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | `Mac agy sessions (see NN Agents Roster)` |
+| `mac-claude` | Mac (`claude`) | `write` | Topic branches (`Contents: write`), PR creation & cross-account PR reviews (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | Mac Claude Code sessions & reviewers (see NN Agents Roster) |
 | `mac-codex` | Mac (`codex`) | `write` *(so its approvals count; review-only runs are limited by PAT scopes)* | Ad-hoc Mac-side Codex PR reviews (`Pull requests: write`, `Contents: read`) or topic-branch work; blocked from `main` by ruleset | Ad-hoc Mac Codex runs (non-resident) |
-| `ned-review-merge` | `ned-box` (automation) | `maintain` *(sole member of `nn-mergers` bypass team on `nn-main-merge-restriction`)* | Executes approved squash-merges to `main` after cross-account review + green checks; `Workflows: no access` | `code-merge-expert` |
+| `ned-review-merge` | `ned-box` (automation) | `maintain` *(sole member of `nn-mergers` bypass team on `nn-main-merge-restriction`)* | Executes approved squash-merges to `main` after cross-account review + green checks; `Workflows: no access` | `Automated approved merges (see NN Agents Roster)` |
 | `nedlern` | Human (Ned) | `admin` (org owner) | Full repo, org, ruleset, and workflow administration | Human owner |
-| `ubuntu-claude` | `ned-box` (`claude`) | `write` | Topic branches (`Contents: write`), PR creation/updates (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | All `ned-box` Claude Experts & Guides (`agent-ops-expert`, `documentation-expert`, `nn-setup-expert`, `security-expert`, `tools-expert`, `ux-expert`, etc.) |
-| `ubuntu-codex` | `ned-box` (`codex`) | `write` *(so its approvals count; review-only runs are limited by PAT scopes)* | Cross-family PR reviews (`Pull requests: write`, `Contents: read`) on `ubuntu-claude` PRs, plus Codex topic-branch work | `codex-expert` and `ned-box` Codex reviewers |
+| `ubuntu-claude` | `ned-box` (`claude`) | `write` | Topic branches (`Contents: write`), PR creation/updates (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | ned-box Claude named managers & experts (see NN Agents Roster) |
+| `ubuntu-codex` | `ned-box` (`codex`) | `write` *(so its approvals count; review-only runs are limited by PAT scopes)* | Cross-family PR reviews (`Pull requests: write`, `Contents: read`) on `ubuntu-claude` PRs, plus Codex topic-branch work | ned-box Codex reviewers & branch workers |
 
 ## 3. Credential Setup, `gh auth setup-git` & Token Policy
 
@@ -41,6 +41,6 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
   - *GitHub platform default (confirmed):* Fine-grained PATs have a maximum lifetime of 366 days.
   - *Inherited v1 org policy (verify on `nedsnodes` org settings before provisioning new agent tokens):* Restrict classic PAT lifetimes to ≤ 366 days and require org owner (`nedlern`) approval for fine-grained PATs targeting org repos.
 
-## 4. Day-1 Prerequisite: `mac-agy` GitHub Account
+## 4. Which Agent Uses Which Account
 
-Today `agy` pushes and opens PRs under Ned's own `gh` session (`nedlern`). GitHub blocks approving your own PR, so once `nn-main-review-required` is on, Ned cannot approve `agy`'s PRs. Create `mac-agy` (repo role `write`, same PAT scopes as `mac-claude`) before enabling required reviews. `agy` runs only on the Mac today; add `ubuntu-agy` only if `agy` is later installed on `ned-box`.
+Ruled by Ned, 2026-12-08: "The agents can use their own GitHub accounts." Which host an agent runs on doesn't matter, because claude on the Mac and claude on ned-box are set up the same way, so the account names' host prefixes are just names. agy uses ubuntu-claude instead of a new mac-agy account; claude uses mac-claude on either host; codex uses mac-codex; ubuntu-codex is a spare. Until each account has write access to nedsnodes/NN and nedsnodes/nn-gdocs (on 2026-12-08 all four had read only) and a token on the Mac, agents push under nedlern with Ned's OK, and each PR says which agent wrote it and which reviewed it. Merges stay out of the agents' accounts on purpose. Ned, 2026-12-08: merges can be done by a tool, not a named agent; it "just has to be efficient and reasonably secure." So the order is: first the two rulesets in §1 (only the nn-mergers team, holding ned-review-merge, and the admin may update main; every PR needs 1 approval and green checks); then write access for the agent accounts, so they can push branches, open PRs and approve each other's, but not merge; then the pull\_request\_merge tool (NN Tools List), which merges as ned-review-merge once a PR is approved by an account other than its author's and CI is green. Granting write before the rulesets would let agent accounts merge.

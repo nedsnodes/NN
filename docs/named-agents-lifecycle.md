@@ -1,6 +1,6 @@
 # NN Named Agents Lifecycle
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agents-lifecycle.md`)* · **Owner:** `agent-ops-expert` · **Status:** `#placeholder · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agents-lifecycle.md`)* · **Owner:** `agent-ops-manager` · **Status:** `#placeholder · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
 
 ---
 
@@ -59,7 +59,7 @@ This page pulls together: NN Agents Roster (who exists), NN Agent Instructions (
 
 ## Planned Lifecycle Topics (To Flesh Out `When Promoted to #aspirational or #live`)
 
-- **Creation checklist:** Register in [NN Agents Roster](./named-agents-roster.md), create `~/NN-worktrees/<worktree-name>` via `git worktree add`, create `<agent>__instructions.md`, bind its GitHub identity (`GH_TOKEN`), and sync its local `.venv/`. \[then do some more stuff so we can warm load it in the future, if its prerequisites have not changed.\]
+- **Creation checklist:** Register in [NN Agents Roster](./named-agents-roster.md), create `~/NN-worktrees/<worktree-name>` via `git worktree add`, create `<agent>__instructions.md`, bind its GitHub identity (`GH_TOKEN`), and sync its local `.venv/`. Finally, capture a warm-start base: load the agent's always-on prerequisites (its \_\_instructions.md, AGENTS.md, NN Glossary, NN Naming Rules) into a clean session with no task, and record that session's ID as a session-snapshot keyed by a hash of those prerequisite files. Later sessions fork from that snapshot (session-warm-start) instead of reloading from scratch, and any change to a prerequisite changes the hash, so the base is rebuilt. Mechanism and measurements: [NN Warm-Start Cold Readers](./warm-start-cold-readers.md).
 - **Startup & Remote Control:** Launching the agent in its permanent worktree, setting initial Remote Control name, and verifying `gh api user --jq .login` + `gdocs_whoami`.
 - Restart after a machine reboot: A reboot ends every long-lived agent session on that machine, and nothing brings them back (ned-box reboots for automatic Ubuntu updates). Plan: one small script that, for each agent the roster places on this machine, starts its session in \~/NN-worktrees/\<worktree-name\> under its Remote Control name. Because it reads the roster, it needs no record of which sessions were running at shutdown; that tracking is what made the v1 restart-live-seats-at-login helper complex. Run it by hand after a reboot at first. Make it run automatically at login (a systemd user service on ned-box, a launchd agent on the Mac) only if reboots prove frequent enough to be worth it. Build it once NN has long-lived agents running (Ned, 2026-12-04).
 - **Context health & compaction:** When to compact, hand off, or restart a long-lived session without losing durable state.

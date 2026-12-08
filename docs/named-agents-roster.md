@@ -28,7 +28,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent-ops-manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster |
 | `agy-manager` | Gemini and Antigravity specific tools and systems |
 | `claude-manager` | Claude specific tools and systems |
-| `merge-manager` | How we setup and use git, github and NN’s merge system.. Own the merger agents. |
+| `merge-manager` | How we setup and use git, github and NN’s merge system.. Owns the merge system: the merge tool, its rules, the GitHub rulesets and the scheduled merge job, which is plain code with no model; runs only when that system changes. |
 | `code-review-manager` | NN code review system. Own the code-reviewer agents |
 | `codex-manager` | Codex specific tools and systems |
 | `documentation-manager` | NN gdoc based documentation system. |
