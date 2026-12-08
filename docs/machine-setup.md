@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(exports to* *`docs/machine-setup.md`* *in Git)* · `Owner: nn-setup-manager` · `Status: #placeholder · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Setup Checklist](./setup-checklist.md) · [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · [NN Directory Structure](./directory-structure.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
+**Index:** [NN Home](./README.md) *(exports to `docs/machine-setup.md` in Git)* · `Owner: nn-setup-manager` · `Status: #placeholder · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Setup Checklist](./setup-checklist.md) · [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · [NN Directory Structure](./directory-structure.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
 ---
 
@@ -29,10 +29,10 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 ## 3. Machine Bootstrap Order (Summary)
 
 1. **Base tools (both machines):** Install `git`, `gh`, `uv`, Python 3.12+, and the AI CLIs (`agy`, `claude`, `codex`).
-2. **Clone** **`nedsnodes/NN`** **on local disk (both machines):**
+2. **Clone `nedsnodes/NN` on local disk (both machines):**
    - `git clone https://github.com/nedsnodes/NN.git ~/NN && mkdir -p ~/NN-worktrees`
    - Run `gh auth setup-git` once on each machine so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
-3. **Install & copy** **`nn-gdocs`** **credentials:**
+3. **Install & copy `nn-gdocs` credentials:**
    - On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
    - On `ned-box`, clone `https://github.com/nedsnodes/nn-gdocs.git` to local disk, run `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`, copy `~/.config/nn-gdocs/` over SSH (`0700`/`0600`), and verify with `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status`.
 4. **Provision GitHub agent tokens & verify:** Populate `~/.config/nn-github/<account>.token` (`0600`) and verify per-account identity (`GH_TOKEN=... gh api user --jq .login`) per [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).

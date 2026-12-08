@@ -1,13 +1,13 @@
 # NN Tags (Glossary)
 
-**Index:** [NN Home](./README.md) *(this doc exports to* *`docs/tags__glossary.md`**)* · **Owner:** `documentation-expert` · Status: #placeholder · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/tags__glossary.md`)* · **Owner:** `documentation-expert` · Status: #placeholder · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
 
 ---
 
 ## Tag & State Syntax Rules (NN 2.0)
 
-- **Tags use lowercase** **`#kebab-case`** (e.g., `#root-cause`, `#last-fast-review`) with **no closing** **`#`** (unlike v1 `#tag#`). Never place a `#tag` at column 0 of a line in Markdown (collides with `#`  headings).
-- **Output states use** **`$snake_case`** (different from kebab-case `#tags` so states map cleanly to Python identifiers): prose `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`.
+- **Tags use lowercase `#kebab-case`** (e.g., `#root-cause`, `#last-fast-review`) with **no closing `#`** (unlike v1 `#tag#`). Never place a `#tag` at column 0 of a line in Markdown (collides with `#`  headings).
+- **Output states use `$snake_case`** (different from kebab-case `#tags` so states map cleanly to Python identifiers): prose `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`.
 - **JSON serialization boundary:**
   - Strip `#` from tags in JSON keys and values (e.g., `#root-cause` → `"root-cause"`).
   - Strip `$` from node output states in JSON keys and values (e.g., prose `$needs_human` → JSON `"output_state": "needs_human"`).
@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | **Cold-read & PR review finding fields (9)** | `#cold_read_fast_read_sonnet_backup_ran#`, `#cold_read_target_changed_during_run#`, `#defect_already_on_main#`, `#defect_evidence#`, `#edit#`, `#false_report_of_success_on_failure#`, `#frozen_copy_changed_during_run#`, `#kept_text#`, `#pull_request_triggers_the_defect#` | **Replace with JSON fields:** Structured fields in code-review / cold-read node output schemas (not prose hashtags). |
 | **Deferred / PR metadata — optional candidates (10)** | `#no_defect_fixed#`, `#not_in_this_run#`, `#rejected#`, `#replaces#`, `#revisit_before#`, `#root_cause_not_fixed#`, `#ruling_given#` | **Hold / Adopt only when needed:** Not active yet; adopt individual lowercase `#kebab-case` tags (e.g., `#root-cause-not-fixed`, `#revisit-before`) only when a real NN workflow or PR template requires them. |
-| **Test & canary verdicts (6)** | `#canary_fail#`, `#canary_no_answer#`, `#canary_pass#`, `#nc_test_suite_could_not_run#`, `#nc_test_suite_fail#`, `#nc_test_suite_pass#` | **Replace with** **`$snake_case`** **output states:** Typed `output_state` values (`$pass`, `$fail`, `$no_answer` in prose; `"pass"`, `"fail"`, `"no_answer"` in JSON) plus standard exit codes. |
+| **Test & canary verdicts (6)** | `#canary_fail#`, `#canary_no_answer#`, `#canary_pass#`, `#nc_test_suite_could_not_run#`, `#nc_test_suite_fail#`, `#nc_test_suite_pass#` | **Replace with `$snake_case` output states:** Typed `output_state` values (`$pass`, `$fail`, `$no_answer` in prose; `"pass"`, `"fail"`, `"no_answer"` in JSON) plus standard exit codes. |
 | **guard & merge-lane hooks (5)** | `#follow_up_request#`, `#held_on_ruling#`, `#pre_approved_change#` | **Drop:** Tied to retired v1 `emergency-stop`, `.walk-approved`, and `merge-lane-2` machinery; superseded by GitHub PR checks/labels and `code-merge-expert`. |
 
 ## 3. Review & Fix Tags

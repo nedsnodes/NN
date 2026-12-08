@@ -28,13 +28,13 @@ Another agent starts **cold** with none of your chat context:
 
 ## Sharp Gotchas (Full Flag Reference in Operating Notes)
 
-- **Antigravity (****`agy`****):**
-  - Never invoke bare `agy` for prompts from a shell—even without `--dangerously-skip-permissions` it reads files and runs permitted commands, and its own `--sandbox` does not isolate credentials. Always use agy-print-prompt-run-in-empty-home-sandbox.py (for inline prompts under 192 KB) or cold-read-agy-cell.py --target "$TARGET\_PATH" (which passes --add-dir internally to agy for larger read-only checkouts). *(Read-only CLI diagnostics like* *`agy models`* *are the only safe bare-CLI exception.)*
+- **Antigravity (`agy`):**
+  - Never invoke bare `agy` for prompts from a shell—even without `--dangerously-skip-permissions` it reads files and runs permitted commands, and its own `--sandbox` does not isolate credentials. Always use agy-print-prompt-run-in-empty-home-sandbox.py (for inline prompts under 192 KB) or cold-read-agy-cell.py --target "$TARGET\_PATH" (which passes --add-dir internally to agy for larger read-only checkouts). *(Read-only CLI diagnostics like `agy models` are the only safe bare-CLI exception.)*
   - Prevent hangs & offline vs. live review evidence on headless agy: agy-print-prompt-run-in-empty-home-sandbox.py runs without --dangerously-skip-permissions; always state "Do not call any tools — all context is inline below" so agy does not stall awaiting tool approval, and bound the shell call with a timeout (on timeout or empty output, inspect stderr and re-run or switch to cold-read-agy-cell.py which enforces --per-model-run-timeout-seconds and kills hung process groups). For offline Google Docs reviews via headless agy, export live text plus any relevant open comments, pending suggestions, or links from nn-gdocs read into the prompt; interactive agy/claude sessions and headless Codex read live Google Docs via nn-gdocs MCP.
   - Check available models (including `gemini-4-neon-high`, `gemini-4-neon-xhigh`, `gemini-4-carbon-high`, `claude-opus-5-5-high`) via the read-only diagnostic `agy models`—`agy` encodes reasoning effort in the model ID.
 - General (all CLIs) — ask the agent about itself, then verify: When stuck on CLI flags or configs, you can ask the agent directly, but always verify against --help or live docs because models can lag their newest flags.
-- **Claude Code (****`claude -p`****):** Interactive `/login` kills active headless sessions; bound and checkpoint long batches against overnight login expiry.
-- **Codex (****`codex`****):**
+- **Claude Code (`claude -p`):** Interactive `/login` kills active headless sessions; bound and checkpoint long batches against overnight login expiry.
+- **Codex (`codex`):**
   - Always call via run-codex-task-from-brief.py (closed stdin, hard --deadline-minutes timeout, shell credential isolation, and \<report\>.run.log). Note: -C must point to a git repo (passing a non-git directory exits 1). If a run times out or exits nonzero, read \<report\>.run.log before retrying.
   - Verify model slugs in `~/.codex/models_cache.json` (unknown slugs hang silently); prefer `gpt-6.2-sol` (`--effort xhigh`).
   - Headless MCP (nn-gdocs) vs. shell credential isolation: run-codex-task-from-brief.py isolates shell credentials (blocking gh), while MCP servers configured in \~/.codex/config.toml (such as nn-gdocs with NN\_GDOCS\_ACCOUNT=codex and per-tool approval\_mode = "approve"; see [NN Setup Checklist](./setup-checklist.md)) remain available through Codex's MCP layer.

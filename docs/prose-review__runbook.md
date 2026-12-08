@@ -18,10 +18,10 @@
 ## Copy-Paste Cold-Read Commands
 
 - Set NEDSNODES to your local checkout of [nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) until the wrappers move into nedsnodes/NN (see [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)).
-- \- Google Gemini (stateless sandbox, inline prompt under 192 KB): python3 "$NEDSNODES/nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py" --model gemini-4-neon-high - \< "$BRIEF\_FILE" \> "$REPORT\_FILE" (always enforce a 300s timeout and include "IMPORTANT: Do NOT call any tools, read files, or run commands — all context is inline below."; over 192 KB or full repo read, use cold-read-agy-cell.py --cell fast-clarify --tier fast --target "$TARGET\_PATH" --report "$REPORT\_FILE" --model gemini-4-neon-high --per-model-run-timeout-seconds 900). Never invoke bare agy from a shell.
-- \- OpenAI Codex (fresh session, no --resume): python3 "$NEDSNODES/scripts/run-codex-task-from-brief.py" -C "$REPO\_DIR" --brief "$BRIEF\_FILE" -o "$REPORT\_FILE" -m gpt-6.2-sol --effort xhigh --deadline-minutes 6 (-C must be a git repo: pass an empty temp git repo for strict zero-context, or "$HOME/NN" for onboarded cold-reads; tell Codex not to create .venv or edit files).
-- \- Claude Code (fresh session, no --resume): spawn a fresh read-only Agent subagent with zero prior summary, or pipe stdin to claude -p --output-format json --model opus --allowedTools "Read,Grep,Glob" \< "$BRIEF\_FILE" \> "$REPORT\_JSON".
-- \- Warm-starting minimal-context readers (details and leakage canaries in [NN Warm-Start Cold Readers](./warm-start-cold-readers.md)): Claude Code uses claude -p --system-prompt-file PREREQ\_FILE --tools "" --exclude-dynamic-system-prompt-sections --no-session-persistence (33.5%–50.7% cost savings for 1 hour); Codex forks a prereq-only base session via codex exec fork BASE\_THREAD\_ID (51.3%–68.3% faster); keep agy stateless until it adds a static cached-context primitive.
+- Google Gemini (stateless sandbox, inline prompt under 192 KB): python3 "$NEDSNODES/nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py" --model gemini-4-neon-high - \< "$BRIEF\_FILE" \> "$REPORT\_FILE" (always enforce a 300s timeout and include "IMPORTANT: Do NOT call any tools, read files, or run commands — all context is inline below."; over 192 KB or full repo read, use cold-read-agy-cell.py --cell fast-clarify --tier fast --target "$TARGET\_PATH" --report "$REPORT\_FILE" --model gemini-4-neon-high --per-model-run-timeout-seconds 900). Never invoke bare agy from a shell.
+- OpenAI Codex (fresh session, no --resume): python3 "$NEDSNODES/scripts/run-codex-task-from-brief.py" -C "$REPO\_DIR" --brief "$BRIEF\_FILE" -o "$REPORT\_FILE" -m gpt-6.2-sol --effort xhigh --deadline-minutes 6 (-C must be a git repo: pass an empty temp git repo for strict zero-context, or "$HOME/NN" for onboarded cold-reads; tell Codex not to create .venv or edit files).
+- Claude Code (fresh session, no --resume): spawn a fresh read-only Agent subagent with zero prior summary, or pipe stdin to claude -p --output-format json --model opus --allowedTools "Read,Grep,Glob" \< "$BRIEF\_FILE" \> "$REPORT\_JSON".
+- Warm-starting minimal-context readers (details and leakage canaries in [NN Warm-Start Cold Readers](./warm-start-cold-readers.md)): Claude Code uses claude -p --system-prompt-file PREREQ\_FILE --tools "" --exclude-dynamic-system-prompt-sections --no-session-persistence (33.5%–50.7% cost savings for 1 hour); Codex forks a prereq-only base session via codex exec fork BASE\_THREAD\_ID (51.3%–68.3% faster); keep agy stateless until it adds a static cached-context primitive.
 
 ## Copy-Paste Cold-Read Prompt Template
 
@@ -34,7 +34,7 @@
 
 ## Gotchas
 
-- \- Passing --resume to Codex or Claude leaks prior session context; a cold read is always a brand-new session.
-- \- Passing a non-git folder to Codex -C exits 1 ("Not inside a trusted directory"), and passing a repo with AGENTS.md silently converts a zero-context run into an onboarded run.
-- \- Omitting "Do NOT call any tools" on inline headless agy causes it to hang on tool approval.
-- \- Plain-text anchors in nn-gdocs MCP (gdocs\_comment / gdocs\_suggest\_\*) must match visible document text without Markdown #, \*\*, \`\[text\](url)\`, or suggestion markers, and must not cross pending deletions or table cells.
+- Passing --resume to Codex or Claude leaks prior session context; a cold read is always a brand-new session.
+- Passing a non-git folder to Codex -C exits 1 ("Not inside a trusted directory"), and passing a repo with AGENTS.md silently converts a zero-context run into an onboarded run.
+- Omitting "Do NOT call any tools" on inline headless agy causes it to hang on tool approval.
+- Plain-text anchors in nn-gdocs MCP (gdocs\_comment / gdocs\_suggest\_\*) must match visible document text without Markdown #, \*\*, \`\[text\](url)\`, or suggestion markers, and must not cross pending deletions or table cells.

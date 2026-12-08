@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(this doc exports to* *`docs/weak-names.md`**)* · `Owner: documentation-manager` · **Status:** `#placeholder · #edit` *(unreviewed starter stub;* *`promote to #aspirational or #live`* *once Ned reviews this log format)* **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/weak-names.md`)* · `Owner: documentation-manager` · **Status:** `#placeholder · #edit` *(unreviewed starter stub; `promote to #aspirational or #live` once Ned reviews this log format)* **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md)
 
 ---
 

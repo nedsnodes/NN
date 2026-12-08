@@ -1,13 +1,13 @@
-**Index:** [NN Home](./README.md) *(exports to* *`docs/file-subtypes__glossary.md`* *in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
+**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
 
 ---
 
 ## Core Rule
 
-Use a **double underscore (****`__`****)** to mark a file's mechanical subtype so `grep`, `glob`, and pre-tool hooks can classify files reliably across `nedsnodes/NN`.
+Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`, `glob`, and pre-tool hooks can classify files reliably across `nedsnodes/NN`.
 
 - **Casing rule:** Python modules and node artifacts use `snake_case` stems (`<node_name>__<subtype>.py`, `<node_name>__prompt.md`); standalone human-facing Markdown docs use `kebab-case` stems (`<doc-name>__<subtype>.md`).
-- **Pytest discovery boundary:** Both `*__test.py` and `*__canary_test.py` match pytest's default `*_test.py` pattern. Default `uv run pytest` runs unit and integration `*__test.py` files while **excluding** **`*__canary_test.py`** via `pyproject.toml` (`addopts = ["--ignore-glob=*__canary_test.py"]`). Run canary tests explicitly with `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py`.
+- **Pytest discovery boundary:** Both `*__test.py` and `*__canary_test.py` match pytest's default `*_test.py` pattern. Default `uv run pytest` runs unit and integration `*__test.py` files while **excluding `*__canary_test.py`** via `pyproject.toml` (`addopts = ["--ignore-glob=*__canary_test.py"]`). Run canary tests explicitly with `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py`.
 
 ## 1. Python File Subtypes
 
