@@ -197,7 +197,7 @@ def test_post_to_posts_entry_and_warns_on_failure(tmp_path: Path, capsys) -> Non
     runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-to-handles", "agy")
     post_cmd, _ = runner.calls[1]
-    assert code == 0 and post_cmd[3:] == ["entry-post", "DOC", "--from", "nn-leader", "--to", "agy", post_cmd[-1]]
+    assert code == 0 and post_cmd[3:] == ["entry-post", "DOC", "--from", "mini-agent", "--to", "agy", post_cmd[-1]]
     assert "mini-agent code-review finished: answered" in post_cmd[-1] and "warnings" not in out
     code, out = _run(tmp_path, FakeRunner(stdout=_claude_out('{"output_state": "approve"}'), post_returncode=2), capsys, "--post-to", "DOC")
     assert code == 0 and "scratchpad post exited 2: auth expired" in out["warnings"][0]

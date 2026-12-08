@@ -262,7 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="override the recipe's default model")
     p.add_argument("--detach", action="store_true", help="run in a detached tmux session and return at once")
     p.add_argument("--post-to", help="scratchpad doc ID to post a finished-entry to")
-    p.add_argument("--post-from", default="nn-leader", help="sender handle for --post-to (default nn-leader)")
+    p.add_argument(
+        "--post-from",
+        default="mini-agent",
+        help="sender handle for --post-to (default mini-agent; watchers skip entries a recipient sent to itself, so never the caller's own handle)",
+    )
     p.add_argument("--post-to-handles", default="nn-leader", help="recipient handles for --post-to (default nn-leader)")
     p.add_argument("--dry-run", action="store_true", help="build the pack and print the command; write and run nothing")
     return p
