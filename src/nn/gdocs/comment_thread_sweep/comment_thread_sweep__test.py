@@ -273,6 +273,33 @@ def test_happy_path_pst_and_pdt_audit_reply_and_named_accepted_suggestion() -> N
     assert "all named suggestions accepted (suggest.abc123)" in rec2["audit_reply"]
 
 
+def test_suggested_reply_naming_an_accepted_suggestion_is_eligible() -> None:
+    comment = make_comment(
+        comment_id="doco.suggested",
+        replies=[
+            make_reply(
+                author_id=CLAUDE_ID,
+                content="Suggested: suggest.acc2 rewrites this paragraph.",
+                create_time=iso_hours_ago(PST_NOW, 72.0),
+            )
+        ],
+    )
+    sthread = make_suggestion_thread("suggest.acc2", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 50.0))
+    kind, rec = evaluate_thread(
+        doc_id="DOC_1",
+        doc_title="NN Glossary",
+        comment=comment,
+        suggestion_threads_by_id={"suggest.acc2": sthread},
+        pending_inline_suggestion_ids=set(),
+        config=make_config(),
+        now=PST_NOW,
+    )
+    assert kind == "eligible", rec
+    assert rec["named_suggestions"] == ["suggest.acc2"]
+    assert rec["age_hours"] == 50.0
+    assert "starts with Suggested, all named suggestions accepted (suggest.acc2)" in rec["audit_reply"]
+
+
 def test_resolved_and_agent_authored_threads_are_ignored() -> None:
     cfg = make_config()
     resolved = make_comment(status="RESOLVED")
@@ -404,31 +431,49 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested. Reorganized section.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {},
             set(),
-            "last_reply_not_done",
+            "suggested_reply_names_no_suggestion",
+        ),
+        (
+            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.open1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            {"suggest.open1": make_suggestion_thread("suggest.open1", status="OPEN", accept_time=None)},
+            set(),
+            "named_suggestion_not_accepted:suggest.open1:OPEN",
+        ),
+        (
+            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.acc1, plus another suggestion below.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
+            set(),
+            "unverifiable_suggestion_mention",
+        ),
+        (
+            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="suggested: suggest.acc1. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
+            set(),
+            "last_reply_not_done_or_suggested",
         ),
         (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Question: keep or cut?", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {},
             set(),
-            "last_reply_not_done",
+            "last_reply_not_done_or_suggested",
         ),
         (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Deferred: waiting on PR.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {},
             set(),
-            "last_reply_not_done",
+            "last_reply_not_done_or_suggested",
         ),
         (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="done. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {},
             set(),
-            "last_reply_not_done",
+            "last_reply_not_done_or_suggested",
         ),
         (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Not done yet.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
             {},
             set(),
-            "last_reply_not_done",
+            "last_reply_not_done_or_suggested",
         ),
         (
             make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.inline1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
