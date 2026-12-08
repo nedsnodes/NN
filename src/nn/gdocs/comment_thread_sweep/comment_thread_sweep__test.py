@@ -201,9 +201,7 @@ def test_real_read_fixture_evaluates_eligible_with_google_docs_schema() -> None:
             return {
                 "output_state": "ok",
                 "folder_id": "FOLDER_NN",
-                "files": [
-                    {"id": "DOC_FIXTURE_1", "name": "Sample Doc", "mimeType": "application/vnd.google-apps.document"}
-                ],
+                "files": [{"id": "DOC_FIXTURE_1", "name": "Sample Doc", "mimeType": "application/vnd.google-apps.document"}],
             }
         if args[0] == "read":
             return REAL_READ_FIXTURE
@@ -358,9 +356,7 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
         ),
         # Finding 5: deleted Done reply, head edited after Done, or human reply edited after Done.
         (
-            make_comment(
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), deleted=True)]
-            ),
+            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), deleted=True)]),
             {},
             set(),
             "last_reply_deleted",
@@ -403,9 +399,7 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             "last_reply_is_reopen",
         ),
         (
-            make_comment(
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), action="RESOLVE")]
-            ),
+            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), action="RESOLVE")]),
             {},
             set(),
             "last_reply_action:RESOLVE",
@@ -440,7 +434,11 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             "named_suggestion_not_accepted:suggest.open1:OPEN",
         ),
         (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.acc1, plus another suggestion below.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            make_comment(
+                replies=[
+                    make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.acc1, plus another suggestion below.", create_time=iso_hours_ago(PST_NOW, 72.0))
+                ]
+            ),
             {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
             set(),
             "unverifiable_suggestion_mention",
@@ -457,7 +455,9 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             "unverifiable_suggestion_mention",
         ),
         (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="suggested: suggest.acc1. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            make_comment(
+                replies=[make_reply(author_id=CLAUDE_ID, content="suggested: suggest.acc1. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]
+            ),
             {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
             set(),
             "last_reply_not_done_or_suggested",
@@ -526,7 +526,9 @@ def test_resolved_and_agent_authored_threads_are_ignored() -> None:
             "unverifiable_suggestion_mention",
         ),
         (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done. #paranoia is a suggested row in NN Tags.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
+            make_comment(
+                replies=[make_reply(author_id=CLAUDE_ID, content="Done. #paranoia is a suggested row in NN Tags.", create_time=iso_hours_ago(PST_NOW, 72.0))]
+            ),
             {},
             set(),
             "unverifiable_suggestion_mention",
@@ -773,7 +775,9 @@ def test_load_sweep_config_validation_strict_manifesto_and_dict_agents(tmp_path:
         load_sweep_config(not_obj)
 
     no_folder = tmp_path / "no_folder.json"
-    no_folder.write_text(json.dumps({"manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": {CLAUDE_ID: "claude"}}), encoding="utf-8")
+    no_folder.write_text(
+        json.dumps({"manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": {CLAUDE_ID: "claude"}}), encoding="utf-8"
+    )
     with pytest.raises(SweepError, match="No Drive folder_id"):
         load_sweep_config(no_folder)
 
@@ -785,7 +789,9 @@ def test_load_sweep_config_validation_strict_manifesto_and_dict_agents(tmp_path:
 
     # Finding 9: list form of agent_user_ids is refused; dict mapping user ID -> handle is required!
     list_agents = tmp_path / "list_agents.json"
-    list_agents.write_text(json.dumps({"folder_id": "F1", "manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": [CLAUDE_ID]}), encoding="utf-8")
+    list_agents.write_text(
+        json.dumps({"folder_id": "F1", "manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": [CLAUDE_ID]}), encoding="utf-8"
+    )
     with pytest.raises(SweepError, match="must be a non-empty object"):
         load_sweep_config(list_agents)
 
@@ -889,7 +895,7 @@ def test_cli_dry_run_default_exit_codes_and_top_level_catch_preserves_closed(
     monkeypatch.setattr(
         mod,
         "make_gdocs_runner",
-        lambda _b, account=None: (lambda args: [] if args[0] == "list-folder" else {}),
+        lambda _b, account=None: lambda args: [] if args[0] == "list-folder" else {},
     )
     code_default = mod.run_comment_thread_sweep_cli(["--config", str(cfg_path)])
     assert code_default == 0
@@ -938,10 +944,7 @@ def test_cli_direct_inner_module_refuses_and_package_help_works(tmp_path: Path, 
     )
     assert direct.returncode == 2
     assert direct.stdout == ""
-    assert (
-        direct.stderr
-        == "comment_thread_sweep: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n"
-    )
+    assert direct.stderr == "comment_thread_sweep: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n"
 
     pkg = subprocess.run(
         [sys.executable, "-m", "nn.gdocs.comment_thread_sweep", "--help"],

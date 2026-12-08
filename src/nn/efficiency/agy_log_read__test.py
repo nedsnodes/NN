@@ -65,7 +65,7 @@ def test_read_transcript_jsonl_sums_tokens_computes_context_and_counts_compactio
     # Critical invariant: filled = input_tokens + cache_read_tokens
     assert reading.filled_start == 14966
     assert reading.filled_peak == 4344 + 18286  # 22630 before compaction
-    assert reading.filled_end == 5000 + 12000   # 17000 after compaction
+    assert reading.filled_end == 5000 + 12000  # 17000 after compaction
     assert reading.compactions == 1
     assert reading.window is None
     assert reading.source_log == str(log)

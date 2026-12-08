@@ -287,10 +287,12 @@ def test_subprocess_executor_rejects_unchanged_fork_session_id(tmp_path: Path, m
 
     from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
 
-    calls = iter([
-        subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123"}), ""),
-        subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123", "result": "ok", "usage": {}}), ""),
-    ])
+    calls = iter(
+        [
+            subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123"}), ""),
+            subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123", "result": "ok", "usage": {}}), ""),
+        ]
+    )
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: next(calls))
     ex = _SubprocessExecutor(base_dir=tmp_path)
     v = ABVariant(name="B:fork", harness="claude-code", model="sonnet", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
@@ -502,10 +504,12 @@ def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch:
         json.dumps({"type": "session_meta", "payload": {"id": "child-tid", "forked_from_id": "wrong-parent"}}) + "\n",
         encoding="utf-8",
     )
-    calls = iter([
-        subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "base-tid"}) + "\n", ""),
-        subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid"}) + "\n", ""),
-    ])
+    calls = iter(
+        [
+            subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "base-tid"}) + "\n", ""),
+            subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid"}) + "\n", ""),
+        ]
+    )
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: next(calls))
     monkeypatch.setattr("nn.efficiency.ab_benchmark_run._find_codex_rollout_log", lambda tid: rollout)
     ex = _SubprocessExecutor(base_dir=tmp_path)
@@ -523,9 +527,7 @@ def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *a, **kw: subprocess.CompletedProcess(
-            ["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid-2"}) + "\n", ""
-        ),
+        lambda *a, **kw: subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid-2"}) + "\n", ""),
     )
     good = ex(v, t, 2, tmp_path / "logs", "deadbeef")
     assert good.status == "ok"
@@ -584,9 +586,7 @@ def test_claude_keeps_session_persistence_and_refuses_multiturn_fallback(tmp_pat
     ex = _SubprocessExecutor(base_dir=tmp_path)
 
     # 1. tool_mode="none" uses --strict-mcp-config, keeps session persistence, and refuses multi-turn fallback
-    v_none = ABVariant(
-        name="A", harness="claude-code", model="sonnet", warm_mode="system_prompt", prefix_text="AGENTS", cwd=str(tmp_path), tool_mode="none"
-    )
+    v_none = ABVariant(name="A", harness="claude-code", model="sonnet", warm_mode="system_prompt", prefix_text="AGENTS", cwd=str(tmp_path), tool_mode="none")
     out = ex(v_none, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "sha")
     assert "--no-session-persistence" not in seen_cmds[0]
     assert "--strict-mcp-config" in seen_cmds[0]
@@ -618,25 +618,28 @@ def test_agy_denied_actions_with_empty_response_returns_error(tmp_path: Path, mo
 
     from nn.efficiency.ab_benchmark_run import _run_agy_subprocess
 
-    real_payload = "\n".join(
-        [
-            json.dumps({"event": "init", "init": {"model": "gemini-4-neon-high"}}),
-            json.dumps(
-                {
-                    "event": "result",
-                    "result": {
-                        "conversation_id": "6e22ff4a-ff05-4ed3-89c3-054103dc0fb4",
-                        "status": "SUCCESS",
-                        "response": "",
-                        "duration_seconds": 12.62,
-                        "num_turns": 1,
-                        "usage": {"input_tokens": 16579, "cache_read_tokens": 12913, "output_tokens": 723, "thinking_tokens": 509},
-                        "denied_actions": [{"action": "mcp", "display_name": "McpTool"}],
-                    },
-                }
-            ),
-        ]
-    ) + "\n"
+    real_payload = (
+        "\n".join(
+            [
+                json.dumps({"event": "init", "init": {"model": "gemini-4-neon-high"}}),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "conversation_id": "6e22ff4a-ff05-4ed3-89c3-054103dc0fb4",
+                            "status": "SUCCESS",
+                            "response": "",
+                            "duration_seconds": 12.62,
+                            "num_turns": 1,
+                            "usage": {"input_tokens": 16579, "cache_read_tokens": 12913, "output_tokens": 723, "thinking_tokens": 509},
+                            "denied_actions": [{"action": "mcp", "display_name": "McpTool"}],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
 
     class FakeProc:
         pid = 99999

@@ -174,19 +174,16 @@ def _read_stream_json(path: Path, records: list[tuple[int, dict]], *, started_at
                 model = init_data["model"].strip()
         elif event == "step_update":
             upd = rec.get("step_update")
-            if (
-                isinstance(upd, dict)
-                and upd.get("step_type") == "agent_response"
-                and upd.get("state") == "DONE"
-                and isinstance(upd.get("usage"), dict)
-            ):
+            if isinstance(upd, dict) and upd.get("step_type") == "agent_response" and upd.get("state") == "DONE" and isinstance(upd.get("usage"), dict):
                 usage = upd["usage"]
-                step_calls.append((
-                    _require_nonneg_int(usage, "input_tokens", path, line_no),
-                    _require_nonneg_int(usage, "cache_read_tokens", path, line_no),
-                    _require_nonneg_int(usage, "output_tokens", path, line_no),
-                    _optional_nonneg_int(usage, "thinking_tokens", path, line_no),
-                ))
+                step_calls.append(
+                    (
+                        _require_nonneg_int(usage, "input_tokens", path, line_no),
+                        _require_nonneg_int(usage, "cache_read_tokens", path, line_no),
+                        _require_nonneg_int(usage, "output_tokens", path, line_no),
+                        _optional_nonneg_int(usage, "thinking_tokens", path, line_no),
+                    )
+                )
         elif event == "result":
             res = rec.get("result")
             if not isinstance(res, dict):

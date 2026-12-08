@@ -110,11 +110,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     for login, review in latest.items():
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
-    approvers = [
-        login
-        for login, review in latest.items()
-        if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head
-    ]
+    approvers = [login for login, review in latest.items() if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head]
     if not approvers:
         stale = [login for login, r in latest.items() if login != author and r["state"] == "APPROVED"]
         if stale:
@@ -159,14 +155,11 @@ def merge_pull_request(
             result.output_state = "merged"
             return result
         try:
-            merged = json.loads(
-                gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env)
-            )
+            merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
         except GhTimeoutError as exc:
             result.changed = None
             raise GhTimeoutError(
-                f"{exc}, so the merge may already have happened. Check before running this again: "
-                f"gh pr view {number} --repo {repo} --json state"
+                f"{exc}, so the merge may already have happened. Check before running this again: gh pr view {number} --repo {repo} --json state"
             ) from exc
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
@@ -177,8 +170,7 @@ def merge_pull_request(
                 result.branch_deleted = True
             except GhError as exc:
                 result.warnings.append(
-                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: "
-                    f"gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
+                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
@@ -211,9 +203,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--token-file", type=Path, required=True, help="file holding the merge account's token")
     parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI)")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing"
-    )
+    parser.add_argument("--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing")
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = parser.parse_args(argv)
     try:
@@ -243,8 +233,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
         if args.dry_run:
             return print_pull_request_merge_error(reason, args)
         return print_pull_request_merge_error(
-            f"{reason}. The PR may or may not have been merged; check before running this again: "
-            f"gh pr view {args.number} --repo {args.repo} --json state",
+            f"{reason}. The PR may or may not have been merged; check before running this again: gh pr view {args.number} --repo {args.repo} --json state",
             args,
             changed=None,
         )
@@ -253,9 +242,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
 def print_pull_request_merge_error(reason: str, args: argparse.Namespace, changed: bool | None = False) -> int:
     """Report a failure before or around the merge: one line on stderr, error JSON on stdout; return 2."""
     print_pull_request_merge_failure(f"error: {reason}")
-    result = PullRequestMergeResult(
-        output_state="error", repo=args.repo, number=args.number, reasons=[reason], dry_run=args.dry_run, changed=changed
-    )
+    result = PullRequestMergeResult(output_state="error", repo=args.repo, number=args.number, reasons=[reason], dry_run=args.dry_run, changed=changed)
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 2

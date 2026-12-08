@@ -54,11 +54,7 @@ NAMED_AGENT_START_MODULE = "nn.named_agents.named_agent_start"
 NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START_MODULE}"
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
-NAMED_AGENT_FIRST_PROMPT_TEMPLATE = (
-    "Start up as {name}.\n"
-    "\n"
-    "The text above this line came from named_agent_start's launch command; Ned did not type it."
-)
+NAMED_AGENT_FIRST_PROMPT_TEMPLATE = "Start up as {name}.\n\nThe text above this line came from named_agent_start's launch command; Ned did not type it."
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 TMUX_WINDOW_WIDTH = "200"
@@ -123,10 +119,7 @@ def build_named_agent_claude_command(name: str, instructions: Path) -> list[str]
 def check_named_agent_start_argument(argument: str) -> str:
     """Return argument if it is a plain word fit for a file name and a tmux target; raise ValueError if not."""
     if not NAMED_AGENT_START_ARGUMENT_PATTERN.fullmatch(argument):
-        raise ValueError(
-            f"{argument!r} isn't a valid NAME or GITHUB_ACCOUNT: use letters, digits, '-' and '_', "
-            "starting with a letter or digit."
-        )
+        raise ValueError(f"{argument!r} isn't a valid NAME or GITHUB_ACCOUNT: use letters, digits, '-' and '_', starting with a letter or digit.")
     return argument
 
 
@@ -137,9 +130,7 @@ def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentSta
         except ValueError as error:
             raise NamedAgentStartError(str(error)) from error
     if not paths.worktree(name).is_dir():
-        raise NamedAgentStartError(
-            f"no worktree {paths.worktree(name)}: create it first (NN Named Agents Lifecycle)."
-        )
+        raise NamedAgentStartError(f"no worktree {paths.worktree(name)}: create it first (NN Named Agents Lifecycle).")
     for label, path in (("instructions", paths.instructions(name)), ("token", paths.github_token(account))):
         if not path.is_file() or not path.read_text(encoding="utf-8").strip():
             raise NamedAgentStartError(f"no {label} file {path}, or it is blank.")
@@ -147,9 +138,23 @@ def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentSta
 
 def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str) -> list[str]:
     return [
-        "tmux", "new-session", "-d", "-s", name, "-c", str(paths.worktree(name)),
-        "-x", TMUX_WINDOW_WIDTH, "-y", TMUX_WINDOW_HEIGHT,
-        python, "-m", NAMED_AGENT_START_MODULE, NAMED_AGENT_START_INSIDE_TMUX_FLAG, name, account,
+        "tmux",
+        "new-session",
+        "-d",
+        "-s",
+        name,
+        "-c",
+        str(paths.worktree(name)),
+        "-x",
+        TMUX_WINDOW_WIDTH,
+        "-y",
+        TMUX_WINDOW_HEIGHT,
+        python,
+        "-m",
+        NAMED_AGENT_START_MODULE,
+        NAMED_AGENT_START_INSIDE_TMUX_FLAG,
+        name,
+        account,
     ]
 
 
@@ -172,16 +177,11 @@ def start_named_agent(
     try:
         has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
     except FileNotFoundError as error:
-        raise NamedAgentStartError(
-            "tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) "
-            "and run this again."
-        ) from error
+        raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
         raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
     try:
-        presets_written = write_claude_json_folder_trust_and_onboarding_presets(
-            paths.claude_json, paths.worktree(name), dry_run=dry_run
-        )
+        presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
     except ClaudeJsonNotAJsonObjectError as error:
         raise NamedAgentStartError(
             f"{error}. It holds the Claude Code login, so it was left unchanged and no agent "
@@ -237,12 +237,8 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
     )
     plain_word = build_argparse_type(check_named_agent_start_argument)
     parser.add_argument("name", metavar="NAME", type=plain_word, help="the agent's name, for example nn-leader")
-    parser.add_argument(
-        "account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example mac-claude"
-    )
-    parser.add_argument(
-        "--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing"
-    )
+    parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example mac-claude")
+    parser.add_argument("--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing")
     return parser
 
 
@@ -305,11 +301,9 @@ def main(
             )
         else:
             output.update(presets_written=False, presets_needed=result.presets_written)
-            output["planned_actions"] = (
-                [f"write the folder-trust and onboarding presets into {paths.claude_json}"]
-                if result.presets_written
-                else []
-            ) + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
+            output["planned_actions"] = ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else []) + [
+                f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
+            ]
         return print_named_agent_start_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         hint = (

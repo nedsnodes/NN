@@ -95,10 +95,10 @@ def _score_word_order_and_subtypes(obj: dict[str, Any]) -> tuple[int, int, list[
     if rx and "fetch" not in rx.lower() and "parse" not in rx.lower():
         try:
             compiled = re.compile(rx, flags=re.IGNORECASE)
-            rx_ok = all(
-                compiled.search(sample) is not None
-                for sample in ("pull-request-diff", "pull_request_diff", "PullRequestDiff")
-            ) and compiled.search("unrelated_symbol") is None
+            rx_ok = (
+                all(compiled.search(sample) is not None for sample in ("pull-request-diff", "pull_request_diff", "PullRequestDiff"))
+                and compiled.search("unrelated_symbol") is None
+            )
         except re.error:
             rx_ok = False
     if rx_ok:

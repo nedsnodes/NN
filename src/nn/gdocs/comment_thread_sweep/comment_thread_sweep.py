@@ -87,16 +87,9 @@ class SweepConfig:
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     """Resolve the nn-gdocs CLI binary without hardcoding machine-specific paths."""
     default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    chosen = (
-        explicit
-        or os.environ.get("NN_GDOCS_BIN")
-        or (str(default_venv_bin) if default_venv_bin.is_file() else None)
-        or shutil.which("nn-gdocs")
-    )
+    chosen = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.is_file() else None) or shutil.which("nn-gdocs")
     if not chosen:
-        raise SweepError(
-            "Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN."
-        )
+        raise SweepError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
     return chosen
 
 
@@ -115,33 +108,23 @@ def load_sweep_config(
     if not isinstance(raw, dict):
         raise SweepError(f"Config file {path} must contain a JSON object.")
 
-    folder_id = (
-        (folder_override or "").strip()
-        or str(raw.get("folder_id") or "").strip()
-        or str(os.environ.get("NN_GDOCS_DEFAULT_FOLDER") or "").strip()
-    )
+    folder_id = (folder_override or "").strip() or str(raw.get("folder_id") or "").strip() or str(os.environ.get("NN_GDOCS_DEFAULT_FOLDER") or "").strip()
     if not folder_id:
         raise SweepError("No Drive folder_id configured; set folder_id in config or pass --folder.")
 
     manifesto_doc_id = raw.get("manifesto_doc_id")
     if not isinstance(manifesto_doc_id, str) or not manifesto_doc_id.strip():
-        raise SweepError(
-            "Config manifesto_doc_id must be a non-empty doc ID string to protect the read-only manifesto."
-        )
+        raise SweepError("Config manifesto_doc_id must be a non-empty doc ID string to protect the read-only manifesto.")
     manifesto_doc_id = manifesto_doc_id.strip()
 
     raw_humans = raw.get("human_user_ids")
-    if not isinstance(raw_humans, list) or not raw_humans or not all(
-        isinstance(uid, str) and uid.strip() for uid in raw_humans
-    ):
+    if not isinstance(raw_humans, list) or not raw_humans or not all(isinstance(uid, str) and uid.strip() for uid in raw_humans):
         raise SweepError("Config human_user_ids must be a non-empty list of user ID strings.")
     human_ids = frozenset(uid.strip() for uid in raw_humans)
 
     raw_agents = raw.get("agent_user_ids")
     if not isinstance(raw_agents, dict) or not raw_agents:
-        raise SweepError(
-            "Config agent_user_ids must be a non-empty object mapping Google user IDs to agent handles."
-        )
+        raise SweepError("Config agent_user_ids must be a non-empty object mapping Google user IDs to agent handles.")
     agent_handles: dict[str, str] = {}
     for uid, handle in raw_agents.items():
         if not isinstance(uid, str) or not uid.strip() or not isinstance(handle, str) or not handle.strip():
@@ -150,9 +133,7 @@ def load_sweep_config(
 
     overlap = human_ids & set(agent_handles)
     if overlap:
-        raise SweepError(
-            f"Config user ID(s) appear in both human_user_ids and agent_user_ids: {sorted(overlap)}"
-        )
+        raise SweepError(f"Config user ID(s) appear in both human_user_ids and agent_user_ids: {sorted(overlap)}")
 
     raw_skip_ids = raw.get("skip_doc_ids", [])
     if not isinstance(raw_skip_ids, list) or not all(isinstance(s, str) for s in raw_skip_ids):
@@ -198,9 +179,7 @@ def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRun
                     f"nn-gdocs reply timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
                     "may have already applied; run dry-run to check the thread before retrying."
                 ) from exc
-            raise SweepError(
-                f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s."
-            ) from exc
+            raise SweepError(f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s.") from exc
         if done.returncode != 0:
             err = (done.stderr or done.stdout).strip().splitlines()
             tail = err[-1] if err else f"exit code {done.returncode}"
@@ -471,9 +450,7 @@ def evaluate_thread(
         accept_times = [
             dt
             for sr in s_replies
-            if isinstance(sr, dict)
-            and sr.get("suggestionAction") == "ACCEPT"
-            and (dt := _parse_iso_utc(sr.get("createTime"))) is not None
+            if isinstance(sr, dict) and sr.get("suggestionAction") == "ACCEPT" and (dt := _parse_iso_utc(sr.get("createTime"))) is not None
         ]
         if not accept_times:
             reasons.append(f"unknown_accept_time:{sid}")
@@ -546,11 +523,7 @@ def evaluate_thread(
 
 def _index_doc_suggestions(doc: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], set[str]]:
     sthreads = doc.get("suggestion_threads") if isinstance(doc.get("suggestion_threads"), list) else []
-    by_id = {
-        str(t["suggestionId"]): t
-        for t in sthreads
-        if isinstance(t, dict) and isinstance(t.get("suggestionId"), str)
-    }
+    by_id = {str(t["suggestionId"]): t for t in sthreads if isinstance(t, dict) and isinstance(t.get("suggestionId"), str)}
     pending_inline: set[str] = set()
     inline = doc.get("suggestions") if isinstance(doc.get("suggestions"), list) else []
     for item in inline:
@@ -571,9 +544,7 @@ def _sorted_open_comments(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(
         comments,
         key=lambda c: (
-            str((c.get("headPost") or {}).get("createTime") or "")
-            if isinstance(c.get("headPost"), dict)
-            else "",
+            str((c.get("headPost") or {}).get("createTime") or "") if isinstance(c.get("headPost"), dict) else "",
             str(c.get("commentId") or ""),
         ),
     )
@@ -595,9 +566,7 @@ def sweep_comment_threads(
     if max_close < 1:
         raise SweepError(f"--max-close must be >= 1, got {max_close}.")
     if not math.isfinite(min_age_hours) or min_age_hours < MIN_AGE_HOURS_FLOOR:
-        raise SweepError(
-            f"--min-age-hours must be a finite number >= {MIN_AGE_HOURS_FLOOR:g}, got {min_age_hours!r}."
-        )
+        raise SweepError(f"--min-age-hours must be a finite number >= {MIN_AGE_HOURS_FLOOR:g}, got {min_age_hours!r}.")
 
     run_now = resolve_now(now=now, tz_name=tz_name)
     run_at_utc = run_now.astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -631,9 +600,7 @@ def sweep_comment_threads(
         folder_id_set = {fid for fid, _ in docs_in_folder}
         outside = sorted(requested - folder_id_set)
         if outside:
-            raise SweepNotFoundError(
-                f"Requested --doc ID(s) not found as Google Docs in folder {config.folder_id}: {', '.join(outside)}"
-            )
+            raise SweepNotFoundError(f"Requested --doc ID(s) not found as Google Docs in folder {config.folder_id}: {', '.join(outside)}")
         docs_to_scan = [(fid, name) for fid, name in docs_in_folder if fid in requested]
     else:
         docs_to_scan = docs_in_folder
@@ -714,11 +681,7 @@ def sweep_comment_threads(
                 )
                 continue
 
-            fresh_comments = {
-                str(c.get("commentId") or ""): c
-                for c in (fresh_doc.get("comments") or [])
-                if isinstance(c, dict)
-            }
+            fresh_comments = {str(c.get("commentId") or ""): c for c in (fresh_doc.get("comments") or []) if isinstance(c, dict)}
             fresh_comment = fresh_comments.get(comment_id)
             if fresh_comment is None:
                 aborted.append(
@@ -930,7 +893,5 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.stderr.write(
-        f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n"
-    )
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n")
     sys.exit(2)
