@@ -305,8 +305,9 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
         "Index: [NN Home](https://example.com/home) · Owner: agent\n"
         "\n"
         "Related: [NN Goals](https://example.com/goals)\n"
+        "\n"
     )
-    raw = f"{header}\n\n## Current State\nOld summary.\n"
+    raw = f"{header}\n## Current State\nOld summary.\n"
     meta, md, _ = _export_sample(
         tmp_path / "hdr",
         raw,
@@ -314,7 +315,7 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
         header_before_first_hr=header,
     )
     md.write_text(
-        f"{header}\n\n## Current State\nFresh summary.\n",
+        f"{header}\n## Current State\nFresh summary.\n",
         encoding="utf-8",
     )
     actions_path = meta.parent / "bridge-write-test.actions.json"
@@ -342,7 +343,7 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
     )
     assert res.output_state == "applied"
     assert res.applied_operations == 2
-    # Exact recorded header (including internal blank line) stripped; replace_all runs FIRST.
+    # Exact recorded header stripped; intentional leading blank line in body is preserved!
     assert calls[0] == [
         "/fake/nn-gdocs",
         "--account",
@@ -350,7 +351,7 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
         "edit-replace-all",
         "DOC_WRITE_TEST_1",
         "--text",
-        "## Current State\nFresh summary.\n",
+        "\n## Current State\nFresh summary.\n",
         "--expected-revision-id",
         "rev-77",
         "--tab",
@@ -358,6 +359,19 @@ def test_replace_all_uses_recorded_header_prefix_never_heuristics_and_checks_gua
     ]
     assert calls[1][:4] == ["/fake/nn-gdocs", "--account", "agy", "read"]
     assert calls[2][:4] == ["/fake/nn-gdocs", "--account", "agy", "comment"]
+
+    # Header prefix without trailing newline must still end on a line boundary
+    # ("Index: x" must NOT match "Index: xyz\n\nBody2" mid-line).
+    meta_lb, md_lb, _ = _export_sample(
+        tmp_path / "line_boundary",
+        "Index: x\n\nBody1\n",
+        revision_id="rev-79b",
+        header_before_first_hr="Index: x",
+    )
+    md_lb.write_text("Index: xyz\n\nBody2\n", encoding="utf-8")
+    plan_lb = plan_bridge_write(meta_path=meta_lb, write_mode="replace_all")
+    assert plan_lb.output_state == "needs_human"
+    assert any("header" in r.lower() for r in plan_lb.reasons)
 
     # Missing header_before_first_hr in meta.json escalates safely to needs_human (no heuristics).
     meta_missing, md_missing, _ = _export_sample(

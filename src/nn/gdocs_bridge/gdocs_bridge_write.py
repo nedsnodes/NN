@@ -18,6 +18,8 @@ Key guarantees:
   - Fast `replace_all` path: delegates whole-body working-doc rewrites to
     `nn-gdocs edit-replace-all --expected-revision-id` using the explicit
     `header_before_first_hr` prefix recorded in `meta.json` (never text heuristics).
+    Until `nn-gdocs read` emits `header_before_first_hr`, `replace_all` escalates safely
+    to `needs_human` rather than guessing where the horizontal rule sits.
   - Revision drift guard: re-checks live revision before every sequential operation and
     halts on mid-write drift; a narrow TOCTOU window remains between each pre-op `read`
     check and the subsequent `nn-gdocs` write call's own internal read until `nn-gdocs`
@@ -787,17 +789,21 @@ def _extract_replace_all_body(
 
     - `None`: export did not record a horizontal-rule boundary -> escalate (`needs_human`) so
       we never guess on `---` or `Index:` and risk duplicating headers or wiping body text.
+      (Note: `replace_all` stays safely escalated until `nn-gdocs read` reports
+      `header_before_first_hr` in its JSON payload.)
     - `""`: export explicitly recorded that the doc has no horizontal rule -> send `edited_md`
       as-is (never treating `---` in the body as a separator).
-    - Non-empty string `H`: require `edited_md` to start with exact prefix `H`, strip `H`
-      (and the blank lines separating header and body), and return the body below the rule.
+    - Non-empty string `H`: require `edited_md` to start with exact prefix `H` ending on a
+      line boundary, strip only `H` (and a single line break if `H` did not end with one),
+      and preserve any intentional leading blank lines in the body below the rule.
     """
     if header_before_first_hr is None:
         return (
             None,
             (
                 "replace_all requires an explicit 'header_before_first_hr' boundary in meta.json "
-                "(re-export with horizontal-rule metadata so header stripping does not guess)."
+                "(pending nn-gdocs read support for header_before_first_hr so header stripping "
+                "never relies on text heuristics)."
             ),
         )
     if header_before_first_hr == "":
@@ -810,8 +816,24 @@ def _extract_replace_all_body(
                 "everything up to and including the first horizontal rule and cannot edit the header."
             ),
         )
-    body = edited_md[len(header_before_first_hr) :].lstrip("\r\n")
-    return body, None
+    remainder = edited_md[len(header_before_first_hr) :]
+    if header_before_first_hr.endswith("\n"):
+        return remainder, None
+    # Header prefix did not end with a newline: require a line boundary immediately after it
+    # so "Index: x" never matches "Index: xyz\nBody".
+    if remainder == "":
+        return "", None
+    if remainder.startswith("\r\n"):
+        return remainder[2:], None
+    if remainder.startswith("\n"):
+        return remainder[1:], None
+    return (
+        None,
+        (
+            "Header lines above the first horizontal rule were modified (text appended on the "
+            "header line); replace_all cannot edit the header."
+        ),
+    )
 
 
 def _detect_moved_paragraphs(
