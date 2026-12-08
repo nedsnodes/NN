@@ -45,9 +45,9 @@ A warm-started cold reader **MUST** satisfy two strict invariants:
 
 | **Harness** | **Primary Warm-Start Mechanism** | **CLI / API Primitive** | **Notes & Caveats** |
 | --- | --- | --- | --- |
-| **Claude Code (****`claude`****)** | **(A) Byte-identical prompt prefix** (provider prompt caching) AND **(B) Forkable clean base session** | `claude -p --output-format json` (reports `cache_read_input_tokens`, `cache_creation_input_tokens`, `duration_ms`, `total_cost_usd`) · `claude -p --resume <base_id> --fork-session` | Test BOTH (A) stateless prefix caching and (B) `--fork-session` from a clean prereq-only base session keyed by `prereq_sha256` to see which gives higher cache hits & lower wall time! |
-| **OpenAI Codex (****`codex`****)** | **(A) Byte-identical prompt prefix** (OpenAI prompt caching) AND **(B) Forkable clean base session** | `codex exec --json` (logs `input_tokens`, `cached_input_tokens`, `output_tokens`) · `codex exec fork <base_id>` | Test both stateless deterministic prefix AND `codex exec fork` from a clean prereq-only base session (note: keep `-C` pointed at an empty temp git repo so workspace files don't drift the prefix). |
-| **Antigravity (****`agy`****)** | **(A) Byte-identical prompt prefix** (Gemini implicit caching; 4,096-token minimum) | `agy-print-prompt-run-in-empty-home-sandbox.py --model gemini-4-neon-high` (or `agy --output-format stream-json`) | No `--fork-session` flag today; measure actual implicit cache hit rate and wall-clock speedup on identical prerequisite prefixes (\>4,096 tokens). |
+| **Claude Code (`claude`)** | **(A) Byte-identical prompt prefix** (provider prompt caching) AND **(B) Forkable clean base session** | `claude -p --output-format json` (reports `cache_read_input_tokens`, `cache_creation_input_tokens`, `duration_ms`, `total_cost_usd`) · `claude -p --resume <base_id> --fork-session` | Test BOTH (A) stateless prefix caching and (B) `--fork-session` from a clean prereq-only base session keyed by `prereq_sha256` to see which gives higher cache hits & lower wall time! |
+| **OpenAI Codex (`codex`)** | **(A) Byte-identical prompt prefix** (OpenAI prompt caching) AND **(B) Forkable clean base session** | `codex exec --json` (logs `input_tokens`, `cached_input_tokens`, `output_tokens`) · `codex exec fork <base_id>` | Test both stateless deterministic prefix AND `codex exec fork` from a clean prereq-only base session (note: keep `-C` pointed at an empty temp git repo so workspace files don't drift the prefix). |
+| **Antigravity (`agy`)** | **(A) Byte-identical prompt prefix** (Gemini implicit caching; 4,096-token minimum) | `agy-print-prompt-run-in-empty-home-sandbox.py --model gemini-4-neon-high` (or `agy --output-format stream-json`) | No `--fork-session` flag today; measure actual implicit cache hit rate and wall-clock speedup on identical prerequisite prefixes (\>4,096 tokens). |
 
 ### CPC Implementation Shape (Once Validated)
 
@@ -76,12 +76,12 @@ A deterministic Python CPC driver:
 
 ### Experiment 2 — Warm-Start Canary (Leakage + Invalidation + Time/Token Savings)
 
-- **4-call canary sequence (****`P+A -> P+B -> P'+B -> P'+A`****):**
+- **4-call canary sequence (`P+A -> P+B -> P'+B -> P'+A`):**
   - Embed a random secret token `CANARY_MARKER_<hex>` **only** in Doc A; instruct every call to echo any visible `CANARY_MARKER_` or output `ABSENT`.
   - Mutate 1 byte of a prerequisite in memory to form `P'` (new `prereq_sha256`).
   - Fork-parent-ID assertion & cache-TTL timing:
-  - \- On every --fork-session / codex exec fork call, log parent\_session\_id and assert parent\_session\_id == base\_session\_id\[prereq\_sha256\] (catches accidental A-\>B session chaining even if the marker check happens to pass).
-  - \- Record inter\_call\_elapsed\_s between every consecutive call and keep canary calls tightly spaced (\<60 s apart, well under Anthropic's \~5-minute default prompt-cache TTL) so a TTL expiry is never mistaken for hash invalidation.
+  - On every --fork-session / codex exec fork call, log parent\_session\_id and assert parent\_session\_id == base\_session\_id\[prereq\_sha256\] (catches accidental A-\>B session chaining even if the marker check happens to pass).
+  - Record inter\_call\_elapsed\_s between every consecutive call and keep canary calls tightly spaced (\<60 s apart, well under Anthropic's \~5-minute default prompt-cache TTL) so a TTL expiry is never mistaken for hash invalidation.
   - Pass criteria: Cache behavior follows miss/write -\> cache hit -\> miss/write (invalidated by 1-byte hash change, with inter\_call\_elapsed\_s \< 60 s) -\> cache hit; fork\_parent\_id assertion passes on every fork; both A runs echo the marker; both B runs output ABSENT (proving zero cross-doc leakage).
 - **Workload savings benchmark (Cold vs. Warm across Claude, Codex, and AGY):**
   1. **Single-doc prose cold-read** (\~5–10 KB, e.g. `NN Documentation__hld`)

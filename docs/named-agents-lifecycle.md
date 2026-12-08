@@ -1,6 +1,6 @@
 # NN Named Agents Lifecycle
 
-**Index:** [NN Home](./README.md) *(this doc exports to* *`docs/named-agents-lifecycle.md`**)* · **Owner:** `agent-ops-expert` · **Status:** `#placeholder · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agents-lifecycle.md`)* · **Owner:** `agent-ops-expert` · **Status:** `#placeholder · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
 
 ---
 

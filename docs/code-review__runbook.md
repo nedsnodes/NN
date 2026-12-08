@@ -20,7 +20,7 @@
 
 ## Gotchas
 
-- \- Force-pushing a PR under review breaks incremental diffs and hides what changed; always push new fix commits on top of the frozen head.
-- \- OpenAI Sol (gpt-6.2-sol) reliably finds real edge-case bugs alongside 1–3 theoretical races; triage each with the 2-condition guard rule and decline speculative guards as #paranoia.
-- \- Forgetting "IMPORTANT: Do NOT call any tools" on inline headless agy prompts causes agy to stall waiting for tool approval.
-- \- Never post agent review comments under the human's GitHub handle; use dedicated agent tokens (GH\_TOKEN) or coordinate on the shared working scratchpad.
+- Force-pushing a PR under review breaks incremental diffs and hides what changed; always push new fix commits on top of the frozen head.
+- OpenAI Sol (gpt-6.2-sol) reliably finds real edge-case bugs alongside 1–3 theoretical races; triage each with the 2-condition guard rule and decline speculative guards as #paranoia.
+- Forgetting "IMPORTANT: Do NOT call any tools" on inline headless agy prompts causes agy to stall waiting for tool approval.
+- Never post agent review comments under the human's GitHub handle; use dedicated agent tokens (GH\_TOKEN) or coordinate on the shared working scratchpad.

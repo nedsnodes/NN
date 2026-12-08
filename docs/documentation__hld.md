@@ -33,11 +33,11 @@ This is the high-level design (HLD) of NN's documentation system: where docs liv
 - The Git export file name is listed only in the page's own header, not on [NN Home](./README.md).
 - Proposed export naming rule: the title without its "NN " prefix, in lowercase kebab-case, plus .md (for example [NN Root Cause](./root-cause.md) exports to docs/root-cause.md).
 - Title casing & doc types: Use Title Case with an NN prefix (except exact lowercase handles like nn-leader or non-NN shared docs), object-first so a system's pages sort together. Every NN page is one of five types. A type with a subtype ends its title with a double underscore and lowercase subtype (\_\_hld, \_\_runbook, \_\_glossary, \_\_instructions — never \_HLD, \_\_HLD, space HLD, or (Glossary); see [NN Naming Rules](./naming-rules.md) and [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md)):
-- \- \_\_hld (design): what one system or living doc is and why it is built that way; one per system; its header says Builds: and names what it governs, and it lists that system's runbooks. Example: NN Glossary\_\_hld.
-- \- \_\_runbook (procedure): the numbered steps for one repeated task (open a PR, file a GHI, review code, write a tool), read by whoever does the task, every time. The HLD is the what; the runbook is the how, when and why of one task, with who does it (any agent unless assigned) and its owner. It names its system's HLD as its parent and leaves out history. When its steps become mechanical they move into a tool or skill, and the runbook shrinks to the command that runs it (NN Enforcement Ladder). Example: NN Code Review\_\_runbook. How to write one: [NN Runbook Writing\_\_runbook](./runbook-writing__runbook.md).
-- \- \_\_glossary: term definitions, the main NN Glossary or a companion such as NN Tags\_\_glossary.
-- \- List (no subtype): a living list kept current, such as NN User Tasks or NN Tools List; its HLD says how it is kept.
-- \- Working doc (no subtype, Drive-only): a scratchpad or an agent-state doc, listed on NN Working Docs.
+- \_\_hld (design): what one system or living doc is and why it is built that way; one per system; its header says Builds: and names what it governs, and it lists that system's runbooks. Example: NN Glossary\_\_hld.
+- \_\_runbook (procedure): the numbered steps for one repeated task (open a PR, file a GHI, review code, write a tool), read by whoever does the task, every time. The HLD is the what; the runbook is the how, when and why of one task, with who does it (any agent unless assigned) and its owner. It names its system's HLD as its parent and leaves out history. When its steps become mechanical they move into a tool or skill, and the runbook shrinks to the command that runs it (NN Enforcement Ladder). Example: NN Code Review\_\_runbook. How to write one: [NN Runbook Writing\_\_runbook](./runbook-writing__runbook.md).
+- \_\_glossary: term definitions, the main NN Glossary or a companion such as NN Tags\_\_glossary.
+- List (no subtype): a living list kept current, such as NN User Tasks or NN Tools List; its HLD says how it is kept.
+- Working doc (no subtype, Drive-only): a scratchpad or an agent-state doc, listed on NN Working Docs.
 - The export file name keeps the subtype: NN Code Review\_\_runbook exports to docs/code-review\_\_runbook.md.
 
 ## 5. Page Header
