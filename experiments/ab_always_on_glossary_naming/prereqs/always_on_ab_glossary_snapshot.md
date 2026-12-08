@@ -1,0 +1,161 @@
+Index: NN Home (exports to docs/glossary.md in Git) · Owner: documentation-manager · Status: #aspirational · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 · Related: What is NedsNodes (NN) · NN Naming Rules Predecessor Repo Full Glossaries: [Project Glossary](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-glossary.md) · [SDLC Terms](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-sdlc-terms.md) · [Enforcement Ladder](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-enforcement-ladder.md) · [AI-Native SDLC Notes](https://github.com/nedsnodes/nedsnodes/blob/main/docs/cross-project/nedsnodes-ai-native-software-development-notes.md)
+
+
+
+
+
+
+
+
+
+
+
+## Companion Glossaries
+How NN's glossaries are built, and which glossary each kind of term goes in: NN Glossary HLD. Each companion glossary is described by the phrases it contains. There are no separate system glossaries yet.
+
+| Glossary | Contains |
+| --- | --- |
+| NN File Subtypes (Glossary) | __<subtype> file-name suffixes for Python, CPC, agent and Markdown files |
+| NN Skills List | /<skill-name> skills that agents invoke |
+| NN Tags (Glossary) | #tags and $states, including document statuses and review and fix tags |
+| NN Tools List | Named NN programs, hooks and wrappers |
+
+## NN (nn-leader)
+Project-terms shared across systems.
+
+| Term | Meaning in NN |
+| --- | --- |
+| 3-round-rewrite rule | After about 3 non-trivial review or edit rounds on code or prose, commission a fresh agent to rewrite it cleanly for clear top-to-bottom structure, low duplication and removal of unneeded sections, then re-review or re-cold-read. |
+| arbitrator | An agent that settles disagreements between agents. |
+| build-slice | One numbered increment of a build plan. |
+| canonical location | The one authoritative place a rule, definition or artifact lives. Other places link to it, or cite it with an NN-citation, instead of copying it, unless a copy is needed for a specific function or field. |
+| citation-type | The prefix of an NN-citation that names what kind of thing it cites (definition, tag, skill, GHI, PR, commit, session, and so on). See NN Citations. |
+| CPC (Code-Prompt-Code) | Intertwined code and prompts that can enhance skills with purpose built tools, or enhance code or tools, with the flexibility of LLMs. Comparable to [Claude Code code mode](https://code.claude.com/docs/en/code-mode), with two important differences. 1) CPC tools are fully documented, tested and available to all agents. 2) CPC tools use Python, to fit with internal NN or external Python tools. Blending deterministic code and focused LLM prompts enable natural language rules to scale like code. Mechanical steps (git, ingestion, outputs, counting, branching, schema checks, grep or glob powered matches, or using other internal or external tools) run in code; the model handles judgment and can return a schema-checked $state. (Note: linear multi-step sequences are context efficient if put into a single prompt, not split into 1-turn-per-step state nodes.). |
+| DIC (Detect-Instruct-Correct) | Various CPC methods to instruct, control or correct agents just before or just after they execute specific actions. Instructions to agents are most effective when inserted at the moment they are needed. We can use path scoped rules, pre-tool hooks and other ‘before the action’ detection methods, or simple fact checks, e.g. using a file monitor, or putting changes into a review queue. If we detect an unwanted action, we can trigger a correction and instruct the agent to do the right thing going forward. We can use code to undo or revert unwanted actions, or tell the agent to undo its action, and what to do instead. |
+| enforcement ladder | The six ways NN can make an agent follow a rule, from strongest to weakest: impossible, default, block, remind, detect and reverse, and text alone. When adding a rule, pick the strongest practical rung. See NN Enforcement Ladder. |
+| frozen-copy | A snapshot of a file, taken so that concurrent processes do not interfere with edits to it. |
+| loose-end | Something asked, offered or left open that nothing routinely tracks or processes; specifically, not tracked in an NN-walk, task, GHI or PR. |
+| NN-citation | A reference to evidence (a GHI, PR, commit, file section, doc, session or ruling) written as citation-type plus title or name, so a reader can open or find it in one step. See NN Citations. |
+| NN-costly (NN-cost) | A failure or mistake that meets any of 4 thresholds: irreversible damage (for instance, something needed is destroyed and cannot be recovered from a backup or by a Git operation); blocking other non-skippable, non-optional work; or, on a daily basis, spending more than 500k tokens, more than 10 minutes of recovery time, or more than 4 minutes of user time. Weight by frequency: a problem that recurs once every 10 days counts one tenth of its single-occurrence cost; one that recurs ten times a day counts ten times. |
+| NN-system | A top-level system containing related parts, held in its directory under src/nn/<system>/, and owned by one named agent listed in NN Agents Roster. A system may contain a tree of subsystems in its subdirectories. As NN expands, expect more systems and their named agents. |
+| NN-walk (walk) | A method to step the user through a sequence of tasks, recording the result of each step, so the session can be continued or restarted without losing context. |
+| ready-to-go | A task or change with no pending user decision, unmerged prerequisite PR, or other blocker preventing work from starting. |
+
+## agent-ops-manager: Agents & Sessions
+
+| Term | Meaning in NN |
+| --- | --- |
+| agent-binary | The CLI an agent runs through: claude, codex or agy. |
+| agent-instructions | Prompts or Markdown files that instruct agents (AGENTS.md, CLAUDE.md, skills, __prompt.md, __instructions.md), including initial-agent-instructions, CPC prompts and one-off-prompts. See NN Agent Instructions. |
+| agent-session | One running conversation of an agent. |
+| fresh-agent | An agent given the minimum context required to do its task. The goal is to use warm-agents to speed up the initialization of fresh-agents. |
+| initial-agent-instructions | The instructions in the prompt that starts an agent or subagent; best for short-term instructions that should be forgotten once they no longer apply. Where each kind of instruction belongs: NN Agent Instructions. |
+| named-agent | A named, persistent agent with a defined area of responsibility, listed in NN Agents Roster. The roster grows as the number of top-level systems grows. Its permanent Git worktree folder follows the naming rule in NN Named Agents Lifecycle. |
+| NN-reincarnate | The process that gives long-lived agents long-term continuity, so their relevant context and work survive crashes and running out of context, and bridge multiple sessions. The agent-reincarnator tool does it (see NN Tools List). |
+| one-off-prompt | A single-use prose prompt (for example a subagent brief) that is never committed to Git. Opening briefs get a fast cold-read. |
+| reusable-prompt | A committed __prompt.md or __instructions.md file, or a prompt string in code, reused across sessions. |
+| session-dialog | The minimized log of the dialog between user and agent, with tool calls, duplicates and other unhelpful elements removed. |
+| session-snapshot | An immutable reference to a specific turn in an agent-session. Session-snapshots enable warm-starting agents: restarting an agent with a known context without spending the time and tokens to reload that context from scratch. |
+| session-warm-start | Uses a session-snapshot to start an agent at the exact point needed to work on a single or complex task. If the earlier context or steps change, the session-warm-start must be reloaded with the updated steps. |
+| warm-agent | An agent preloaded with a specific context. Initialize an agent to load its base context, save its session ID, then clone that session as needed to run its tasks. If the files a warm-agent read change after it was captured, reload it. |
+| work-snapshot | #open-question Carried over from obsolete v1: a Git commit kept under refs/work-snapshots/, never on a branch, that copies one worktree's uncommitted changes so they survive a crash. Treat as obsolete until the NN 2.0 continuity design settles it. |
+
+## code-review-manager: Code Review & Fixes
+
+| Term | Meaning in NN |
+| --- | --- |
+| 2-condition guard rule | Add a check, guard, validation, retry or fallback only when (1) the failure is not a one-time event: it has occurred multiple times in the past 30 days, or is predictable in the next 30 days; and (2) its harm outweighs the added complexity and its NN-cost. Mark suggestions that fail this test #paranoia. But silence is not golden: never hide corrupt or missing inputs behind silent empty fallbacks. Details: NN How to Do a Code Review. |
+| cosmetic-change | A prose or code change to formatting or layout only, never meaning. |
+| fix-round | One cycle of a PR answering review findings as a new commit on top of the frozen-head (never force-pushing). |
+| hack (#hack, __hack) | A commercially reasonable effort or component that: (1) has an honest top docstring or header saying what it does, what it does not handle, and how it can fail (including any harm); (2) is not NN-costly, or saves more time, tokens or effort than it costs; and (3) reports failures loudly where an agent or user can see them (never hides failures or reports them as successes). Sections of designs or code can be labelled #hack, and files that contain hacks use the __hack subtype, so that reviewers do not try to replace the hack with a more NN-costly alternative. |
+| NN-finding | A concrete, verifiable defect in code, prose or data. |
+| proposed-changes-file | A record of proposed changes, typically from a reviewer. |
+| root cause | The reason a defect could happen at all. Always fix the root cause; use a point fix only to stop an active outage or when it is still needed after the root-cause fix, and name both. NN Root Cause explains how to find one, and how point fixes, workarounds and hacks differ. |
+
+## documentation-manager: Documentation & Prose
+
+| Term | Meaning in NN |
+| --- | --- |
+| agent-readable | Prose for an outside agent. |
+| deferred-decisions | A section listing cases intentionally left for later (a later build, later evidence, or a user-ruling), so reviewers do not flag them as missing. |
+| HLD (High Level Design) | A high-level overview of a system (using prose, pseudocode, state diagrams, and links or citations) explaining its purpose, when and how to use it, what it does, and its gotchas or limits. It lists the system's main components, boundaries, data flow and design rationale without getting bogged down in implementation details (<system_name>__hld.md, prose). Once the system is on main, it is claim-checked against the system's actual code and prose. |
+| human-and-agent-readable | Prose for humans and outside agents. |
+| human-readable | Prose for humans. |
+| intended-reader (readable-by) | Which kind of reader prose is written for, which determines how the prose is reviewed: agent-readable, human-readable, human-and-agent-readable, machine-readable or self-readable. |
+| machine-readable | Text parsed by a program. |
+| self-readable | Scratch notes for the same agent in the near future, a fork of that agent, or a subagent that inherits its context. |
+| text-kind | There are 3 kinds of text: prose, code and data. Prose is written to be understood by people and language models: a paragraph, a title, a comment, or the English of a message a program prints. Code is written to be run by a shell, Python, Git or another program: a command, source code, a path. Data is written to be parsed: the contents of a .json file, a date in a log line. A quoted part keeps its own text-kind: a command or path quoted in prose is code, and an English message inside a program is prose. When the same words are meant to be more than one kind, such as a GHI title that a person reads and a program copies, they take the first of prose, code and data whose definition they meet. |
+
+## maintenance-manager: Maintenance
+
+| Term | Meaning in NN |
+| --- | --- |
+| log-store | The directory reserved for storing logs, since active logs are git-ignored. #open-question Its location is not chosen yet. |
+| maintenance-job | A scheduled job that catches what immediate checks missed or clears accumulated state (for example stale worktrees, backups, or code-bloat cleanup). |
+
+## merge-manager: Git & GitHub
+
+| Term | Meaning in NN |
+| --- | --- |
+| frozen-head | A PR's pushed head commit under review. It is never amended or force-pushed; fixes go on top as new commits. |
+| GHI (GitHub Issue) | A tracked issue in GitHub capturing a real bug, task or design item before or alongside a PR. |
+| hand-merge | A merge of main into a conflicting PR branch, with conflicts resolved by hand and nothing else changed, pushed on top of the frozen-head. |
+| head-commit | The newest commit of a branch. |
+| topic-branch | A feature or fix branch cut from origin/main, one per task. |
+| topic-worktree | A Git worktree per task, holding that task's topic-branch (see NN Named Agents Lifecycle). |
+
+## prose-review-manager: Prose Review & Cold Reads
+
+| Term | Meaning in NN |
+| --- | --- |
+| cold-read | A prose review by a genuinely fresh session that catches missing context, undefined terms, contradictions and broken paths. Policy: NN How to Do a Prose Review. Mechanics: NN How to Do a Cold Read. The /cold-read skill will automate it. |
+| cold-read-cell | In the /cold-read skill, a step executed by one warm-agent reviewer processing its agent-instructions. |
+| cold-read-record | The folder holding a cold-read run's reports. |
+| cold-read-target | The documents being cold-read. |
+| cold-read-tier (fast cold-read, full cold-read) | One of two cold-read levels. Fast (the default): a single workhorse pass (for example gemini-4-neon-high) for speed and solid quality. Full: a cross-family panel of at least 2 independent model families (Gemini, OpenAI or Claude). |
+
+## state-machine-manager: State Machines & CPC
+
+| Term | Meaning in NN |
+| --- | --- |
+| cpc-node | A node that runs CPC and ends in a schema-checked $state. |
+| cpc-tool | A code-prompt-code procedure program called by an agent, subagent or program, or manually; the heart of many cpc-nodes. |
+| design-to-main | The workflow that takes a change from design to a merged PR. |
+| NN-node (state-node) | One modular step in an NN state machine (code, AI, CPC, human, or a nested state machine) that does one job and reports a named $state through a typed JSON interface. |
+| NN-state-machine | An executable workflow machine, defined by a JSON transition graph and run by the NN runner, that executes NN-nodes and routes each node's reported $state to the next node or a terminal outcome. |
+| $state (output state) | One of a fixed, schema-checked set of named results a node can report, which code branches on. Written with a leading $ in prose and docs (for example $pass, $fail, $needs_human) so states stand out from normal words; the $ is stripped in JSON ("pass", "fail", "needs_human"). |
+
+## test-systems-manager: Testing
+
+| Term | Meaning in NN |
+| --- | --- |
+| NN-canary-test | A contract test (__canary_test.py) that runs a real external program (for example codex or agy) to confirm behavior NN code relies on; run one-shot or on a schedule. |
+| NN-mutation-testing | Make one small change at a time to the code (flip an operator, change a constant, delete a statement) and confirm that at least one test fails for each change. Tools make these changes by editing the code's AST. A change no test catches marks a missing or too-weak test-case. |
+| NN-test-sandbox | An isolated environment limiting what a test suite can see or modify on the host. |
+| NN-test-suite | A tracked __test.py file run by pytest. |
+| req | One promise in a system's __contract.md, stated so a test can clearly pass or fail it. Each req has an ID req-<name> (see NN File Subtypes (Glossary)). |
+| test-case | One entry in a system's __test_plan.md, with ID tc-<name>. It lists the req-<name> IDs it covers, states how they are verified, and gives the expected result. |
+
+## tools-manager: Tools & Guard Hooks
+
+| Term | Meaning in NN |
+| --- | --- |
+| block-and-correct (BAC) | A hook or step that blocks an unwanted action and prints the information agents need to learn from their mistake. Obvious-fixes are not blocked. A block can trigger before or after the action; after means reverting the change. Both inform the agent of their effect and give instructions or a recommended alternative. The 5 types are hard-block, post-block, reminder-block, soft-block and user-block. |
+| guarded-file | A file protected by a BAC. |
+| hard-block | A BAC that cannot be overridden. |
+| obvious-fix marker | A marker that clears a BAC for an obvious-fix. |
+| post-block | A BAC that reverts the action in the post-tool hook. |
+| reminder-block | A soft-block with an infrequent reminder: shown the first time it is hit in each session, then again only after a cool-down (about 40k tokens). |
+| soft-block | A BAC the agent may clear itself. |
+| tool-message-to-agent | Program output written for an agent to read, learn from and, if necessary, recover from cleanly: a hook refusal, CLI error, warning, tool or agent error message, or additional context. |
+| user-block | A BAC that the user can clear in their next turn. |
+
+## user-ruling-manager: Rulings & Approvals
+
+| Term | Meaning in NN |
+| --- | --- |
+| obvious-error | A clear spelling, grammar or punctuation mistake; a link, citation, path, file name, script name, flag, or line or section reference that does not exist or is demonstrably false; or a glossary phrase used incorrectly. |
+| obvious-fix | A fix of an obvious-error. Standing pre-approval: agents make it without waiting for approval or extra back-and-forth. |
+| pre-approved-change | A change that needs no additional approval. |
+| user-approved-change | A specific change the user approved before it was made. |
+| user-ruling | The user's decision, recorded with a checkable NN-citation. |
