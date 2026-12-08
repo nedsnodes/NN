@@ -60,3 +60,10 @@ def test_token_count_with_the_wrong_shape_is_an_error(tmp_path):
     bad = {"type": "event_msg", "timestamp": "2026-12-08T10:00:00Z", "payload": {"type": "token_count", "info": {"last_token_usage": 5}}}
     with pytest.raises(HarnessLogError, match="rollout\\.jsonl:1: token_count without"):
         read_codex_log(write_log(tmp_path, [bad]))
+
+
+def test_log_without_timestamps_is_an_error(tmp_path):
+    record = token_count(None, tokens(1, 0, 1, 0), tokens(1, 0, 1, 0))
+    del record["timestamp"]
+    with pytest.raises(HarnessLogError, match="no timestamps"):
+        read_codex_log(write_log(tmp_path, [record]))

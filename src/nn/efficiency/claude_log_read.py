@@ -30,22 +30,25 @@ def read_claude_log(path: Path) -> HarnessLogReading:
     requests: dict[tuple[str, str], dict] = {}
     compactions = 0
     timestamps: list[str] = []
-    for number, line in enumerate(path.open(encoding="utf-8"), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
-        if record.get("timestamp"):
-            timestamps.append(record["timestamp"])
-        if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
-            compactions += 1
-        message = record.get("message")
-        if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
-            continue
-        key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
-        requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
+    with path.open(encoding="utf-8") as lines:
+        for number, line in enumerate(lines, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
+            if record.get("timestamp"):
+                timestamps.append(record["timestamp"])
+            if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
+                compactions += 1
+            message = record.get("message")
+            if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
+                continue
+            key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
+            requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
+    if not timestamps:
+        raise HarnessLogError(f"{path}: no timestamps; can't time the session")
     if not requests:
         raise HarnessLogError(f"{path}: no assistant records with usage")
     totals = {"input": 0, "write": 0, "read": 0, "output": 0, "thinking": 0}

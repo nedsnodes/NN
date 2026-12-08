@@ -99,3 +99,10 @@ def test_bad_line_reports_its_line_number(tmp_path):
     path.write_text(json.dumps(assistant("m1", "r1", usage(0, 1, 0, 1), "2026-12-08T10:00:00Z")) + "\n{oops\n", encoding="utf-8")
     with pytest.raises(HarnessLogError, match=r"session\.jsonl:2: not JSON"):
         read_claude_log(path)
+
+
+def test_log_without_timestamps_is_an_error(tmp_path):
+    record = assistant("m1", "r1", usage(0, 1, 0, 1), None)
+    del record["timestamp"]
+    with pytest.raises(HarnessLogError, match="no timestamps"):
+        read_claude_log(write_log(tmp_path, [record]))
