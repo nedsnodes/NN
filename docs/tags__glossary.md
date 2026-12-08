@@ -1,6 +1,4 @@
-# NN Tags (Glossary)
-
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/tags__glossary.md`)* · **Owner:** `documentation-expert` · Status: #placeholder · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/tags__glossary.md`)* · **Owner:** `documentation-manager` · Status: #placeholder · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
 
 ---
 
@@ -25,7 +23,6 @@
 | `#live` | Doc header status tag (doc status only, never a table row status). Definition: live (#live) in [NN Glossary](./glossary.md). |
 | `#last-fast-review` | Doc header review-date tag: #last-fast-review: YYYY-MM-DD or pending. Definition: last-fast-review (#last-fast-review) in [NN Glossary](./glossary.md). |
 | `#last-full-review` | Doc header review-date tag: #last-full-review: YYYY-MM-DD or pending. Definition: last-full-review (#last-full-review) in [NN Glossary](./glossary.md). |
-| `#hack` | Marks an intentional best-effort component isolated in a `*__hack.py` file and held to the 4 strict limits in [NN Glossary](./glossary.md) |
 | `#last-edit` | Doc header date tag: #last-edit: YYYY-MM-DD. Definition: last-edit (#last-edit) in [NN Glossary](./glossary.md). |
 | `#notes` | Doc header status tag (step before #placeholder). Definition: notes (#notes) in [NN Glossary](./glossary.md). |
 | `#open-question` | Inline tag placed before an undecided point in prose. Definition: open-question (#open-question) in [NN Glossary](./glossary.md). |

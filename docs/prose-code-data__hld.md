@@ -1,5 +1,3 @@
-# NN Prose vs. Code: PR, Review, Test & Merge
-
 **Index:** [NN Home](./README.md) (this doc exports to docs/prose-code-data\_\_hld.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Directory Structure](./directory-structure.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md)
 
 ---

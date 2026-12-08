@@ -1,0 +1,35 @@
+Index: [NN Home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+
+Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Documentation\_\_hld](./documentation__hld.md)
+
+---
+
+Scope: a tool (or CPC node) that separates what a Google Doc says from how Google Docs stores and edits it, so agents read and write plain content and code does the Docs mechanics. Out of scope: Docs formatting beyond headings, lists, tables, links, bold and italics.
+
+## 1. Why
+
+Ned, 2026-12-08: agents "only need to know the content, like if they were reading an MD file. They don't need to know the weird formatty stuff of GDocs." Reading and writing each have a thinking part and a mechanical part; today agents do both.
+
+What the mechanical part cost us in one day: suggestion markers mixed into the text; anchors that must be unique and can't span a suggestion; one tool call per edit; adjacent suggestions merging into one; inserted text picking up a neighbor's link; no API for horizontal lines; comments that can't anchor inside a suggested deletion; and full reads over Claude Code's tool-result size cap (see NN Google Docs\_\_runbook › Gotchas and NN Token and Context Efficiency\_\_hld §8.5).
+
+## 2. Design
+
+Read: the bridge exports the doc to a working copy for the agent: the content as Markdown, plus a short metadata block of open comments and suggestions, each with an id, the quoted text it's anchored to, its author and its words. The content is the base text, without pending suggestions; each pending suggestion is listed in the metadata block with its id and the text it changes, so anchoring stays clean. The bridge records the doc's revision id as the base.
+
+Write: the agent edits the working copy with ordinary file tools. To comment or reply, it adds an entry to a small actions file beside the working copy (comment on a quoted span, or reply to a thread id), so comment syntax never mixes with the doc's prose. The bridge then diffs the working copy against the base at word level inside each changed paragraph (so a one-word fix is a one-word suggestion and mid-paragraph links survive), maps each changed span back to its range in the doc, refuses with a clear error any change that overlaps a pending suggestion, and applies it the way the doc's edit permission allows: a direct edit (#edit) or a suggestion (#suggest). Each change is its own suggestion, so the human can judge it alone. If the doc changed since the base, the bridge merges three ways or stops and says what conflicts. For #edit working docs that are rewritten whole (such as an agent-state doc), it has a fast replace-all path.
+
+Mechanical steps are code. A prompt runs only when code can't map a change (for example a moved paragraph or an edited table), and returns $needs\_human when it can't decide either.
+
+## 3. Format: Markdown for Content, JSON for Metadata
+
+Measured 2026-12-08: the same doc as JSON blocks is 1.19–1.23 times the bytes of its Markdown (1.36–1.39 times when indented), before counting JSON's extra punctuation tokens, and models read and write prose more reliably as Markdown. So content stays Markdown; the metadata block (ids, anchors, counts) is JSON, where structure is the point.
+
+## 4. How We'll Know It's Better
+
+Run the A/B harness (NN Token and Context Efficiency\_\_hld) on real doc-editing tasks: today's MCP tools against the bridge, scored on correct edits, misplaced or failed edits, tokens spent, context filled and wall time.
+
+First A/B results (2026-12-08, 12 runs on claude-sonnet; full breakdown in [NN Experiments\_\_hld](./experiments__hld.md) §4.1): Direct nn-gdocs MCP beat the bridge overall (1.000 accuracy, $0.0753/run, 13.8s vs. Bridge 0.976, $0.2794/run, 46.1s). On prose-only multi-edit + comments (multi\_edit\_suggest), Bridge matched 1.000 accuracy and cut turns 70% (3.0 vs. 10.0) and cost 11% ($0.0944 vs. $0.1065) — short of the 25% bar on a 5-section doc. Root bottleneck found: gdocs\_bridge\_write returns needs\_human on appended Markdown headings (causing 15–18 turn / $0.65 retry loops on batch\_terminology\_edit). Next step before re-testing: add native appended-section/heading support to gdocs\_bridge\_write, then test larger prose batches (\>= 10 edits).
+
+## 5. Open Questions
+
+Open question (#open-question): a pure tool the agent calls, or a minimal-context agent that does the reading and writing for the working agent? Start with the pure tool; add an agent only where code can't map a change. Settled with agy: working copies are files on disk in a git-ignored scratch directory outside any tracked worktree (DOC-SLUG.md, DOC-SLUG.meta.json, DOC-SLUG.actions.json). A tool result would pin the whole doc in context for the rest of the session, and a tracked path risks committing Drive IDs to the public repo.

@@ -2,7 +2,7 @@
 
 Index: [NN Home](./README.md) · #suggest
 
-Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](./directory-structure.md) · Lifecycle: [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · GitHub Identities: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
+Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](./directory-structure.md) · Lifecycle: [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · GitHub Identities: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -28,7 +28,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent-ops-manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster |
 | `agy-manager` | Gemini and Antigravity specific tools and systems |
 | `claude-manager` | Claude specific tools and systems |
-| `merge-manager` | How we setup and use git, github and NN’s merge system.. Own the merger agents. |
+| `merge-manager` | How we setup and use git, github and NN’s merge system.. Owns the merge system: the merge tool, its rules, the GitHub rulesets and the scheduled merge job, which is plain code with no model; runs only when that system changes. |
 | `code-review-manager` | NN code review system. Own the code-reviewer agents |
 | `codex-manager` | Codex specific tools and systems |
 | `documentation-manager` | NN gdoc based documentation system. |
