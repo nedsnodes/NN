@@ -587,9 +587,13 @@ def sweep_comment_threads(
     run_now = resolve_now(now=now, tz_name=tz_name)
     run_at_utc = run_now.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
-    folder_items = run_gdocs(["list-folder", config.folder_id])
-    if not isinstance(folder_items, list):
-        raise SweepError("list-folder did not return a JSON list.")
+    folder_raw = run_gdocs(["list-folder", config.folder_id])
+    if isinstance(folder_raw, dict) and isinstance(folder_raw.get("files"), list):
+        folder_items = folder_raw["files"]
+    elif isinstance(folder_raw, list):
+        folder_items = folder_raw
+    else:
+        raise SweepError("list-folder did not return a JSON object with a 'files' list (or legacy JSON list).")
 
     docs_in_folder: list[tuple[str, str]] = []
     for item in folder_items:

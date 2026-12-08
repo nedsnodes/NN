@@ -198,7 +198,13 @@ def make_suggestion_thread(
 def test_real_read_fixture_evaluates_eligible_with_google_docs_schema() -> None:
     def fake_runner(args: list[str]) -> Any:
         if args[0] == "list-folder":
-            return [{"id": "DOC_FIXTURE_1", "name": "Sample Doc", "mimeType": "application/vnd.google-apps.document"}]
+            return {
+                "output_state": "ok",
+                "folder_id": "FOLDER_NN",
+                "files": [
+                    {"id": "DOC_FIXTURE_1", "name": "Sample Doc", "mimeType": "application/vnd.google-apps.document"}
+                ],
+            }
         if args[0] == "read":
             return REAL_READ_FIXTURE
         raise AssertionError(f"Unexpected call: {args}")
