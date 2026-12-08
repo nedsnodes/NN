@@ -4,7 +4,7 @@ Usage:
     uv run python -m nn.mini_agents.mini_agent_start RECIPE --brief-file BRIEF --answer-file ANSWER
         [--base-dir DIR] [--cwd DIR] [--detach] [--post-to DOC --post-from SENDER --post-to-handles HANDLES] [--dry-run]
 
-A recipe (NODE__context_pack.json) is a JSON object:
+A recipe (NODE__mini_agent_recipe.json) is a JSON object:
     {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md", "docs/naming-rules.md"],
      "tools": ["Read", "Grep", "Glob"], "timeout_s": 900}
 Its files are read relative to --base-dir (default: the current folder), in the listed order, and joined into
@@ -78,7 +78,7 @@ class MiniAgentContextPack:
 
 
 def read_mini_agent_recipe(path: Path) -> MiniAgentRecipe:
-    """Read and validate a NODE__context_pack.json recipe."""
+    """Read and validate a NODE__mini_agent_recipe.json recipe."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -254,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog=MINI_AGENT_START_TOOL_NAME,
         description="Run one mini-agent job (context pack + task brief) in headless claude. Exit 0 if answered or started, 1 if the answer was unparsed, 2 on error.",
     )
-    p.add_argument("recipe", type=Path, help="NODE__context_pack.json recipe")
+    p.add_argument("recipe", type=Path, help="NODE__mini_agent_recipe.json recipe")
     p.add_argument("--brief-file", type=Path, required=True, help="the task brief (stdin for claude)")
     p.add_argument("--answer-file", type=Path, required=True, help="where to write the answer record (JSON)")
     p.add_argument("--base-dir", type=Path, default=Path.cwd(), help="folder the recipe's files are relative to (default: current folder)")

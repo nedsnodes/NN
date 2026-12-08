@@ -20,7 +20,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
 def _recipe(tmp_path: Path, **over) -> Path:
     (tmp_path / "AGENTS.md").write_text("Always use worktrees.\n", encoding="utf-8")
     data = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read", "Grep"], "timeout_s": 60} | over
-    path = tmp_path / "x__context_pack.json"
+    path = tmp_path / "x__mini_agent_recipe.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
