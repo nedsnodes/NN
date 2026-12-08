@@ -19,9 +19,10 @@ It never rewrites by guessing. It reports, for a human or a later prompt step:
   - any typed reference whose lookup fails or whose repo is unknown.
 Text inside `code spans` and fenced code blocks is left alone.
 
-Output is JSON on stdout. output_state is "pass" when nothing bare remains and
-"needs_human" when something was reported; the exit code is 0 for pass and 1
-for needs_human. What it does not handle yet: Drive lookups, the judgment
+Output is JSON on stdout. output_state is "pass" when the text had no bare
+citations, "fixed" when every bare citation was rewritten (callers such as hooks
+replace the text), and "needs_human" when something was reported. The exit code
+is 0 for pass and fixed, and 1 for needs_human. What it does not handle yet: Drive lookups, the judgment
 prompt, and the CLI hooks that would run it before an agent publishes text.
 """
 
@@ -56,7 +57,9 @@ class BareCitationRewriteResult:
 
     @property
     def output_state(self) -> str:
-        return "needs_human" if self.unresolved else "pass"
+        if self.unresolved:
+            return "needs_human"
+        return "fixed" if self.rewrites else "pass"
 
     def to_json(self) -> dict:
         return {
@@ -249,4 +252,4 @@ def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
     result = rewrite_bare_citations(sys.stdin.read(), args.default_repo, lookup=fetch_github_item)
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
-    return 0 if result.output_state == "pass" else 1
+    return 1 if result.output_state == "needs_human" else 0

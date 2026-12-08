@@ -51,7 +51,7 @@ def rewrite(text: str, default_repo: str | None = NN):
 def test_typed_pr_reference_is_rewritten_with_its_title_and_link(bare):
     result = rewrite(f"I slimmed AGENTS.md via {bare}.")
     assert result.text == f"I slimmed AGENTS.md via PR [{NN_PR_8.title}]({NN_PR_8.url})."
-    assert result.output_state == "pass"
+    assert result.output_state == "fixed"
 
 
 def test_issue_reference_is_written_as_ghi():
@@ -191,7 +191,7 @@ def test_fetch_github_item_reports_timeout(monkeypatch):
         fetch_github_item(NN, "9")
 
 
-# The CLI: JSON out, exit 0 on pass, 1 on needs_human.
+# The CLI: JSON out, exit 0 on pass or fixed, 1 on needs_human.
 
 
 def run_cli(monkeypatch, capsys, text: str, *argv: str) -> tuple[int, dict]:
@@ -204,7 +204,7 @@ def run_cli(monkeypatch, capsys, text: str, *argv: str) -> tuple[int, dict]:
 def test_cli_passes_and_rewrites(monkeypatch, capsys):
     code, out = run_cli(monkeypatch, capsys, "See PR 9.", "--default-repo", NN)
     assert code == 0
-    assert out["output_state"] == "pass"
+    assert out["output_state"] == "fixed"
     assert out["text"] == f"See PR [{NN_PR_9.title}]({NN_PR_9.url})."
 
 
