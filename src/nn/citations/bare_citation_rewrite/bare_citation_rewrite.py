@@ -10,7 +10,8 @@ GitHub lookup succeeds:
   - typed references: "PR 12", "PR #12", "pull request 12", "GHI 12",
     "issue #12", "commit 1a2b3c4" (repo from --default-repo);
   - repo-qualified references: "nedsnodes/NN#12";
-  - bare GitHub pull, issue and commit URLs (a #fragment is kept in the link),
+  - bare GitHub pull, issue and commit URLs (a #fragment is kept in the link,
+    trailing sentence punctuation is not),
     and links whose text is the URL or a bare number.
 GitHub closing keywords keep working: "Fixes nedsnodes/NN#12" stays as written
 and gets the citation appended, "Fixes nedsnodes/NN#12 (GHI [title](url))".
@@ -87,23 +88,25 @@ GitHubLookup = Callable[[str, str, str], GitHubItem]
 REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+"
 SHA = r"[0-9a-f]{7,40}"
 QUOTED = r'"(?:\\.|[^"\\\n])*"'
+COMMIT_SUBJECT_AFTER_LINK = re.compile(r"\s+" + QUOTED)
+CITATION_LINK_START = re.compile(r"(?:PR|GHI) \[", re.IGNORECASE)
 GITHUB_URL = re.compile(
     rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
-    r"(?P<fragment>[#?][^\s)\]]*)?(?![\w/])"
+    r"(?P<fragment>[#?](?:[^\s)\]]*[^\s)\].,;:!?])?)?(?![\w/])"
 )
-GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+[^\s)\]]*")
+GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+(?:[^\s)\]]*[^\s)\].,;:!?])?")
 # One pass over the text finds, whichever starts first: a fenced block, a
 # Markdown link (with an optional type word before it and quoted subject after
 # it), or an inline code span. Everything between them is prose.
 SEGMENT = re.compile(
-    r"(?P<fence>^(?P<fence_mark>`{3,}|~{3,})[^\n]*\n.*?(?:^(?P=fence_mark)[ \t]*$|\Z))"
+    r"(?P<fence>^ {0,3}(?P<fence_mark>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=fence_mark)[`~]*[ \t]*$|\Z))"
     r"|(?P<link>(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?"
-    r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\)(?P<subject>\s+" + QUOTED + r")?)"
+    r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\))"
     r"|(?P<code>(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))",
     re.MULTILINE | re.DOTALL | re.IGNORECASE,
 )
 CLOSING_REFERENCE = re.compile(
-    rf"\b(?P<keyword>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:(?P<repo>{REPO})#|#)(?P<ref>\d+)\b",
+    rf"\b(?P<keyword>close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?P<repo>{REPO})#|#)(?P<ref>\d+)\b",
     re.IGNORECASE,
 )
 QUOTED_COMMIT = re.compile(rf"\bcommit\s+{SHA}\s+{QUOTED}", re.IGNORECASE)
@@ -163,10 +166,14 @@ def rewrite_bare_citations(
     rewriter = _Rewriter(default_repo, lookup)
     pieces: list[str] = []
     position = 0
-    for m in SEGMENT.finditer(text):
-        pieces.append(rewriter.rewrite_prose(text[position : m.start()]))
-        pieces.append(rewriter.rewrite_link(m) if m.group("link") else m.group(0))
-        position = m.end()
+    while (m := SEGMENT.search(text, position)) is not None:
+        pieces.append(rewriter.rewrite_prose(text[position : m.start()], next_text=text[m.start() :]))
+        if m.group("link"):
+            replacement, end = rewriter.rewrite_link(m)
+        else:
+            replacement, end = m.group(0), m.end()
+        pieces.append(replacement)
+        position = end
     pieces.append(rewriter.rewrite_prose(text[position:]))
     rewriter.result.text = "".join(pieces)
     return rewriter.result
@@ -212,18 +219,19 @@ class _Rewriter:
         self.result.rewrites.append({"original": original, "citation": citation})
         return citation
 
-    def rewrite_link(self, m: re.Match) -> str:
-        whole, link_text, url = m.group("link"), m.group("text"), m.group("url")
+    def rewrite_link(self, m: re.Match) -> tuple[str, int]:
+        """Return the replacement for one link and where the text after it starts."""
+        link, link_text, url = m.group("link"), m.group("text"), m.group("url")
         prefix = (m.group("prefix") or "").strip().lower()
         github = GITHUB_URL.fullmatch(url)
-        is_commit = bool(github) and github.group("kind") == "commit" and prefix == "commit"
-        if not is_commit:
-            # A quoted string after a non-commit link is ordinary prose, not a subject.
-            subject = m.group("subject") or ""
-            return self._rewrite_link_core(whole[: len(whole) - len(subject)], link_text, url, github) + self.rewrite_prose(subject)
-        if m.group("subject") and link_text.strip() != url:
-            return whole  # already 'commit [1a2b3c4](url) "subject"'
-        return self.resolve(whole, github.group("repo"), github.group("ref"), "commit", url=url)
+        if not (github and github.group("kind") == "commit" and prefix == "commit"):
+            return self._rewrite_link_core(link, link_text, url, github), m.end()
+        # Only a commit link owns the quoted subject that follows it.
+        subject = COMMIT_SUBJECT_AFTER_LINK.match(m.string, m.end())
+        end = subject.end() if subject else m.end()
+        if subject and link_text.strip() != url:
+            return m.string[m.start() : end], end  # already 'commit [1a2b3c4](url) "subject"'
+        return self.resolve(m.string[m.start() : end], github.group("repo"), github.group("ref"), "commit", url=url), end
 
     def _rewrite_link_core(self, link: str, link_text: str, url: str, github: re.Match | None) -> str:
         text_is_url = link_text.strip() == url
@@ -237,7 +245,7 @@ class _Rewriter:
             self.report(link, "link text is a bare number; give it the item's title")
         return link
 
-    def rewrite_prose(self, prose: str) -> str:
+    def rewrite_prose(self, prose: str, next_text: str = "") -> str:
         # Each step replaces what it handles with a placeholder, so later steps
         # never match inside text an earlier step already rewrote or reported.
         kept: list[str] = []
@@ -255,8 +263,8 @@ class _Rewriter:
             return keep(m.group(0))
 
         def closing(m: re.Match) -> str:
-            if re.fullmatch(r"\s*\(\s*", m.string[m.end() :]):
-                return keep(m.group(0))  # already followed by "(PR [title](url))", which starts the next segment
+            if re.fullmatch(r"\s*\(\s*", m.string[m.end() :]) and CITATION_LINK_START.match(next_text):
+                return keep(m.group(0))  # already followed by "(GHI [title](url))", which starts the next segment
             repo = m.group("repo") or self.default_repo
             if repo is None:
                 self.report(m.group(0), "repo unknown; pass --default-repo or write owner/repo#N")
@@ -284,8 +292,8 @@ class _Rewriter:
 
         prose = GITHUB_URL.sub(github_url, prose)
         prose = GOOGLE_DOC_URL.sub(doc_url, prose)
-        prose = CLOSING_REFERENCE.sub(closing, prose)
         prose = QUOTED_COMMIT.sub(lambda m: keep(m.group(0)), prose)
+        prose = CLOSING_REFERENCE.sub(closing, prose)
         prose = PLURAL_REFERENCE.sub(plural, prose)
         prose = REPO_QUALIFIED_REFERENCE.sub(qualified, prose)
         prose = TYPED_REFERENCE.sub(typed, prose)
@@ -293,7 +301,10 @@ class _Rewriter:
             self.report(m.group(0), "untyped number; if it cites a PR or GHI, write its type and title")
         for m in BARE_HEX.finditer(prose):
             self.report(m.group(0), 'looks like a commit hash; write commit <hash> "<subject>"')
-        return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], prose)
+        # A kept piece can hold an earlier placeholder, so expand until none remain.
+        for _ in range(len(kept)):
+            prose = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], prose)
+        return prose
 
 
 def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:

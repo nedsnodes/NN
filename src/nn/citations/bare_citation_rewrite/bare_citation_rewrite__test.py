@@ -340,3 +340,57 @@ def test_fetch_github_item_handles_an_empty_commit_message(monkeypatch):
     payload = {"sha": "bf2abe5aaaaaaa", "html_url": NN_COMMIT.url, "commit": {"message": ""}}
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(json.dumps(payload)))
     assert fetch_github_item(NN, "bf2abe5", "commit").title == ""
+
+
+# Findings from the second review round (agy and Codex, on the fix commit).
+
+
+def test_closing_keyword_inside_a_quoted_commit_subject_is_kept_whole():
+    text = 'Landed in commit bf2abe5 "Fixes nedsnodes/nn-gdocs#8".'
+    result = rewrite(text)
+    assert result.text == text
+    assert "\x00" not in result.text
+
+
+@pytest.mark.parametrize("quoted", ['"run `PR #8`"', '"See PR 8"'])
+def test_quoted_prose_after_a_pr_link_is_scanned_like_any_prose(quoted):
+    link = f"PR [{NN_PR_9.title}]({NN_PR_9.url})"
+    first = rewrite(f"{link} {quoted}")
+    second = rewrite(first.text)
+    assert second.text == first.text
+    if "`" in quoted:
+        assert first.text == f"{link} {quoted}"
+
+
+@pytest.mark.parametrize("punctuation", [".", ",", ";", ":", "!", "?"])
+def test_sentence_punctuation_after_a_url_stays_outside_the_link(punctuation):
+    result = rewrite(f"See https://github.com/nedsnodes/NN/pull/9#issuecomment-12345{punctuation}")
+    assert result.text == f"See PR [{NN_PR_9.title}](https://github.com/nedsnodes/NN/pull/9#issuecomment-12345){punctuation}"
+
+
+def test_google_docs_url_report_excludes_trailing_punctuation():
+    result = rewrite("See https://docs.google.com/document/d/abcDEF123_-x/edit.")
+    assert result.unresolved[0]["original"] == "https://docs.google.com/document/d/abcDEF123_-x/edit"
+
+
+def test_closing_keyword_with_a_colon_is_kept():
+    result = rewrite("Fixes: nedsnodes/nn-gdocs#8")
+    assert result.text == f"Fixes: nedsnodes/nn-gdocs#8 (GHI [{NN_GDOCS_GHI_8.title}]({NN_GDOCS_GHI_8.url}))"
+
+
+def test_closing_keyword_followed_by_an_unrelated_link_still_gets_its_citation():
+    result = rewrite("Fixes nedsnodes/nn-gdocs#8 ([runbook](https://example.com))")
+    assert result.text.startswith(f"Fixes nedsnodes/nn-gdocs#8 (GHI [{NN_GDOCS_GHI_8.title}]")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "~~~\nPR #9\n~~~~\nPR 8 is outside.",
+        "```\nPR #9\n   ```\nPR 8 is outside.",
+    ],
+)
+def test_longer_or_indented_closing_fence_ends_the_block(text):
+    result = rewrite(text)
+    assert "PR #9" in result.text
+    assert result.text.endswith(f"PR [{NN_PR_8.title}]({NN_PR_8.url}) is outside.")
