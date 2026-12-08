@@ -142,7 +142,7 @@ def merge_pull_request(
 
 def run_pull_request_merge_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.pull_requests.pull_request_merge",
+        prog="uv run python -m nn.pull_requests.pull_request_merge",
         description="Squash-merge a PR as the merge account once it is approved by another account and its checks pass.",
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
@@ -162,3 +162,8 @@ def run_pull_request_merge_cli(argv: list[str] | None = None) -> int:
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return {"merged": 0, "blocked": 1}.get(result.output_state, 2)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("Run the package instead: uv run python -m nn.pull_requests.pull_request_merge\n")
+    sys.exit(2)
