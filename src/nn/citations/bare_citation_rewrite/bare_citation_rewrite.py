@@ -92,14 +92,15 @@ COMMIT_SUBJECT_AFTER_LINK = re.compile(r"\s+" + QUOTED)
 CITATION_LINK_START = re.compile(r"(?:PR|GHI) \[", re.IGNORECASE)
 GITHUB_URL = re.compile(
     rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
-    r"(?P<fragment>[#?](?:[^\s)\]]*[^\s)\].,;:!?])?)?(?![\w/])"
+    r"(?P<fragment>[#?][^\s)\]]*[^\s)\].,;:!?])?(?![\w/])"
 )
 GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+(?:[^\s)\]]*[^\s)\].,;:!?])?")
 # One pass over the text finds, whichever starts first: a fenced block, a
 # Markdown link (with an optional type word before it and quoted subject after
 # it), or an inline code span. Everything between them is prose.
 SEGMENT = re.compile(
-    r"(?P<fence>^ {0,3}(?P<fence_mark>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=fence_mark)[`~]*[ \t]*$|\Z))"
+    r"(?P<fence>^ {0,3}(?:(?P<ticks_fence>`{3,})[^\n]*\n.*?(?:^ {0,3}(?P=ticks_fence)`*[ \t]*$|\Z)"
+    r"|(?P<tilde_fence>~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=tilde_fence)~*[ \t]*$|\Z)))"
     r"|(?P<link>(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?"
     r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\))"
     r"|(?P<code>(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))",
@@ -290,9 +291,9 @@ class _Rewriter:
             expected = "pr" if kind in ("pr", "pull request") else "issue"
             return keep(self.resolve(m.group(0), self.default_repo, m.group("ref"), expected))
 
+        prose = QUOTED_COMMIT.sub(lambda m: keep(m.group(0)), prose)
         prose = GITHUB_URL.sub(github_url, prose)
         prose = GOOGLE_DOC_URL.sub(doc_url, prose)
-        prose = QUOTED_COMMIT.sub(lambda m: keep(m.group(0)), prose)
         prose = CLOSING_REFERENCE.sub(closing, prose)
         prose = PLURAL_REFERENCE.sub(plural, prose)
         prose = REPO_QUALIFIED_REFERENCE.sub(qualified, prose)

@@ -394,3 +394,23 @@ def test_longer_or_indented_closing_fence_ends_the_block(text):
     result = rewrite(text)
     assert "PR #9" in result.text
     assert result.text.endswith(f"PR [{NN_PR_8.title}]({NN_PR_8.url}) is outside.")
+
+
+# Third review round (Codex; triaged with agy).
+
+
+def test_question_mark_after_a_url_is_punctuation_not_a_query():
+    result = rewrite("Did you mean https://github.com/nedsnodes/NN/pull/9?")
+    assert result.text == f"Did you mean PR [{NN_PR_9.title}]({NN_PR_9.url})?"
+
+
+def test_url_inside_a_quoted_commit_subject_is_left_alone():
+    text = 'commit bf2abe5 "Fixes https://github.com/nedsnodes/nn-gdocs/issues/8"'
+    result = rewrite(text)
+    assert result.text == text
+
+
+def test_tilde_fence_is_not_closed_by_a_backtick_line():
+    text = "~~~\nPR #9\n~~~`\nPR #9 still code\n~~~\n"
+    result = rewrite(text)
+    assert result.text == text
