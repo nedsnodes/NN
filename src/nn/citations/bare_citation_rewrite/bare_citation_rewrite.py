@@ -10,20 +10,27 @@ GitHub lookup succeeds:
   - typed references: "PR 12", "PR #12", "pull request 12", "GHI 12",
     "issue #12", "commit 1a2b3c4" (repo from --default-repo);
   - repo-qualified references: "nedsnodes/NN#12";
-  - bare GitHub pull, issue and commit URLs, and links whose text is the URL.
+  - bare GitHub pull, issue and commit URLs (a #fragment is kept in the link),
+    and links whose text is the URL or a bare number.
+GitHub closing keywords keep working: "Fixes nedsnodes/NN#12" stays as written
+and gets the citation appended, "Fixes nedsnodes/NN#12 (GHI [title](url))".
 It never rewrites by guessing. It reports, for a human or a later prompt step:
   - an untyped "#12" (it may be a list item, a heading or a ranking);
   - plurals such as "PRs 9 and 10";
   - bare hex strings that may be commit hashes;
-  - bare Google Docs URLs (titles need a Drive lookup, not yet built);
+  - bare Google Docs URLs, and links whose text is one (titles need a Drive
+    lookup, not yet built);
   - any typed reference whose lookup fails or whose repo is unknown.
-Text inside `code spans` and fenced code blocks is left alone.
+Code is left alone: inline code spans of any backtick count, and ``` or ~~~
+fences (an unclosed fence runs to the end of the text). Running the node on its
+own output changes nothing.
 
 Output is JSON on stdout. output_state is "pass" when the text had no bare
-citations, "fixed" when every bare citation was rewritten (callers such as hooks
-replace the text), and "needs_human" when something was reported. The exit code
-is 0 for pass and fixed, and 1 for needs_human. What it does not handle yet: Drive lookups, the judgment
-prompt, and the CLI hooks that would run it before an agent publishes text.
+citations, "fixed" when every bare citation was rewritten (callers such as
+hooks replace the text), and "needs_human" when something was reported. The
+exit code is 0 for pass and fixed, and 1 for needs_human. Not handled yet:
+Drive lookups, the judgment prompt, and the CLI hooks that would run this
+before an agent publishes text.
 """
 
 from __future__ import annotations
@@ -74,38 +81,54 @@ class GitHubLookupError(Exception):
     """A GitHub lookup failed: not found, not authenticated, or gh missing."""
 
 
-GitHubLookup = Callable[[str, str], GitHubItem]
+# lookup(repo, ref, ref_kind) where ref_kind is "number" (a PR or issue) or "commit".
+GitHubLookup = Callable[[str, str, str], GitHubItem]
 
 REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+"
+SHA = r"[0-9a-f]{7,40}"
+QUOTED = r'"(?:\\.|[^"\\\n])*"'
 GITHUB_URL = re.compile(
-    rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>[0-9a-f]{{7,40}}|\d+)(?![\w/])"
+    rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
+    r"(?P<fragment>[#?][^\s)\]]*)?(?![\w/])"
 )
-MARKDOWN_LINK = re.compile(
-    r"(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?\[(?P<text>[^\]]*)\]\((?P<url>[^)\s]+)\)"
-    r'(?P<subject>\s+"[^"\n]*")?',
+GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+[^\s)\]]*")
+# One pass over the text finds, whichever starts first: a fenced block, a
+# Markdown link (with an optional type word before it and quoted subject after
+# it), or an inline code span. Everything between them is prose.
+SEGMENT = re.compile(
+    r"(?P<fence>^(?P<fence_mark>`{3,}|~{3,})[^\n]*\n.*?(?:^(?P=fence_mark)[ \t]*$|\Z))"
+    r"|(?P<link>(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?"
+    r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\)(?P<subject>\s+" + QUOTED + r")?)"
+    r"|(?P<code>(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))",
+    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+CLOSING_REFERENCE = re.compile(
+    rf"\b(?P<keyword>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:(?P<repo>{REPO})#|#)(?P<ref>\d+)\b",
     re.IGNORECASE,
 )
-CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+QUOTED_COMMIT = re.compile(rf"\bcommit\s+{SHA}\s+{QUOTED}", re.IGNORECASE)
 TYPED_REFERENCE = re.compile(
     r"\b(?P<type>PR|pull request|GHI|issue)\s+#?(?P<ref>\d+)\b"
-    r"|\b(?P<commit>commit)\s+(?P<sha>[0-9a-f]{7,40})\b(?!\s*\")",
+    rf"|\b(?P<commit>commit)\s+(?P<sha>{SHA})\b",
     re.IGNORECASE,
 )
 REPO_QUALIFIED_REFERENCE = re.compile(rf"(?<![\w/])(?P<repo>{REPO})#(?P<ref>\d+)\b")
-PLURAL_REFERENCE = re.compile(r"\b(?:PRs|pull requests|GHIs|issues|commits)\s+#?\d+(?:(?:,\s*|\s+and\s+)#?\d+)+", re.IGNORECASE)
-UNTYPED_NUMBER = re.compile(r"(?<![\w#&/])#(?P<ref>\d+)\b")
+PLURAL_REFERENCE = re.compile(
+    r"\b(?:PRs|pull requests|GHIs|issues|commits)\s+#?\d+(?:(?:,\s*|\s+and\s+)#?\d+)+", re.IGNORECASE
+)
+UNTYPED_NUMBER = re.compile(r"(?<![\w#&/\\])#(?P<ref>\d+)\b")
 BARE_HEX = re.compile(r"(?<![\w#/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])")
-GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+[^\s)\]]*")
+BARE_LINK_TEXT = re.compile(r"\s*(?:(?:PR|GHI|issue|pull request|commit)\s*)?#?[0-9a-f]{1,40}\s*", re.IGNORECASE)
 
 
-def fetch_github_item(repo: str, ref: str) -> GitHubItem:
-    """Look up a PR, issue or commit through the gh CLI."""
-    if re.fullmatch(r"\d+", ref):
+def fetch_github_item(repo: str, ref: str, ref_kind: str) -> GitHubItem:
+    """Look up a PR or issue (ref_kind "number") or a commit (ref_kind "commit") through gh."""
+    if ref_kind == "number":
         data = _run_gh_api(f"repos/{repo}/issues/{ref}")
         kind = "pr" if data.get("pull_request") else "issue"
         return GitHubItem(kind=kind, title=data["title"], url=data["html_url"])
     data = _run_gh_api(f"repos/{repo}/commits/{ref}")
-    subject = data["commit"]["message"].splitlines()[0]
+    subject = (data["commit"]["message"].splitlines() or [""])[0]
     return GitHubItem(kind="commit", title=subject, url=data["html_url"], short_sha=data["sha"][:7])
 
 
@@ -122,124 +145,155 @@ def _run_gh_api(path: str) -> dict:
     return json.loads(done.stdout)
 
 
-def format_nn_citation(item: GitHubItem) -> str:
-    """Write an item the way NN Citations says to cite it."""
+def format_nn_citation(item: GitHubItem, url: str | None = None) -> str:
+    """Write an item the way NN Citations says to cite it, escaping what would break the Markdown."""
+    url = url or item.url
     if item.kind == "commit":
-        return f'commit [{item.short_sha}]({item.url}) "{item.title}"'
+        subject = item.title.replace("\\", "\\\\").replace('"', '\\"')
+        return f'commit [{item.short_sha}]({url}) "{subject}"'
+    title = re.sub(r"([\\\[\]])", r"\\\1", item.title)
     label = "PR" if item.kind == "pr" else "GHI"
-    return f"{label} [{item.title}]({item.url})"
+    return f"{label} [{title}]({url})"
 
 
 def rewrite_bare_citations(
     text: str, default_repo: str | None, lookup: GitHubLookup = fetch_github_item
 ) -> BareCitationRewriteResult:
     """Rewrite every bare citation that can be identified for certain; report the rest."""
-    result = BareCitationRewriteResult(text="")
+    rewriter = _Rewriter(default_repo, lookup)
     pieces: list[str] = []
     position = 0
-    for code in CODE.finditer(text):
-        pieces.append(_rewrite_prose(text[position : code.start()], default_repo, lookup, result))
-        pieces.append(code.group(0))
-        position = code.end()
-    pieces.append(_rewrite_prose(text[position:], default_repo, lookup, result))
-    result.text = "".join(pieces)
-    return result
+    for m in SEGMENT.finditer(text):
+        pieces.append(rewriter.rewrite_prose(text[position : m.start()]))
+        pieces.append(rewriter.rewrite_link(m) if m.group("link") else m.group(0))
+        position = m.end()
+    pieces.append(rewriter.rewrite_prose(text[position:]))
+    rewriter.result.text = "".join(pieces)
+    return rewriter.result
 
 
-def _rewrite_prose(prose: str, default_repo: str | None, lookup: GitHubLookup, result: BareCitationRewriteResult) -> str:
-    # Markdown links are handled first and then protected, so nothing inside
-    # a link's text or URL is matched again.
-    protected: list[str] = []
+class _Rewriter:
+    def __init__(self, default_repo: str | None, lookup: GitHubLookup) -> None:
+        self.default_repo = default_repo
+        self.lookup = lookup
+        self.cache: dict[tuple[str, str, str], GitHubItem | GitHubLookupError] = {}
+        self.result = BareCitationRewriteResult(text="")
 
-    def protect(replacement: str) -> str:
-        protected.append(replacement)
-        return f"\x00{len(protected) - 1}\x00"
+    def report(self, original: str, reason: str) -> None:
+        self.result.unresolved.append({"original": original, "reason": reason})
 
-    def replace_link(m: re.Match) -> str:
-        link_text, url, prefix = m.group("text"), m.group("url"), (m.group("prefix") or "").strip().lower()
+    def find(self, repo: str, ref: str, ref_kind: str) -> GitHubItem:
+        key = (repo, ref, ref_kind)
+        if key not in self.cache:
+            try:
+                self.cache[key] = self.lookup(repo, ref, ref_kind)
+            except GitHubLookupError as exc:
+                self.cache[key] = exc
+        found = self.cache[key]
+        if isinstance(found, GitHubLookupError):
+            raise found
+        return found
+
+    def resolve(self, original: str, repo: str, ref: str, expected: str | None = None, url: str | None = None) -> str:
+        """Return the NN-citation for one reference, or the original text after reporting why not."""
+        ref_kind = "number" if ref.isdigit() and expected != "commit" else "commit"
+        try:
+            item = self.find(repo, ref, ref_kind)
+        except GitHubLookupError as exc:
+            self.report(original, str(exc))
+            return original
+        if expected == "pr" and item.kind != "pr":
+            self.report(original, f"{repo}#{ref} is an issue, not a PR")
+            return original
+        if expected == "issue" and item.kind != "issue":
+            self.report(original, f"{repo}#{ref} is a PR, not an issue")
+            return original
+        citation = format_nn_citation(item, url)
+        self.result.rewrites.append({"original": original, "citation": citation})
+        return citation
+
+    def rewrite_link(self, m: re.Match) -> str:
+        whole, link_text, url = m.group("link"), m.group("text"), m.group("url")
+        prefix = (m.group("prefix") or "").strip().lower()
         github = GITHUB_URL.fullmatch(url)
-        if prefix == "commit" and github and github.group("kind") == "commit":
-            return protect(m.group(0))  # already 'commit [1a2b3c4](url) "subject"'; the subject may hold "(#9)"
-        link = m.group(0)[: len(m.group(0)) - len(m.group("subject") or "")]
-        tail = m.group("subject") or ""
-        if github and (link_text.strip() == url or _is_bare_reference(link_text)):
-            return protect(_resolve(link, github.group("repo"), github.group("ref"), lookup, result)) + tail
-        if _is_bare_reference(link_text):
-            result.unresolved.append({"original": link, "reason": "link text is a bare number; give it the item's title"})
-        return protect(link) + tail
+        is_commit = bool(github) and github.group("kind") == "commit" and prefix == "commit"
+        if not is_commit:
+            # A quoted string after a non-commit link is ordinary prose, not a subject.
+            subject = m.group("subject") or ""
+            return self._rewrite_link_core(whole[: len(whole) - len(subject)], link_text, url, github) + self.rewrite_prose(subject)
+        if m.group("subject") and link_text.strip() != url:
+            return whole  # already 'commit [1a2b3c4](url) "subject"'
+        return self.resolve(whole, github.group("repo"), github.group("ref"), "commit", url=url)
 
-    prose = MARKDOWN_LINK.sub(replace_link, prose)
+    def _rewrite_link_core(self, link: str, link_text: str, url: str, github: re.Match | None) -> str:
+        text_is_url = link_text.strip() == url
+        text_is_bare = bool(BARE_LINK_TEXT.fullmatch(link_text)) and any(ch.isdigit() for ch in link_text)
+        if github and (text_is_url or text_is_bare):
+            expected = "commit" if github.group("kind") == "commit" else None
+            return self.resolve(link, github.group("repo"), github.group("ref"), expected, url=url)
+        if GOOGLE_DOC_URL.fullmatch(link_text.strip()):
+            self.report(link, "link text is a bare Google Docs URL; write the doc's title as the link text")
+        elif text_is_bare:
+            self.report(link, "link text is a bare number; give it the item's title")
+        return link
 
-    def replace_url(m: re.Match) -> str:
-        return protect(_resolve(m.group(0), m.group("repo"), m.group("ref"), lookup, result))
+    def rewrite_prose(self, prose: str) -> str:
+        # Each step replaces what it handles with a placeholder, so later steps
+        # never match inside text an earlier step already rewrote or reported.
+        kept: list[str] = []
 
-    prose = GITHUB_URL.sub(replace_url, prose)
+        def keep(replacement: str) -> str:
+            kept.append(replacement)
+            return f"\x00{len(kept) - 1}\x00"
 
-    def report_doc_url(m: re.Match) -> str:
-        result.unresolved.append({"original": m.group(0), "reason": "bare Google Docs link; write the doc's title as the link text"})
-        return protect(m.group(0))
+        def github_url(m: re.Match) -> str:
+            expected = "commit" if m.group("kind") == "commit" else None
+            return keep(self.resolve(m.group(0), m.group("repo"), m.group("ref"), expected, url=m.group(0)))
 
-    prose = GOOGLE_DOC_URL.sub(report_doc_url, prose)
+        def doc_url(m: re.Match) -> str:
+            self.report(m.group(0), "bare Google Docs link; write the doc's title as the link text")
+            return keep(m.group(0))
 
-    def report_plural(m: re.Match) -> str:
-        result.unresolved.append({"original": m.group(0), "reason": "several items cited by number; cite each by title"})
-        return protect(m.group(0))
+        def closing(m: re.Match) -> str:
+            if re.fullmatch(r"\s*\(\s*", m.string[m.end() :]):
+                return keep(m.group(0))  # already followed by "(PR [title](url))", which starts the next segment
+            repo = m.group("repo") or self.default_repo
+            if repo is None:
+                self.report(m.group(0), "repo unknown; pass --default-repo or write owner/repo#N")
+                return keep(m.group(0))
+            citation = self.resolve(m.group(0), repo, m.group("ref"))
+            # Keep GitHub's closing syntax as written so the issue still closes on merge.
+            return keep(m.group(0) if citation == m.group(0) else f"{m.group(0)} ({citation})")
 
-    prose = PLURAL_REFERENCE.sub(report_plural, prose)
+        def plural(m: re.Match) -> str:
+            self.report(m.group(0), "several items cited by number; cite each by title")
+            return keep(m.group(0))
 
-    def replace_qualified(m: re.Match) -> str:
-        return protect(_resolve(m.group(0), m.group("repo"), m.group("ref"), lookup, result))
+        def qualified(m: re.Match) -> str:
+            return keep(self.resolve(m.group(0), m.group("repo"), m.group("ref")))
 
-    prose = REPO_QUALIFIED_REFERENCE.sub(replace_qualified, prose)
+        def typed(m: re.Match) -> str:
+            if self.default_repo is None:
+                self.report(m.group(0), "repo unknown; pass --default-repo or write owner/repo#N")
+                return keep(m.group(0))
+            if m.group("commit"):
+                return keep(self.resolve(m.group(0), self.default_repo, m.group("sha"), "commit"))
+            kind = m.group("type").lower()
+            expected = "pr" if kind in ("pr", "pull request") else "issue"
+            return keep(self.resolve(m.group(0), self.default_repo, m.group("ref"), expected))
 
-    def replace_typed(m: re.Match) -> str:
-        if m.group("commit"):
-            ref, kind = m.group("sha"), "commit"
-        else:
-            ref, kind = m.group("ref"), m.group("type").lower()
-        if default_repo is None:
-            result.unresolved.append({"original": m.group(0), "reason": "repo unknown; pass --default-repo or write owner/repo#N"})
-            return protect(m.group(0))
-        return protect(_resolve(m.group(0), default_repo, ref, lookup, result, expected_kind=kind))
-
-    prose = TYPED_REFERENCE.sub(replace_typed, prose)
-
-    for m in UNTYPED_NUMBER.finditer(prose):
-        result.unresolved.append({"original": m.group(0), "reason": "untyped number; if it cites a PR or GHI, write its type and title"})
-    for m in BARE_HEX.finditer(prose):
-        result.unresolved.append({"original": m.group(0), "reason": "looks like a commit hash; write commit <hash> \"<subject>\""})
-
-    return re.sub(r"\x00(\d+)\x00", lambda m: protected[int(m.group(1))], prose)
-
-
-def _is_bare_reference(link_text: str) -> bool:
-    return bool(re.fullmatch(r"\s*(?:(?:PR|GHI|issue|pull request|commit)\s*)?#?[0-9a-f]{1,40}\s*", link_text, re.IGNORECASE)) and any(
-        ch.isdigit() for ch in link_text
-    )
-
-
-def _resolve(
-    original: str,
-    repo: str,
-    ref: str,
-    lookup: GitHubLookup,
-    result: BareCitationRewriteResult,
-    expected_kind: str | None = None,
-) -> str:
-    try:
-        item = lookup(repo, ref)
-    except GitHubLookupError as exc:
-        result.unresolved.append({"original": original, "reason": str(exc)})
-        return original
-    if expected_kind in ("pr", "pull request") and item.kind != "pr":
-        result.unresolved.append({"original": original, "reason": f"{repo}#{ref} is an issue, not a PR"})
-        return original
-    if expected_kind in ("ghi", "issue") and item.kind != "issue":
-        result.unresolved.append({"original": original, "reason": f"{repo}#{ref} is a PR, not an issue"})
-        return original
-    citation = format_nn_citation(item)
-    result.rewrites.append({"original": original, "citation": citation})
-    return citation
+        prose = GITHUB_URL.sub(github_url, prose)
+        prose = GOOGLE_DOC_URL.sub(doc_url, prose)
+        prose = CLOSING_REFERENCE.sub(closing, prose)
+        prose = QUOTED_COMMIT.sub(lambda m: keep(m.group(0)), prose)
+        prose = PLURAL_REFERENCE.sub(plural, prose)
+        prose = REPO_QUALIFIED_REFERENCE.sub(qualified, prose)
+        prose = TYPED_REFERENCE.sub(typed, prose)
+        for m in UNTYPED_NUMBER.finditer(prose):
+            self.report(m.group(0), "untyped number; if it cites a PR or GHI, write its type and title")
+        for m in BARE_HEX.finditer(prose):
+            self.report(m.group(0), 'looks like a commit hash; write commit <hash> "<subject>"')
+        return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], prose)
 
 
 def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
@@ -247,7 +301,11 @@ def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
         prog="python -m nn.citations.bare_citation_rewrite",
         description="Rewrite bare citations in text on stdin into NN-citations; print JSON.",
     )
-    parser.add_argument("--default-repo", help="owner/repo that typed references like 'PR 12' belong to")
+    parser.add_argument(
+        "--default-repo",
+        help="owner/repo that typed references like 'PR 12' belong to. Pass it only for text about one repo "
+        "(a PR body or commit message in that repo): in text spanning repos, 'PR 9' could be another repo's PR 9.",
+    )
     args = parser.parse_args(argv)
     result = rewrite_bare_citations(sys.stdin.read(), args.default_repo, lookup=fetch_github_item)
     json.dump(result.to_json(), sys.stdout, indent=2)

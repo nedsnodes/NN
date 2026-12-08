@@ -24,18 +24,26 @@ NN_COMMIT = GitHubItem(
     "https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa",
     short_sha="bf2abe5",
 )
+TRICKY_PR = GitHubItem("pr", "Slim `AGENTS.md` [draft] (#9)", "https://github.com/nedsnodes/NN/pull/21")
+TRICKY_COMMIT = GitHubItem("commit", 'Fix "quote" handling (#9)', "https://github.com/nedsnodes/NN/commit/0802922bbbbbb", short_sha="0802922")
 ITEMS = {
-    (NN, "8"): NN_PR_8,
-    (NN, "9"): NN_PR_9,
-    (NN_GDOCS, "9"): NN_GDOCS_PR_9,
-    (NN_GDOCS, "8"): NN_GDOCS_GHI_8,
-    (NN, "bf2abe5"): NN_COMMIT,
+    (NN, "8", "number"): NN_PR_8,
+    (NN, "9", "number"): NN_PR_9,
+    (NN, "21", "number"): TRICKY_PR,
+    (NN_GDOCS, "9", "number"): NN_GDOCS_PR_9,
+    (NN_GDOCS, "8", "number"): NN_GDOCS_GHI_8,
+    (NN, "bf2abe5", "commit"): NN_COMMIT,
+    (NN, "0802922", "commit"): TRICKY_COMMIT,
 }
+CALLS: list[tuple[str, str, str]] = []
 
 
-def fake_lookup(repo: str, ref: str) -> GitHubItem:
+def fake_lookup(repo: str, ref: str, ref_kind: str) -> GitHubItem:
+    CALLS.append((repo, ref, ref_kind))
+    if ref_kind == "commit":
+        ref = ref[:7]  # gh accepts any unique prefix or the full sha
     try:
-        return ITEMS[(repo, ref)]
+        return ITEMS[(repo, ref, ref_kind)]
     except KeyError:
         raise GitHubLookupError(f"gh api repos/{repo}/issues/{ref} failed: Not Found (HTTP 404)") from None
 
@@ -162,15 +170,15 @@ def test_fetch_github_item_reads_pr_issue_and_commit(monkeypatch):
         },
     }
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(json.dumps(responses[args[2]])))
-    assert fetch_github_item(NN, "9") == NN_PR_9
-    assert fetch_github_item(NN_GDOCS, "8") == NN_GDOCS_GHI_8
-    assert fetch_github_item(NN, "bf2abe5") == NN_COMMIT
+    assert fetch_github_item(NN, "9", "number") == NN_PR_9
+    assert fetch_github_item(NN_GDOCS, "8", "number") == NN_GDOCS_GHI_8
+    assert fetch_github_item(NN, "bf2abe5", "commit") == NN_COMMIT
 
 
 def test_fetch_github_item_reports_gh_failure(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(returncode=1, stderr="gh: Not Found (HTTP 404)"))
     with pytest.raises(GitHubLookupError, match="Not Found"):
-        fetch_github_item(NN, "999")
+        fetch_github_item(NN, "999", "number")
 
 
 def test_fetch_github_item_reports_missing_gh(monkeypatch):
@@ -179,7 +187,7 @@ def test_fetch_github_item_reports_missing_gh(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", no_gh)
     with pytest.raises(GitHubLookupError, match="gh CLI not found"):
-        fetch_github_item(NN, "9")
+        fetch_github_item(NN, "9", "number")
 
 
 def test_fetch_github_item_reports_timeout(monkeypatch):
@@ -188,7 +196,7 @@ def test_fetch_github_item_reports_timeout(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", slow)
     with pytest.raises(GitHubLookupError, match="timed out"):
-        fetch_github_item(NN, "9")
+        fetch_github_item(NN, "9", "number")
 
 
 # The CLI: JSON out, exit 0 on pass or fixed, 1 on needs_human.
@@ -212,3 +220,123 @@ def test_cli_exits_1_when_something_needs_a_human(monkeypatch, capsys):
     code, out = run_cli(monkeypatch, capsys, "Item #14 is open.")
     assert code == 1
     assert out["output_state"] == "needs_human"
+
+
+# Findings from agy's and Codex's review of the first version.
+
+
+IDEMPOTENT_INPUTS = [
+    "I slimmed AGENTS.md via PR #8.",
+    "See PR 21 and commit 0802922.",
+    "Merged https://github.com/nedsnodes/NN/pull/9#issuecomment-12345 today.",
+    "Fixes nedsnodes/nn-gdocs#8",
+    "[bf2abe5](https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa) landed.",
+]
+
+
+@pytest.mark.parametrize("text", IDEMPOTENT_INPUTS)
+def test_running_the_node_on_its_own_output_changes_nothing(text):
+    first = rewrite(text)
+    assert first.output_state == "fixed", first.unresolved
+    second = rewrite(first.text)
+    assert second.text == first.text
+    assert second.output_state == "pass", second.unresolved
+
+
+def test_title_with_backticks_brackets_and_hash_number_is_escaped_and_stable():
+    result = rewrite("See PR 21.")
+    assert result.text == "See PR [Slim `AGENTS.md` \\[draft\\] (#9)](https://github.com/nedsnodes/NN/pull/21)."
+
+
+def test_commit_subject_quotes_are_escaped():
+    result = rewrite("Landed in commit 0802922.")
+    assert result.text == 'Landed in commit [0802922](https://github.com/nedsnodes/NN/commit/0802922bbbbbb) "Fix \\"quote\\" handling (#9)".'
+
+
+def test_all_digit_commit_sha_is_looked_up_as_a_commit():
+    CALLS.clear()
+    rewrite("commit 0802922")
+    assert CALLS == [(NN, "0802922", "commit")]
+
+
+@pytest.mark.parametrize(
+    "text, default_repo, expected",
+    [
+        ("Fixes nedsnodes/nn-gdocs#8", NN, f"Fixes nedsnodes/nn-gdocs#8 (GHI [{NN_GDOCS_GHI_8.title}]({NN_GDOCS_GHI_8.url}))"),
+        ("Closes #8", NN_GDOCS, f"Closes #8 (GHI [{NN_GDOCS_GHI_8.title}]({NN_GDOCS_GHI_8.url}))"),
+    ],
+)
+def test_github_closing_keyword_is_kept_and_the_citation_appended(text, default_repo, expected):
+    result = rewrite(text, default_repo=default_repo)
+    assert result.text == expected
+    assert result.output_state == "fixed"
+
+
+def test_closing_keyword_without_a_repo_is_reported():
+    result = rewrite("Fixes #8", default_repo=None)
+    assert result.text == "Fixes #8"
+    assert "repo unknown" in result.unresolved[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Run ``PR #9`` here.",
+        "~~~\nPR #9\n~~~\n",
+        "```\nPR #9 never closed",
+        "```python\ngit show bf2abe5\n```\n",
+    ],
+)
+def test_code_of_every_kind_is_left_alone(text):
+    result = rewrite(text)
+    assert result.text == text
+    assert result.output_state == "pass"
+
+
+def test_github_url_fragment_is_kept_in_the_link():
+    result = rewrite("See https://github.com/nedsnodes/NN/pull/9#issuecomment-12345 for it.")
+    assert result.text == f"See PR [{NN_PR_9.title}](https://github.com/nedsnodes/NN/pull/9#issuecomment-12345) for it."
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "commit [bf2abe5](https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa)",
+        "commit [https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa](https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa)",
+    ],
+)
+def test_commit_link_missing_its_subject_gets_one(link):
+    result = rewrite(link)
+    assert result.text == f'commit [bf2abe5]({NN_COMMIT.url}) "{NN_COMMIT.title}"'
+
+
+def test_typed_commit_with_quoted_subject_is_already_cited():
+    text = 'Landed in commit bf2abe5 "Add always-on Naming Rules & Glossary pointer to AGENTS.md (#9)".'
+    result = rewrite(text)
+    assert result.text == text
+    assert result.output_state == "pass"
+
+
+def test_quoted_prose_after_a_pr_link_is_kept():
+    text = f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said Ned", see PR 8.'
+    result = rewrite(text)
+    assert result.text == f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said Ned", see PR [{NN_PR_8.title}]({NN_PR_8.url}).'
+
+
+def test_link_whose_text_is_a_google_docs_url_is_reported():
+    url = "https://docs.google.com/document/d/abcDEF123_-x/edit"
+    result = rewrite(f"[{url}]({url})")
+    assert result.output_state == "needs_human"
+    assert "Google Docs" in result.unresolved[0]["reason"]
+
+
+def test_each_item_is_looked_up_once_per_text():
+    CALLS.clear()
+    rewrite("PR 9, PR #9, nedsnodes/NN#9 and https://github.com/nedsnodes/NN/pull/9")
+    assert CALLS == [(NN, "9", "number")]
+
+
+def test_fetch_github_item_handles_an_empty_commit_message(monkeypatch):
+    payload = {"sha": "bf2abe5aaaaaaa", "html_url": NN_COMMIT.url, "commit": {"message": ""}}
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(json.dumps(payload)))
+    assert fetch_github_item(NN, "bf2abe5", "commit").title == ""
