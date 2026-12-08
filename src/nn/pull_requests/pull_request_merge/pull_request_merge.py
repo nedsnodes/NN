@@ -162,3 +162,8 @@ def run_pull_request_merge_cli(argv: list[str] | None = None) -> int:
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return {"merged": 0, "blocked": 1}.get(result.output_state, 2)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("Run the package instead: python -m nn.pull_requests.pull_request_merge\n")
+    sys.exit(2)

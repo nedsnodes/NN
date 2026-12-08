@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -163,3 +165,26 @@ def test_pr_from_a_deleted_fork_merges_without_deleting_a_branch():
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
+
+
+def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package():
+    direct = subprocess.run(
+        [sys.executable, "-m", "nn.pull_requests.pull_request_merge.pull_request_merge"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert direct.returncode == 2
+    assert direct.stdout == ""
+    assert "python -m nn.pull_requests.pull_request_merge" in direct.stderr
+
+    pkg = subprocess.run(
+        [sys.executable, "-m", "nn.pull_requests.pull_request_merge", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert pkg.returncode == 0
+    assert "python -m nn.pull_requests.pull_request_merge" in pkg.stdout
