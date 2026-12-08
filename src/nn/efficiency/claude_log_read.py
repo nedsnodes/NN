@@ -11,11 +11,16 @@ cache_creation_input_tokens + cache_read_input_tokens. Subagent requests
 not toward context. A compaction is a system record with subtype
 compact_boundary. The transcript doesn't report the context window, so window
 is None; the A/B runner supplies it.
+
+A session forked with --resume <base> --fork-session starts with a copy of the
+base session's records. Pass since (the fork's start time) to count only
+records at or after it, so the base's priming isn't charged to the fork.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from nn.efficiency.run_record__shared import (
@@ -26,10 +31,11 @@ from nn.efficiency.run_record__shared import (
 )
 
 
-def read_claude_log(path: Path) -> HarnessLogReading:
+def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     requests: dict[tuple[str, str], dict] = {}
     compactions = 0
     timestamps: list[str] = []
+    cutoff = datetime.fromisoformat(since) if since is not None else None
     with path.open(encoding="utf-8") as lines:
         for number, line in enumerate(lines, start=1):
             if not line.strip():
@@ -38,8 +44,11 @@ def read_claude_log(path: Path) -> HarnessLogReading:
                 record = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
-            if record.get("timestamp"):
-                timestamps.append(record["timestamp"])
+            stamp = record.get("timestamp")
+            if since is not None and (not stamp or datetime.fromisoformat(stamp) < cutoff):
+                continue
+            if stamp:
+                timestamps.append(stamp)
             if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
                 compactions += 1
             message = record.get("message")
@@ -48,7 +57,7 @@ def read_claude_log(path: Path) -> HarnessLogReading:
             key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
             requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
     if not timestamps:
-        raise HarnessLogError(f"{path}: no timestamps; can't time the session")
+        raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if not requests:
         raise HarnessLogError(f"{path}: no assistant records with usage")
     totals = {"input": 0, "write": 0, "read": 0, "output": 0, "thinking": 0}

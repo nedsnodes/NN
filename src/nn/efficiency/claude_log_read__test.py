@@ -106,3 +106,24 @@ def test_log_without_timestamps_is_an_error(tmp_path):
     del record["timestamp"]
     with pytest.raises(HarnessLogError, match="no timestamps"):
         read_claude_log(write_log(tmp_path, [record]))
+
+
+def test_since_skips_the_base_session_records_a_fork_copied(tmp_path):
+    path = write_log(
+        tmp_path,
+        [
+            assistant("base", "rb", usage(0, 13385, 0, 20), "2026-12-08T06:34:14Z"),
+            assistant("fork", "rf", usage(0, 3334, 10498, 50), "2026-12-08T06:36:13Z"),
+        ],
+    )
+    reading = read_claude_log(path, since="2026-12-08T06:36:00Z")
+    assert reading.calls == 1
+    assert reading.tokens.cache_write == 3334
+    assert reading.filled_start == 13832
+    assert reading.started_at == "2026-12-08T06:36:13Z"
+
+
+def test_since_after_every_record_is_an_error(tmp_path):
+    path = write_log(tmp_path, [assistant("m1", "r1", usage(0, 1, 0, 1), "2026-12-08T06:34:14Z")])
+    with pytest.raises(HarnessLogError, match="no timestamps at or after"):
+        read_claude_log(path, since="2026-12-08T07:00:00Z")
