@@ -530,3 +530,138 @@ def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch:
     good = ex(v, t, 2, tmp_path / "logs", "deadbeef")
     assert good.status == "ok"
     assert good.parent_session_id == "base-tid"
+
+
+def test_parse_ab_plan_validates_tool_mode_and_forbids_mcp_wildcards() -> None:
+    with pytest.raises(ABPlanError, match="allowed_mcp_tools must be non-empty"):
+        parse_ab_plan(
+            {
+                "name": "x",
+                "runs_per_cell": 1,
+                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
+                "variants": [{"name": "A", "harness": "claude-code", "model": "sonnet", "tool_mode": "read_only_mcp"}],
+            }
+        )
+    with pytest.raises(ABPlanError, match="no wildcards"):
+        parse_ab_plan(
+            {
+                "name": "x",
+                "runs_per_cell": 1,
+                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
+                "variants": [
+                    {
+                        "name": "A",
+                        "harness": "agy",
+                        "model": "gemini-4-neon-high",
+                        "tool_mode": "read_only_mcp",
+                        "allowed_mcp_tools": ["nn-gdocs/*"],
+                    }
+                ],
+            }
+        )
+
+
+def test_claude_keeps_session_persistence_and_refuses_multiturn_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append(list(cmd))
+        payload = {
+            "session_id": "missing-log-sid",
+            "num_turns": 10,
+            "result": '{"ok": true}',
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 46387, "cache_read_input_tokens": 155082, "output_tokens": 500},
+            "total_cost_usd": 0.824,
+        }
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("nn.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: None)
+    ex = _SubprocessExecutor(base_dir=tmp_path)
+
+    # 1. tool_mode="none" uses --strict-mcp-config, keeps session persistence, and refuses multi-turn fallback
+    v_none = ABVariant(
+        name="A", harness="claude-code", model="sonnet", warm_mode="system_prompt", prefix_text="AGENTS", cwd=str(tmp_path), tool_mode="none"
+    )
+    out = ex(v_none, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "sha")
+    assert "--no-session-persistence" not in seen_cmds[0]
+    assert "--strict-mcp-config" in seen_cmds[0]
+    assert out.fallback_reading is None  # Must NOT fabricate filled_end=201479 from 10-turn sum
+
+    # 2. tool_mode="read_only_mcp" passes explicit read-only --allowedTools and --permission-mode dontAsk
+    v_mcp = ABVariant(
+        name="B",
+        harness="claude-code",
+        model="sonnet",
+        warm_mode="system_prompt",
+        prefix_text="AGENTS",
+        cwd=str(tmp_path),
+        tool_mode="read_only_mcp",
+        allowed_mcp_tools=("nn-gdocs/gdocs_read", "nn-gdocs/gdocs_list_folder"),
+    )
+    ex(v_mcp, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "sha")
+    assert "--strict-mcp-config" not in seen_cmds[1]
+    assert "mcp__nn-gdocs__gdocs_read" in seen_cmds[1]
+    assert "mcp__nn-gdocs__gdocs_list_folder" in seen_cmds[1]
+    assert "--permission-mode" in seen_cmds[1] and "dontAsk" in seen_cmds[1]
+
+
+def test_agy_denied_actions_with_empty_response_returns_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import os
+    import select
+    import subprocess
+
+    from nn.efficiency.ab_benchmark_run import _run_agy_subprocess
+
+    real_payload = "\n".join(
+        [
+            json.dumps({"event": "init", "init": {"model": "gemini-4-neon-high"}}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "6e22ff4a-ff05-4ed3-89c3-054103dc0fb4",
+                        "status": "SUCCESS",
+                        "response": "",
+                        "duration_seconds": 12.62,
+                        "num_turns": 1,
+                        "usage": {"input_tokens": 16579, "cache_read_tokens": 12913, "output_tokens": 723, "thinking_tokens": 509},
+                        "denied_actions": [{"action": "mcp", "display_name": "McpTool"}],
+                    },
+                }
+            ),
+        ]
+    ) + "\n"
+
+    class FakeProc:
+        pid = 99999
+
+        def __init__(self) -> None:
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO(real_payload)
+            self.stderr = io.StringIO("")
+
+        def poll(self) -> int:
+            return 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakeProc())
+    monkeypatch.setattr(select, "select", lambda r, w, x, t: ([r[0]], [], []))
+    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: None)
+
+    v = ABVariant(name="agy-A", harness="agy", model="gemini-4-neon-high", tool_mode="none")
+    outcome = _run_agy_subprocess(v, "prompt", tmp_path, tmp_path / "agy.stream.jsonl", "2026-12-08T07:00:00Z")
+    assert outcome.status == "error"
+    assert "denied_actions" in (outcome.error or "")
+    assert "mcp (McpTool)" in (outcome.error or "")

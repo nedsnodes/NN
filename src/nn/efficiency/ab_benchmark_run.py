@@ -47,6 +47,7 @@ from nn.efficiency.run_record__shared import (
 
 WARM_MODES = ("stateless", "system_prompt", "fork")
 RUN_ORDERS = ("interleaved", "grouped")
+TOOL_MODES = ("none", "read_only_mcp")
 
 # Context window sizes used only when a harness log omits window size (checked 2026-12-08):
 # - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
@@ -90,6 +91,8 @@ class ABVariant:
     prereq_files: tuple[str, ...] = ()
     cwd: str | None = None
     timeout_s: float = 180.0
+    tool_mode: str = "none"
+    allowed_mcp_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -261,6 +264,20 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         timeout_s = item.get("timeout_s", 180.0)
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or timeout_s <= 0:
             raise ABPlanError(f"variants[{i}].timeout_s must be a positive number")
+        tool_mode = item.get("tool_mode", "none")
+        if tool_mode not in TOOL_MODES:
+            raise ABPlanError(f"variants[{i}].tool_mode must be one of {', '.join(TOOL_MODES)}, got {tool_mode!r}")
+        raw_mcp = item.get("allowed_mcp_tools", [])
+        if not isinstance(raw_mcp, list) or not all(isinstance(x, str) and x.strip() for x in raw_mcp):
+            raise ABPlanError(f"variants[{i}].allowed_mcp_tools must be a list of '<server>/<tool>' strings")
+        for spec in raw_mcp:
+            parts = spec.split("/")
+            if len(parts) != 2 or not parts[0] or not parts[1] or "*" in spec:
+                raise ABPlanError(
+                    f"variants[{i}].allowed_mcp_tools entry {spec!r} must be '<server>/<tool>' with no wildcards"
+                )
+        if tool_mode == "read_only_mcp" and not raw_mcp:
+            raise ABPlanError(f"variants[{i}].allowed_mcp_tools must be non-empty when tool_mode='read_only_mcp'")
         variants.append(
             ABVariant(
                 name=vname,
@@ -272,6 +289,8 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prereq_files=tuple(prereqs),
                 cwd=cwd,
                 timeout_s=float(timeout_s),
+                tool_mode=tool_mode,
+                allowed_mcp_tools=tuple(raw_mcp),
             )
         )
 
@@ -358,6 +377,11 @@ class _SubprocessExecutor:
             "",
             "--exclude-dynamic-system-prompt-sections",
         ]
+        if variant.tool_mode == "none":
+            cmd.append("--strict-mcp-config")
+        elif variant.tool_mode == "read_only_mcp":
+            mcp_names = [f"mcp__{spec.split('/')[0]}__{spec.split('/')[1]}" for spec in variant.allowed_mcp_tools]
+            cmd.extend(["--allowedTools", *mcp_names, "--permission-mode", "dontAsk"])
         sys_file: str | None = None
         parent_sid: str | None = None
         stdin_text = prompt
@@ -366,7 +390,7 @@ class _SubprocessExecutor:
                 with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
                     tf.write(prefix)
                     sys_file = tf.name
-                cmd.extend(["--no-session-persistence", "--system-prompt-file", sys_file])
+                cmd.extend(["--system-prompt-file", sys_file])
             elif variant.warm_mode == "fork" and prefix:
                 key = (variant.name, prereq_sha or "")
                 if key not in self._base_sessions:
@@ -377,7 +401,6 @@ class _SubprocessExecutor:
                 parent_sid = self._base_sessions[key]
                 cmd.extend(["--resume", parent_sid, "--fork-session"])
             else:
-                cmd.append("--no-session-persistence")
                 if prefix:
                     stdin_text = prefix + "\n\n" + prompt
 
@@ -438,32 +461,36 @@ class _SubprocessExecutor:
                 error="claude --fork-session did not create a distinct child session ID",
             )
         log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
-        usage = payload.get("usage") or {}
-        uncached = int(usage.get("input_tokens", 0))
-        write = int(usage.get("cache_creation_input_tokens", 0))
-        read = int(usage.get("cache_read_input_tokens", 0))
-        filled = uncached + write + read
-        thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
-        fallback = HarnessLogReading(
-            harness="claude-code",
-            model=variant.model,
-            started_at=started_at,
-            wall_s=wall_s,
-            calls=int(payload.get("num_turns") or 1),
-            tokens=RunTokens(
-                input_uncached=uncached,
-                cache_write=write,
-                cache_read=read,
-                output=int(usage.get("output_tokens", 0)),
-                reasoning=int(thinking) if thinking is not None else None,
-            ),
-            filled_start=filled,
-            filled_end=filled,
-            filled_peak=filled,
-            compactions=0,
-            window=None,
-            source_log=str(log_path) if log_path else "claude-cli-json",
-        )
+        num_turns = int(payload.get("num_turns") or 1)
+        fallback: HarnessLogReading | None = None
+        if num_turns == 1:
+            # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
+            usage = payload.get("usage") or {}
+            uncached = int(usage.get("input_tokens", 0))
+            write = int(usage.get("cache_creation_input_tokens", 0))
+            read = int(usage.get("cache_read_input_tokens", 0))
+            filled = uncached + write + read
+            thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
+            fallback = HarnessLogReading(
+                harness="claude-code",
+                model=variant.model,
+                started_at=started_at,
+                wall_s=wall_s,
+                calls=1,
+                tokens=RunTokens(
+                    input_uncached=uncached,
+                    cache_write=write,
+                    cache_read=read,
+                    output=int(usage.get("output_tokens", 0)),
+                    reasoning=int(thinking) if thinking is not None else None,
+                ),
+                filled_start=filled,
+                filled_end=filled,
+                filled_peak=filled,
+                compactions=0,
+                window=None,
+                source_log=str(log_path) if log_path else "claude-cli-json",
+            )
         cost = payload.get("total_cost_usd")
         return ExecutionOutcome(
             status="ok",
@@ -491,6 +518,7 @@ class _SubprocessExecutor:
                     variant.model,
                     "--tools",
                     "",
+                    "--strict-mcp-config",
                     "--exclude-dynamic-system-prompt-sections",
                 ],
                 input=prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
@@ -655,6 +683,8 @@ def _run_agy_subprocess(
         "--disable-slash-commands",
         "--model",
         variant.model,
+        "--settings",
+        json.dumps(_agy_permission_settings(variant)),
         "--input-format",
         "stream-json",
         "--output-format",
@@ -745,14 +775,46 @@ def _run_agy_subprocess(
         err = (result_ev or {}).get("error") if isinstance(result_ev, dict) else None
         msg = str(err or "\n".join(stderr_lines[-5:]) or "agy exited without SUCCESS result")[:400]
         return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, log_path=log_path, error=msg)
+    response_text = str(result_ev.get("response", ""))
+    denied = result_ev.get("denied_actions")
+    if isinstance(denied, list) and denied and not response_text.strip():
+        labels = [
+            f"{d.get('action', '?')} ({d.get('display_name', '')})".strip()
+            if isinstance(d, dict)
+            else str(d)
+            for d in denied
+        ]
+        return ExecutionOutcome(
+            status="error",
+            started_at=started_at,
+            wall_s=wall_s,
+            log_path=log_path,
+            error=f"agy blocked by denied_actions with empty response: {', '.join(labels)}",
+            session_id=result_ev.get("conversation_id"),
+        )
     return ExecutionOutcome(
         status="ok",
         started_at=started_at,
         wall_s=wall_s,
         log_path=log_path,
-        response_text=str(result_ev.get("response", "")),
+        response_text=response_text,
         session_id=result_ev.get("conversation_id"),
     )
+
+
+def _agy_permission_settings(variant: ABVariant) -> dict:
+    if variant.tool_mode == "read_only_mcp":
+        return {
+            "permissions": {
+                "allow": [f"mcp({spec})" for spec in variant.allowed_mcp_tools],
+                "deny": ["write_file(*)", "command(*)", "execute_url(*)", "download_url(*)"],
+            }
+        }
+    return {
+        "permissions": {
+            "deny": ["mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+        }
+    }
 
 
 def run_ab_benchmark(
