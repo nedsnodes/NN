@@ -1,0 +1,22 @@
+Index: [NN Home](./README.md) (this doc exports to docs/skills-list.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-07 · #last-fast-review: pending · #last-full-review: pending
+
+Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Agent Instructions](./agent-instructions.md)
+
+---
+
+The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a CPC-based skill puts its mechanical steps in code and leaves only judgment to the model. None of these is built yet in NN 2.0.
+
+| **Skill** | **What it does** | **Status** |
+| --- | --- | --- |
+| **/advisor-consult** | **Lets agy and codex do what Claude Code's advisor tool does: before committing to an approach and again before declaring done, send the task, plan and evidence to the strongest model in the agent's own family (for codex, gpt-6.2-astra; for agy, the top Gemini tier) and act on its advice. The skill builds the context bundle, because unlike Claude's advisor no transcript is forwarded automatically. Worth measuring like NN Warm-Start Cold Readers: with and without the consult, scored on review findings and cost** | **#aspirational** |
+| /cold-read | CPC-based skill that improves the clarity and precision of prose, regenerating sloppy prose into high-quality technical writing (see [NN How to Do a Cold Read](./prose-review__runbook.md)) | #aspirational |
+| /explain | Re-explains a message the reader couldn't follow | #aspirational |
+| /find-info | CPC-based skill that finds a file or information in a backup, file, log, transcript or document | #aspirational |
+| /find-missing-file | CPC-based skill an agent runs before it reports that it cannot find a file; searches Git, backups, and so on | #aspirational |
+| /ghi-write | Runs before any write or edit to a GitHub issue, so the issue follows NN's GHI procedures | #aspirational |
+| /handoff | Writes the session-handoff that a successor agent-session reads when it starts | #aspirational |
+| /hld-write | CPC-based skill that writes or updates a high-level design (HLD) | #aspirational |
+| /pr-review-write | CPC-based skill that writes or updates a PR review | #aspirational |
+| /sanity-check | Simplifies, cleans up or stress-tests a design | #aspirational |
+
+Open question (#open-question): [NN Naming Rules](./naming-rules.md) put the object before the action in names browsed in sorted lists (ghi-write, hld-write, pr-review-write). /find-info, /find-missing-file and /sanity-check put the action first. Rename them (for example /info-find, /missing-file-find), or exempt skill names?

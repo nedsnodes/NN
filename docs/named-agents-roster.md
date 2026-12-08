@@ -1,73 +1,49 @@
-# NN Long-Lived Agent Names (Roster)
+# NN Agents Roster
 
-Index: [NN Home](./README.md)  
-**Status:** Draft roster for NN 2.0 (kept separate from overviews and lifecycle procedures so agent names can be added, renamed, or retired without touching standing procedures). **Parent Doc:** [NN directory structure](./directory-structure.md) **Reference (Old Seat Model):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
+Index: [NN Home](./README.md) · #suggest
 
----
+Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](./directory-structure.md) · Lifecycle: [NN Named Agents Lifecycle](./named-agents-lifecycle.md) · GitHub Identities: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
 
-## How This Roster Works
-
-- **Initial Remote Control Name \= Worktree Folder Name:** The name an agent is first created with sets its permanent worktree folder under `~/NN-worktrees/<initial-name>`.  
-- **Display Name Can Change:** Updating a display name updates the row below without moving the worktree folder.  
-- **Grouping Rule (from old NedsNodes):** Group work by **shared context, not workload** — *"does doing the first task make the agent smarter about the second?"* Idle agents are cheap; never merge unrelated subjects into one agent.  
-- **Note on Old NedsNodes:** The old repo intentionally kept **no static roster in git** (`~/agents/<seat>` directories on each machine were the live roster, and each seat's untracked `CLAUDE.local.md` stated what it owned). The candidate list below was reconstructed from scheduled jobs, hooks, scripts, and wiki references in `nedsnodes/nedsnodes`.
+**Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
 ---
 
-## 1\. Active NN 2.0 Long-Lived Agents
+## Named Agents (Clearer focus = Better results)
 
-*(Empty until we decide which seats to carry over or create for NN 2.0 — move rows up from Section 2 as we activate them.)*
+We use many named agents, so that problems can be solved by agents with focused context, bespoke skills, and specific persistent ([agents.md](http://agents.md)) and short term instructions.
 
-| Initial Remote Control Name (Worktree Folder) | Current Display Name | Owns / Subject Area | Machine | Status |
-| :---- | :---- | :---- | :---- | :---- |
-| *(TBD)* | *(TBD)* | *(TBD)* | *(TBD)* | Planned |
-
----
-
-## 2\. Candidate Fleet from Old NedsNodes
-
-These named agent-seats were active, scheduled, or referenced in `nedsnodes/nedsnodes`. Let's decide for each whether to **Keep**, **Merge**, **Rename**, or **Retire** in NN 2.0:
-
-| Old Seat Name | What It Owned in Old NedsNodes | Primary Evidence in Old Repo | NN 2.0 Decision |
-| :---- | :---- | :---- | :---- |
-| `merge-lane-1` | PR review management (tie-order reviewer assignee \#1) | `merge-lane-open-prs-watch-and-reviewer-assign.py` | TBD |
-| `merge-lane-2` | Merges every reviewed PR into `main` (GitHub identity `ned-review-merge`); owns PR watcher & provisional GHI auto-merge jobs | `CLAUDE.md`, `scheduled-jobs-on-each-machine.json` | TBD |
-| `merge-lane-3` | PR review management (tie-order reviewer assignee \#2) | `merge-lane-open-prs-watch-and-reviewer-assign.py` | TBD |
-| `MD-skills` | Repo layout rationalization PRs (moving misplaced/misnamed files), `clean-worktrees`, snapshot-owner check | `nedsnodes-file-naming-and-location-standards.md`, `scheduled-jobs-on-each-machine.json` | TBD |
-| `MD-skills-2` | Terminal capture retention cleanup (\>7 days), weekly reminder-cooldown advice alerts | `scheduled-jobs-on-each-machine.json` | TBD |
-| `fleet-restart-at-login` | Crash-watcher (`handoff-agent-crash-watcher`), crash repair tasks, nightly shared-DB backups & copy to Mac | `scheduled-jobs-on-each-machine.json`, `nedsnodes-glossary.md` | TBD |
-| `reboot-test` | Fallback seat for unowned `user-alerts`; full scheduled test runs on `main`, transcript mirroring, idle-seat sweep, weekly hook-rule audit | `scheduled-jobs-on-each-machine.json`, `nedsnodes-glossary.md` | TBD |
-| `prime-intellect` | Standing user-rulings ingestion & hook anchor indexing; exited session temp-folder cleanup | `scheduled-jobs-on-each-machine.json` | TBD |
-| `ned-box-helper` | Log-store session dialogs refresh; daily cold-read credential-leak audit | `scheduled-jobs-on-each-machine.json` | TBD |
-| `cold-read-research` | Cold-read research, hooks authoring, remote-control reconnect watcher | `scheduled-jobs-on-each-machine.json` | TBD |
-| `cold-read-improvement` | Cold-read fast-read finding outcomes tracking & improvement | `scheduled-jobs-on-each-machine.json` | TBD |
-| `pr-review-maintenance-findings-batch-fix-agent` | Batch-fixing non-blocking PR maintenance findings; timeshift snapshot list | `scheduled-jobs-on-each-machine.json` | TBD |
-| `agent-instructions-editor` | Keeping architecture overviews synced with code; walk-me-through rules | `nedsnodes-handoff-architecture-overview.md` | TBD |
+- Where possible, agents use their name as their display and messaging name. Claude agents use their name as their **remote control name**.
+- Currently we have four types of named agents, indicated by a suffix: one -leader, \<name\>-manager, \<name\>-expert and \<name\>-tester. managers interact with users, and are responsible for writing and maintaining the code, prose and data in their areas of responsibility, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their system, to answer other agents’ questions about them. Testers own each system’s test system.
+- Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
+- When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a -N suffix. (e.g., code-review-manager-2).
+- As NN expands we will add more systems each with their own named agents.
+- The obsolete NedsNodes used a database and code to manage agents. NN will need this too. Agents will need to able create named agents, exit them when they are not needed (to free up memory), resume them when they are needed again.
 
 ---
 
-## 3\. Separate Categories (Not Standard Agent-Seats in Old NedsNodes)
+## 2. Named Agent Roster
 
-### Guide-Agents (Stateless / Knowledge-Only Agents, No Seat-Brief or Handoff)
-
-| Name | Role |
-| :---- | :---- |
-| `ghi-guide` | Answers questions about GitHub Issues (queried via `scripts/ghi-guide-ask.py`) |
-| `ruling-guide` | Stores standing user rulings and checks walk items against them |
-
-### Historical / Example Seat Names Seen in Repo Comments & Docs
-
-- `new-vp`, `merge-lane-backlog`, `identity-probe`, `choirmaster`, `prof`
-
-### GitHub & Machine Identities (Account-Level, Not Seat-Level)
-
-| Identity | Used By |
-| :---- | :---- |
-| `nedlern` | Human owner |
-| `ned-review-merge` | `merge-lane-2` (merges to `main`) |
-| `ned-git-gatekeeper` | `main-gatekeeper` (planned sole `main` pusher) |
-| `mac-claude` | Mac agent-seats \+ independent reviewer for `merge-lane-2` PRs |
-| `ubuntu-claude` | `ned-box` seats other than `merge-lane-2` |
-| `mac-codex` / `ubuntu-codex` | Codex review cells on Mac / `ned-box` |
-| `agy / claude / codex (account handles)` | Per-agent Google Docs identities (Antigravity, Claude Code, Codex) |
-
+| **Agent Name** | **Area of responsibility (matches name)** |
+| --- | --- |
+| `agent-ops-manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster |
+| `agy-manager` | Gemini and Antigravity specific tools and systems |
+| `claude-manager` | Claude specific tools and systems |
+| `merge-manager` | How we setup and use git, github and NN’s merge system.. Own the merger agents. |
+| `code-review-manager` | NN code review system. Own the code-reviewer agents |
+| `codex-manager` | Codex specific tools and systems |
+| `documentation-manager` | NN gdoc based documentation system. |
+| `efficiency-manager` | Looks and advises on efficiency improvements, excluding user efficiency, CPU, tokens, speed, etc. |
+| `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` |
+| `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac |
+| `maintenance-manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. |
+| `misc-manager` | Systems and tasks not covered by other named agents |
+| `nn-leader` | Overall manager of NN |
+| `nn-setup-manager` | NN system initialization,set up, upgrades, teardown and removal |
+| `prose-review-manager` | NN prose review system including cold-read. Owns the prose-reviewer agents. |
+| `security-manager` | security systems, audits and maintenance |
+| `state-machine-manager` | NN state machine system |
+| `test-systems-manager` | NN test systems used by all system tests and test agents |
+| `tools-manager` | NN tool system, internal NN tools and wrappers/MCP for external tools. |
+| `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box |
+| `user-ruling-manager` | System to turn user statements into actionable guidance and rulings. |
+| `ux-manager` | UI systems, including the dispatcher process, which dispatches tasks from the user. |
