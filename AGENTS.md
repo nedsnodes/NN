@@ -7,14 +7,17 @@
 - `#aspirational`: Real NN 2.0 target design not yet fully built or enforced — verify what actually exists before assuming paths, accounts, or hooks are live; use Suggested Edits + comments only.
 - `#live`: Operational today — agents can follow it literally; use Suggested Edits + comments only.
 
-### 1. Git Worktrees, Branch Sync & Python `src/` Layout
-- **Keep `~/NN` clean on `main`:** Never commit directly on `main` in `~/NN`. Sync the mirror with `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`.
-- **One worktree + topic branch per agent/task:**
-  - Start work: `git -C ~/NN fetch origin && git -C ~/NN worktree add ~/NN-worktrees/<agent-or-task> -b <topic-branch> origin/main`
-  - Sync an active branch with `main` (before new work and before opening/updating a PR): `git fetch origin && git rebase origin/main` (resolve conflicts cleanly, re-run tests/lint, then `git push --force-with-lease` on your own topic branch — never force-push `main`).
-  - Clean up after merge: `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`, then `git -C ~/NN worktree remove ~/NN-worktrees/<agent-or-task>` and `git -C ~/NN branch -d <topic-branch>`.
+### 1. Git, GitHub Anti-Collision & Python `src/` Layout
+- **Keep `~/NN` read-only on `main`:** Never switch branches, edit files, or commit directly in `~/NN`. Sync the mirror with `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`.
+- **Never switch a shared editable-install checkout off `main`:** Repos whose working tree backs a shared venv (such as `nn-gdocs`) stay on `main`; do branch work in a separate worktree and coordinate before reinstalling after a rename.
+- **Check open work first:** Before starting a PR, run `gh pr list` (and check the shared working scratchpad if peers are active) so two agents never duplicate work.
+- **One namespaced worktree + topic branch per agent/task (never touch another agent's worktree or branch):**
+  - Start work: `git -C ~/NN fetch origin && git -C ~/NN worktree add ~/NN-worktrees/<agent>-<task> -b <agent>/<task> origin/main` *(once long-lived named agents are provisioned, a named agent may reuse its permanent `~/NN-worktrees/<agent-name>` worktree with per-task branches inside it)*.
+  - Sync an active branch with `main` (before new work and before opening/updating a PR): `git fetch origin && git rebase origin/main` (resolve conflicts cleanly, re-run tests/lint, then `git push --force-with-lease` on your own topic branch — never push directly to `main` or force-push `main`).
+  - Open PRs with `gh pr create --base main`. Until dedicated agent GitHub accounts and `main` rulesets are live, do not post agent review comments on GitHub under the human's handle (use the working scratchpad or local reports instead), and never merge unilaterally (merge only on human approval or explicit peer agreement).
+  - Clean up after merge: `git -C ~/NN fetch origin && git -C ~/NN pull --ff-only`, then `git -C ~/NN worktree remove ~/NN-worktrees/<agent>-<task>` and `git -C ~/NN branch -d <agent>/<task>`.
 - **Venvs:** Each local-disk worktree uses its own `.venv/` via `uv sync`. Never share one venv across worktrees or export `UV_PROJECT_ENVIRONMENT` globally (only SMB-mounted repos like `nn-gdocs` scope it to their own `uv sync`).
-- **Python layout & commands** *(target layout `#aspirational` in `nedsnodes/NN` until `pyproject.toml` and `src/nn/` land; live today in `nedsnodes/nn-gdocs`)*: `src/nn/<system>/<node>/` with co-located `<module>__test.py` (`--import-mode=importlib`; top-level `tests/` reserved strictly for cross-system tests).
+- **Python layout & commands** *(target layout `#aspirational` in `nedsnodes/NN` until `pyproject.toml` and `src/nn/` land; live today in `nedsnodes/nn-gdocs`)*: `src/nn/<system>/<node>/` with co-located `<module>__test.py` (`--import-mode=importlib`; top-level `tests/` reserved strictly for tests that do not fit in one system).
   - Run tests: `uv run pytest` (excludes `*__canary_test.py` by default; run affected canaries explicitly via `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py` when touching external-program contracts) · Lint: `uv run ruff check .` · Run module: `uv run python -m nn.<system>.<node>.<module>` (or `nn.<system>.<module>` for system-level modules)
   - **Never** run bare `pytest` or `python src/...`, or inject `sys.path.insert(...)` hacks in code or tests.
 
