@@ -1,0 +1,911 @@
+"""Run an A/B efficiency benchmark plan and write validated RunRecords to JSONL.
+
+Implements the A/B runner defined in NN Token and Context Efficiency HLD, section 4:
+  - Loads a declarative JSON A/B plan (tasks, variants, runs_per_cell).
+  - Executes each (variant, run_index, task) cell in a fresh invocation (or a
+    warm-started prefix/fork boundary keyed by prereq_sha256 with strict
+    fork-parent-ID assertion and inter_call_elapsed_s logging).
+  - Reads tokens and context from the harness's own log reader (claude_log_read,
+    codex_log_read, or agy_log_read) — never from the agent's self-report.
+  - Validates every RunRecord through parse_run_record and appends it to the
+    output JSONL immediately so partial runs survive crashes or timeouts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from nn.efficiency.agy_log_read import read_agy_log
+from nn.efficiency.claude_log_read import read_claude_log
+from nn.efficiency.codex_log_read import read_codex_log
+from nn.efficiency.run_record__shared import (
+    RUN_HARNESSES,
+    HarnessLogError,
+    HarnessLogReading,
+    RunContext,
+    RunQuality,
+    RunRecord,
+    RunTokens,
+    parse_run_record,
+    write_run_records,
+)
+
+WARM_MODES = ("stateless", "system_prompt", "fork")
+
+# Verified context windows (checked 2026-12-08) for harnesses whose logs omit window size.
+MODEL_CONTEXT_WINDOWS: dict[str, int] = {
+    "claude-opus-5-5": 1_000_000,
+    "claude-sonnet-5-5": 1_000_000,
+    "opus": 1_000_000,
+    "sonnet": 1_000_000,
+    "gemini-4-neon": 1_000_000,
+    "gemini-4-carbon": 1_000_000,
+    "gemini-4-hydrogen": 1_000_000,
+    "gpt-6.2-sol": 475_000,
+    "gpt-6.2-astra": 475_000,
+}
+
+
+class ABPlanError(ValueError):
+    """An A/B benchmark plan is malformed, or a required model window is unknown."""
+
+
+@dataclass(frozen=True)
+class ABTask:
+    task_id: str
+    prompt: str
+    quality_measure: str
+    expected_substring: str | None = None
+
+
+@dataclass(frozen=True)
+class ABVariant:
+    name: str
+    harness: str
+    model: str
+    effort: str = ""
+    warm_mode: str = "stateless"
+    prefix_text: str = ""
+    prereq_files: tuple[str, ...] = ()
+    cwd: str | None = None
+    timeout_s: float = 180.0
+
+
+@dataclass(frozen=True)
+class ABPlan:
+    name: str
+    runs_per_cell: int
+    tasks: tuple[ABTask, ...]
+    variants: tuple[ABVariant, ...]
+
+
+@dataclass(frozen=True)
+class ExecutionOutcome:
+    """Raw outcome from invoking a harness once on one (variant, task) cell."""
+
+    status: str  # "ok", "timed_out", or "error"
+    started_at: str
+    wall_s: float
+    log_path: Path | None = None
+    response_text: str = ""
+    error: str | None = None
+    cost_usd: float | None = None
+    session_id: str | None = None
+    parent_session_id: str | None = None
+    fallback_reading: HarnessLogReading | None = None
+
+
+LogReader = Callable[[Path], HarnessLogReading]
+VariantExecutor = Callable[[ABVariant, ABTask, int, Path, str | None], ExecutionOutcome]
+QualityScorer = Callable[[ABTask, str], RunQuality]
+
+
+DEFAULT_LOG_READERS: dict[str, LogReader] = {
+    "claude-code": read_claude_log,
+    "codex": read_codex_log,
+    "agy": read_agy_log,
+}
+
+
+def resolve_context_window(
+    model: str,
+    log_window: int | None,
+    overrides: Mapping[str, int] | None = None,
+) -> int:
+    """Return the positive context window for `model`, preferring the log's own value."""
+    if log_window is not None and log_window > 0:
+        return log_window
+    if overrides and model in overrides:
+        val = overrides[model]
+        if val <= 0:
+            raise ABPlanError(f"window override for {model!r} must be positive, got {val}")
+        return val
+    if model in MODEL_CONTEXT_WINDOWS:
+        return MODEL_CONTEXT_WINDOWS[model]
+    for prefix, window in MODEL_CONTEXT_WINDOWS.items():
+        if model.startswith(prefix):
+            return window
+    raise ABPlanError(
+        f"unknown context window for model {model!r}; add it to MODEL_CONTEXT_WINDOWS or window_overrides"
+    )
+
+
+def compute_prereq_bundle(prereq_files: tuple[str, ...], *, base_dir: Path | None = None) -> tuple[str, str]:
+    """Read prerequisite files in deterministic order and return (canonical_text, sha256)."""
+    if not prereq_files:
+        return "", ""
+    parts: list[str] = []
+    for raw_path in prereq_files:
+        p = Path(raw_path)
+        if not p.is_absolute() and base_dir is not None:
+            p = base_dir / p
+        try:
+            content = p.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ABPlanError(f"could not read prerequisite file {p}: {exc}") from exc
+        parts.append(f"===== PREREQUISITE: {p.name} =====\n{content}")
+    body = "\n\n".join(parts)
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    prefix = f"PREREQ_SHA256={digest}\n\n{body}\n\n===== END PREREQUISITES ({digest}) =====\n"
+    return prefix, digest
+
+
+def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
+    """Validate and build an ABPlan from a decoded JSON object."""
+    if not isinstance(data, dict):
+        raise ABPlanError(f"plan must be a JSON object, got {type(data).__name__}")
+    name = _req_str(data, "name")
+    runs_per_cell = data.get("runs_per_cell", 1)
+    if isinstance(runs_per_cell, bool) or not isinstance(runs_per_cell, int) or runs_per_cell <= 0:
+        raise ABPlanError(f"runs_per_cell must be a positive int, got {runs_per_cell!r}")
+
+    raw_tasks = data.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        raise ABPlanError("tasks must be a non-empty list")
+    tasks: list[ABTask] = []
+    seen_task_ids: set[str] = set()
+    for i, item in enumerate(raw_tasks):
+        if not isinstance(item, dict):
+            raise ABPlanError(f"tasks[{i}] must be an object")
+        tid = _req_str(item, "task_id", f"tasks[{i}].")
+        if tid in seen_task_ids:
+            raise ABPlanError(f"duplicate task_id {tid!r}")
+        seen_task_ids.add(tid)
+        prompt = item.get("prompt")
+        prompt_file = item.get("prompt_file")
+        if prompt is None and prompt_file is None:
+            raise ABPlanError(f"tasks[{i}] must set prompt or prompt_file")
+        if prompt is not None and prompt_file is not None:
+            raise ABPlanError(f"tasks[{i}] must set only one of prompt or prompt_file")
+        if prompt_file is not None:
+            if not isinstance(prompt_file, str) or not prompt_file.strip():
+                raise ABPlanError(f"tasks[{i}].prompt_file must be a non-empty string")
+            p = Path(prompt_file)
+            if not p.is_absolute() and base_dir is not None:
+                p = base_dir / p
+            try:
+                prompt = p.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ABPlanError(f"tasks[{i}].prompt_file {p}: {exc}") from exc
+        elif not isinstance(prompt, str) or not prompt.strip():
+            raise ABPlanError(f"tasks[{i}].prompt must be a non-empty string")
+        measure = _req_str(item, "quality_measure", f"tasks[{i}].")
+        expected = item.get("expected_substring")
+        if expected is not None and not isinstance(expected, str):
+            raise ABPlanError(f"tasks[{i}].expected_substring must be str or null")
+        tasks.append(ABTask(task_id=tid, prompt=prompt, quality_measure=measure, expected_substring=expected))
+
+    raw_variants = data.get("variants")
+    if not isinstance(raw_variants, list) or not raw_variants:
+        raise ABPlanError("variants must be a non-empty list")
+    variants: list[ABVariant] = []
+    seen_variants: set[str] = set()
+    for i, item in enumerate(raw_variants):
+        if not isinstance(item, dict):
+            raise ABPlanError(f"variants[{i}] must be an object")
+        vname = _req_str(item, "name", f"variants[{i}].")
+        if vname in seen_variants:
+            raise ABPlanError(f"duplicate variant name {vname!r}")
+        seen_variants.add(vname)
+        harness = _req_str(item, "harness", f"variants[{i}].")
+        if harness not in RUN_HARNESSES:
+            raise ABPlanError(f"variants[{i}].harness must be one of {', '.join(RUN_HARNESSES)}, got {harness!r}")
+        model = _req_str(item, "model", f"variants[{i}].")
+        effort = item.get("effort", "")
+        if not isinstance(effort, str):
+            raise ABPlanError(f"variants[{i}].effort must be str")
+        warm_mode = item.get("warm_mode", "stateless")
+        if warm_mode not in WARM_MODES:
+            raise ABPlanError(f"variants[{i}].warm_mode must be one of {', '.join(WARM_MODES)}, got {warm_mode!r}")
+        prefix_text = item.get("prefix_text", "")
+        if not isinstance(prefix_text, str):
+            raise ABPlanError(f"variants[{i}].prefix_text must be str")
+        prereqs = item.get("prereq_files", [])
+        if not isinstance(prereqs, list) or not all(isinstance(x, str) and x.strip() for x in prereqs):
+            raise ABPlanError(f"variants[{i}].prereq_files must be a list of non-empty path strings")
+        cwd = item.get("cwd")
+        if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
+            raise ABPlanError(f"variants[{i}].cwd must be a non-empty string or null")
+        timeout_s = item.get("timeout_s", 180.0)
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or timeout_s <= 0:
+            raise ABPlanError(f"variants[{i}].timeout_s must be a positive number")
+        variants.append(
+            ABVariant(
+                name=vname,
+                harness=harness,
+                model=model,
+                effort=effort,
+                warm_mode=warm_mode,
+                prefix_text=prefix_text,
+                prereq_files=tuple(prereqs),
+                cwd=cwd,
+                timeout_s=float(timeout_s),
+            )
+        )
+
+    return ABPlan(name=name, runs_per_cell=runs_per_cell, tasks=tuple(tasks), variants=tuple(variants))
+
+
+def load_ab_plan(path: Path) -> ABPlan:
+    """Load and validate an ABPlan from a JSON file on disk."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ABPlanError(f"{path}: could not load plan: {exc}") from exc
+    return parse_ab_plan(data, base_dir=path.parent)
+
+
+def default_quality_scorer(task: ABTask, response_text: str) -> RunQuality:
+    """Score a run using `expected_substring` if set, otherwise leave value None for external grading."""
+    if task.expected_substring is not None:
+        return RunQuality(
+            measure=task.quality_measure,
+            value=1.0 if task.expected_substring in response_text else 0.0,
+        )
+    return RunQuality(measure=task.quality_measure, value=None)
+
+
+@dataclass
+class _SubprocessExecutor:
+    """Default live subprocess executor for claude-code, codex, and agy."""
+
+    base_dir: Path | None = None
+    _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
+
+    def __call__(
+        self,
+        variant: ABVariant,
+        task: ABTask,
+        run_index: int,
+        logs_dir: Path,
+        prereq_sha: str | None,
+    ) -> ExecutionOutcome:
+        started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        prereq_prefix, _ = compute_prereq_bundle(variant.prereq_files, base_dir=self.base_dir)
+        combined_prefix = (prereq_prefix + ("\n" + variant.prefix_text if variant.prefix_text else "")).strip()
+        cwd = Path(variant.cwd) if variant.cwd else _ensure_empty_git_repo()
+        safe_tag = _safe_filename(f"{variant.name}__{task.task_id}__r{run_index}")
+
+        if variant.harness == "agy":
+            prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
+            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}.stream.jsonl", started_at)
+        if variant.harness == "claude-code":
+            return self._run_claude_subprocess(
+                variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at
+            )
+        if variant.harness == "codex":
+            return self._run_codex_subprocess(
+                variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at
+            )
+        raise ABPlanError(f"unsupported harness {variant.harness!r}")
+
+    def _run_claude_subprocess(
+        self,
+        variant: ABVariant,
+        prefix: str,
+        prompt: str,
+        cwd: Path,
+        prereq_sha: str | None,
+        started_at: str,
+    ) -> ExecutionOutcome:
+        cmd = [
+            "claude",
+            "-p",
+            "--output-format",
+            "json",
+            "--model",
+            variant.model,
+            "--tools",
+            "",
+            "--exclude-dynamic-system-prompt-sections",
+        ]
+        sys_file: str | None = None
+        parent_sid: str | None = None
+        stdin_text = prompt
+        try:
+            if variant.warm_mode == "system_prompt" and prefix:
+                with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
+                    tf.write(prefix)
+                    sys_file = tf.name
+                cmd.extend(["--no-session-persistence", "--system-prompt-file", sys_file])
+            elif variant.warm_mode == "fork" and prefix:
+                key = (variant.name, prereq_sha or "")
+                if key not in self._base_sessions:
+                    base_out = self._prime_claude_base(variant, prefix, cwd)
+                    if base_out.status != "ok" or not base_out.session_id:
+                        return base_out
+                    self._base_sessions[key] = base_out.session_id
+                parent_sid = self._base_sessions[key]
+                cmd.extend(["--resume", parent_sid, "--fork-session"])
+            else:
+                cmd.append("--no-session-persistence")
+                if prefix:
+                    stdin_text = prefix + "\n\n" + prompt
+
+            t0 = time.monotonic()
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    input=stdin_text,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=variant.timeout_s,
+                    cwd=str(cwd),
+                )
+            except subprocess.TimeoutExpired:
+                return ExecutionOutcome(
+                    status="timed_out",
+                    started_at=started_at,
+                    wall_s=round(time.monotonic() - t0, 3),
+                    error=f"claude timed out after {variant.timeout_s}s",
+                )
+            except OSError as exc:
+                return ExecutionOutcome(
+                    status="error",
+                    started_at=started_at,
+                    wall_s=round(time.monotonic() - t0, 3),
+                    error=f"failed to launch claude: {exc}",
+                )
+            wall_s = round(time.monotonic() - t0, 3)
+        finally:
+            if sys_file:
+                try:
+                    os.unlink(sys_file)
+                except OSError:
+                    pass
+
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400],
+            )
+        try:
+            payload = json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude JSON: {exc}")
+
+        sid = payload.get("session_id")
+        if parent_sid is not None and sid == parent_sid:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error="claude --fork-session did not create a distinct child session ID",
+            )
+        log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
+        usage = payload.get("usage") or {}
+        uncached = int(usage.get("input_tokens", 0))
+        write = int(usage.get("cache_creation_input_tokens", 0))
+        read = int(usage.get("cache_read_input_tokens", 0))
+        filled = uncached + write + read
+        thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
+        fallback = HarnessLogReading(
+            harness="claude-code",
+            model=variant.model,
+            started_at=started_at,
+            wall_s=wall_s,
+            calls=int(payload.get("num_turns") or 1),
+            tokens=RunTokens(
+                input_uncached=uncached,
+                cache_write=write,
+                cache_read=read,
+                output=int(usage.get("output_tokens", 0)),
+                reasoning=int(thinking) if thinking is not None else None,
+            ),
+            filled_start=filled,
+            filled_end=filled,
+            filled_peak=filled,
+            compactions=0,
+            window=None,
+            source_log=str(log_path) if log_path else "claude-cli-json",
+        )
+        cost = payload.get("total_cost_usd")
+        return ExecutionOutcome(
+            status="ok",
+            started_at=started_at,
+            wall_s=wall_s,
+            log_path=log_path,
+            response_text=str(payload.get("result", "")),
+            cost_usd=float(cost) if isinstance(cost, int | float) else None,
+            session_id=sid if isinstance(sid, str) else None,
+            parent_session_id=parent_sid,
+            fallback_reading=fallback,
+        )
+
+    def _prime_claude_base(self, variant: ABVariant, prefix: str, cwd: Path) -> ExecutionOutcome:
+        started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                [
+                    "claude",
+                    "-p",
+                    "--output-format",
+                    "json",
+                    "--model",
+                    variant.model,
+                    "--tools",
+                    "",
+                    "--exclude-dynamic-system-prompt-sections",
+                ],
+                input=prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=variant.timeout_s,
+                cwd=str(cwd),
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=round(time.monotonic() - t0, 3),
+                error=f"claude base prime failed: {exc}",
+            )
+        wall_s = round(time.monotonic() - t0, 3)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout)[:400])
+        try:
+            sid = json.loads(proc.stdout).get("session_id")
+        except json.JSONDecodeError as exc:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude base JSON: {exc}")
+        if not isinstance(sid, str) or not sid:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error="claude base prime returned no session_id")
+        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid)
+
+    def _run_codex_subprocess(
+        self,
+        variant: ABVariant,
+        prefix: str,
+        prompt: str,
+        cwd: Path,
+        prereq_sha: str | None,
+        started_at: str,
+    ) -> ExecutionOutcome:
+        parent_tid: str | None = None
+        if variant.warm_mode == "fork" and prefix:
+            key = (variant.name, prereq_sha or "")
+            if key not in self._base_sessions:
+                base_out = self._run_codex_once(
+                    variant,
+                    prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
+                    cwd,
+                    None,
+                    started_at,
+                )
+                if base_out.status != "ok" or not base_out.session_id:
+                    return base_out
+                self._base_sessions[key] = base_out.session_id
+            parent_tid = self._base_sessions[key]
+            return self._run_codex_once(variant, prompt, cwd, parent_tid, started_at)
+        full_prompt = (prefix + "\n\n" + prompt) if prefix else prompt
+        return self._run_codex_once(variant, full_prompt, cwd, None, started_at)
+
+    def _run_codex_once(
+        self,
+        variant: ABVariant,
+        prompt: str,
+        cwd: Path,
+        parent_tid: str | None,
+        started_at: str,
+    ) -> ExecutionOutcome:
+        if parent_tid is not None:
+            cmd = ["codex", "exec", "fork", parent_tid, "--json", "--skip-git-repo-check", "-m", variant.model]
+        else:
+            cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(cwd), "-m", variant.model]
+        if variant.effort:
+            cmd.extend(["-c", f'model_reasoning_effort="{variant.effort}"'])
+        cmd.append("-")
+
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=prompt,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=variant.timeout_s,
+                cwd=str(cwd),
+            )
+        except subprocess.TimeoutExpired:
+            return ExecutionOutcome(
+                status="timed_out",
+                started_at=started_at,
+                wall_s=round(time.monotonic() - t0, 3),
+                error=f"codex timed out after {variant.timeout_s}s",
+            )
+        except OSError as exc:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=round(time.monotonic() - t0, 3),
+                error=f"failed to launch codex: {exc}",
+            )
+        wall_s = round(time.monotonic() - t0, 3)
+        if proc.returncode != 0:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400],
+            )
+        tid: str | None = None
+        texts: list[str] = []
+        for line in proc.stdout.splitlines():
+            if not line.strip().startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "thread.started":
+                tid = ev.get("thread_id")
+            elif ev.get("type") == "item.completed":
+                item = ev.get("item") or {}
+                if item.get("type") == "agent_message" and item.get("text"):
+                    texts.append(item["text"])
+        if parent_tid is not None and tid == parent_tid:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error="codex exec fork did not create a distinct child thread ID",
+            )
+        log_path = _find_codex_rollout_log(tid) if tid else None
+        return ExecutionOutcome(
+            status="ok",
+            started_at=started_at,
+            wall_s=wall_s,
+            log_path=log_path,
+            response_text="\n".join(texts),
+            session_id=tid,
+            parent_session_id=parent_tid,
+        )
+
+
+def _run_agy_subprocess(
+    variant: ABVariant,
+    prompt: str,
+    cwd: Path,
+    log_path: Path,
+    started_at: str,
+) -> ExecutionOutcome:
+    """Invoke headless agy stream-json, saving events and SIGKILLing its group on result."""
+    cmd = [
+        "agy",
+        "--add-dir",
+        str(cwd),
+        "--disable-slash-commands",
+        "--model",
+        variant.model,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--print",
+        "",
+    ]
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+            cwd=str(cwd),
+        )
+    except OSError as exc:
+        return ExecutionOutcome(
+            status="error",
+            started_at=started_at,
+            wall_s=round(time.monotonic() - t0, 3),
+            error=f"failed to launch agy: {exc}",
+        )
+
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+    proc.stdin.flush()
+    proc.stdin.close()
+
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    result_ev: dict | None = None
+    deadline = t0 + variant.timeout_s
+    timed_out = False
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _, _ = select.select([proc.stdout, proc.stderr], [], [], min(1.0, remaining))
+            got_data = False
+            for stream in ready:
+                line = stream.readline()
+                if not line:
+                    continue
+                got_data = True
+                if stream is proc.stderr:
+                    stderr_lines.append(line.rstrip())
+                else:
+                    stdout_lines.append(line)
+                    try:
+                        ev = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if ev.get("event") == "result":
+                        result_ev = ev.get("result")
+                        break
+            if result_ev is not None:
+                break
+            if proc.poll() is not None and not got_data:
+                break
+    finally:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    wall_s = round(time.monotonic() - t0, 3)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("".join(stdout_lines), encoding="utf-8")
+
+    if timed_out:
+        return ExecutionOutcome(
+            status="timed_out",
+            started_at=started_at,
+            wall_s=wall_s,
+            log_path=log_path if stdout_lines else None,
+            error=f"agy timed out after {variant.timeout_s}s",
+        )
+    if not isinstance(result_ev, dict) or result_ev.get("status") != "SUCCESS":
+        err = (result_ev or {}).get("error") if isinstance(result_ev, dict) else None
+        msg = str(err or "\n".join(stderr_lines[-5:]) or "agy exited without SUCCESS result")[:400]
+        return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, log_path=log_path, error=msg)
+    return ExecutionOutcome(
+        status="ok",
+        started_at=started_at,
+        wall_s=wall_s,
+        log_path=log_path,
+        response_text=str(result_ev.get("response", "")),
+        session_id=result_ev.get("conversation_id"),
+    )
+
+
+def run_ab_benchmark(
+    plan: ABPlan,
+    *,
+    output_jsonl: Path,
+    logs_dir: Path,
+    executor: VariantExecutor | None = None,
+    log_readers: Mapping[str, LogReader] | None = None,
+    scorer: QualityScorer = default_quality_scorer,
+    window_overrides: Mapping[str, int] | None = None,
+    base_dir: Path | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[RunRecord]:
+    """Execute every cell in `plan`, validate RunRecords, and append them to `output_jsonl`."""
+    run_exec = executor or _SubprocessExecutor(base_dir=base_dir)
+    readers = dict(DEFAULT_LOG_READERS)
+    if log_readers:
+        readers.update(log_readers)
+
+    output_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+
+    prereq_hashes: dict[str, str | None] = {}
+    for v in plan.variants:
+        if v.prereq_files:
+            _, digest = compute_prereq_bundle(v.prereq_files, base_dir=base_dir)
+            prereq_hashes[v.name] = digest
+        else:
+            prereq_hashes[v.name] = None
+
+    last_end_by_variant: dict[str, float] = {}
+    records: list[RunRecord] = []
+
+    for variant in plan.variants:
+        prereq_sha = prereq_hashes[variant.name]
+        for run_index in range(1, plan.runs_per_cell + 1):
+            for task in plan.tasks:
+                call_start = clock()
+                prev_end = last_end_by_variant.get(variant.name)
+                inter_call = round(max(0.0, call_start - prev_end), 3) if prev_end is not None else None
+
+                outcome = run_exec(variant, task, run_index, logs_dir, prereq_sha)
+                last_end_by_variant[variant.name] = clock()
+
+                record = _build_run_record(
+                    variant=variant,
+                    task=task,
+                    run_index=run_index,
+                    outcome=outcome,
+                    reader=readers[variant.harness],
+                    scorer=scorer,
+                    window_overrides=window_overrides,
+                    prereq_sha=prereq_sha,
+                    inter_call_elapsed_s=inter_call,
+                )
+                write_run_records(output_jsonl, [record])
+                records.append(record)
+
+    return records
+
+
+def _build_run_record(
+    *,
+    variant: ABVariant,
+    task: ABTask,
+    run_index: int,
+    outcome: ExecutionOutcome,
+    reader: LogReader,
+    scorer: QualityScorer,
+    window_overrides: Mapping[str, int] | None,
+    prereq_sha: str | None,
+    inter_call_elapsed_s: float | None,
+) -> RunRecord:
+    reading: HarnessLogReading | None = None
+    read_error: str | None = None
+
+    if outcome.log_path is not None and outcome.log_path.exists():
+        try:
+            reading = reader(outcome.log_path)
+        except HarnessLogError as exc:
+            read_error = str(exc)
+
+    if reading is None and outcome.fallback_reading is not None:
+        reading = outcome.fallback_reading
+
+    status = outcome.status
+    error = outcome.error
+    if status == "ok" and reading is None:
+        status = "error"
+        error = read_error or f"no readable harness log produced for {variant.harness}"
+
+    model_name = (reading.model if reading and reading.model else variant.model)
+    window = resolve_context_window(model_name, reading.window if reading else None, window_overrides)
+
+    if reading is not None:
+        tokens = reading.tokens
+        context = RunContext(
+            filled_start=reading.filled_start,
+            filled_end=reading.filled_end,
+            filled_peak=reading.filled_peak,
+            window=window,
+            compactions=reading.compactions,
+        )
+        turns = reading.calls
+        started_at = reading.started_at or outcome.started_at
+        source_log = reading.source_log
+    else:
+        tokens = RunTokens(input_uncached=0, cache_write=0, cache_read=0, output=0, reasoning=None)
+        context = RunContext(filled_start=0, filled_end=0, filled_peak=0, window=window, compactions=0)
+        turns = 0
+        started_at = outcome.started_at
+        source_log = str(outcome.log_path) if outcome.log_path else "none"
+
+    quality = scorer(task, outcome.response_text) if status == "ok" else RunQuality(measure=task.quality_measure, value=None)
+
+    candidate = RunRecord(
+        harness=variant.harness,
+        model=model_name,
+        effort=variant.effort,
+        variant=variant.name,
+        task_id=task.task_id,
+        run_index=run_index,
+        started_at=started_at,
+        wall_s=round(outcome.wall_s, 3),
+        turns=turns,
+        status=status,
+        tokens=tokens,
+        context=context,
+        quality=quality,
+        source_log=source_log,
+        error=error if status != "ok" else None,
+        cost_usd=outcome.cost_usd,
+        prereq_sha256=prereq_sha,
+        inter_call_elapsed_s=inter_call_elapsed_s,
+    )
+    return parse_run_record(candidate.to_json())
+
+
+def _req_str(data: dict, key: str, prefix: str = "") -> str:
+    val = data.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise ABPlanError(f"{prefix}{key} must be a non-empty string")
+    return val.strip()
+
+
+def _safe_filename(name: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in name)
+
+
+def _ensure_empty_git_repo() -> Path:
+    repo = Path(tempfile.gettempdir()) / "nn-ab-empty-git-repo"
+    repo.mkdir(parents=True, exist_ok=True)
+    if not (repo / ".git").exists():
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    return repo
+
+
+def _find_claude_session_log(session_id: str) -> Path | None:
+    root = Path.home() / ".claude" / "projects"
+    if not root.exists():
+        return None
+    matches = list(root.glob(f"**/{session_id}.jsonl"))
+    return matches[0] if matches else None
+
+
+def _find_codex_rollout_log(thread_id: str) -> Path | None:
+    root = Path.home() / ".codex" / "sessions"
+    if not root.exists():
+        return None
+    matches = list(root.glob(f"**/*{thread_id}*.jsonl"))
+    return matches[0] if matches else None
+
+
+def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m nn.efficiency.ab_benchmark_run",
+        description="Execute an NN A/B efficiency plan and append RunRecords to JSONL.",
+    )
+    parser.add_argument("--plan", type=Path, required=True, help="Path to JSON A/B benchmark plan")
+    parser.add_argument("--output", type=Path, required=True, help="Path to output runs.jsonl")
+    parser.add_argument("--logs-dir", type=Path, help="Directory for raw per-run logs (default: <output dir>/logs)")
+    args = parser.parse_args(argv)
+
+    plan = load_ab_plan(args.plan)
+    logs_dir = args.logs_dir or (args.output.parent / "logs")
+    records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+    ok_count = sum(1 for r in records if r.status == "ok")
+    summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}
+    json.dump(summary, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0 if ok_count == len(records) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(run_ab_benchmark_cli())
