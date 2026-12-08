@@ -14,9 +14,12 @@ It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
 The merge account's token is read from the file named by --token-file and
-passed to gh as GH_TOKEN for this process only. Output is JSON on stdout:
-output_state "merged", "blocked" (with the reasons, nothing changed) or
-"error". Exit 0 for merged, 1 for blocked, 2 for error.
+passed to gh as GH_TOKEN for this process only. Output is one JSON object on
+stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
+"error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
+for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
+line on stderr. --dry-run runs every readiness check and reports what it would
+merge and delete, without calling either.
 """
 
 from __future__ import annotations
@@ -29,13 +32,21 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
+PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
+PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.pull_requests.pull_request_merge"
+PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
 
 
 class GhError(Exception):
     """A gh call failed."""
+
+
+class GhTimeoutError(GhError):
+    """A gh call did not finish in time, so whether it took effect is unknown."""
 
 
 @dataclass
@@ -44,6 +55,12 @@ class PullRequestMergeResult:
     repo: str
     number: int
     reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    dry_run: bool = False
+    # Whether the PR was merged (with --dry-run: whether a real run would merge it);
+    # None when a merge request timed out and the outcome is unknown.
+    changed: bool | None = False
+    planned_actions: list[str] = field(default_factory=list)
     merged_sha: str | None = None
     branch_deleted: bool = False
 
@@ -58,7 +75,7 @@ def run_gh(args: list[str], env: dict[str, str]) -> str:
     except FileNotFoundError as exc:
         raise GhError("gh CLI not found") from exc
     except subprocess.TimeoutExpired as exc:
-        raise GhError(f"gh {' '.join(args[:3])} timed out") from exc
+        raise GhTimeoutError(f"gh {' '.join(args[:3])} timed out") from exc
     if done.returncode != 0:
         lines = (done.stderr or done.stdout).strip().splitlines()
         raise GhError(f"gh {' '.join(args[:3])} failed: {lines[-1] if lines else 'no output'}")
@@ -108,11 +125,21 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
 
 
 def merge_pull_request(
-    repo: str, number: int, token: str, *, checks_required: bool = True, gh: GhRunner = run_gh
+    repo: str,
+    number: int,
+    token: str,
+    *,
+    checks_required: bool = True,
+    dry_run: bool = False,
+    gh: GhRunner = run_gh,
 ) -> PullRequestMergeResult:
-    """Merge one PR as the token's account if it's ready; otherwise report why not."""
+    """Merge one PR as the token's account if it's ready; otherwise report why not.
+
+    With dry_run, run every readiness check and list what a real run would do,
+    without merging or deleting anything.
+    """
     env = {**os.environ, "GH_TOKEN": token}
-    result = PullRequestMergeResult(output_state="error", repo=repo, number=number)
+    result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
         pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
         head = pr["head"]["sha"]
@@ -123,47 +150,117 @@ def merge_pull_request(
         if result.reasons:
             result.output_state = "blocked"
             return result
-        merged = json.loads(
-            gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env)
-        )
+        deletes_branch = (pr["head"].get("repo") or {}).get("full_name") == repo
+        if dry_run:
+            result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
+            if deletes_branch:
+                result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
+            result.changed = True
+            result.output_state = "merged"
+            return result
+        try:
+            merged = json.loads(
+                gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env)
+            )
+        except GhTimeoutError as exc:
+            result.changed = None
+            raise GhTimeoutError(
+                f"{exc}, so the merge may already have happened. Check before running this again: "
+                f"gh pr view {number} --repo {repo} --json state"
+            ) from exc
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
-        if (pr["head"].get("repo") or {}).get("full_name") == repo:
+        result.changed = True
+        if deletes_branch:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
                 result.branch_deleted = True
             except GhError as exc:
-                result.reasons.append(f"merged, but the branch wasn't deleted: {exc}")
+                result.warnings.append(
+                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: "
+                    f"gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
+                )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
 
 
-def run_pull_request_merge_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.pull_requests.pull_request_merge",
-        description="Squash-merge a PR as the merge account once it is approved by another account and its checks pass.",
+class PullRequestMergeArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{PULL_REQUEST_MERGE_TOOL_NAME}: error: {message}\n")
+
+
+def print_pull_request_merge_failure(message: str) -> None:
+    """Print a one-line failure summary on stderr, starting with the tool's name."""
+    print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
+
+
+def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None) -> int:
+    parser = PullRequestMergeArgumentParser(
+        prog=PULL_REQUEST_MERGE_COMMAND,
+        description=(
+            "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
+            "Squash-merges a PR as the merge account once it is approved by another account and its checks pass."
+        ),
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--token-file", type=Path, required=True, help="file holding the merge account's token")
     parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI)")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing"
+    )
+    # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = parser.parse_args(argv)
     try:
-        token = args.token_file.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        print(json.dumps({"output_state": "error", "reasons": [f"can't read token file: {exc}"]}))
-        return 2
-    if not token:
-        print(json.dumps({"output_state": "error", "reasons": [f"token file {args.token_file} is empty"]}))
-        return 2
-    result = merge_pull_request(args.repo, args.number, token, checks_required=not args.no_checks_required, gh=run_gh)
+        try:
+            token = args.token_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            return print_pull_request_merge_error(f"can't read token file {args.token_file}: {exc}", args)
+        if not token:
+            return print_pull_request_merge_error(f"token file {args.token_file} is empty", args)
+        result = merge_pull_request(
+            args.repo,
+            args.number,
+            token,
+            checks_required=not args.no_checks_required,
+            dry_run=args.dry_run,
+            gh=gh or run_gh,
+        )
+        if result.output_state != "merged":
+            print_pull_request_merge_failure(f"{result.output_state}: {'; '.join(result.reasons)}")
+        for warning in result.warnings:
+            print_pull_request_merge_failure(f"warning: {warning}")
+        json.dump(result.to_json(), sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return PULL_REQUEST_MERGE_EXIT_CODES.get(result.output_state, 2)
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = f"unexpected {type(exc).__name__}: {exc}"
+        if args.dry_run:
+            return print_pull_request_merge_error(reason, args)
+        return print_pull_request_merge_error(
+            f"{reason}. The PR may or may not have been merged; check before running this again: "
+            f"gh pr view {args.number} --repo {args.repo} --json state",
+            args,
+            changed=None,
+        )
+
+
+def print_pull_request_merge_error(reason: str, args: argparse.Namespace, changed: bool | None = False) -> int:
+    """Report a failure before or around the merge: one line on stderr, error JSON on stdout; return 2."""
+    print_pull_request_merge_failure(f"error: {reason}")
+    result = PullRequestMergeResult(
+        output_state="error", repo=args.repo, number=args.number, reasons=[reason], dry_run=args.dry_run, changed=changed
+    )
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
-    return {"merged": 0, "blocked": 1}.get(result.output_state, 2)
+    return 2
 
 
 if __name__ == "__main__":
-    sys.stderr.write("Run the package instead: uv run python -m nn.pull_requests.pull_request_merge\n")
+    sys.stderr.write(f"{PULL_REQUEST_MERGE_TOOL_NAME}: Run the package instead: {PULL_REQUEST_MERGE_COMMAND}\n")
     sys.exit(2)

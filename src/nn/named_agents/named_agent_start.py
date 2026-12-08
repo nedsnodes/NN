@@ -21,10 +21,20 @@ on a branch without this module.
 
 Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
+
+Output is one JSON object on stdout: output_state "started" (with name,
+account, worktree and whether the presets were written), "already_running"
+(NAME's tmux session exists; nothing changed) or "error" (with the reasons).
+Exit 0 for started, 1 for already_running, 2 for error; each failure is also
+summarized in one line on stderr. --dry-run checks the inputs and the running
+session, reports whether it would write the presets and the tmux command it
+would run, and writes and starts nothing. The --inside-tmux run prints nothing.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import re
 import subprocess
@@ -32,17 +42,18 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 from nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
 
+NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
 NAMED_AGENT_START_MODULE = "nn.named_agents.named_agent_start"
+NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START_MODULE}"
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
-NAMED_AGENT_START_USAGE = (
-    "usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT"
-)
+NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
 NAMED_AGENT_FIRST_PROMPT_TEMPLATE = (
     "Start up as {name}.\n"
     "\n"
@@ -74,7 +85,23 @@ class NamedAgentStartPaths:
 
 
 class NamedAgentStartError(Exception):
-    """A launch input is missing or already in use; the message says which and what to do."""
+    """A launch input is missing or unusable, or tmux failed; the message says which and what to do."""
+
+    def __init__(self, message: str, *, presets_written: bool = False) -> None:
+        super().__init__(message)
+        self.presets_written = presets_written
+
+
+class NamedAgentAlreadyRunningError(NamedAgentStartError):
+    """NAME's tmux session is already running, so the launch was refused on purpose."""
+
+
+@dataclass
+class NamedAgentStartResult:
+    """What start_named_agent did or, with dry_run, would do."""
+
+    presets_written: bool
+    tmux_command: list[str]
 
 
 def build_named_agent_first_prompt(name: str) -> str:
@@ -93,13 +120,22 @@ def build_named_agent_claude_command(name: str, instructions: Path) -> list[str]
     ]
 
 
+def check_named_agent_start_argument(argument: str) -> str:
+    """Return argument if it is a plain word fit for a file name and a tmux target; raise ValueError if not."""
+    if not NAMED_AGENT_START_ARGUMENT_PATTERN.fullmatch(argument):
+        raise ValueError(
+            f"{argument!r} isn't a valid NAME or GITHUB_ACCOUNT: use letters, digits, '-' and '_', "
+            "starting with a letter or digit."
+        )
+    return argument
+
+
 def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentStartPaths) -> None:
     for argument in (name, account):
-        if not NAMED_AGENT_START_ARGUMENT_PATTERN.fullmatch(argument):
-            raise NamedAgentStartError(
-                f"{argument!r} isn't a valid NAME or GITHUB_ACCOUNT: use letters, digits, '-' and '_', "
-                f"starting with a letter or digit.\n{NAMED_AGENT_START_USAGE}"
-            )
+        try:
+            check_named_agent_start_argument(argument)
+        except ValueError as error:
+            raise NamedAgentStartError(str(error)) from error
     if not paths.worktree(name).is_dir():
         raise NamedAgentStartError(
             f"no worktree {paths.worktree(name)}: create it first (NN Named Agents Lifecycle)."
@@ -109,20 +145,43 @@ def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentSta
             raise NamedAgentStartError(f"no {label} file {path}, or it is blank.")
 
 
+def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str) -> list[str]:
+    return [
+        "tmux", "new-session", "-d", "-s", name, "-c", str(paths.worktree(name)),
+        "-x", TMUX_WINDOW_WIDTH, "-y", TMUX_WINDOW_HEIGHT,
+        python, "-m", NAMED_AGENT_START_MODULE, NAMED_AGENT_START_INSIDE_TMUX_FLAG, name, account,
+    ]
+
+
 def start_named_agent(
     name: str,
     account: str,
     paths: NamedAgentStartPaths,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     python: str = sys.executable,
-) -> None:
-    """Check the inputs, write the Claude Code presets, and start NAME's tmux session."""
+    *,
+    dry_run: bool = False,
+) -> NamedAgentStartResult:
+    """Check the inputs, write the Claude Code presets, and start NAME's tmux session.
+
+    With dry_run, make the same checks and report what a real run would write
+    and run, without writing or starting anything.
+    """
     check_named_agent_start_inputs(name, account, paths)
     # "=NAME" asks tmux for an exact match, so "nn" doesn't match a session "nn-leader".
-    if run(["tmux", "has-session", "-t", f"={name}"], capture_output=True).returncode == 0:
-        raise NamedAgentStartError(f"tmux session {name} is already running: tmux attach -t {name}")
     try:
-        write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name))
+        has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
+    except FileNotFoundError as error:
+        raise NamedAgentStartError(
+            "tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) "
+            "and run this again."
+        ) from error
+    if has_session.returncode == 0:
+        raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+    try:
+        presets_written = write_claude_json_folder_trust_and_onboarding_presets(
+            paths.claude_json, paths.worktree(name), dry_run=dry_run
+        )
     except ClaudeJsonNotAJsonObjectError as error:
         raise NamedAgentStartError(
             f"{error}. It holds the Claude Code login, so it was left unchanged and no agent "
@@ -133,17 +192,15 @@ def start_named_agent(
             f"could not write {paths.claude_json} ({error}); it was left unchanged and no agent "
             "was started. Make the file and its folder writable, or free disk space."
         ) from error
-    started = run(
-        [
-            "tmux", "new-session", "-d", "-s", name, "-c", str(paths.worktree(name)),
-            "-x", TMUX_WINDOW_WIDTH, "-y", TMUX_WINDOW_HEIGHT,
-            python, "-m", NAMED_AGENT_START_MODULE, NAMED_AGENT_START_INSIDE_TMUX_FLAG, name, account,
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if started.returncode != 0:
-        raise NamedAgentStartError(f"tmux could not start session {name}: {started.stderr.strip()}")
+    tmux_command = build_named_agent_tmux_command(name, account, paths, python)
+    if not dry_run:
+        started = run(tmux_command, capture_output=True, text=True)
+        if started.returncode != 0:
+            raise NamedAgentStartError(
+                f"tmux could not start session {name}: {started.stderr.strip()}",
+                presets_written=presets_written,
+            )
+    return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command)
 
 
 def exec_named_agent_claude(
@@ -161,24 +218,106 @@ def exec_named_agent_claude(
     execvpe(command[0], command, child_environment)
 
 
-def main(arguments: Sequence[str], paths: NamedAgentStartPaths | None = None) -> int:
+class NamedAgentStartArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{NAMED_AGENT_START_TOOL_NAME}: error: {message}\n")
+
+
+def build_named_agent_start_parser() -> argparse.ArgumentParser:
+    parser = NamedAgentStartArgumentParser(
+        prog=NAMED_AGENT_START_COMMAND,
+        description=(
+            "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
+            "session is already running, 2 if it could not start it. Starts a named NN agent in "
+            "Claude Code in a detached tmux session, with no typing."
+        ),
+    )
+    plain_word = build_argparse_type(check_named_agent_start_argument)
+    parser.add_argument("name", metavar="NAME", type=plain_word, help="the agent's name, for example nn-leader")
+    parser.add_argument(
+        "account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example mac-claude"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing"
+    )
+    return parser
+
+
+def build_argparse_type(check: Callable[[str], str]) -> Callable[[str], str]:
+    """Wrap a check raising ValueError so argparse reports its message as the usage error."""
+
+    def checked(argument: str) -> str:
+        try:
+            return check(argument)
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(str(error)) from error
+
+    return checked
+
+
+def print_named_agent_start_output(output: dict, summary: str | None = None) -> int:
+    """Print output as JSON on stdout and any one-line summary on stderr; return the exit code."""
+    if summary is not None:
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
+    json.dump(output, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return NAMED_AGENT_START_EXIT_CODES.get(output["output_state"], 2)
+
+
+def main(
+    arguments: Sequence[str],
+    paths: NamedAgentStartPaths | None = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> int:
     paths = paths or NamedAgentStartPaths()
     if len(arguments) == 3 and arguments[0] == NAMED_AGENT_START_INSIDE_TMUX_FLAG:
         exec_named_agent_claude(arguments[1], arguments[2], paths)
         return 0
-    if len(arguments) != 2:
-        print(NAMED_AGENT_START_USAGE, file=sys.stderr)
-        return 2
-    name, account = arguments
+    # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
+    args = build_named_agent_start_parser().parse_args(arguments)
+    output = {
+        "output_state": "error",
+        "name": args.name,
+        "account": args.account,
+        "worktree": str(paths.worktree(args.name)),
+        "dry_run": args.dry_run,
+        "changed": False,
+        "reasons": [],
+        "warnings": [],
+    }
     try:
-        start_named_agent(name, account, paths)
-    except NamedAgentStartError as error:
-        print(f"named_agent_start: {error}", file=sys.stderr)
-        return 1
-    print(f"started {name} in tmux. Watch: tmux attach -t {name} (detach Ctrl-b d), "
-          f"or open {name} in claude.ai Remote Control.")
-    return 0
-
+        try:
+            result = start_named_agent(args.name, args.account, paths, run=run, dry_run=args.dry_run)
+        except NamedAgentAlreadyRunningError as error:
+            output.update(output_state="already_running", reasons=[str(error)])
+            return print_named_agent_start_output(output, f"already_running: {error}")
+        except NamedAgentStartError as error:
+            output.update(changed=error.presets_written, presets_written=error.presets_written, reasons=[str(error)])
+            return print_named_agent_start_output(output, f"error: {error}")
+        output.update(output_state="started", changed=True, tmux_command=result.tmux_command)
+        if not args.dry_run:
+            output.update(
+                presets_written=result.presets_written,
+                watch=f"tmux attach -t {args.name} (detach Ctrl-b d), or open {args.name} in claude.ai Remote Control",
+            )
+        else:
+            output.update(presets_written=False, presets_needed=result.presets_written)
+            output["planned_actions"] = (
+                [f"write the folder-trust and onboarding presets into {paths.claude_json}"]
+                if result.presets_written
+                else []
+            ) + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
+        return print_named_agent_start_output(output)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = (
+            f"unexpected {type(error).__name__}: {error}. Before running this again, "
+            f"check whether the session started: tmux has-session -t ={args.name}"
+        )
+        output.update(output_state="error", changed=None, reasons=[reason])
+        return print_named_agent_start_output(output, f"error: {reason}")
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

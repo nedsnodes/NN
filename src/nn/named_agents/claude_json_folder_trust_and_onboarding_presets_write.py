@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -73,8 +74,14 @@ def replace_claude_json_settings(claude_json: Path, settings: dict) -> None:
         raise
 
 
-def write_claude_json_folder_trust_and_onboarding_presets(claude_json: Path, folder: Path) -> bool:
-    """Write the presets for folder into claude_json; return True if the file changed."""
+def write_claude_json_folder_trust_and_onboarding_presets(
+    claude_json: Path, folder: Path, *, dry_run: bool = False
+) -> bool:
+    """Write the presets for folder into claude_json; return True if the file changed.
+
+    With dry_run, read the file and return whether a real run would change it,
+    without writing anything.
+    """
     settings = read_claude_json_settings(claude_json)
     project = settings.setdefault("projects", {}).setdefault(str(folder.resolve()), {})
     changed = False
@@ -87,6 +94,14 @@ def write_claude_json_folder_trust_and_onboarding_presets(claude_json: Path, fol
     if "theme" not in settings:
         settings["theme"] = THEME_SET_WHEN_NONE_IS_SET
         changed = True
-    if changed:
+    if changed and not dry_run:
         replace_claude_json_settings(claude_json, settings)
     return changed
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_start: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )
+    sys.exit(2)
