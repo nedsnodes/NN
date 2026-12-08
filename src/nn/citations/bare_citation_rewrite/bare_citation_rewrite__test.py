@@ -1,0 +1,214 @@
+import io
+import json
+import subprocess
+
+import pytest
+
+from nn.citations.bare_citation_rewrite import bare_citation_rewrite as node
+from nn.citations.bare_citation_rewrite.bare_citation_rewrite import (
+    GitHubItem,
+    GitHubLookupError,
+    fetch_github_item,
+    rewrite_bare_citations,
+)
+
+NN = "nedsnodes/NN"
+NN_GDOCS = "nedsnodes/nn-gdocs"
+NN_PR_8 = GitHubItem("pr", "Slim AGENTS.md to lean invariants + read-on-demand router", "https://github.com/nedsnodes/NN/pull/8")
+NN_PR_9 = GitHubItem("pr", "Add always-on Naming Rules & Glossary pointer to AGENTS.md", "https://github.com/nedsnodes/NN/pull/9")
+NN_GDOCS_PR_9 = GitHubItem("pr", "Add nn-gdocs watch to wake agents on new coordination-doc entries", "https://github.com/nedsnodes/nn-gdocs/pull/9")
+NN_GDOCS_GHI_8 = GitHubItem("issue", "nn-gdocs: add 'nn-gdocs watch <doc-id>' subcommand", "https://github.com/nedsnodes/nn-gdocs/issues/8")
+NN_COMMIT = GitHubItem(
+    "commit",
+    "Add always-on Naming Rules & Glossary pointer to AGENTS.md (#9)",
+    "https://github.com/nedsnodes/NN/commit/bf2abe5aaaaaaa",
+    short_sha="bf2abe5",
+)
+ITEMS = {
+    (NN, "8"): NN_PR_8,
+    (NN, "9"): NN_PR_9,
+    (NN_GDOCS, "9"): NN_GDOCS_PR_9,
+    (NN_GDOCS, "8"): NN_GDOCS_GHI_8,
+    (NN, "bf2abe5"): NN_COMMIT,
+}
+
+
+def fake_lookup(repo: str, ref: str) -> GitHubItem:
+    try:
+        return ITEMS[(repo, ref)]
+    except KeyError:
+        raise GitHubLookupError(f"gh api repos/{repo}/issues/{ref} failed: Not Found (HTTP 404)") from None
+
+
+def rewrite(text: str, default_repo: str | None = NN):
+    return rewrite_bare_citations(text, default_repo, lookup=fake_lookup)
+
+
+# Rewrites: type and repo known, lookup succeeds.
+
+
+@pytest.mark.parametrize("bare", ["PR #8", "PR 8", "pull request 8", "pr #8"])
+def test_typed_pr_reference_is_rewritten_with_its_title_and_link(bare):
+    result = rewrite(f"I slimmed AGENTS.md via {bare}.")
+    assert result.text == f"I slimmed AGENTS.md via PR [{NN_PR_8.title}]({NN_PR_8.url})."
+    assert result.output_state == "pass"
+
+
+def test_issue_reference_is_written_as_ghi():
+    result = rewrite("Closes GHI 8.", default_repo=NN_GDOCS)
+    assert result.text == f"Closes GHI [{NN_GDOCS_GHI_8.title}]({NN_GDOCS_GHI_8.url})."
+
+
+def test_repo_qualified_reference_uses_its_own_repo_not_the_default():
+    result = rewrite("See nedsnodes/nn-gdocs#9 for the watcher.")
+    assert result.text == f"See PR [{NN_GDOCS_PR_9.title}]({NN_GDOCS_PR_9.url}) for the watcher."
+
+
+def test_bare_github_url_is_rewritten():
+    result = rewrite("Merged: https://github.com/nedsnodes/NN/pull/9")
+    assert result.text == f"Merged: PR [{NN_PR_9.title}]({NN_PR_9.url})"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[https://github.com/nedsnodes/NN/pull/9](https://github.com/nedsnodes/NN/pull/9)",
+        "[#9](https://github.com/nedsnodes/NN/pull/9)",
+        "PR [#9](https://github.com/nedsnodes/NN/pull/9)",
+    ],
+)
+def test_link_whose_text_is_a_url_or_number_gets_the_title(link):
+    result = rewrite(f"Merged {link} today.")
+    assert result.text == f"Merged PR [{NN_PR_9.title}]({NN_PR_9.url}) today."
+
+
+def test_commit_reference_gets_short_hash_link_and_subject():
+    result = rewrite("Landed in commit bf2abe5.")
+    assert result.text == f'Landed in commit [bf2abe5]({NN_COMMIT.url}) "{NN_COMMIT.title}".'
+
+
+# Left alone: already cited, tags, code.
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"PR [{NN_PR_9.title}]({NN_PR_9.url})",
+        f'commit [bf2abe5]({NN_COMMIT.url}) "{NN_COMMIT.title}"',
+        "Tag it #root-cause and #last-fast-review: 2026-12-08.",
+        "Run `gh pr view 9` or:\n```\ngit show bf2abe5\nPR #8\n```\n",
+        "Ned's 42 threads sit in 7 docs.",
+    ],
+)
+def test_cited_tagged_or_code_text_is_unchanged_and_passes(text):
+    result = rewrite(text)
+    assert result.text == text
+    assert result.output_state == "pass"
+    assert result.rewrites == []
+
+
+# Reported, never guessed: these are the slips Ned actually saw.
+
+
+@pytest.mark.parametrize(
+    "text, reason_part",
+    [
+        ("Independent review #14, for Ned only.", "untyped number"),
+        ("BOLD #6: merge the review docs.", "untyped number"),
+        ("#1 of its 15, and a real contradiction.", "untyped number"),
+        ("the merge step we ran on nn-gdocs PRs 9 and 10", "several items"),
+        ("PR 9", "repo unknown"),
+        ("Fixed in bf2abe5.", "commit hash"),
+        ("See https://docs.google.com/document/d/abcDEF123_-x/edit for details.", "Google Docs"),
+        ("[9](https://docs.google.com/document/d/abcDEF123_-x/edit)", "bare number"),
+    ],
+)
+def test_ambiguous_citation_is_reported_not_rewritten(text, reason_part):
+    default_repo = None if text == "PR 9" else NN
+    result = rewrite(text, default_repo=default_repo)
+    assert result.text == text
+    assert result.output_state == "needs_human"
+    assert any(reason_part in u["reason"] for u in result.unresolved), result.unresolved
+
+
+def test_failed_lookup_is_reported_and_text_kept():
+    result = rewrite("Fixed by PR #404.")
+    assert result.text == "Fixed by PR #404."
+    assert result.output_state == "needs_human"
+    assert "404" in result.unresolved[0]["reason"]
+
+
+def test_pr_reference_that_is_really_an_issue_is_reported():
+    result = rewrite("See PR 8.", default_repo=NN_GDOCS)
+    assert result.text == "See PR 8."
+    assert "is an issue, not a PR" in result.unresolved[0]["reason"]
+
+
+# The gh lookup itself.
+
+
+def completed(stdout: str = "", returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=["gh"], returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def test_fetch_github_item_reads_pr_issue_and_commit(monkeypatch):
+    responses = {
+        "repos/nedsnodes/NN/issues/9": {"title": NN_PR_9.title, "html_url": NN_PR_9.url, "pull_request": {"url": "x"}},
+        "repos/nedsnodes/nn-gdocs/issues/8": {"title": NN_GDOCS_GHI_8.title, "html_url": NN_GDOCS_GHI_8.url},
+        "repos/nedsnodes/NN/commits/bf2abe5": {
+            "sha": "bf2abe5aaaaaaa",
+            "html_url": NN_COMMIT.url,
+            "commit": {"message": NN_COMMIT.title + "\n\nBody text."},
+        },
+    }
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(json.dumps(responses[args[2]])))
+    assert fetch_github_item(NN, "9") == NN_PR_9
+    assert fetch_github_item(NN_GDOCS, "8") == NN_GDOCS_GHI_8
+    assert fetch_github_item(NN, "bf2abe5") == NN_COMMIT
+
+
+def test_fetch_github_item_reports_gh_failure(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: completed(returncode=1, stderr="gh: Not Found (HTTP 404)"))
+    with pytest.raises(GitHubLookupError, match="Not Found"):
+        fetch_github_item(NN, "999")
+
+
+def test_fetch_github_item_reports_missing_gh(monkeypatch):
+    def no_gh(args, **kw):
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(subprocess, "run", no_gh)
+    with pytest.raises(GitHubLookupError, match="gh CLI not found"):
+        fetch_github_item(NN, "9")
+
+
+def test_fetch_github_item_reports_timeout(monkeypatch):
+    def slow(args, **kw):
+        raise subprocess.TimeoutExpired(args, 30)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(GitHubLookupError, match="timed out"):
+        fetch_github_item(NN, "9")
+
+
+# The CLI: JSON out, exit 0 on pass, 1 on needs_human.
+
+
+def run_cli(monkeypatch, capsys, text: str, *argv: str) -> tuple[int, dict]:
+    monkeypatch.setattr(node, "fetch_github_item", fake_lookup)
+    monkeypatch.setattr("sys.stdin", io.StringIO(text))
+    code = node.run_bare_citation_rewrite_cli(list(argv))
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_cli_passes_and_rewrites(monkeypatch, capsys):
+    code, out = run_cli(monkeypatch, capsys, "See PR 9.", "--default-repo", NN)
+    assert code == 0
+    assert out["output_state"] == "pass"
+    assert out["text"] == f"See PR [{NN_PR_9.title}]({NN_PR_9.url})."
+
+
+def test_cli_exits_1_when_something_needs_a_human(monkeypatch, capsys):
+    code, out = run_cli(monkeypatch, capsys, "Item #14 is open.")
+    assert code == 1
+    assert out["output_state"] == "needs_human"

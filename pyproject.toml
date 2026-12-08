@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nn"
+version = "0.1.0"
+description = "NedsNodes (NN): software development as state machines of code, prompt, code-prompt-code (CPC) and human nodes."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nn"]
+exclude = ["*__test.py", "*__canary_test.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["src"]
+python_files = ["*__test.py"]
+addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]
+
+[tool.ruff.lint]
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sys.path.insert".msg = "Don't mutate sys.path; import through the src/nn package and run with uv run (see NN Python Tooling & Pre-Tool Hooks)."
+"sys.path.append".msg = "Don't mutate sys.path; import through the src/nn package and run with uv run (see NN Python Tooling & Pre-Tool Hooks)."
