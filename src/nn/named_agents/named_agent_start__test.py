@@ -279,7 +279,7 @@ def test_main_catches_an_unexpected_exception_and_exits_2(paths, capsys):
     error = RuntimeError("something nobody planned for")
     code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(error=error))
     assert code == 2
-    assert output["output_state"] == "error" and output["changed"] is None
+    assert output["output_state"] == "error" and output["changed"] is None and output["presets_written"] is None
     assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
     assert "tmux has-session -t =nn-trial" in output["reasons"][0]
     assert len(err.splitlines()) == 1 and err.startswith("named_agent_start: error: unexpected")
@@ -291,6 +291,7 @@ def test_dry_run_unexpected_exception_reports_nothing_changed(paths, capsys):
     code, output, err = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, run)
     assert code == 2
     assert output["output_state"] == "error" and output["dry_run"] is True and output["changed"] is False
+    assert output["presets_written"] is False
     assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
     assert "nothing was written or started" in output["reasons"][0]
     assert "tmux has-session" not in output["reasons"][0]

@@ -312,16 +312,21 @@ def main(
             ) + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
         return print_named_agent_start_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        if args.dry_run:
-            reason = f"unexpected {type(error).__name__}: {error}. This was a dry run, so nothing was written or started"
-            output.update(output_state="error", changed=False, reasons=[reason])
-            return print_named_agent_start_output(output, f"error: {reason}")
-        reason = (
-            f"unexpected {type(error).__name__}: {error}. Before running this again, "
-            f"check whether the session started: tmux has-session -t ={args.name}"
+        hint = (
+            "This was a dry run, so nothing was written or started"
+            if args.dry_run
+            else f"Before running this again, check whether the session started: tmux has-session -t ={args.name}"
         )
-        output.update(output_state="error", changed=None, reasons=[reason])
+        reason = f"unexpected {type(error).__name__}: {error}. {hint}"
+        changed_or_unknown = False if args.dry_run else None
+        output.update(
+            output_state="error",
+            changed=changed_or_unknown,
+            presets_written=changed_or_unknown,
+            reasons=[reason],
+        )
         return print_named_agent_start_output(output, f"error: {reason}")
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
