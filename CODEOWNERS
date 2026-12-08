@@ -1,0 +1,7 @@
+# Human-only code ownership for governance, CI, build/dependency, and merge tooling (see NN Merge__hld).
+# Kept at the repository root so agent tokens (which lack GitHub Workflows permission for .github/)
+# can propose updates, while requiring @nedlern review on CODEOWNERS itself.
+/CODEOWNERS @nedlern
+/.github/ @nedlern
+/pyproject.toml @nedlern
+/src/nn/pull_requests/ @nedlern
