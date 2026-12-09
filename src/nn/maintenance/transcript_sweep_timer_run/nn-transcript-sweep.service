@@ -1,0 +1,13 @@
+# Install on ned-box: copy this file and nn-transcript-sweep.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-transcript-sweep.timer
+[Unit]
+Description=NN transcript sweep: flag hard-stop actions and denials in the last hour of NN transcripts (NN Maintenance__hld §3)
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.maintenance.transcript_sweep_timer_run
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle

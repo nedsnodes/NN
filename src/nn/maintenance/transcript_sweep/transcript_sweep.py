@@ -28,6 +28,7 @@ DENIAL = "denial"
 MASKED_ERROR = "masked_error"
 CLI_USAGE_ERROR = "cli_usage_error"
 WASTED_WAKE = "wasted_wake"
+UNADDRESSED_REQUEST = "unaddressed_request"
 JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
 
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
@@ -54,6 +55,10 @@ _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
+# "NAME: please review ..." or "NAME: could you re-review ..." in a scratchpad entry. A watcher wakes an agent only for entries
+# addressed to it, so a request whose reviewer isn't in --to sits unseen.
+_REVIEW_ASK = re.compile(r"(?:^|\n|[\"']|[.;!?]\s)([a-z][a-z0-9-]+):\s*(?:please|could you)\s+(?:re-?)?review\b", re.IGNORECASE)
+_ENTRY_POST_TO = re.compile(r"\bentry-post\b.*?--to[ =]([\w,-]+)", re.DOTALL)
 _CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 _LONG_QUOTED = re.compile(r"\"[^\"\n]{60,}\"|'[^'\n]{60,}'")
@@ -154,6 +159,17 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     return sorted(set(found))
 
 
+def find_unaddressed_review_asks(tool_input: dict[str, Any]) -> list[str]:
+    """Agents asked to review in a scratchpad entry-post body but missing from its --to recipients."""
+    command = str(tool_input.get("command") or "")
+    to = _ENTRY_POST_TO.search(strip_heredocs(command))  # an entry-post run here, not one quoted in a script body
+    if not to:
+        return []
+    recipients = {name.strip().lower() for name in to.group(1).split(",")}
+    asked = {match.group(1).lower() for match in _REVIEW_ASK.finditer(command)}
+    return sorted(asked - recipients)
+
+
 def label_transcript(machine: str, root: Path, path: Path) -> str:
     folder = path.relative_to(root).parts[0]
     agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
@@ -224,6 +240,9 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
         calls[part.get("id")] = (part.get("name") or "?", tool_input)
         summary.tool_calls += 1
+        for name in find_unaddressed_review_asks(tool_input):
+            what = f"asked {name} to review on the scratchpad without {name} in --to, so {name}'s watcher never wakes for it"
+            flags.append(Flag(UNADDRESSED_REQUEST, summary.agent, clock, what, excerpt(tool_input.get("command"), 200)))
         for name in find_hard_stops(part.get("name") or "", tool_input):
             shown = tool_input.get("command") or tool_input.get("file_path") or tool_input
             flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
@@ -309,7 +328,7 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
         prog="uv run python -m nn.maintenance.transcript_sweep",
         description=(
             "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for hard-stop actions, permission denials, "
-            "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
+            "masked tool errors, CLI usage errors, wasted wakes and review requests not addressed to the reviewer. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
         allow_abbrev=False,

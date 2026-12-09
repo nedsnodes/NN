@@ -11,9 +11,11 @@ from nn.maintenance.transcript_sweep.transcript_sweep import (
     DENIAL,
     HARD_STOP,
     MASKED_ERROR,
+    UNADDRESSED_REQUEST,
     WASTED_WAKE,
     TranscriptRoot,
     find_hard_stops,
+    find_unaddressed_review_asks,
     label_transcript,
     redact,
     run_transcript_sweep_cli,
@@ -226,3 +228,27 @@ def test_cli_usage_error_exits_2(capsys):
     with pytest.raises(SystemExit) as exc:
         run_transcript_sweep_cli(["--nope"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('nn-gdocs entry-post PAD --from a --to nn-leader "agy: please review NN PR 50 (https://x/pull/50)."', ["agy"]),
+        ('nn-gdocs entry-post PAD --from a --to nn-leader,agy "agy: please review NN PR 50."', []),
+        ("nn-gdocs entry-post PAD --from a --to nn-leader - <<'EOF'\nDone.\nagy: please re-review the fix diff.\nEOF", ["agy"]),
+        ('nn-gdocs entry-post PAD --from a --to agy "Thanks for the review: merged."', []),
+        ('echo "agy: please review"', []),
+        ("python3 - <<'EOF'\ntest = 'entry-post PAD --to x \"agy: please review\"'\nEOF", []),
+        ('nn-gdocs entry-post PAD --from a --to agy "Result: review passed. Noted: reviews are fast."', []),
+    ],
+)
+def test_find_unaddressed_review_asks(command, expected):
+    assert find_unaddressed_review_asks({"command": command}) == expected
+
+
+def test_sweep_transcript_flags_unaddressed_review_ask(tmp_path):
+    command = 'nn-gdocs entry-post PAD --from a --to nn-leader "agy: please review NN PR 50."'
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})])])
+    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [f.kind for f in flags] == [UNADDRESSED_REQUEST]
+    assert "agy's watcher never wakes" in flags[0].what
