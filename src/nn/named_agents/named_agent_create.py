@@ -17,7 +17,7 @@ again:
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
   5. creates "NN Agent State — NAME" (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history);
-  6. creates "NN NAME__instructions" from FILE, with STATE-DOC-ID and
+  6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) from FILE, with STATE-DOC-ID and
      SCRATCHPAD-ID replaced by the real IDs;
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
@@ -77,6 +77,8 @@ NAMED_AGENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 NAMED_AGENTS_ROSTER_TITLE = "NN Agents Roster"
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
+# Marks a trial's instructions doc as throwaway. The state doc keeps its plain title, which park and the resume daemon look up.
+TRIAL_DOC_TITLE_PREFIX = "NN Test — "
 INSTRUCTIONS_STATE_DOC_ID_PLACEHOLDER = "STATE-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
@@ -249,7 +251,7 @@ def create_named_agent(
     folder_id, scratchpad_id = config["folder_id"], config["scratchpad_id"]
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
     state_title = STATE_DOC_TITLE_TEMPLATE.format(name=name)
-    instructions_title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
+    instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     progress.state_doc_id = find_doc_id_by_title(files, state_title, folder_id)
     progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
 

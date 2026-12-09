@@ -147,6 +147,8 @@ def test_trial_skips_the_roster_check(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, "--trial", "--no-start", name="nn-create-trial")
     assert code == 0 and "start nn-create-trial (--no-start)" in output["skipped"]
+    world.doc("NN Test — NN nn-create-trial__instructions")
+    world.doc("NN Agent State — nn-create-trial")  # unprefixed: park finds it by this title
     assert not any(c[3:5] == ["read", "ROSTER"] for c in world.commands if len(c) > 4)
 
 
