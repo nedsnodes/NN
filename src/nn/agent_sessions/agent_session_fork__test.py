@@ -1,0 +1,209 @@
+import json
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, main
+
+SOURCE_ID = "11111111-2222-3333-4444-555555555555"
+TRANSCRIPT_LINES = [
+    {"type": "user", "message": {"role": "user", "content": "hi"}},
+    {"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 10}}},
+    {"type": "assistant", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 200_000, "cache_creation_input_tokens": 300}}},
+]
+
+
+@pytest.fixture
+def paths(tmp_path):
+    paths = AgentSessionForkPaths(
+        repo=tmp_path / "NN",
+        worktrees_folder=tmp_path / "NN-worktrees",
+        claude_projects=tmp_path / "projects",
+        forks_folder=tmp_path / "forks",
+    )
+    (paths.worktrees_folder / "tools-manager").mkdir(parents=True)
+    source = paths.project_dir(paths.worktrees_folder / "tools-manager")
+    source.mkdir(parents=True)
+    (source / f"{SOURCE_ID}.jsonl").write_text("\n".join(json.dumps(line) for line in TRANSCRIPT_LINES) + "\nnot json\n")
+    return paths
+
+
+class FakeRun:
+    """Stands in for subprocess.run: git worktree add/remove make and delete the folder; claude answers with set JSON."""
+
+    def __init__(self, claude_returncode=0, claude_result=None, claude_error=None):
+        self.commands, self.claude_options = [], None
+        self.claude_returncode = claude_returncode
+        self.claude_result = (
+            claude_result if claude_result is not None else {"session_id": "FORK-ID", "result": "OK", "total_cost_usd": 0.01, "is_error": False}
+        )
+        self.claude_error = claude_error
+
+    def __call__(self, command, **options):
+        self.commands.append(command)
+        if command[0] == "git" and "rev-parse" in command:
+            return subprocess.CompletedProcess(command, 0, "abc123\n", "")
+        if command[0] == "git" and "add" in command:
+            Path(command[-2]).mkdir(parents=True)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if command[0] == "git" and "remove" in command:
+            shutil.rmtree(command[-1])
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if command[0] == "claude":
+            self.claude_options = options
+            if self.claude_error:
+                raise self.claude_error
+            return subprocess.CompletedProcess(command, self.claude_returncode, json.dumps(self.claude_result), "boom")
+        raise AssertionError(f"unexpected command {command}")
+
+
+def run_main(capsys, paths, run, *extra):
+    code = main(["--agent", "tools-manager", "--prompt", "Do X.", "--label", "fork-a", *extra], paths, run=run, now=lambda: datetime(2026, 12, 8))
+    output = json.loads(capsys.readouterr().out)
+    assert code == {"forked": 0, "fork_failed": 1}.get(output["output_state"], 2)
+    return code, output
+
+
+def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_cut_off(paths, capsys, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "github_pat_secret")
+    run = FakeRun()
+    code, output = run_main(capsys, paths, run, "--", "--model", "sonnet")
+    assert code == 0 and output["fork_session_id"] == "FORK-ID" and output["result"] == "OK"
+    assert output["source_session_id"] == SOURCE_ID and output["source_context_tokens"] == 200_302
+    assert output["fork_commit"] == "abc123"
+    worktree = paths.forks_folder / "fork-a"
+    assert ["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "abc123"] in run.commands
+    claude = next(c for c in run.commands if c[0] == "claude")
+    assert claude == ["claude", "-p", "--resume", SOURCE_ID, "--fork-session", "--output-format", "json", "--model", "sonnet", "Do X."]
+    assert run.claude_options["cwd"] == worktree
+    environment = run.claude_options["env"]
+    assert "GH_TOKEN" not in environment and environment["GH_CONFIG_DIR"] == environment["NN_GDOCS_CONFIG_DIR"]
+    assert (paths.project_dir(worktree) / f"{SOURCE_ID}.jsonl").is_file()
+    assert not worktree.exists() and output["fork_worktree_removed"] is True
+
+
+def test_allow_docs_keeps_the_docs_login_and_keep_keeps_the_worktree(paths, capsys):
+    run = FakeRun()
+    code, output = run_main(capsys, paths, run, "--allow-docs", "--keep")
+    assert code == 0 and "NN_GDOCS_CONFIG_DIR" not in run.claude_options["env"] and "GH_CONFIG_DIR" in run.claude_options["env"]
+    assert (paths.forks_folder / "fork-a").is_dir() and "fork_worktree_removed" not in output
+
+
+@pytest.mark.parametrize("returncode, result", [(1, {"session_id": "F", "is_error": False}), (0, {"session_id": "F", "is_error": True}), (0, {})])
+def test_claude_error_is_fork_failed_exit_1_and_the_worktree_is_still_removed(paths, capsys, returncode, result):
+    code, output = run_main(capsys, paths, FakeRun(claude_returncode=returncode, claude_result=result))
+    assert code == 1 and output["output_state"] == "fork_failed" and "claude exited" in output["reasons"][0]
+    assert not (paths.forks_folder / "fork-a").exists()
+
+
+def test_timeout_is_an_error_and_the_worktree_is_removed(paths, capsys):
+    code, output = run_main(capsys, paths, FakeRun(claude_error=subprocess.TimeoutExpired(["claude"], 5)), "--timeout", "5")
+    assert code == 2 and "ran past --timeout 5s" in output["reasons"][0]
+    assert not (paths.forks_folder / "fork-a").exists()
+
+
+def test_agent_without_transcripts_is_an_error(paths, capsys):
+    code = main(["--agent", "ghost-manager", "--prompt", "x"], paths, run=FakeRun())
+    output = json.loads(capsys.readouterr().out)
+    assert code == 2 and "no transcripts in" in output["reasons"][0] and "--transcript PATH" in output["reasons"][0]
+
+
+def test_existing_label_is_refused_before_git(paths, capsys):
+    (paths.forks_folder / "fork-a").mkdir(parents=True)
+    run = FakeRun()
+    code, output = run_main(capsys, paths, run)
+    assert code == 2 and "already exists" in output["reasons"][0]
+    assert not any("add" in c for c in run.commands)
+
+
+def test_dry_run_writes_nothing(paths, capsys):
+    run = FakeRun()
+    code, output = run_main(capsys, paths, run, "--dry-run")
+    assert code == 0 and output["dry_run"] is True and len(output["planned_actions"]) == 4
+    assert [c for c in run.commands if "rev-parse" not in c] == []
+    assert not paths.forks_folder.exists()
+
+
+def test_git_failure_is_reported_with_its_cause(paths, capsys):
+    def run(command, **options):
+        if "add" in command:
+            return subprocess.CompletedProcess(command, 128, "", "fatal: invalid reference")
+        return FakeRun()(command, **options)
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 2 and "exited 128: fatal: invalid reference" in output["reasons"][0]
+
+
+def test_unexpected_exception_is_an_error_exit_2(paths, capsys):
+    def run(command, **options):
+        raise RuntimeError("nobody planned this")
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 2 and output["reasons"][-1].startswith("unexpected RuntimeError: nobody planned this")
+
+
+def test_blank_prompt_is_an_error(paths, capsys):
+    code = main(["--agent", "tools-manager", "--prompt", " "], paths, run=FakeRun())
+    assert code == 2 and "the prompt is blank" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_prompt_dash_reads_stdin(paths, capsys):
+    run = FakeRun()
+    code = main(["--agent", "tools-manager", "--prompt", "-", "--label", "fork-a"], paths, run=run, stdin=lambda: "From stdin.")
+    capsys.readouterr()
+    assert code == 0 and next(c for c in run.commands if c[0] == "claude")[-1] == "From stdin."
+
+
+def test_missing_transcript_file_is_an_error(paths, capsys, tmp_path):
+    code = main(["--transcript", str(tmp_path / "nope.jsonl"), "--prompt", "x"], paths, run=FakeRun())
+    assert code == 2 and "no transcript" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_claude_not_installed_is_an_error_and_the_worktree_is_removed(paths, capsys):
+    code, output = run_main(capsys, paths, FakeRun(claude_error=FileNotFoundError(2, "No such file", "claude")))
+    assert code == 2 and output["reasons"][0].startswith("claude failed to run")
+    assert not (paths.forks_folder / "fork-a").exists()
+
+
+@pytest.mark.parametrize("case", ["no-matching-worktree", "rev-parse-fails"])
+def test_source_commit_falls_back_to_origin_main(paths, capsys, tmp_path, case):
+    run = FakeRun()
+    if case == "no-matching-worktree":
+        other = tmp_path / "elsewhere" / f"{SOURCE_ID}.jsonl"
+        other.parent.mkdir()
+        other.write_text("")
+        arguments = ["--transcript", str(other)]
+    else:
+        arguments = ["--agent", "tools-manager"]
+        original = run.__call__
+        run = lambda command, **options: subprocess.CompletedProcess(command, 128, "", "") if "rev-parse" in command else original(command, **options)
+    code = main([*arguments, "--prompt", "x", "--label", "fork-a", "--dry-run"], paths, run=run)
+    assert code == 0 and json.loads(capsys.readouterr().out)["fork_commit"] == "origin/main"
+
+
+def test_failed_worktree_removal_still_reports_the_fork_result(paths, capsys):
+    fake = FakeRun()
+
+    def run(command, **options):
+        if "remove" in command:
+            return subprocess.CompletedProcess(command, 1, "", "worktree locked")
+        return fake(command, **options)
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 0 and output["fork_session_id"] == "FORK-ID" and output["fork_worktree_removed"] is False
+    assert "worktree locked" in output["warnings"][0] and "worktree remove --force" in output["warnings"][0]
+
+
+def test_claude_printing_non_json_is_fork_failed_with_its_output(paths, capsys):
+    fake = FakeRun()
+
+    def run(command, **options):
+        if command[0] == "claude":
+            return subprocess.CompletedProcess(command, 0, "", "Error: session not found")
+        return fake(command, **options)
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 1 and output["output_state"] == "fork_failed" and "session not found" in output["reasons"][0]
