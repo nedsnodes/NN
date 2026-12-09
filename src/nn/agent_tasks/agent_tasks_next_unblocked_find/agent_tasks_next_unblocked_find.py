@@ -1,0 +1,332 @@
+"""Find the open, unblocked NN Agent Tasks, best benefit-to-cost ratio first (NN Agent Tasks__hld §2, §4).
+
+Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
+table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
+$agent_task_dropped) and unblocked (every #blocked-by task is done or dropped), optionally only those of
+one --owner. Blockers are resolved against the whole table before the owner filter, so a task blocked by
+another owner's task stays blocked. Order: priced tasks by benefit/cost ratio descending, ties broken by
+how many open tasks each one blocks, then by ID; tasks with no price yet come last.
+
+The doc ID comes from ~/.config/nn-agents/nn-agents.json, key "agent_tasks_id" (Drive IDs stay out of
+Git), unless --doc-id is given. Pending suggestions in the doc are not applied: the table is read as it
+stands before them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from nn.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
+from nn.gdocs_bridge.gdocs_bridge_write import resolve_nn_gdocs_bin
+
+_TOOL_NAME = "agent_tasks_next_unblocked_find"
+_SUBPROCESS_TIMEOUT_S = 120.0
+
+AGENT_TASKS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+AGENT_TASKS_CONFIG_KEY = "agent_tasks_id"
+AGENT_TASK_STATES = (
+    "agent_task_proposed",
+    "agent_task_priced",
+    "agent_task_researched",
+    "agent_task_tested",
+    "agent_task_vetted",
+    "agent_task_done",
+    "agent_task_dropped",
+)
+AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
+AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$state", "#blocked-by", "benefit $/day", "cost $/day", "next step")
+
+_TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_PRICE_RE = re.compile(r"^(?P<about>about\s+)?\$?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
+_NO_BLOCKERS = ("", "none", "-", "—")
+
+Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
+
+
+class AgentTasksError(Exception):
+    """The tool could not answer: config, nn-gdocs or the task table is missing or unusable (exit 2)."""
+
+
+@dataclass(frozen=True)
+class AgentTask:
+    """One row of the NN Agent Tasks table."""
+
+    task_id: str
+    title: str
+    owner: str
+    state: str  # without the $, e.g. "agent_task_priced"
+    blocked_by: tuple[str, ...]
+    benefit_per_day: float | None
+    cost_per_day: float | None
+    price_is_estimate: bool
+    next_step: str
+
+    @property
+    def ratio(self) -> float | None:
+        if self.benefit_per_day is None or self.cost_per_day is None:
+            return None
+        return self.benefit_per_day / self.cost_per_day
+
+
+@dataclass
+class AgentTasksFindResult:
+    """The JSON the tool prints."""
+
+    owner: str | None
+    tasks: list[dict[str, Any]] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def output_state(self) -> str:
+        return "found" if self.tasks else "none"
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "output_state": self.output_state,
+            "owner": self.owner,
+            "next_task_id": self.tasks[0]["id"] if self.tasks else None,
+            "tasks": self.tasks,
+            "reasons": self.reasons,
+            "warnings": self.warnings,
+        }
+
+
+def _split_table_row(line: str) -> list[str]:
+    inner = line.strip()
+    inner = inner.removeprefix("|")
+    inner = inner.removesuffix("|")
+    return [cell.strip() for cell in inner.split("|")]
+
+
+def _unlink(cell: str) -> str:
+    return _MARKDOWN_LINK_RE.sub(r"\1", cell).replace("*", "").strip()
+
+
+def _parse_price(cell: str, task_id: str, column: str) -> tuple[float, bool] | None:
+    if not cell:
+        return None
+    match = _PRICE_RE.match(cell)
+    if not match:
+        raise AgentTasksError(
+            f'Task {task_id}: {column} "{cell}" is not a price. Write a number of dollars per day, '
+            'with "about" in front when it is an estimate (for example "about 3" or "0.5"), then run this tool again.'
+        )
+    return float(match.group("amount")), bool(match.group("about"))
+
+
+def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
+    if len(cells) != len(AGENT_TASKS_TABLE_HEADER):
+        raise AgentTasksError(
+            f"Line {line_number} of the NN Agent Tasks table has {len(cells)} cells, not {len(AGENT_TASKS_TABLE_HEADER)}. "
+            "Fix that row in the doc (a stray | or a missing cell), then run this tool again."
+        )
+    raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_benefit, raw_cost, next_step = cells
+    task_id = _unlink(raw_id)
+    if not _TASK_ID_RE.match(task_id):
+        raise AgentTasksError(
+            f'Line {line_number}: task ID "{task_id}" is not a kebab-case ID (lowercase letters, digits and single hyphens). Fix it in the doc.'
+        )
+    owner = _unlink(raw_owner)
+    if not owner:
+        raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from NN Agents Roster, or "unclaimed".')
+    state = _unlink(raw_state).removeprefix("$")
+    if state not in AGENT_TASK_STATES:
+        raise AgentTasksError(f'Task {task_id}: $state "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
+    blocked_by_cell = _unlink(raw_blocked_by)
+    if blocked_by_cell.lower() in _NO_BLOCKERS:
+        blocked_by: tuple[str, ...] = ()
+    else:
+        blocked_by = tuple(part.strip().removeprefix("#") for part in blocked_by_cell.split(",") if part.strip())
+    benefit = _parse_price(_unlink(raw_benefit), task_id, "Benefit $/day")
+    cost = _parse_price(_unlink(raw_cost), task_id, "Cost $/day")
+    if (benefit is None) != (cost is None):
+        raise AgentTasksError(f"Task {task_id}: fill in both Benefit $/day and Cost $/day, or leave both blank. Fix it in the doc.")
+    if benefit is None and state != "agent_task_proposed":
+        raise AgentTasksError(
+            f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs Benefit $/day and Cost $/day. Fill them in."
+        )
+    if cost is not None and cost[0] <= 0:
+        raise AgentTasksError(f"Task {task_id}: Cost $/day is 0; every task costs something to maintain. Write a small positive cost (for example about 0.05).")
+    return AgentTask(
+        task_id=task_id,
+        title=title,
+        owner=owner,
+        state=state,
+        blocked_by=blocked_by,
+        benefit_per_day=benefit[0] if benefit else None,
+        cost_per_day=cost[0] if cost else None,
+        price_is_estimate=bool((benefit and benefit[1]) or (cost and cost[1])),
+        next_step=next_step,
+    )
+
+
+def parse_agent_tasks_table(text: str) -> list[AgentTask]:
+    """Parse the one task table in the doc text from `nn-gdocs read`; raise AgentTasksError if it is missing or malformed."""
+    base_text, _ = strip_inline_suggestions_to_base(text)
+    lines = base_text.splitlines()
+    header_index = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.lstrip().startswith("|") and tuple(_unlink(c).lower() for c in _split_table_row(line)) == AGENT_TASKS_TABLE_HEADER
+        ),
+        None,
+    )
+    if header_index is None:
+        raise AgentTasksError(
+            "No task table found in NN Agent Tasks: no table has the header row "
+            f"| {' | '.join(AGENT_TASKS_TABLE_HEADER)} | (case ignored). Restore that header row in the doc, then run this tool again."
+        )
+    tasks: list[AgentTask] = []
+    for offset, line in enumerate(lines[header_index + 1 :], start=header_index + 2):
+        if not line.lstrip().startswith("|"):
+            break
+        cells = _split_table_row(line)
+        if all(set(cell) <= {"-", ":", " "} for cell in cells):
+            continue  # the separator row, or an empty row
+        tasks.append(_parse_agent_task_row(cells, offset))
+    ids = [task.task_id for task in tasks]
+    duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
+    if duplicates:
+        raise AgentTasksError(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
+    known = set(ids)
+    for task in tasks:
+        for blocker in task.blocked_by:
+            if blocker == task.task_id:
+                raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked-by. Remove it there.")
+            if blocker not in known:
+                raise AgentTasksError(f'Task {task.task_id}: #blocked-by names "{blocker}", which is not a task ID in the table. Fix the ID or add the task.')
+    return tasks
+
+
+def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None) -> AgentTasksFindResult:
+    """Return the open, unblocked tasks (of one owner, if given), best ratio first."""
+    by_id = {task.task_id: task for task in tasks}
+    open_tasks = [task for task in tasks if task.state not in AGENT_TASK_CLOSED_STATES]
+    blocking: dict[str, list[str]] = {task.task_id: [] for task in tasks}
+    for task in open_tasks:
+        for blocker in task.blocked_by:
+            blocking[blocker].append(task.task_id)
+    open_blockers = {task.task_id: [b for b in task.blocked_by if by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks}
+    candidates = [task for task in open_tasks if (owner is None or task.owner == owner)]
+    unblocked = [task for task in candidates if not open_blockers[task.task_id]]
+    priced = sorted((t for t in unblocked if t.ratio is not None), key=lambda t: (-round(t.ratio or 0.0, 2), -len(blocking[t.task_id]), t.task_id))
+    unpriced = sorted((t for t in unblocked if t.ratio is None), key=lambda t: t.task_id)
+    result = AgentTasksFindResult(owner=owner)
+    for task in [*priced, *unpriced]:
+        result.tasks.append(
+            {
+                "id": task.task_id,
+                "title": task.title,
+                "owner": task.owner,
+                "state": task.state,
+                "blocked_by": list(task.blocked_by),
+                "blocking": blocking[task.task_id],
+                "benefit_per_day": task.benefit_per_day,
+                "cost_per_day": task.cost_per_day,
+                "price_is_estimate": task.price_is_estimate,
+                "ratio": round(task.ratio, 2) if task.ratio is not None else None,
+                "next_step": task.next_step,
+            }
+        )
+    if unpriced:
+        result.warnings.append(f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step.")
+    if not result.tasks:
+        whose = f"owner {owner}" if owner else "any owner"
+        blocked = [t for t in candidates if open_blockers[t.task_id]]
+        if blocked:
+            detail = "; ".join(f"{t.task_id} waits on {', '.join(open_blockers[t.task_id])}" for t in blocked)
+            result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.")
+        else:
+            result.reasons.append(f"No open task for {whose} in NN Agent Tasks. Pick an unclaimed task or propose one there.")
+    return result
+
+
+def read_agent_tasks_doc_id(config_path: Path) -> str:
+    """Return the NN Agent Tasks doc ID from the nn-agents config file."""
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise AgentTasksError(f'{config_path} does not exist. Create it with {{"{AGENT_TASKS_CONFIG_KEY}": "DOC-ID"}}, or pass --doc-id DOC-ID.') from error
+    except json.JSONDecodeError as error:
+        raise AgentTasksError(f"{config_path} is not valid JSON ({error}). Fix the file; other NN tools read it too.") from error
+    doc_id = config.get(AGENT_TASKS_CONFIG_KEY) if isinstance(config, dict) else None
+    if not isinstance(doc_id, str) or not doc_id.strip():
+        raise AgentTasksError(
+            f'{config_path} has no "{AGENT_TASKS_CONFIG_KEY}" key. Add the NN Agent Tasks doc ID under that key '
+            "(find the doc in the NN Drive folder), or pass --doc-id DOC-ID."
+        )
+    return doc_id.strip()
+
+
+def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str | None, run: Runner) -> str:
+    """Read the doc's text with `nn-gdocs read`; raise AgentTasksError if the read fails."""
+    command = [nn_gdocs_bin, *(["--account", account] if account else []), "read", doc_id]
+    try:
+        completed = run(command)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise AgentTasksError(f"nn-gdocs read failed to run: {error}") from error
+    if completed.returncode != 0:
+        cause = " ".join((completed.stderr or "").split())[-300:] or "no message"
+        raise AgentTasksError(
+            f"nn-gdocs read {doc_id} exited {completed.returncode}: {cause}. If the doc was not found, check {AGENT_TASKS_CONFIG_KEY} in the "
+            "nn-agents config and that this account can open the doc; otherwise run this tool again once."
+        )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise AgentTasksError(f"nn-gdocs read {doc_id} printed no JSON object; run it by hand to see what it printed.") from error
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text, str):
+        raise AgentTasksError(f'nn-gdocs read {doc_id} returned JSON without a "text" field.')
+    return text
+
+
+def _run_subprocess(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, check=False, capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.agent_tasks.agent_tasks_next_unblocked_find",
+        description=(
+            "List the open, unblocked tasks in NN Agent Tasks, best benefit-to-cost ratio first. "
+            "Exit 0 if at least one was found, 1 if none, 2 if it could not tell."
+        ),
+    )
+    parser.add_argument("--owner", default=None, help="Only tasks owned by this named agent (exact match; use 'unclaimed' for unowned tasks).")
+    parser.add_argument("--doc-id", default=None, help=f"NN Agent Tasks doc ID; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
+    parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
+    parser.add_argument("--account", default=None, help="nn-gdocs account to read with, e.g. claude (required unless NN_GDOCS_ACCOUNT is set).")
+    parser.add_argument("--nn-gdocs-bin", default=None, help="Path to the nn-gdocs CLI (default: NN_GDOCS_BIN, the nn-gdocs venv, or PATH).")
+    return parser
+
+
+def run_agent_tasks_next_unblocked_find_cli(argv: list[str] | None = None, run: Runner = _run_subprocess) -> int:
+    args = _build_parser().parse_args(argv)
+    try:
+        doc_id = args.doc_id or read_agent_tasks_doc_id(args.config)
+        text = read_agent_tasks_doc_text(doc_id, resolve_nn_gdocs_bin(args.nn_gdocs_bin), args.account, run)
+        result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner=args.owner)
+    except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        one_line = " ".join(str(error).split()) or type(error).__name__
+        print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)
+        print(json.dumps({"output_state": "error", "owner": args.owner, "tasks": [], "reasons": [one_line], "warnings": []}, indent=2, ensure_ascii=False))
+        return 2
+    print(json.dumps(result.to_json(), indent=2, ensure_ascii=False))
+    return 0 if result.output_state == "found" else 1
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.agent_tasks.agent_tasks_next_unblocked_find\n")
+    sys.exit(2)
