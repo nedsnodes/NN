@@ -1,0 +1,287 @@
+"""Fork a warm agent session and run one prompt in the fork, for realistic A/B tests.
+
+Usage (from any folder):
+    uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork (--agent NAME | --transcript PATH) --prompt TEXT
+        [--allow-docs] [--keep] [--timeout SECONDS] [--dry-run] [-- CLAUDE-ARGS...]
+
+A fork starts with the source session's whole context (a named agent's real,
+messy context, often 200K tokens or more) and costs little, because its prefix
+matches the source's prompt cache. The source session and its transcript are
+never changed. Steps:
+  1. picks the source transcript: with --agent NAME, the newest one Claude Code
+     wrote in ~/NN-worktrees/NAME; with --transcript, that file;
+  2. adds a throwaway worktree of ~/NN at the source worktree's HEAD (origin/main
+     if it has none) under ~/.local/state/nn-agents/forks/, so the fork's edits
+     never touch the source agent's worktree;
+  3. copies the transcript into that folder's ~/.claude/projects dir, because
+     Claude Code finds sessions by working folder;
+  4. runs claude -p --resume SOURCE-ID --fork-session --output-format json PROMPT
+     there, adding any CLAUDE-ARGS given after --, with GitHub cut off (no
+     GH_TOKEN, an empty GH_CONFIG_DIR, so no push, PR or merge) and, unless
+     --allow-docs, Google Docs cut off too (an empty NN_GDOCS_CONFIG_DIR);
+  5. removes the throwaway worktree unless --keep. The fork's transcript stays
+     in ~/.claude/projects, so it can be read or resumed later.
+
+Output is one JSON object on stdout: output_state "forked" (exit 0; with the
+fork's session ID, result, cost and usage, and the source's context size),
+"fork_failed" (exit 1; claude ran but reported an error or exited non-zero) or
+"error" (exit 2). --dry-run reports the source and the command and writes nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import NoReturn
+
+AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
+AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork"
+AGENT_SESSION_FORK_EXIT_CODES = {"forked": 0, "fork_failed": 1}
+DEFAULT_FORK_TIMEOUT_S = 1800
+GIT_TIMEOUT_S = 120
+# Variables that would let the fork act as an agent on GitHub; the fork gets none of them.
+GITHUB_CREDENTIAL_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass(frozen=True)
+class AgentSessionForkPaths:
+    """Where the tool reads and writes; tests point these at a temporary folder."""
+
+    repo: Path = field(default_factory=lambda: Path.home() / "NN")
+    worktrees_folder: Path = field(default_factory=lambda: Path.home() / "NN-worktrees")
+    claude_projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+    forks_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "forks")
+
+    def project_dir(self, folder: Path) -> Path:
+        """Claude Code's transcript folder for a working folder: the absolute path with every '/' and '.' made '-'."""
+        return self.claude_projects / re.sub(r"[/.]", "-", str(folder))
+
+
+class AgentSessionForkError(Exception):
+    """An input or a called program was unusable; the message says what to do."""
+
+
+def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Path:
+    folder = paths.project_dir(paths.worktrees_folder / name)
+    transcripts = sorted(folder.glob("*.jsonl"), key=lambda path: path.stat().st_mtime) if folder.is_dir() else []
+    if not transcripts:
+        raise AgentSessionForkError(f"no transcripts in {folder}: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead.")
+    return transcripts[-1]
+
+
+def measure_transcript_context_tokens(transcript: Path) -> int:
+    """The context size at the transcript's last model call: input plus cache-read plus cache-write tokens."""
+    usage: dict = {}
+    with transcript.open(encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                message = json.loads(line).get("message")
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if isinstance(message, dict) and isinstance(message.get("usage"), dict):
+                usage = message["usage"]
+    return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def find_source_commit(transcript: Path, paths: AgentSessionForkPaths, run: Runner) -> str:
+    """The HEAD of the worktree the transcript came from, or origin/main when that worktree is gone or isn't one."""
+    for worktree in paths.worktrees_folder.iterdir() if paths.worktrees_folder.is_dir() else []:
+        if paths.project_dir(worktree) == transcript.parent:
+            done = run(["git", "-C", str(worktree), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
+            if done.returncode == 0:
+                return done.stdout.strip()
+    return "origin/main"
+
+
+def build_fork_environment(environment: Mapping[str, str], empty_folder: Path, *, allow_docs: bool) -> dict[str, str]:
+    child = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+    child["GH_CONFIG_DIR"] = str(empty_folder)
+    if not allow_docs:
+        child["NN_GDOCS_CONFIG_DIR"] = str(empty_folder)
+    return child
+
+
+def build_fork_claude_command(source_session_id: str, prompt: str, claude_arguments: Sequence[str]) -> list[str]:
+    return ["claude", "-p", "--resume", source_session_id, "--fork-session", "--output-format", "json", *claude_arguments, prompt]
+
+
+def run_git(command: list[str], run: Runner) -> None:
+    try:
+        done = run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AgentSessionForkError(f"{' '.join(command)} failed to run: {error}") from error
+    if done.returncode != 0:
+        raise AgentSessionForkError(f"{' '.join(command)} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+
+
+def fork_agent_session(
+    transcript: Path,
+    prompt: str,
+    label: str,
+    paths: AgentSessionForkPaths,
+    output: dict,
+    *,
+    claude_arguments: Sequence[str] = (),
+    allow_docs: bool = False,
+    keep: bool = False,
+    timeout: float = DEFAULT_FORK_TIMEOUT_S,
+    dry_run: bool = False,
+    run: Runner = subprocess.run,
+    environment: Mapping[str, str] = os.environ,
+) -> str:
+    """Fork transcript's session in a throwaway worktree and run prompt there; fill output and return its output_state."""
+    source_session_id = transcript.stem
+    worktree = paths.forks_folder / label
+    command = build_fork_claude_command(source_session_id, prompt, claude_arguments)
+    commit = find_source_commit(transcript, paths, run)
+    output.update(
+        source_transcript=str(transcript),
+        source_session_id=source_session_id,
+        source_context_tokens=measure_transcript_context_tokens(transcript),
+        fork_worktree=str(worktree),
+        fork_commit=commit,
+        claude_command=command,
+        docs_allowed=allow_docs,
+    )
+    if dry_run:
+        output["planned_actions"] = [
+            f"add worktree {worktree} at {commit}",
+            f"copy {transcript.name} into {paths.project_dir(worktree)}",
+            "run the claude command there with GitHub" + ("" if allow_docs else " and Google Docs") + " cut off",
+        ] + ([] if keep else [f"remove worktree {worktree}"])
+        return "forked"
+    if worktree.exists():
+        raise AgentSessionForkError(f"{worktree} already exists: pass another --label, or remove it with git -C ~/NN worktree remove --force {worktree}")
+    run_git(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run)
+    output["changed"] = True
+    try:
+        paths.project_dir(worktree).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(transcript, paths.project_dir(worktree) / transcript.name)
+        with tempfile.TemporaryDirectory() as empty_folder:
+            child_environment = build_fork_environment(environment, Path(empty_folder), allow_docs=allow_docs)
+            try:
+                done = run(command, capture_output=True, text=True, cwd=worktree, env=child_environment, timeout=timeout)
+            except subprocess.TimeoutExpired as error:
+                raise AgentSessionForkError(f"the fork ran past --timeout {timeout:g}s and was stopped; give a larger --timeout or a smaller task") from error
+            except OSError as error:
+                raise AgentSessionForkError(f"claude failed to run: {error}") from error
+    finally:
+        if not keep:
+            run_git(["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run)
+            output["fork_worktree_removed"] = True
+    try:
+        result = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        result = {}
+    fork_session_id = result.get("session_id")
+    output.update(
+        fork_session_id=fork_session_id,
+        fork_transcript=str(paths.project_dir(worktree) / f"{fork_session_id}.jsonl") if fork_session_id else None,
+        result=result.get("result"),
+        total_cost_usd=result.get("total_cost_usd"),
+        duration_ms=result.get("duration_ms"),
+        num_turns=result.get("num_turns"),
+        usage=result.get("usage"),
+    )
+    if done.returncode != 0 or result.get("is_error") or not fork_session_id:
+        output["reasons"].append(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+        return "fork_failed"
+    return "forked"
+
+
+class AgentSessionForkArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{AGENT_SESSION_FORK_TOOL_NAME}: error: {message}\n")
+
+
+def build_agent_session_fork_parser() -> argparse.ArgumentParser:
+    parser = AgentSessionForkArgumentParser(
+        prog=AGENT_SESSION_FORK_COMMAND,
+        allow_abbrev=False,
+        description=(
+            "Exit 0 if the fork ran, 1 if claude reported an error, 2 if the fork could not be set up. Forks a warm agent "
+            "session in a throwaway worktree and runs one prompt there, with GitHub (and, unless --allow-docs, Google Docs) cut off."
+        ),
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--agent", metavar="NAME", help="fork NAME's newest session (from ~/NN-worktrees/NAME)")
+    source.add_argument("--transcript", type=Path, metavar="PATH", help="fork the session in this .jsonl transcript")
+    parser.add_argument("--prompt", required=True, help="the prompt the fork runs; '-' reads it from stdin")
+    parser.add_argument("--label", help="the throwaway worktree's folder name (default fork-SOURCE8-TIME)")
+    parser.add_argument("--allow-docs", action="store_true", help="keep the Google Docs login; point the prompt at test copies, never master docs")
+    parser.add_argument("--keep", action="store_true", help="keep the throwaway worktree after the run")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_FORK_TIMEOUT_S, help=f"seconds before the fork is stopped (default {DEFAULT_FORK_TIMEOUT_S})")
+    parser.add_argument("--dry-run", action="store_true", help="report the source and the command; write nothing")
+    parser.add_argument("claude_arguments", nargs=argparse.REMAINDER, help="after --: more arguments for claude, e.g. -- --model sonnet")
+    return parser
+
+
+def print_agent_session_fork_output(output: dict, summary: str | None = None) -> int:
+    if summary is not None:
+        print(f"{AGENT_SESSION_FORK_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
+    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return AGENT_SESSION_FORK_EXIT_CODES.get(output["output_state"], 2)
+
+
+def main(
+    arguments: Sequence[str],
+    paths: AgentSessionForkPaths | None = None,
+    run: Runner = subprocess.run,
+    stdin: Callable[[], str] = sys.stdin.read,
+    now: Callable[[], datetime] = datetime.now,
+) -> int:
+    paths = paths or AgentSessionForkPaths()
+    args = build_agent_session_fork_parser().parse_args(arguments)
+    claude_arguments = args.claude_arguments[1:] if args.claude_arguments[:1] == ["--"] else args.claude_arguments
+    output: dict = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "reasons": [], "warnings": []}
+    try:
+        try:
+            transcript = args.transcript if args.transcript else find_newest_agent_transcript(args.agent, paths)
+            if not transcript.is_file():
+                raise AgentSessionForkError(f"no transcript {transcript}")
+            prompt = stdin() if args.prompt == "-" else args.prompt
+            if not prompt.strip():
+                raise AgentSessionForkError("the prompt is blank")
+            label = args.label or f"fork-{transcript.stem[:8]}-{now():%Y%m%d-%H%M%S}"
+            state = fork_agent_session(
+                transcript,
+                prompt,
+                label,
+                paths,
+                output,
+                claude_arguments=claude_arguments,
+                allow_docs=args.allow_docs,
+                keep=args.keep,
+                timeout=args.timeout,
+                dry_run=args.dry_run,
+                run=run,
+            )
+        except AgentSessionForkError as error:
+            output["reasons"].append(str(error))
+            return print_agent_session_fork_output(output, f"error: {error}")
+        output["output_state"] = state
+        return print_agent_session_fork_output(output, f"fork_failed: {output['reasons'][-1]}" if state == "fork_failed" else None)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = f"unexpected {type(error).__name__}: {error}. Check {paths.forks_folder} for a worktree left behind (git -C ~/NN worktree list)."
+        output.update(output_state="error", reasons=[*output["reasons"], reason])
+        return print_agent_session_fork_output(output, f"error: {reason}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
