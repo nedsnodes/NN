@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_create import NamedAgentCreatePaths, main
+from nn.named_agents.named_agent_create import NamedAgentCreatePaths, main, strip_google_markdown_escapes
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
@@ -218,3 +218,41 @@ def test_export_strips_google_markdown_escapes_but_keeps_other_backslashes(paths
     files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__instructions", escaped)}
     run_main(capsys, paths, FakeWorld(paths, files=files), "--no-start")
     assert paths.instructions("docs-manager").read_text() == "Run ~/NN/named_agent_start; cursor [HEADER]; a real \\n stays.\n"
+
+
+def test_rerun_without_instructions_md_refreshes_the_export(paths, capsys):
+    world = FakeWorld(paths)
+    run_main(capsys, paths, world, "--no-start")
+    world.files["DOC3"] = ("NN docs-manager__instructions", "edited in Drive")
+    code = main(["docs-manager", "mac-claude", "--no-start"], paths, run=world)
+    output = json.loads(capsys.readouterr().out)
+    assert code == 0 and output["output_state"] == "created" and output["warnings"] == []
+    assert paths.instructions("docs-manager").read_text() == "edited in Drive"
+
+
+def test_missing_instructions_md_for_a_new_doc_fails_before_any_write(paths, capsys):
+    world = FakeWorld(paths)
+    code = main(["docs-manager", "mac-claude"], paths, run=world)
+    output = json.loads(capsys.readouterr().out)
+    assert code == 2 and "--instructions-md FILE is needed" in output["reasons"][0]
+    assert world.writes() == []
+
+
+def test_code_spans_and_fences_keep_their_backslashes():
+    text = "Prose \\~/x and \\_y; `jq '.a\\.b' \\$HOME` and ``x \\` y``.\n```\necho \\\"hi\\\" \\~\n```\nafter \\[z\\]\n"
+    assert strip_google_markdown_escapes(text) == ("Prose ~/x and _y; `jq '.a\\.b' \\$HOME` and ``x \\` y``.\n```\necho \\\"hi\\\" \\~\n```\nafter [z]\n")
+
+
+@pytest.mark.parametrize("name, extra", [("docs-manager-park", []), ("nn-trial-park", ["--trial"])])
+def test_park_helper_suffix_is_refused(paths, capsys, name, extra):
+    world = FakeWorld(paths)
+    code, output = run_main(capsys, paths, world, *extra, name=name)
+    assert code == 2 and "-park" in output["reasons"][0] and world.commands == []
+
+
+def test_config_flag_points_at_another_drive_folder(paths, capsys, tmp_path):
+    test_config = tmp_path / "nn-agents__test.json"
+    test_config.write_text(json.dumps({"folder_id": "TESTFOLDER", "scratchpad_id": "SCRATCH"}))
+    world = FakeWorld(paths)
+    run_main(capsys, paths, world, "--dry-run", "--config", str(test_config))
+    assert any(c[3:5] == ["list-folder", "TESTFOLDER"] for c in world.commands if len(c) > 4)

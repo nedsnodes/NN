@@ -1,7 +1,9 @@
 """Create a named NN agent end to end, then start it.
 
 Usage (from any folder):
-    uv run --project ~/NN python -m nn.named_agents.named_agent_create NAME GITHUB_ACCOUNT --instructions-md FILE
+    uv run --project ~/NN python -m nn.named_agents.named_agent_create NAME GITHUB_ACCOUNT [--instructions-md FILE]
+
+--instructions-md is needed only when the instructions doc doesn't exist yet.
 
 Runs the steps of "How to Create a Named Agent" in NN Named Agent Lifecycle__hld,
 skipping each one already done, so a run that stopped partway can simply be run
@@ -51,12 +53,15 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.named_agents.named_agent_park import (
+    NAMED_AGENT_PARK_HELPER_SUFFIX,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
     STATE_DOC_TITLE_TEMPLATE,
     NamedAgentParkError,
     NamedAgentParkPaths,
+    absolute_path,
     read_named_agent_park_config,
     run_nn_gdocs_json,
+    with_config,
 )
 from nn.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -82,8 +87,11 @@ TRIAL_DOC_TITLE_PREFIX = "NN Test — "
 INSTRUCTIONS_STATE_DOC_ID_PLACEHOLDER = "STATE-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
-# Google's Markdown export escapes punctuation (\~/, \_\_, \[); an agent may copy those literally from its instructions.
+# Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
+# Code spans and fenced blocks are left as they are: their backslashes are meant.
 GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
+MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
 STATE_DOC_MARKDOWN_TEMPLATE = """Index: NN Working Docs · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
 
@@ -131,6 +139,8 @@ class NamedAgentCreateProgress:
 
 def check_named_agent_name(name: str, *, trial: bool) -> None:
     check_named_agent_start_argument(name)
+    if name.endswith(NAMED_AGENT_PARK_HELPER_SUFFIX):
+        raise ValueError(f"{name!r} ends with {NAMED_AGENT_PARK_HELPER_SUFFIX!r}, which marks named_agent_park's helper sessions; choose another name.")
     if trial:
         if NAMED_AGENT_TRIAL_NAME_MARK not in name:
             raise ValueError(f"{name!r} is a trial agent, so its name must contain {NAMED_AGENT_TRIAL_NAME_MARK!r} (for example nn-create-trial).")
@@ -178,6 +188,24 @@ def roster_has_row(roster_text: str, name: str) -> bool:
     return any(re.match(rf"\|\s*{re.escape(name)}\s*\|", line.strip()) for line in roster_text.splitlines())
 
 
+def strip_google_markdown_escapes(text: str) -> str:
+    """Remove Google's punctuation escapes from prose, keeping code spans and fenced code blocks exactly as exported."""
+    lines = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if MARKDOWN_FENCE_PATTERN.match(line):
+            in_fence = not in_fence
+        if in_fence or MARKDOWN_FENCE_PATTERN.match(line):
+            lines.append(line)
+            continue
+        pieces, end = [], 0
+        for span in MARKDOWN_CODE_SPAN_PATTERN.finditer(line):
+            pieces += [GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end : span.start()]), span.group(0)]
+            end = span.end()
+        lines.append("".join([*pieces, GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end:])]))
+    return "".join(lines)
+
+
 def build_named_agent_state_doc_markdown(name: str, cursor: str, timestamp: str) -> str:
     return STATE_DOC_MARKDOWN_TEMPLATE.format(name=name, date=timestamp[:10], timestamp=timestamp, cursor=cursor)
 
@@ -200,7 +228,7 @@ def export_instructions(document_id: str, target: Path, paths: NamedAgentCreateP
         exported = Path(folder) / target.name
         # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
         nn_gdocs(paths, docs_account, ["export", document_id, "-o", str(exported)], run)
-        content = GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", exported.read_text(encoding="utf-8"))
+        content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
         if not content.strip():
             raise NamedAgentCreateError(f"the export of instructions doc {document_id} is empty; {target} was left as it was")
         if target.is_file() and target.read_text(encoding="utf-8") == content:
@@ -213,12 +241,13 @@ def export_instructions(document_id: str, target: Path, paths: NamedAgentCreateP
 def create_named_agent(
     name: str,
     account: str,
-    instructions_markdown: Callable[[], str],
+    instructions_markdown: Callable[[], str | None],
     paths: NamedAgentCreatePaths,
     progress: NamedAgentCreateProgress,
     *,
     docs_account: str,
     trial: bool,
+    instructions_given: bool = True,
     start: bool,
     dry_run: bool,
     run: Runner = subprocess.run,
@@ -234,8 +263,6 @@ def create_named_agent(
         else:
             action()
             progress.done.append(label)
-
-    markdown = instructions_markdown()  # read first, so a bad --instructions-md fails before anything is written
 
     token_file = paths.github_token(account)
     if not token_file.is_file() or not token_file.read_text(encoding="utf-8").strip():
@@ -254,6 +281,14 @@ def create_named_agent(
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     progress.state_doc_id = find_doc_id_by_title(files, state_title, folder_id)
     progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
+    markdown = None
+    if progress.instructions_doc_id is None:  # read before any write, so a missing or bad file fails cleanly
+        markdown = instructions_markdown()
+        if markdown is None:
+            raise NamedAgentCreateError(
+                f"no doc titled {instructions_title!r} yet, so --instructions-md FILE is needed to create it: "
+                "write the agent's instructions (at most a page) and run this again with it"
+            )
 
     if not trial:
         roster_id = find_doc_id_by_title(files, NAMED_AGENTS_ROSTER_TITLE, folder_id)
@@ -287,14 +322,16 @@ def create_named_agent(
     step(f"create {state_title!r} (Status: parked)", progress.state_doc_id is None, create_state_doc)
 
     def create_instructions_doc() -> None:
-        filled = markdown.replace(INSTRUCTIONS_STATE_DOC_ID_PLACEHOLDER, progress.state_doc_id or "").replace(
-            INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id
+        filled = (
+            (markdown or "")
+            .replace(INSTRUCTIONS_STATE_DOC_ID_PLACEHOLDER, progress.state_doc_id or "")
+            .replace(INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id)
         )
         progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, folder_id, paths, docs_account, run)
         progress.docs_created = True
 
-    if progress.instructions_doc_id is not None:
-        progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit the doc to change the instructions")
+    if progress.instructions_doc_id is not None and instructions_given:
+        progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit that doc to change the instructions")
     step(f"create {instructions_title!r} from --instructions-md", progress.instructions_doc_id is None, create_instructions_doc)
 
     target = paths.instructions(name)
@@ -334,6 +371,7 @@ class NamedAgentCreateArgumentParser(argparse.ArgumentParser):
 def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser = NamedAgentCreateArgumentParser(
         prog=NAMED_AGENT_CREATE_COMMAND,
+        allow_abbrev=False,
         description=(
             "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in NN Agents Roster, "
             "2 if it could not finish. Creates a named NN agent end to end: worktree, state doc, instructions doc "
@@ -344,9 +382,13 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", help="the agent's GitHub account, for example mac-claude")
     parser.add_argument(
         "--instructions-md",
-        required=True,
         type=Path,
-        help="Markdown for the instructions doc (at most a page); STATE-DOC-ID and SCRATCHPAD-ID are filled in",
+        help="Markdown for a new instructions doc (at most a page); STATE-DOC-ID and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
+    )
+    parser.add_argument(
+        "--config",
+        type=absolute_path,
+        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. a live test's nn-agents__test.json",
     )
     parser.add_argument("--docs-account", default="claude", help="the nn-gdocs account (the harness name; default claude)")
     parser.add_argument("--trial", action="store_true", help="a throwaway test agent: name must contain 'trial'; no roster check")
@@ -366,9 +408,12 @@ def print_named_agent_create_output(output: dict, summary: str | None = None) ->
 def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, run: Runner = subprocess.run) -> int:
     paths = paths or NamedAgentCreatePaths()
     args = build_named_agent_create_parser().parse_args(arguments)
+    paths = with_config(paths, args.config)
     progress = NamedAgentCreateProgress()
 
-    def read_instructions_markdown() -> str:
+    def read_instructions_markdown() -> str | None:
+        if args.instructions_md is None:
+            return None
         try:
             text = args.instructions_md.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
@@ -408,6 +453,7 @@ def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, r
                 progress,
                 docs_account=args.docs_account,
                 trial=args.trial,
+                instructions_given=args.instructions_md is not None,
                 start=not args.no_start,
                 dry_run=args.dry_run,
                 run=run,
