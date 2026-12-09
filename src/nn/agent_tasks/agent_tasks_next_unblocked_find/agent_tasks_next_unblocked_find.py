@@ -3,7 +3,9 @@
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
 $agent_task_dropped) and unblocked (every #blocked-by task is done or dropped), optionally only those of
-one --owner. Blockers are resolved against the whole table before the owner filter, so a task blocked by
+one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
+own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
+AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
 another owner's task stays blocked. Order: priced tasks by benefit/cost ratio descending, ties broken by
 how many open tasks each one blocks, then by ID; tasks with no price yet come last.
 
@@ -42,6 +44,9 @@ AGENT_TASK_STATES = (
     "agent_task_dropped",
 )
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
+AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
+# "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
+AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$state", "#blocked-by", "benefit $/day", "cost $/day", "next step")
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -209,8 +214,19 @@ def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     return tasks
 
 
-def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None) -> AgentTasksFindResult:
-    """Return the open, unblocked tasks (of one owner, if given), best ratio first."""
+def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
+    """Whether named agent name may take task unasked: its own row, or an unclaimed, priced row that passes."""
+    if task.owner == name:
+        return True
+    return (
+        task.owner == AGENT_TASK_UNCLAIMED_OWNER and task.state != "agent_task_proposed" and task.ratio is not None and task.ratio >= AGENT_TASK_PICK_MIN_RATIO
+    )
+
+
+def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:
+    """Return the open, unblocked tasks (of one owner, or that one agent may take, if given), best ratio first."""
+    if owner is not None and pickable_by is not None:
+        raise AgentTasksError("give --owner or --pickable-by, not both")
     by_id = {task.task_id: task for task in tasks}
     open_tasks = [task for task in tasks if task.state not in AGENT_TASK_CLOSED_STATES]
     blocking: dict[str, list[str]] = {task.task_id: [] for task in tasks}
@@ -218,11 +234,13 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
         for blocker in task.blocked_by:
             blocking[blocker].append(task.task_id)
     open_blockers = {task.task_id: [b for b in task.blocked_by if by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks}
-    candidates = [task for task in open_tasks if (owner is None or task.owner == owner)]
+    candidates = [
+        task for task in open_tasks if (owner is None or task.owner == owner) and (pickable_by is None or agent_task_is_pickable_by(task, pickable_by))
+    ]
     unblocked = [task for task in candidates if not open_blockers[task.task_id]]
     priced = sorted((t for t in unblocked if t.ratio is not None), key=lambda t: (-round(t.ratio or 0.0, 2), -len(blocking[t.task_id]), t.task_id))
     unpriced = sorted((t for t in unblocked if t.ratio is None), key=lambda t: t.task_id)
-    result = AgentTasksFindResult(owner=owner)
+    result = AgentTasksFindResult(owner=owner if pickable_by is None else pickable_by)
     for task in [*priced, *unpriced]:
         result.tasks.append(
             {
@@ -242,13 +260,14 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
     if unpriced:
         result.warnings.append(f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step.")
     if not result.tasks:
-        whose = f"owner {owner}" if owner else "any owner"
+        whose = f"owner {owner}" if owner else f"{pickable_by} to take" if pickable_by else "any owner"
         blocked = [t for t in candidates if open_blockers[t.task_id]]
         if blocked:
             detail = "; ".join(f"{t.task_id} waits on {', '.join(open_blockers[t.task_id])}" for t in blocked)
             result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.")
         else:
-            result.reasons.append(f"No open task for {whose} in NN Agent Tasks. Pick an unclaimed task or propose one there.")
+            next_move = "Park, or propose a task there." if pickable_by else "Pick an unclaimed task or propose one there."
+            result.reasons.append(f"No open task for {whose} in NN Agent Tasks. {next_move}")
     return result
 
 
@@ -305,6 +324,12 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--owner", default=None, help="Only tasks owned by this named agent (exact match; use 'unclaimed' for unowned tasks).")
+    parser.add_argument(
+        "--pickable-by",
+        default=None,
+        metavar="NAME",
+        help=f"Only tasks this named agent may take unasked: its own, plus unclaimed ones at $agent_task_priced or later with ratio >= {AGENT_TASK_PICK_MIN_RATIO:g}.",
+    )
     parser.add_argument("--doc-id", default=None, help=f"NN Agent Tasks doc ID; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
     parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
     parser.add_argument("--account", default=None, help="nn-gdocs account to read with, e.g. claude (required unless NN_GDOCS_ACCOUNT is set).")
@@ -317,7 +342,7 @@ def run_agent_tasks_next_unblocked_find_cli(argv: list[str] | None = None, run: 
     try:
         doc_id = args.doc_id or read_agent_tasks_doc_id(args.config)
         text = read_agent_tasks_doc_text(doc_id, resolve_nn_gdocs_bin(args.nn_gdocs_bin), args.account, run)
-        result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner=args.owner)
+        result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner=args.owner, pickable_by=args.pickable_by)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         one_line = " ".join(str(error).split()) or type(error).__name__
         print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)

@@ -209,6 +209,38 @@ def test_find_none_when_owner_has_no_open_task():
     assert "No open task for owner nobody" in result.reasons[0]
 
 
+PICK_TEXT = HEADER + (
+    "| mine | Mine, proposed | agy | $agent_task_proposed | none |  |  | price it |\n"
+    "| free-good | Unclaimed and passing | unclaimed | $agent_task_priced | none | 10 | 1 | x |\n"
+    "| free-low | Unclaimed below the bar | unclaimed | $agent_task_researched | none | 4 | 1 | x |\n"
+    "| free-proposed | Unclaimed, not yet past proposed | unclaimed | $agent_task_proposed | none | 50 | 1 | x |\n"
+    "| other | Another agent's | codex | $agent_task_priced | none | 100 | 1 | x |\n"
+    "| free-blocked | Unclaimed but blocked | unclaimed | $agent_task_priced | other | 20 | 1 | x |\n"
+)
+
+
+def test_pickable_by_takes_own_rows_and_passing_unclaimed_priced_rows_only():
+    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(PICK_TEXT), pickable_by="agy")
+    assert [t["id"] for t in result.tasks] == ["free-good", "mine"]
+    assert result.owner == "agy"
+
+
+def test_pickable_by_bar_is_inclusive():
+    text = HEADER + "| edge | At the bar | unclaimed | $agent_task_priced | none | 5 | 1 | x |\n"
+    assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), pickable_by="agy").tasks] == ["edge"]
+
+
+def test_pickable_by_none_says_so():
+    text = HEADER + "| other | Another agent's | codex | $agent_task_priced | none | 100 | 1 | x |\n"
+    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), pickable_by="agy")
+    assert result.output_state == "none" and "agy to take" in result.reasons[0] and "Park" in result.reasons[0]
+
+
+def test_owner_and_pickable_by_together_are_refused():
+    with pytest.raises(AgentTasksError, match="not both"):
+        find_agent_tasks_next_unblocked(parse_agent_tasks_table(PICK_TEXT), owner="agy", pickable_by="agy")
+
+
 # --- config and nn-gdocs ---
 
 
@@ -268,6 +300,11 @@ def test_cli_found_exits_0(tmp_path: Path, capsys):
     assert out["next_task_id"] == "create-test-systems-manager"
     assert calls[0][-2:] == ["read", "DOC"]
     assert err == ""
+
+
+def test_cli_pickable_by(tmp_path: Path, capsys):
+    code, out, _ = _cli(tmp_path, capsys, ["--pickable-by", "agy"], _runner(_doc_payload(PICK_TEXT)), config={"agent_tasks_id": "DOC"})
+    assert code == 0 and out["next_task_id"] == "free-good" and out["owner"] == "agy"
 
 
 def test_cli_none_exits_1(tmp_path: Path, capsys):
