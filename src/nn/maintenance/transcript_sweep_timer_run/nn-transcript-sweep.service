@@ -8,6 +8,8 @@ Type=oneshot
 # User units get a minimal PATH without uv.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.maintenance.transcript_sweep_timer_run
+# Exit 1 means new flags were posted for judging: a normal result, not a failed run.
+SuccessExitStatus=1
 TimeoutStartSec=10min
 Nice=10
 IOSchedulingClass=idle

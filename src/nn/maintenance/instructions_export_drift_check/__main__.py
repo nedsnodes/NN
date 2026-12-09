@@ -1,0 +1,5 @@
+import sys
+
+from nn.maintenance.instructions_export_drift_check.instructions_export_drift_check import run_instructions_export_drift_check_cli
+
+sys.exit(run_instructions_export_drift_check_cli())

@@ -1,0 +1,187 @@
+"""Check that each named agent's exported instructions match its Google Doc, and flag duplicate titles in the NN folder.
+
+Every "NN NAME__instructions" doc in the NN folder is exported to ~/.config/nn-agents/NAME__instructions.md on ned-box
+(the agent's system prompt) and, for Mac agents, to the Mac's copy, which the Mac pushes to ned-box's
+~/.local/state/nn-agents/mac-state/instructions/. For each doc this exports the accepted text (pending suggestions
+left out), strips Google's Markdown escapes as named_agent_create does, and compares it with each local copy:
+
+- content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
+- escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
+- duplicate_title: two docs in the NN folder share a title, so a lookup by title picks one at random.
+
+With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
+Mac copies are only reported: the Mac exports its own.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from nn.named_agents.named_agent_create import strip_google_markdown_escapes
+
+_TOOL_NAME = "instructions_export_drift_check"
+INSTRUCTIONS_TITLE_PREFIX = "NN "
+INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
+NN_GDOCS_TIMEOUT_S = 120
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class DriftCheckError(RuntimeError):
+    pass
+
+
+@dataclass
+class DriftPaths:
+    home: Path = field(default_factory=Path.home)
+
+    @property
+    def config(self) -> Path:
+        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+
+    @property
+    def ned_box_folder(self) -> Path:
+        return self.home / ".config" / "nn-agents"
+
+    @property
+    def mac_folder(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "mac-state" / "instructions"
+
+    @property
+    def nn_gdocs(self) -> Path:
+        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+
+
+def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
+    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise DriftCheckError(f"nn-gdocs {arguments[0]} failed: {type(error).__name__}: {error}") from error
+    if done.returncode != 0:
+        raise DriftCheckError(f"nn-gdocs {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    return done.stdout
+
+
+def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts = Counter(file["name"] for file in files)
+    return [
+        {"kind": "duplicate_title", "title": title, "doc_ids": sorted(file["id"] for file in files if file["name"] == title)}
+        for title, count in sorted(counts.items())
+        if count > 1
+    ]
+
+
+def compare_copy(expected: str, copy: Path, machine: str, agent: str) -> dict[str, Any] | None:
+    """A finding for one local copy, or None when it matches the doc exactly."""
+    if not copy.exists():
+        return None  # an agent that doesn't run on this machine has no copy here
+    text = copy.read_text(encoding="utf-8")
+    if text == expected:
+        return None
+    if strip_google_markdown_escapes(text) == expected:
+        return {"kind": "escaped", "agent": agent, "machine": machine, "file": str(copy)}
+    return {"kind": "content_drift", "agent": agent, "machine": machine, "file": str(copy)}
+
+
+def write_atomically_keeping_previous(path: Path, text: str) -> None:
+    shutil.copy2(path, path.with_name(path.name + ".previous"))
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+        tmp.write(text)
+    os.chmod(tmp.name, path.stat().st_mode & 0o777)
+    os.replace(tmp.name, path)
+
+
+def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: Runner, apply: bool) -> dict[str, Any]:
+    try:
+        folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise DriftCheckError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
+    files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
+    findings = find_duplicate_titles(files)
+    duplicated = {finding["title"] for finding in findings}
+    checked, fixed = [], []
+    for file in sorted(files, key=lambda f: f["name"]):
+        title = file["name"]
+        if not (title.startswith(INSTRUCTIONS_TITLE_PREFIX) and title.endswith(INSTRUCTIONS_TITLE_SUFFIX)) or title in duplicated:
+            continue
+        agent = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)]
+        copies = [("ned-box", paths.ned_box_folder / f"{agent}__instructions.md"), ("mac", paths.mac_folder / f"{agent}__instructions.md")]
+        if not any(copy.exists() for _, copy in copies):
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                exported = Path(folder) / "export.md"
+                run_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
+                expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
+            if not expected.strip():
+                raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
+        except DriftCheckError as error:
+            done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
+            raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
+        checked.append(agent)
+        for machine, copy in copies:
+            finding = compare_copy(expected, copy, machine, agent)
+            if finding is None:
+                continue
+            findings.append(finding)
+            if apply and machine == "ned-box":
+                write_atomically_keeping_previous(copy, expected)
+                fixed.append(str(copy))
+    return {
+        "output_state": "drift" if findings else "clean",
+        "dry_run": not apply,
+        "changed": bool(fixed),
+        "checked_agents": checked,
+        "findings": findings,
+        "fixed": fixed,
+        "reasons": [_finding_reason(finding, apply) for finding in findings],
+    }
+
+
+def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
+    if finding["kind"] == "duplicate_title":
+        return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
+    what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
+    if finding["machine"] == "mac":
+        return f"Mac copy of {finding['agent']}'s instructions {what}; nn-leader re-exports it on the Mac with escapes stripped"
+    action = "rewritten from the doc (old copy kept as .previous)" if apply else "rerun with --apply to rewrite it from the doc"
+    return f"ned-box copy {finding['file']} {what}; {action}. A running session keeps its old instructions until restarted."
+
+
+def run_instructions_export_drift_check_cli(argv: list[str] | None = None, paths: DriftPaths | None = None, run: Runner = subprocess.run) -> int:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.maintenance.instructions_export_drift_check",
+        description=(
+            "Compare each named agent's exported instructions (ned-box and Mac copies) with its Google Doc, and flag "
+            "duplicate titles in the NN folder. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
+    parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped ned-box copies from their docs")
+    args = parser.parse_args(argv)
+    try:
+        result = check_instructions_export_drift(paths or DriftPaths(), args.docs_account, run, args.apply)
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
+        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 1 if result["findings"] else 0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.maintenance.instructions_export_drift_check\n")
+    sys.exit(2)
