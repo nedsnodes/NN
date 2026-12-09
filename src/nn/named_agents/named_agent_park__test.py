@@ -23,6 +23,9 @@ SCRATCHPAD = f"""Intro
 [2026-12-08 15:54 PST — agy → nn-leader, trial] late one
 """
 
+# named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
+GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
+
 
 class FakeWorld:
     """Answers tmux, git and nn-gdocs calls from a small table of state."""
@@ -49,6 +52,8 @@ class FakeWorld:
             if self.start_fails and "-park" not in cmd[4]:
                 return fail("duplicate session")
             return ok()
+        if cmd[0] == "git" and "config" in cmd:  # named_agent_start's git-author step: already set
+            return ok(GIT_AUTHOR_ALREADY_SET[cmd[-1]])
         if cmd[0] == "git" and "status" in cmd:
             return ok(self.dirty)
         if cmd[0] == "git" and "log" in cmd:

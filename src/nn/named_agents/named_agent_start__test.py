@@ -34,18 +34,31 @@ def paths(tmp_path):
 
 
 class RecordingRun:
-    """Stands in for subprocess.run: records each command and answers with set return codes."""
+    """Stands in for subprocess.run: records each command and answers with set return codes.
 
-    def __init__(self, has_session_returncode=1, new_session_returncode=0, error=None):
+    git config reads answer "unset" (exit 1) and writes succeed; gh api user answers as mac-claude."""
+
+    def __init__(self, has_session_returncode=1, new_session_returncode=0, error=None, gh_login="mac-claude"):
         self.commands = []
+        self.environments = []
         self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode}
         self.error = error
+        self.gh_login = gh_login
 
     def __call__(self, command, **options):
         self.commands.append(command)
+        self.environments.append(options.get("env"))
         if self.error:
             raise self.error
+        if command[0] == "gh":
+            return subprocess.CompletedProcess(command, 0, json.dumps({"login": self.gh_login, "id": 42}), "")
+        if command[0] == "git":
+            is_read = "--get" in command
+            return subprocess.CompletedProcess(command, 1 if is_read else 0, "", "")
         return subprocess.CompletedProcess(command, self.returncodes[command[1]], "", "tmux said no\nsecond line")
+
+    def tmux_commands(self):
+        return [command for command in self.commands if command[0] == "tmux"]
 
 
 def test_claude_command_matches_the_launch_proven_live():
@@ -63,7 +76,7 @@ def test_claude_command_matches_the_launch_proven_live():
 def test_start_writes_presets_then_starts_tmux_running_this_module_inside(paths):
     run = RecordingRun()
     start_named_agent("nn-trial", "mac-claude", paths, run=run, python="/NN/.venv/bin/python")
-    assert run.commands == [
+    assert run.tmux_commands() == [
         ["tmux", "has-session", "-t", "=nn-trial"],
         [
             "tmux",
@@ -88,6 +101,11 @@ def test_start_writes_presets_then_starts_tmux_running_this_module_inside(paths)
     settings = json.loads(paths.claude_json.read_text())
     assert settings["projects"][str(paths.worktree("nn-trial").resolve())]["hasTrustDialogAccepted"]
     assert "github_pat_secret" not in " ".join(" ".join(command) for command in run.commands)
+    worktree = str(paths.worktree("nn-trial"))
+    assert ["git", "-C", worktree, "config", "--worktree", "user.name", "mac-claude"] in run.commands
+    assert ["git", "-C", worktree, "config", "--worktree", "user.email", "42+mac-claude@users.noreply.github.com"] in run.commands
+    [gh_environment] = [env for command, env in zip(run.commands, run.environments) if command[0] == "gh"]
+    assert gh_environment["GH_TOKEN"] == "github_pat_secret"
 
 
 def test_missing_worktree_is_refused(paths):
@@ -130,7 +148,7 @@ def test_unreadable_claude_json_stops_the_launch_and_is_left_unchanged(paths):
     with pytest.raises(NamedAgentStartError, match="holds the Claude Code login"):
         start_named_agent("nn-trial", "mac-claude", paths, run=run)
     assert paths.claude_json.read_text() == "{broken"
-    assert [command[1] for command in run.commands] == ["has-session"]
+    assert [command[1] for command in run.tmux_commands()] == ["has-session"]
 
 
 def test_unwritable_claude_json_stops_the_launch(paths, monkeypatch):
@@ -141,7 +159,7 @@ def test_unwritable_claude_json_stops_the_launch(paths, monkeypatch):
     run = RecordingRun()
     with pytest.raises(NamedAgentStartError, match="could not write"):
         start_named_agent("nn-trial", "mac-claude", paths, run=run)
-    assert [command[1] for command in run.commands] == ["has-session"]
+    assert [command[1] for command in run.tmux_commands()] == ["has-session"]
 
 
 def test_tmux_failure_is_reported(paths):
@@ -283,6 +301,7 @@ def test_main_starts_the_agent(paths, capsys):
     assert output["name"] == "nn-trial" and output["account"] == "mac-claude"
     assert output["worktree"] == str(paths.worktree("nn-trial"))
     assert output["dry_run"] is False and output["changed"] is True and output["presets_written"] is True
+    assert output["git_author_written"] is True
     assert output["tmux_command"] == run.commands[-1]
     assert "tmux attach -t nn-trial" in output["watch"]
     assert err == ""
@@ -328,11 +347,13 @@ def test_dry_run_checks_everything_writes_nothing_and_starts_nothing(paths, caps
     assert output["output_state"] == "started"
     assert output["dry_run"] is True and output["changed"] is True
     assert output["presets_written"] is False and output["presets_needed"] is True
+    assert output["git_author_written"] is False and output["git_author_needed"] is True
+    assert not any(command[0] == "git" and "--get" not in command for command in run.commands)
     assert "watch" not in output
-    assert [command[1] for command in run.commands] == ["has-session"]
+    assert [command[1] for command in run.tmux_commands()] == ["has-session"]
     assert not paths.claude_json.exists()
     assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command("nn-trial", "mac-claude", paths, sys.executable)
-    assert len(output["planned_actions"]) == 2
+    assert len(output["planned_actions"]) == 3
     assert err == ""
 
 
@@ -341,7 +362,10 @@ def test_dry_run_with_presets_already_written_plans_only_the_tmux_session(paths,
     before = paths.claude_json.read_bytes()
     code, output, _ = run_main(capsys, ["nn-trial", "mac-claude", "--dry-run"], paths, RecordingRun())
     assert code == 0 and output["presets_needed"] is False
-    assert output["planned_actions"] == [f"start tmux session nn-trial running claude in {paths.worktree('nn-trial')}"]
+    assert output["planned_actions"] == [
+        f"set the git author of {paths.worktree('nn-trial')} to mac-claude",
+        f"start tmux session nn-trial running claude in {paths.worktree('nn-trial')}",
+    ]
     assert paths.claude_json.read_bytes() == before
 
 
@@ -393,3 +417,17 @@ def test_running_the_presets_helper_directly_refuses_with_exit_2_and_names_the_t
         "named_agent_start: this module is a helper; run the tool instead: "
         "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
     )
+
+
+def test_token_for_another_account_stops_the_launch_before_presets_or_tmux(paths):
+    run = RecordingRun(gh_login="ubuntu-claude")
+    with pytest.raises(NamedAgentStartError, match="signs in as 'ubuntu-claude', not mac-claude") as error:
+        start_named_agent("nn-trial", "mac-claude", paths, run=run)
+    assert "no agent was started" in str(error.value)
+    assert [command[1] for command in run.tmux_commands()] == ["has-session"]
+    assert not paths.claude_json.exists()
+
+
+def test_main_tmux_failure_after_git_author_says_the_author_was_written(paths, capsys):
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(new_session_returncode=1))
+    assert code == 2 and output["git_author_written"] is True
