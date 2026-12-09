@@ -24,7 +24,7 @@ Only through pull_request_merge, which checks the approval and CI itself and mer
 cd ~/NN && uv run python -m nn.pull_requests.pull_request_merge OWNER/REPO NUMBER --token-file ~/.config/nedsnodes/ned-review-merge.token
 ```
 
-Add `--dry-run` to check without merging. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
+Add `--dry-run` to check without merging. nedsnodes/nn-gdocs has no CI yet, so add `--no-checks-required` there until it does. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
 
 ## After merging
 
