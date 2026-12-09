@@ -1,0 +1,218 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write import (
+    ColdReadTarget,
+    add_sentence_ids,
+    build_change_list,
+    build_cold_read_brief,
+    clean_anchor,
+    locate_anchor,
+    run_cold_read_change_list_write_cli,
+    visible_text_from_gdocs_read,
+)
+
+DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
+
+
+def _answered(findings):
+    return {"output_state": "answered", "answer": {"output_state": "answered", "findings": findings}, "cost_usd": 0.01, "wall_s": 1.0}
+
+
+def _job_runner(records: dict):
+    """A fake run_mini_agent_job: picks the record by which reader's prompt the brief starts with."""
+    calls = []
+
+    def run(recipe, pack, brief, *, cwd, pack_dir):
+        calls.append(brief)
+        reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
+        return records[reader]
+
+    run.calls = calls
+    return run
+
+
+def _cli(tmp_path, argv, *, job_runner=None, runner=None):
+    out = tmp_path / "cl.json"
+    code = run_cold_read_change_list_write_cli(
+        [*argv, "--change-list-file", str(out)],
+        runner=runner or (lambda *a, **k: pytest.fail("nn-gdocs must not run")),
+        job_runner=job_runner or (lambda *a, **k: pytest.fail("no reader should run")),
+        nn_gdocs_bin=Path("/bin/nn-gdocs"),
+        pack_dir=tmp_path / "packs",
+    )
+    return code, out
+
+
+def _doc_file(tmp_path):
+    f = tmp_path / "doc.md"
+    f.write_text(DOC_TEXT, encoding="utf-8")
+    return f
+
+
+def test_visible_text_drops_links_and_heading_marks():
+    text = "## Steps\nSee [NN Home](https://docs.google.com/x) and [a](./b.md), not [x] alone.\n"
+    assert visible_text_from_gdocs_read(text) == "Steps\nSee NN Home and a, not [x] alone.\n"
+
+
+def test_add_sentence_ids_numbers_lines_and_sentences():
+    assert add_sentence_ids("A one. B two.\n\n---\nC three.") == "[s1] A one. [s2] B two.\n\n---\n[s3] C three.\n"
+
+
+def test_clean_anchor_strips_ids_quotes_and_non_text():
+    assert clean_anchor('"[s2] Delta epsilon…"') == "Delta epsilon"
+    assert clean_anchor(None) == ""
+
+
+def test_locate_anchor_needs_exactly_one_match():
+    assert locate_anchor("beta", DOC_TEXT) == (6, 10)
+    assert locate_anchor("omega", DOC_TEXT) == "the anchor is not in the text"
+    assert locate_anchor("a", "a a") == "the anchor occurs 2 times"
+    assert locate_anchor("", DOC_TEXT) == "the anchor is empty"
+
+
+def test_build_change_list_orders_merges_overlaps_and_lists_unplaced():
+    target = ColdReadTarget(text=DOC_TEXT, doc="DOC1", title="t", revision_id="r")
+    changes, unplaced = build_change_list(
+        {
+            "fast-clarify": [{"anchor": "Kappa lambda", "problem": "p1"}, {"anchor": "epsilon zeta", "problem": "p2", "confidence": "unsure"}],
+            "defect-hunt": [{"anchor": "Delta epsilon", "problem": "p3"}, {"anchor": "missing", "problem": "p4"}],
+        },
+        target,
+    )
+    assert changes == [
+        {
+            "op": "comment",
+            "doc": "DOC1",
+            "find": "Delta epsilon zeta",
+            "text": "Cold read (defect-hunt): p3\n\nCold read (fast-clarify): p2 (the reader was unsure)",
+        },
+        {"op": "comment", "doc": "DOC1", "find": "Kappa lambda", "text": "Cold read (fast-clarify): p1"},
+    ]
+    assert unplaced == [{"reader": "defect-hunt", "anchor": "missing", "problem": "p4", "reason": "the anchor is not in the text"}]
+
+
+def test_brief_has_sentence_ids_only_for_fast_clarify():
+    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
+    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target)
+    defect = build_cold_read_brief("defect-hunt", target)
+    assert "[s1]" not in defect and "Alpha beta gamma." in defect and '"findings"' in defect
+
+
+def test_file_with_findings_writes_change_list_and_exits_1(tmp_path):
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Eta theta iota", "problem": "unclear"}])})
+    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    assert code == 1
+    assert json.loads(out.read_text()) == [{"op": "comment", "find": "Eta theta iota", "text": "Cold read (fast-clarify): unclear"}]
+
+
+def test_clean_read_exits_0_with_empty_change_list(tmp_path, capsys):
+    jr = _job_runner({"fast-clarify": _answered([])})
+    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    assert code == 0 and json.loads(out.read_text()) == []
+    assert json.loads(capsys.readouterr().out)["output_state"] == "clean"
+
+
+def test_only_unplaced_findings_still_count_as_findings(tmp_path):
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "nowhere", "problem": "x"}])})
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    assert code == 1
+
+
+def test_failed_reader_is_an_error_but_keeps_the_other_readers_changes(tmp_path, capsys):
+    jr = _job_runner(
+        {
+            "fast-clarify": {"output_state": "unparsed_answer", "reasons": ["no JSON block"]},
+            "defect-hunt": _answered([{"anchor": "Alpha beta", "problem": "p"}]),
+        }
+    )
+    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=jr)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 2 and result["output_state"] == "error"
+    assert "the fast-clarify reader failed (unparsed_answer): no JSON block" in result["reasons"][0]
+    assert "Run the tool again once" in result["reasons"][0]
+    assert len(json.loads(out.read_text())) == 1
+
+
+def test_answer_without_findings_list_is_an_error_not_clean(tmp_path):
+    jr = _job_runner({"fast-clarify": {"output_state": "answered", "answer": {"output_state": "answered"}}})
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    assert code == 2
+
+
+def test_doc_is_read_through_nn_gdocs_as_visible_text(tmp_path):
+    seen = {}
+
+    def runner(cmd, **kw):
+        seen["cmd"] = cmd
+        payload = {"text": "## Head\nSee [NN Home](https://x.y/z) now.\n", "title": "T", "revision_id": "REV"}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "See NN Home now", "problem": "p"}])})
+    code, out = _cli(tmp_path, ["--doc", "DOC9", "--account", "agy"], job_runner=jr, runner=runner)
+    assert seen["cmd"] == ["/bin/nn-gdocs", "--account", "agy", "read", "DOC9"]
+    assert code == 1
+    assert json.loads(out.read_text())[0] == {"op": "comment", "doc": "DOC9", "find": "See NN Home now", "text": "Cold read (fast-clarify): p"}
+    assert "[NN Home]" not in jr.calls[0] and "## Head" not in jr.calls[0]
+
+
+def test_doc_read_failure_is_an_error_naming_the_check(tmp_path, capsys):
+    def runner(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, "", "not found\n")
+
+    code, out = _cli(tmp_path, ["--doc", "BAD"], runner=runner)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 2 and "read BAD exited 1: not found" in result["reasons"][0] and "auth status" in result["reasons"][0]
+    assert not out.exists()
+
+
+def test_doc_read_that_cannot_start_is_an_error(tmp_path):
+    def runner(cmd, **kw):
+        raise OSError("no such file")
+
+    code, _ = _cli(tmp_path, ["--doc", "D"], runner=runner)
+    assert code == 2
+
+
+def test_missing_and_empty_files_are_errors(tmp_path):
+    assert _cli(tmp_path, ["--file", str(tmp_path / "nope.md")])[0] == 2
+    empty = tmp_path / "empty.md"
+    empty.write_text("  \n")
+    assert _cli(tmp_path, ["--file", str(empty)])[0] == 2
+
+
+def test_unwritable_change_list_is_an_error(tmp_path, capsys):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Alpha beta", "problem": "p"}])})
+    code = run_cold_read_change_list_write_cli(
+        ["--file", str(_doc_file(tmp_path)), "--change-list-file", str(blocker / "cl.json")],
+        runner=lambda *a, **k: None,
+        job_runner=jr,
+        nn_gdocs_bin=Path("/bin/nn-gdocs"),
+        pack_dir=tmp_path,
+    )
+    assert code == 2 and "could not write the change list" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
+    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "defect-hunt", "--dry-run"])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["dry_run"] is True and not out.exists()
+    assert result["planned_actions"][0].startswith("run the defect-hunt reader")
+
+
+def test_unexpected_exception_is_an_error(tmp_path):
+    def boom(*a, **k):
+        raise RuntimeError("kaput")
+
+    assert _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=boom)[0] == 2
+
+
+def test_bad_model_is_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        _cli(tmp_path, ["--file", "x", "--model", "-bad"])
+    assert exc.value.code == 2

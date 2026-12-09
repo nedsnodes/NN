@@ -1,0 +1,22 @@
+---
+name: cold-read
+description: Cold-read an NN doc (a Google Doc or a local file) with fresh reader mini-agents and turn their findings into a change list, triaged and then applied in bulk. Use when someone asks for a cold read or prose review, before asking Ned to review a #live or #aspirational doc, and before sending an opening brief to another agent.
+---
+
+# Cold-Read a Doc
+
+Policy (tiers, when a Full cross-family read is required, review stamps) is in NN Prose Review__runbook (docs/prose-review__runbook.md). This skill is the fast cold read.
+
+1. Run the readers. From your worktree:
+   `uv run python -m nn.mini_agents.cold_read_change_list_write --doc DOC-ID --change-list-file CHANGES.json`
+   For a local file, pass `--file PATH` instead of `--doc`. The default reader is fast-clarify. For a core spec or a doc going to Ned, add `--reader fast-clarify --reader defect-hunt`. A second reader on the same model is not a cross-family pass, so a Full read still needs one, as the runbook says.
+   - Exit 0 means the doc read clean. Go to step 4.
+   - Exit 1 means the findings are in CHANGES.json. The output's unplaced list holds findings whose anchors could not be placed; read them too.
+   - Exit 2 means an error. Follow the instruction in the output's reasons.
+2. Triage CHANGES.json. It is raw: about half of a reader's findings are minor, and about 1 in 10 is wrong.
+   - Read the doc's open comment threads (`nn-gdocs --account ACCOUNT read DOC-ID`), and drop findings they already raise.
+   - Drop wrong and minor findings. Keep a finding only if a reader could be misled, blocked or left guessing.
+   - On an #edit doc, turn each clear fix into a `{"op": "replace", "find": OLD, "text": NEW}` change. Keep a finding as a comment only when its fix needs the author's or Ned's judgment.
+   - On a #suggest doc, everything stays a comment (or becomes a Suggested Edit, which the applier makes from a replace change).
+3. Apply the triaged change list: first `nn-gdocs --account ACCOUNT change-list-apply DOC-ID --changes CHANGES.json --dry-run`, then the same command without `--dry-run`. A refused change comes back with its reason: fix its anchor and send only that change again. If `nn-gdocs change-list-apply --help` fails, your nn-gdocs is older than the applier. Until it is updated, apply each change by hand with `nn-gdocs comment` or `nn-gdocs edit-replace`.
+4. Stamp `#last-fast-review: YYYY-MM-DD` in the doc's header, but only on a #live or #aspirational doc (see the runbook, step 5).
