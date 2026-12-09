@@ -408,3 +408,14 @@ def test_privacy_config_rejects_invalid_substrings(tmp_path, forbidden):
     path.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": forbidden}), encoding="utf-8")
     with pytest.raises(DocsExportError, match="forbidden_substrings"):
         load_export_config(path)
+
+
+def test_privacy_gate_allows_path_placeholders(tmp_path, capsys):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}}), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/a.md").write_text('# Header\nNever paste paths (`/Users/...`, `/home/...`).\nSearch with -S "/Users/".\n', encoding="utf-8")
+
+    run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)])
+    errors = json.loads(capsys.readouterr().out)["gate"]["errors"]
+    assert not [e for e in errors if "PRIVACY" in e]
