@@ -44,13 +44,35 @@ def _home(tmp_path: Path, records) -> TimerPaths:
 
 
 class _Runner:
-    def __init__(self, returncode=0):
+    """Fake nn-gdocs (records each entry-post) and gh (returns prs for nedsnodes/NN, none elsewhere)."""
+
+    def __init__(self, returncode=0, prs=None, gh_returncode=0):
         self.calls = []
+        self.gh_calls = []
         self.returncode = returncode
+        self.prs = prs or []
+        self.gh_returncode = gh_returncode
 
     def __call__(self, argv, **kwargs):
+        if argv[0] == "gh":
+            self.gh_calls.append(argv)
+            prs = self.prs if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
+            return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=json.dumps(prs), stderr="gh down" if self.gh_returncode else "")
         self.calls.append(argv)
         return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="boom" if self.returncode else "")
+
+
+def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, title="tool: a change"):
+    return {
+        "number": number,
+        "title": title,
+        "url": f"https://github.com/nedsnodes/NN/pull/{number}",
+        "author": {"login": "mac-claude"},
+        "isDraft": draft,
+        "headRefOid": "abcdef1234",
+        "commits": [{"committedDate": committed}],
+        "reviews": [{"author": {"login": login}, "commit": {"oid": oid}} for login, oid in reviews],
+    }
 
 
 def _run(paths, runner, argv=None, now=NOW, capsys=None):
@@ -140,3 +162,55 @@ def test_usage_error_exits_2():
     with pytest.raises(SystemExit) as exc:
         run_transcript_sweep_timer_cli(["--nope"])
     assert exc.value.code == 2
+
+
+def test_stuck_review_is_posted_to_agy_and_nn_leader_once(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    runner = _Runner(prs=[_pr()])
+    code, out = _run(paths, runner, capsys=capsys)
+    assert (code, out["output_state"]) == (1, "posted")
+    assert [(pr["number"], pr["waiting_minutes"]) for pr in out["new_stuck_reviews"]] == [(7, 60)]
+    argv = runner.calls[0]
+    assert argv[argv.index("--to") + 1] == "agy,nn-leader"
+    assert "https://github.com/nedsnodes/NN/pull/7" in argv[-1] and "60 min" in argv[-1]
+    code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
+    assert (code, out["new_stuck_reviews"]) == (0, [])
+    assert len(runner.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "pr",
+    [
+        _pr(committed="2026-12-09T01:45:00Z"),  # only 15 minutes old
+        _pr(reviews=[("ubuntu-claude", "abcdef1234")]),  # another account reviewed the latest head
+        _pr(draft=True),
+        _pr(title="DO NOT MERGE: canary"),
+    ],
+)
+def test_not_stuck(tmp_path, capsys, pr):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    code, out = _run(paths, _Runner(prs=[pr]), capsys=capsys)
+    assert (code, out["new_stuck_reviews"]) == (0, [])
+
+
+def test_author_review_or_review_of_an_old_head_does_not_count(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    pr = _pr(reviews=[("mac-claude", "abcdef1234"), ("ubuntu-claude", "0ld0ld0")])
+    code, out = _run(paths, _Runner(prs=[pr]), capsys=capsys)
+    assert (code, [p["number"] for p in out["new_stuck_reviews"]]) == (1, [7])
+
+
+def test_gh_failure_is_a_warning_not_an_error(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    code, out = _run(paths, _Runner(gh_returncode=1), capsys=capsys)
+    assert (code, out["output_state"]) == (0, "nothing_to_judge")
+    assert any("couldn't list open PRs in nedsnodes/NN" in w and "gh down" in w for w in out["warnings"])
+
+
+def test_failed_stuck_review_post_retries_next_run(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    code, out = _run(paths, _Runner(returncode=2, prs=[_pr()]), capsys=capsys)
+    assert (code, out["output_state"]) == (2, "error") and "agy,nn-leader" in out["reasons"][0]
+    runner = _Runner(prs=[_pr()])
+    code, out = _run(paths, runner, now=NOW + timedelta(minutes=5), capsys=capsys)
+    assert code == 1 and len(runner.calls) == 1
