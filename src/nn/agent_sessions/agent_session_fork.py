@@ -25,9 +25,18 @@ never changed. Steps:
      in ~/.claude/projects, so it can be read or resumed later.
 
 Output is one JSON object on stdout: output_state "forked" (exit 0; with the
-fork's session ID, result, cost and usage, and the source's context size),
+fork's session ID, result, usage and the source's context size),
 "fork_failed" (exit 1; claude ran but reported an error or exited non-zero) or
 "error" (exit 2). --dry-run reports the source and the command and writes nothing.
+
+Cost: claude's total_cost_usd (passed through as is) also counts the source
+session's earlier responses, so it overstates a fork's cost many times over.
+fork_own_usage is the fork's own: tokens and cost_usd of the responses in the
+fork transcript that the source transcript doesn't have, each counted once.
+Subagent responses are in their own transcripts and are not counted. A fork
+stays cheap only when its cached prefix matches the source's: build the source
+with the same --tools, --system-prompt and --json-schema as its forks (a
+--json-schema adds a tool, so a fork that adds one rewrites the whole context).
 """
 
 from __future__ import annotations
@@ -46,6 +55,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
+
+from nn.claude_api_price__shared import price_turn
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
 AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork"
@@ -96,6 +107,46 @@ def measure_transcript_context_tokens(transcript: Path) -> int:
             if isinstance(message, dict) and isinstance(message.get("usage"), dict):
                 usage = message["usage"]
     return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, dict]]:
+    """Each API response in transcript, by message id: its model and the usage on its last record (the final count)."""
+    responses: dict[str, tuple[str | None, dict]] = {}
+    with transcript.open(encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = record.get("message") if isinstance(record, dict) and record.get("type") == "assistant" else None
+            if isinstance(message, dict) and message.get("id") and isinstance(message.get("usage"), dict):
+                responses[message["id"]] = (message.get("model"), message["usage"])
+    return responses
+
+
+def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path) -> tuple[dict, list[str]]:
+    """The fork's own tokens and cost: responses in the fork transcript that the source transcript doesn't have.
+
+    claude's total_cost_usd for a fork also counts the source session's earlier
+    responses, which the fork transcript replays; this counts only the new ones.
+    Returns the usage and any warnings (a model with no known price is counted as $0).
+    """
+    source_ids = set(read_assistant_responses(source_transcript))
+    usage = dict.fromkeys(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"), 0)
+    usage.update(requests=0, cost_usd=0.0)
+    unpriced: set[str] = set()
+    for message_id, (model, response_usage) in read_assistant_responses(fork_transcript).items():
+        if message_id in source_ids:
+            continue
+        usage["requests"] += 1
+        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
+            usage[key] += int(response_usage.get(key) or 0)
+        if price_turn(model, {"output_tokens": 1_000_000}) == 0:
+            unpriced.add(str(model))
+        usage["cost_usd"] += price_turn(model, response_usage)
+    usage["cost_usd"] = round(usage["cost_usd"], 4)
+    warnings = [f"no price known for model {model}; its responses count as $0 in fork_own_usage.cost_usd" for model in sorted(unpriced)]
+    return usage, warnings
 
 
 def find_source_commit(transcript: Path, paths: AgentSessionForkPaths, run: Runner) -> str:
@@ -221,11 +272,19 @@ def fork_agent_session(
         fork_transcript=str(paths.project_dir(worktree) / f"{fork_session_id}.jsonl") if fork_session_id else None,
         result=result.get("result"),
         total_cost_usd=result.get("total_cost_usd"),
+        fork_own_usage=None,
         duration_ms=result.get("duration_ms"),
         num_turns=result.get("num_turns"),
         usage=result.get("usage"),
         structured_output=result.get("structured_output"),
     )
+    fork_transcript = paths.project_dir(worktree) / f"{fork_session_id}.jsonl" if fork_session_id else None
+    if fork_transcript is not None:
+        try:
+            output["fork_own_usage"], warnings = measure_fork_own_usage(fork_transcript, transcript)
+            output["warnings"].extend(warnings)
+        except OSError as error:
+            output["warnings"].append(f"could not read the fork transcript to measure its own cost: {error}")
     if done.returncode != 0 or result.get("is_error") or not fork_session_id:
         output["reasons"].append(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
         return "fork_failed"
