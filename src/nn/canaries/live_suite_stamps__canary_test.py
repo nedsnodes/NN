@@ -1,0 +1,19 @@
+"""Canary: every live-test suite has run within the last 8 days, so a stopped timer can't fail silently."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from nn.canaries.canary__shared import validate_live_suite_stamp_age
+from nn.live_tests.live_test_result__shared import live_test_last_run_stamp
+from nn.live_tests.live_test_timer_run.live_test_timer_run import LIVE_TEST_SUITES
+
+RESULTS_FOLDER = Path.home() / ".local" / "state" / "nn-tests"
+
+
+@pytest.mark.parametrize("suite", [suite.name for suite in LIVE_TEST_SUITES])
+def test_live_suite_ran_recently(suite: str) -> None:
+    validate_live_suite_stamp_age(suite, live_test_last_run_stamp(RESULTS_FOLDER, suite), datetime.now(UTC))
