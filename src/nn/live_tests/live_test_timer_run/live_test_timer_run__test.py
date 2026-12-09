@@ -139,3 +139,12 @@ def test_a_suite_that_hangs_past_the_backstop_is_an_error(paths, capsys) -> None
 
     code, out = main([], paths=paths, run=hang, clock=lambda: NOW, python="PY"), json.loads(capsys.readouterr().out)
     assert code == 2 and "check tmux ls" in out["reasons"][0]
+
+
+def test_an_unexpected_crash_is_an_error_json_not_exit_1(paths, capsys) -> None:
+    def boom(cmd, **kwargs):
+        raise RuntimeError("kaboom")
+
+    code = main([], paths=paths, run=boom, clock=lambda: NOW, python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["output_state"] == "error" and "unexpected RuntimeError: kaboom" in out["reasons"][0]
