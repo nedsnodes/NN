@@ -12,7 +12,7 @@ Isolation (NN Test Systems__hld §4.4): every NN tool runs from the dedicated ch
 SHA under test (default: origin/main); the test config (--config) names a test Drive folder and test
 scratchpad, which the trial agent's park, its helper and the resume daemon all use; the resume daemon runs
 --once with its own state file; one run at a time (a lock file); teardown kills tmux sessions NAME and
-NAME-park whatever happens; the whole run stops after 30 minutes.
+NAME-park whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
 The driver plays nn-leader's part on the test scratchpad. Before each park or hand-off it rewrites the first
 line of the trial agent's state doc (Status and cursor) itself, then posts an entry asking the agent to run
@@ -442,7 +442,6 @@ def run_live_test_late_entry(live: LiveTestRun) -> None:
     live.step = "late_entry"
     old_pid = check_live_test_claude_alive(live)
     offset = park_log_size(live)
-    before = live.hellos()
     request_live_test_park(live, hand_off=False, step="late_entry")
     live.post("Late entry: this arrived after your park request. When you start again, post your hello and wait.", sender=LIVE_TEST_LATE_SENDER)
     name = live.settings.name
@@ -500,7 +499,6 @@ def run_live_test_hand_off(live: LiveTestRun) -> None:
     live.step = "hand_off"
     old_pid = check_live_test_claude_alive(live)
     offset = park_log_size(live)
-    before = live.hellos()
     request_live_test_park(live, hand_off=True, step="hand_off")
     name = live.settings.name
     live.timings["hand_off_new_session_s"] = live.wait_until(

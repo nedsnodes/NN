@@ -490,3 +490,46 @@ def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
     world.faults["armed"] = True
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail" and any("couldn't kill tmux sessions ['nn-lifecycle-trial']" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("post", "needle"),
+    [
+        (_answer(2), "nn-gdocs exit 2"),
+        (_raise(subprocess.TimeoutExpired("nn-gdocs", 120)), "timed out"),
+    ],
+)
+def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, capsys, post, needle) -> None:
+    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "REAL-SCRATCH" in c, post))
+    _, out = _run(paths, world, capsys)
+    assert out["output_state"] == "fail"
+    assert any("couldn't post the alert to nn-leader" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
+
+
+def test_an_alert_config_lost_mid_run_is_a_warning(paths, capsys) -> None:
+    def lose_config(world, cmd):
+        if cmd[:2] == ["tmux", "kill-session"]:  # teardown: the run is over, the alert comes next
+            paths.alert_config.unlink(missing_ok=True)
+
+    _, out = _run(paths, FakeLifecycle(no_hello=True, override=lose_config), capsys)
+    assert any("couldn't post the alert" in w for w in out["warnings"]), out["warnings"]
+
+
+@pytest.mark.parametrize("content", [None, "{}"])
+def test_a_missing_or_empty_alert_config_is_refused(paths, capsys, content) -> None:
+    if content is None:
+        paths.alert_config.unlink()
+    else:
+        paths.alert_config.write_text(content, encoding="utf-8")
+    out = _input_error(paths, capsys)
+    assert "can't read the alert scratchpad" in out["reasons"][0]
+
+
+def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> None:
+    def started_nothing(world, cmd):
+        if _is_tool("named_agent_start")(cmd):
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "started"}), "")
+        return None
+
+    code, out = _run(paths, FakeLifecycle(override=started_nothing), capsys)
+    assert code == 1 and out["failed_step"] == "start" and "doesn't exist" in out["reasons"][0]
