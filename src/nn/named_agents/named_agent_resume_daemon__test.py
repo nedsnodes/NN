@@ -26,6 +26,9 @@ from nn.named_agents.named_agent_resume_daemon import (
 )
 from nn.named_agents.named_agent_start import NamedAgentStartPaths
 
+# named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
+GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
+
 
 def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-claude") -> NamedAgentStartPaths:
     paths = NamedAgentStartPaths(
@@ -82,6 +85,8 @@ class _FakeTmuxRunner:
             self.sessions.add(name)
             self.started_order.append(name)
             return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "git" and "config" in cmd:  # named_agent_start's git-author step: already set
+            return subprocess.CompletedProcess(cmd, 0, GIT_AUTHOR_ALREADY_SET[cmd[-1]], "")
         raise AssertionError(f"Unexpected command: {cmd}")
 
 

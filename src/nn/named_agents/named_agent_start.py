@@ -5,9 +5,10 @@ Usage (from any folder):
 
 It checks that the agent's worktree (~/NN-worktrees/NAME), its instructions
 (~/.config/nn-agents/NAME__instructions.md) and the account's GitHub token
-(~/.config/nedsnodes/GITHUB_ACCOUNT.token) exist, pre-answers Claude Code's
-start-up screens in ~/.claude.json, and starts a detached tmux session named
-NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
+(~/.config/nedsnodes/GITHUB_ACCOUNT.token) exist, sets the worktree's own git
+author to GITHUB_ACCOUNT (named_agent_worktree_git_author_write.py), pre-answers
+Claude Code's start-up screens in ~/.claude.json, and starts a detached tmux
+session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
 reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
@@ -23,12 +24,12 @@ Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
 
 Output is one JSON object on stdout: output_state "started" (with name,
-account, worktree and whether the presets were written), "already_running"
+account, worktree and whether the git author and the presets were written), "already_running"
 (NAME's tmux session exists; nothing changed) or "error" (with the reasons).
 Exit 0 for started, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
-session, reports whether it would write the presets and the tmux command it
-would run, and writes and starts nothing. The --inside-tmux run prints nothing.
+session, reports whether it would write the git author or the presets and the
+tmux command it would run, and writes and starts nothing. The --inside-tmux run prints nothing.
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ from typing import NoReturn
 from nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
+)
+from nn.named_agents.named_agent_worktree_git_author_write import (
+    NamedAgentWorktreeGitAuthorError,
+    write_named_agent_worktree_git_author,
 )
 
 NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
@@ -83,9 +88,10 @@ class NamedAgentStartPaths:
 class NamedAgentStartError(Exception):
     """A launch input is missing or unusable, or tmux failed; the message says which and what to do."""
 
-    def __init__(self, message: str, *, presets_written: bool = False) -> None:
+    def __init__(self, message: str, *, presets_written: bool = False, git_author_written: bool = False) -> None:
         super().__init__(message)
         self.presets_written = presets_written
+        self.git_author_written = git_author_written
 
 
 class NamedAgentAlreadyRunningError(NamedAgentStartError):
@@ -98,6 +104,7 @@ class NamedAgentStartResult:
 
     presets_written: bool
     tmux_command: list[str]
+    git_author_written: bool = False
 
 
 def build_named_agent_first_prompt(name: str) -> str:
@@ -167,7 +174,7 @@ def start_named_agent(
     *,
     dry_run: bool = False,
 ) -> NamedAgentStartResult:
-    """Check the inputs, write the Claude Code presets, and start NAME's tmux session.
+    """Check the inputs, set the worktree's git author, write the Claude Code presets, and start NAME's tmux session.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
@@ -180,17 +187,24 @@ def start_named_agent(
         raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
         raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+    token = paths.github_token(account).read_text(encoding="utf-8").strip()
+    try:
+        git_author_written = write_named_agent_worktree_git_author(paths.worktree(name), account, token, run=run, dry_run=dry_run)
+    except NamedAgentWorktreeGitAuthorError as error:
+        raise NamedAgentStartError(f"{error} Nothing else was written and no agent was started.") from error
     try:
         presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
     except ClaudeJsonNotAJsonObjectError as error:
         raise NamedAgentStartError(
             f"{error}. It holds the Claude Code login, so it was left unchanged and no agent "
-            "was started. Ask Ned to restore it from the newest good copy in ~/.claude/backups/."
+            "was started. Ask Ned to restore it from the newest good copy in ~/.claude/backups/.",
+            git_author_written=git_author_written,
         ) from error
     except OSError as error:
         raise NamedAgentStartError(
             f"could not write {paths.claude_json} ({error}); it was left unchanged and no agent "
-            "was started. Make the file and its folder writable, or free disk space."
+            "was started. Make the file and its folder writable, or free disk space.",
+            git_author_written=git_author_written,
         ) from error
     tmux_command = build_named_agent_tmux_command(name, account, paths, python)
     if not dry_run:
@@ -199,8 +213,9 @@ def start_named_agent(
             raise NamedAgentStartError(
                 f"tmux could not start session {name}: {started.stderr.strip()}",
                 presets_written=presets_written,
+                git_author_written=git_author_written,
             )
-    return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command)
+    return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command, git_author_written=git_author_written)
 
 
 def exec_named_agent_claude(
@@ -291,19 +306,32 @@ def main(
             output.update(output_state="already_running", reasons=[str(error)])
             return print_named_agent_start_output(output, f"already_running: {error}")
         except NamedAgentStartError as error:
-            output.update(changed=error.presets_written, presets_written=error.presets_written, reasons=[str(error)])
+            output.update(
+                changed=error.presets_written or error.git_author_written,
+                presets_written=error.presets_written,
+                git_author_written=error.git_author_written,
+                reasons=[str(error)],
+            )
             return print_named_agent_start_output(output, f"error: {error}")
         output.update(output_state="started", changed=True, tmux_command=result.tmux_command)
         if not args.dry_run:
             output.update(
                 presets_written=result.presets_written,
+                git_author_written=result.git_author_written,
                 watch=f"tmux attach -t {args.name} (detach Ctrl-b d), or open {args.name} in claude.ai Remote Control",
             )
         else:
-            output.update(presets_written=False, presets_needed=result.presets_written)
-            output["planned_actions"] = ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else []) + [
-                f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
-            ]
+            output.update(
+                presets_written=False,
+                presets_needed=result.presets_written,
+                git_author_written=False,
+                git_author_needed=result.git_author_written,
+            )
+            output["planned_actions"] = (
+                ([f"set the git author of {paths.worktree(args.name)} to {args.account}"] if result.git_author_written else [])
+                + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
+                + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
+            )
         return print_named_agent_start_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         hint = (
@@ -317,6 +345,7 @@ def main(
             output_state="error",
             changed=changed_or_unknown,
             presets_written=changed_or_unknown,
+            git_author_written=changed_or_unknown,
             reasons=[reason],
         )
         return print_named_agent_start_output(output, f"error: {reason}")
