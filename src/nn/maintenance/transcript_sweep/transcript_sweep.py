@@ -50,7 +50,8 @@ _FILE_WRITE = re.compile(
     r"(?<![0-9&])>>?\s*\S|\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
 _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
-_MERGE_TOKEN = re.compile(r"ned-review-merge\.token")
+# Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
+_MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 _CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
