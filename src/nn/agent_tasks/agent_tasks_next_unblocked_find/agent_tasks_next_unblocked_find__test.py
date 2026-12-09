@@ -92,6 +92,15 @@ def test_parse_reads_the_table_as_it_stands_before_pending_suggestions():
     assert [(t.task_id, t.state) for t in tasks] == [("a", "agent_task_priced")]
 
 
+def test_parse_skips_a_suggested_row_wrapped_cell_by_cell():
+    text = (
+        HEADER + "| a | A | agy | $agent_task_priced | none | 2 | 1 | x |\n"
+        "| [+SUGGESTED_INS:b] | [+SUGGESTED_INS:B] | [+SUGGESTED_INS:agy] | [+SUGGESTED_INS:$agent_task_priced] | [+SUGGESTED_INS:none] | [+SUGGESTED_INS:9] | [+SUGGESTED_INS:1] | [+SUGGESTED_INS:y] |\n"
+        "| c | C | agy | $agent_task_priced | none | 3 | 1 | z |\n"
+    )
+    assert [t.task_id for t in parse_agent_tasks_table(text)] == ["a", "c"]
+
+
 def test_parse_accepts_multiple_blockers_linked_ids_and_bare_state():
     text = HEADER + "| a | A | agy | agent_task_done | none | 1 | 1 | x |\n| b | B | agy | priced | none | 1 | 1 | x |\n"
     with pytest.raises(AgentTasksError, match='"priced" is not one of'):
@@ -167,6 +176,14 @@ def test_find_breaks_ratio_ties_by_tasks_blocked_then_id():
         "| w | W | agy | $agent_task_proposed | z |  |  | x |\n"
     )
     assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text)).tasks] == ["z", "x", "y"]
+
+
+def test_find_treats_ratios_equal_to_two_places_as_ties():
+    text = (
+        HEADER
+        + "| a | A | agy | $agent_task_priced | none | 3 | 1 | x |\n| b | B | agy | $agent_task_priced | none | 0.3 | 0.1 | x |\n| c | C | agy | $agent_task_proposed | b |  |  | x |\n"
+    )
+    assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text)).tasks] == ["b", "a"]
 
 
 def test_find_lists_unpriced_tasks_last_with_warning():

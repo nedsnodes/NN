@@ -220,7 +220,7 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
     open_blockers = {task.task_id: [b for b in task.blocked_by if by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks}
     candidates = [task for task in open_tasks if (owner is None or task.owner == owner)]
     unblocked = [task for task in candidates if not open_blockers[task.task_id]]
-    priced = sorted((t for t in unblocked if t.ratio is not None), key=lambda t: (-(t.ratio or 0.0), -len(blocking[t.task_id]), t.task_id))
+    priced = sorted((t for t in unblocked if t.ratio is not None), key=lambda t: (-round(t.ratio or 0.0, 2), -len(blocking[t.task_id]), t.task_id))
     unpriced = sorted((t for t in unblocked if t.ratio is None), key=lambda t: t.task_id)
     result = AgentTasksFindResult(owner=owner)
     for task in [*priced, *unpriced]:
@@ -307,7 +307,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--owner", default=None, help="Only tasks owned by this named agent (exact match; use 'unclaimed' for unowned tasks).")
     parser.add_argument("--doc-id", default=None, help=f"NN Agent Tasks doc ID; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
     parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
-    parser.add_argument("--account", default=None, help="nn-gdocs account to read with (default: nn-gdocs's own default).")
+    parser.add_argument("--account", default=None, help="nn-gdocs account to read with, e.g. claude (required unless NN_GDOCS_ACCOUNT is set).")
     parser.add_argument("--nn-gdocs-bin", default=None, help="Path to the nn-gdocs CLI (default: NN_GDOCS_BIN, the nn-gdocs venv, or PATH).")
     return parser
 
