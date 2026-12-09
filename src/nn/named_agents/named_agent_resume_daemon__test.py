@@ -394,33 +394,55 @@ def test_immediate_post_start_save_survives_uncaught_mid_tick_crash_with_no_new_
 
 def test_state_save_error_inside_poll_loop_exits_immediately_and_startup_error_saves_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """_StateSaveError inside the poll loop propagates immediately (never retried as a transient poll error),
-    and a mid-startup tmux error after waking agent-a still persists agent-a before exiting 2."""
+    and a mid-startup tmux error after a wake_failed removal still persists state before exiting 2."""
     agents = ["agent-a", "agent-b"]
     cfg = _make_config(agents, max_live=5, cooldown=0.0)
     paths = _make_start_paths(tmp_path, agents)
     t0 = "[2026-12-08 15:00 PST — agy] init\n"
     t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Wake both.\n"
 
-    # 1. _StateSaveError inside poll loop must re-raise immediately (not be swallowed into transient errors).
+    # 1. Fail ONLY the 2nd write (writes[0] == 2) so removing `except _StateSaveError: raise` would let the
+    #    caught-error handler's save succeed and swallow it as a transient error; also verify 'woke' was emitted first.
     state_disk_full = tmp_path / "disk-full.json"
     real_write = mod._write_json_atomically
     writes = [0]
 
-    def fail_second_write(path: Path, payload: dict[str, Any]) -> None:
+    def fail_only_second_write(path: Path, payload: dict[str, Any]) -> None:
         writes[0] += 1
-        if writes[0] >= 2:
+        if writes[0] == 2:
             raise OSError("no space left on device")
         real_write(path, payload)
 
-    monkeypatch.setattr(mod, "_write_json_atomically", fail_second_write)
-    with pytest.raises(mod._StateSaveError, match="no space left on device"):
-        _drive_daemon([t0, t1, t1], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), state_file=state_disk_full)
-    monkeypatch.setattr(mod, "_write_json_atomically", real_write)
+    monkeypatch.setattr(mod, "_write_json_atomically", fail_only_second_write)
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    idx = [0]
+    texts = [t0, t1, t1]
 
-    # 2. Startup pass error after waking agent-a saves state before returning exit 2.
+    def _sleep(_dt: float) -> None:
+        idx[0] += 1
+
+    with pytest.raises(mod._StateSaveError, match="no space left on device"):
+        run_named_agent_resume_daemon(
+            config=cfg,
+            read_scratchpad=lambda: texts[idx[0]],
+            paths=paths,
+            run=_FakeTmuxRunner(),
+            interval=1.0,
+            state_file=state_disk_full,
+            out=out_buf,
+            err=err_buf,
+            sleep=_sleep,
+        )
+    monkeypatch.setattr(mod, "_write_json_atomically", real_write)
+    emitted_before_save_err = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
+    assert [e["kind"] for e in emitted_before_save_err] == ["woke"]
+    assert "transient error" not in err_buf.getvalue() and "poll_outage" not in out_buf.getvalue()
+
+    # 2. Startup pass: agent-a hits wake_failed (removed from pending_wakes, NOT saved by post-start save),
+    #    then agent-b's park check raises OSError. Only the startup error handler's save persists agent-a's removal!
     startup_state = tmp_path / "startup-err.json"
     _drive_daemon([t0], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), state_file=startup_state, once=True)
-    base_tmux = _FakeTmuxRunner()
+    base_tmux = _FakeTmuxRunner(fail_start_for={"agent-a"})
 
     def startup_flaky_tmux(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess:
         if cmd[:3] == ["tmux", "has-session", "-t"] and cmd[3] == "=agent-b-park":
@@ -429,9 +451,9 @@ def test_state_save_error_inside_poll_loop_exits_immediately_and_startup_error_s
 
     rc_start, ev_start, _ = _drive_daemon([t1], config=cfg, paths=paths, tmux=startup_flaky_tmux, state_file=startup_state, once=True)  # type: ignore[arg-type]
     assert rc_start == 2
-    assert [e["kind"] for e in ev_start] == ["woke", "error"]
+    assert [e["kind"] for e in ev_start] == ["wake_failed", "error"]
     saved_start = json.loads(startup_state.read_text(encoding="utf-8"))
-    assert "agent-a" in saved_start["wake_timestamps"] and "agent-a" not in saved_start["pending_wakes"] and "agent-b" in saved_start["pending_wakes"]
+    assert "agent-a" not in saved_start["pending_wakes"] and "agent-b" in saved_start["pending_wakes"]
 
 
 def test_dry_run_changed_semantics_first_run_output_and_once_exits_when_idle(tmp_path: Path) -> None:

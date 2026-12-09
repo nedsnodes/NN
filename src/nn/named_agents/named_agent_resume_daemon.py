@@ -825,8 +825,6 @@ def run_named_agent_resume_daemon(
                 if not dry_run:
                     state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
                     state.global_wake_timestamps.append(now_ts)
-                    # Persist immediately after every successful start so a later mid-tick error can never double-wake.
-                    _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 _emit(
                     {
                         "kind": "woke",
@@ -841,6 +839,10 @@ def run_named_agent_resume_daemon(
                         "timestamp_utc": _utc_now_iso(),
                     }
                 )
+                if not dry_run:
+                    # Persist immediately after emitting 'woke' so a partial failure reports the started agent
+                    # and a later mid-tick error can never double-wake.
+                    _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 emitted_any = True
 
             return emitted_any
