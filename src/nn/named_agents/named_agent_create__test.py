@@ -354,3 +354,51 @@ def test_unexpected_exception_is_an_error_exit_2_with_a_resume_hint(paths, capsy
     assert code == 2 and output["output_state"] == "error"
     assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
     assert "--dry-run" in output["reasons"][0]
+
+
+@pytest.mark.parametrize("failing", ["new-session", "gh"])
+def test_start_failure_is_an_error_that_lists_the_steps_already_done(paths, capsys, failing):
+    gh_calls = []
+
+    def fail(command):
+        if failing == "new-session" and command[:2] == ["tmux", "new-session"]:
+            return answer(command, 1, "", "tmux said no")
+        if failing == "gh" and command[:1] == ["git"] and "config" in command:  # git author unset, so start asks GitHub
+            return answer(command, 1 if "--get" in command else 0)
+        if failing == "gh" and command[0] == "gh":
+            gh_calls.append(command)  # the first call is create's identity check; the second is start's git-author lookup
+            return answer(command, 1, "", "bad credentials") if len(gh_calls) > 1 else None
+        return None
+
+    code, output = run_main(capsys, paths, PatchedWorld(paths, fail))
+    assert code == 2 and output["reasons"][0].startswith("named_agent_start failed:")
+    assert output["done"][-1].startswith("export the instructions doc")
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(2, "No such file", "uv"), subprocess.TimeoutExpired(["uv", "sync"], 600)])
+def test_uv_missing_or_hung_is_reported(paths, capsys, error):
+    def fail(command):
+        if command[0] == "uv":
+            raise error
+
+    code, output = run_main(capsys, paths, PatchedWorld(paths, fail))
+    assert code == 2 and output["reasons"][0].startswith("uv sync failed to run")
+
+
+@pytest.mark.parametrize("config", [None, "not json", "[]", json.dumps({"folder_id": "F"})])
+def test_missing_or_bad_config_is_an_error_before_any_write(paths, capsys, config):
+    if config is None:
+        paths.config.unlink()
+    else:
+        paths.config.write_text(config)
+    world = FakeWorld(paths)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and str(paths.config) in output["reasons"][0]
+    assert world.writes() == []
+
+
+@pytest.mark.parametrize("verb", ["list-folder", "export"])
+def test_nn_gdocs_failure_is_reported_with_its_cause(paths, capsys, verb):
+    world = PatchedWorld(paths, lambda c: answer(c, 2, "", "Drive API 503") if verb in c else None)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and f"nn-gdocs {verb} exited 2: Drive API 503" in output["reasons"][0]

@@ -130,3 +130,13 @@ def test_a_hung_gh_is_reported(repo_and_worktree):
 
     with pytest.raises(NamedAgentWorktreeGitAuthorError, match="gh api user timed out after 30s"):
         write_named_agent_worktree_git_author(worktree, "mac-claude", "t", run=run, environment={})
+
+
+def test_a_hung_git_is_reported(repo_and_worktree):
+    _, worktree = repo_and_worktree
+
+    def run(command, **options):
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    with pytest.raises(NamedAgentWorktreeGitAuthorError, match="git config .* failed to run"):
+        write_named_agent_worktree_git_author(worktree, "mac-claude", "t", run=run, environment={})
