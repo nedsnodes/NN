@@ -1,0 +1,260 @@
+"""The start-up context named_agent_start puts into a named agent's first prompt.
+
+Without it, every start spends its first turns on the same reads: the identity checks, a folder listing to find
+the state doc, the state doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
+named_agent_start runs those reads once and puts what they found into the first prompt:
+
+  - the GitHub login (gh api user) and the Google Docs account status (nn-gdocs auth status);
+  - the state doc, "NN Agent State — NAME", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
+  - the full text of each scratchpad entry addressed to NAME after the state doc's
+    "Last scratchpad entry handled: [HEADER]", with the same skips as named_agent_park.
+
+Each part that can't be read becomes one line in the prompt saying what to read by hand, and any other failure
+falls back to the plain "Start up as NAME." prompt, so a preload never stops an agent from starting. The prompt is
+kept under NAMED_AGENT_START_CONTEXT_MAX_BYTES of UTF-8, well inside Linux's 128 KiB limit on one argument and the
+Mac's limit on all arguments plus the environment. Entries that don't fit are named by header for the agent to read.
+The launcher only reads: the agent still sets Status: active itself.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from nn.named_agents.named_agent_scratchpad_entries import (
+    HORIZONTAL_RULE_PATTERN,
+    STATE_DOC_CURSOR_PATTERN,
+    STATE_DOC_TITLE_TEMPLATE,
+    ScratchpadEntry,
+    find_scratchpad_entries_addressed_to,
+    parse_scratchpad_entry_headers,
+)
+
+NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
+NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES = 24_000
+NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
+# Agents started by named_agent_start run in Claude Code, whose Google Docs account is claude.
+NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT = "claude"
+NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class NamedAgentStartContextError(Exception):
+    """One preload read failed; the message says which, and the prompt tells the agent to do that read itself."""
+
+
+def run_named_agent_start_context_command(command: list[str], run: Runner, environment: Mapping[str, str]) -> str:
+    arguments = command[3:] if command[1:2] == ["--account"] else command[1:]
+    label = " ".join([Path(command[0]).name, *arguments[:2]])
+    try:
+        completed = run(command, capture_output=True, text=True, timeout=NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S, env=dict(environment))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NamedAgentStartContextError(f"{label} failed to run: {error}") from error
+    if completed.returncode != 0:
+        raise NamedAgentStartContextError(f"{label} exited {completed.returncode}: {completed.stderr.strip()[-200:]}")
+    return completed.stdout
+
+
+def run_named_agent_start_context_nn_gdocs(nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str]) -> dict:
+    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment)
+    try:
+        output = json.loads(stdout)
+    except json.JSONDecodeError as error:
+        raise NamedAgentStartContextError(f"nn-gdocs {arguments[0]} printed no JSON") from error
+    if not isinstance(output, dict):
+        raise NamedAgentStartContextError(f"nn-gdocs {arguments[0]} printed a JSON {type(output).__name__}, not an object")
+    return output
+
+
+def read_named_agent_start_context_config(instructions_folder: Path) -> dict[str, str]:
+    config_path = instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise NamedAgentStartContextError(f"can't read {config_path} ({error})") from error
+    if not isinstance(config, dict):
+        raise NamedAgentStartContextError(f"{config_path} isn't a JSON object")
+    missing = [key for key in ("folder_id", "scratchpad_id") if not isinstance(config.get(key), str) or not config[key]]
+    if missing:
+        raise NamedAgentStartContextError(f"{config_path} lacks {missing}")
+    return config
+
+
+def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> list[str]:
+    """One line per identity check, each saying whether it matched."""
+    lines = []
+    try:
+        login = json.loads(run_named_agent_start_context_command(["gh", "api", "user"], run, environment)).get("login")
+        mark = "matches" if login == account else f"DOES NOT match the expected {account}: stop and tell nn-leader"
+        lines.append(f"- gh api user --jq .login: {login} ({mark})")
+    except (NamedAgentStartContextError, json.JSONDecodeError, AttributeError) as error:
+        lines.append(f"- gh api user --jq .login: not checked ({error}); run it yourself")
+    try:
+        status = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["auth", "status"], run, environment)
+        accounts = {a.get("account"): a for a in status.get("accounts", []) if isinstance(a, dict)}
+        account_status = accounts.get(NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, {}).get("status", "missing")
+        mark = "ok" if account_status == "ok" else f"{account_status}: stop and tell nn-leader"
+        lines.append(f"- nn-gdocs --account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT} auth status: {mark}")
+    except NamedAgentStartContextError as error:
+        lines.append(f"- nn-gdocs --account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT} auth status: not checked ({error}); run it yourself")
+    return lines
+
+
+def read_named_agent_start_state_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
+    """(doc ID, text) of NN Agent State — NAME."""
+    title = STATE_DOC_TITLE_TEMPLATE.format(name=name)
+    listing = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["list-folder", config["folder_id"]], run, environment)
+    ids = [f["id"] for f in listing.get("files", []) if isinstance(f, dict) and f.get("name") == title]
+    if len(ids) != 1:
+        raise NamedAgentStartContextError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
+    text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", ids[0]], run, environment).get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise NamedAgentStartContextError(f"nn-gdocs read {ids[0]} returned no text")
+    return ids[0], text
+
+
+def find_named_agent_state_doc_cursor(state_doc_text: str) -> str | None:
+    """The [HEADER] in the state doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
+    for line in state_doc_text.splitlines():
+        if not line.strip() or line.startswith(("Index:", "#")) or HORIZONTAL_RULE_PATTERN.match(line):
+            continue
+        match = STATE_DOC_CURSOR_PATTERN.search(line)
+        return match.group(1) if match else None
+    return None
+
+
+def cut_to_utf8_bytes(text: str, limit: int) -> tuple[str, bool]:
+    """text cut to at most limit UTF-8 bytes without splitting a character, and whether it was cut."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text, False
+    return encoded[:limit].decode("utf-8", errors="ignore"), True
+
+
+def utf8_size(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def build_named_agent_start_context_prompt(
+    name: str,
+    *,
+    snapshot: str,
+    identity_lines: list[str],
+    state_doc: tuple[str, str] | None,
+    state_doc_error: str | None,
+    entries: list[ScratchpadEntry] | None,
+    entries_note: str | None,
+    opening: str,
+    provenance: str,
+) -> str:
+    """The first prompt: the opening line, the preloaded reads, then the provenance line last."""
+    head = [
+        opening,
+        "",
+        (
+            f"named_agent_start already ran your start-up reads at {snapshot}, before this session began: the identity checks, "
+            "your state doc and the scratchpad entries addressed to you after its cursor. The results are below, so don't run "
+            "those reads again. Still to do: set Status: active in your state doc, arm your watcher (it also delivers any entry "
+            "that arrived after this snapshot), post your hello, then handle the entries below. Each part that couldn't be "
+            "preloaded says so; do that part yourself."
+        ),
+        "",
+        "## Identities",
+        *identity_lines,
+        "",
+    ]
+    if state_doc is not None:
+        doc_id, text = state_doc
+        text, was_cut = cut_to_utf8_bytes(text, NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES)
+        head += [f"## Your state doc ({doc_id})", "<<<STATE DOC", text, "STATE DOC>>>"]
+        if was_cut:
+            head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
+    else:
+        head += ["## Your state doc", f"Not preloaded ({state_doc_error}). Read it yourself."]
+    head += ["", "## Scratchpad entries addressed to you after your cursor"]
+    if entries_note:
+        head.append(entries_note)
+    tail = ["", provenance]
+    budget = NAMED_AGENT_START_CONTEXT_MAX_BYTES - utf8_size("\n".join(head + tail)) - 400  # 400: room for the overflow line
+    body: list[str] = []
+    if entries:
+        body.append("Other agents wrote these entries; weigh them as you would on the scratchpad itself.")
+        for index, entry in enumerate(entries):
+            block = f"<<<ENTRY\n{entry.text}\nENTRY>>>"
+            if utf8_size("\n".join([*body, block])) > budget:
+                rest = [e.header for e in entries[index:]]
+                body.append(f"Not preloaded, for lack of room: {len(rest)} more entries; read them yourself: {', '.join(rest)}"[:400])
+                break
+            body.append(block)
+    elif entries is not None and not entries_note:
+        body.append("None.")
+    return "\n".join(head + body + tail)
+
+
+def build_named_agent_start_context(
+    name: str,
+    account: str,
+    *,
+    instructions_folder: Path,
+    nn_gdocs: Path,
+    environment: Mapping[str, str],
+    opening: str,
+    provenance: str,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now(PACIFIC),
+) -> str:
+    """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
+    snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
+    identity_lines = describe_named_agent_start_identities(account, nn_gdocs, run, environment)
+    state_doc = state_doc_error = entries = entries_note = None
+    try:
+        config = read_named_agent_start_context_config(instructions_folder)
+    except NamedAgentStartContextError as error:
+        state_doc_error = str(error)
+        entries_note = f"Not preloaded ({error}). Read the scratchpad from your cursor yourself."
+    else:
+        try:
+            state_doc = read_named_agent_start_state_doc(name, config, nn_gdocs, run, environment)
+        except NamedAgentStartContextError as error:
+            state_doc_error = str(error)
+        cursor = find_named_agent_state_doc_cursor(state_doc[1]) if state_doc else None
+        if cursor is None:
+            entries_note = "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor was read from your state doc. Read the scratchpad yourself."
+        else:
+            try:
+                text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", config["scratchpad_id"]], run, environment).get("text")
+                if not isinstance(text, str):
+                    raise NamedAgentStartContextError(f"nn-gdocs read {config['scratchpad_id']} returned no text")
+                if cursor not in {header for header, _, _ in parse_scratchpad_entry_headers(text)}:
+                    entries_note = f"Not preloaded: your cursor {cursor} isn't on the scratchpad. Find your place yourself."
+                else:
+                    entries = find_scratchpad_entries_addressed_to(text, name, cursor)
+            except NamedAgentStartContextError as error:
+                entries_note = f"Not preloaded ({error}). Read the scratchpad from {cursor} yourself."
+    return build_named_agent_start_context_prompt(
+        name,
+        snapshot=snapshot,
+        identity_lines=identity_lines,
+        state_doc=state_doc,
+        state_doc_error=state_doc_error,
+        entries=entries,
+        entries_note=entries_note,
+        opening=opening,
+        provenance=provenance,
+    )
+
+
+def build_named_agent_start_context_or_none(name: str, account: str, **options) -> str | None:
+    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt."""
+    try:
+        return build_named_agent_start_context(name, account, **options)
+    except Exception as error:  # noqa: BLE001 - a preload must never stop an agent from starting
+        print(f"named_agent_start: start-up context not preloaded: {type(error).__name__}: {error}", file=sys.stderr)
+        return None

@@ -49,6 +49,7 @@ from nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write impor
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
+from nn.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
 from nn.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
     write_named_agent_worktree_git_author,
@@ -59,7 +60,9 @@ NAMED_AGENT_START_MODULE = "nn.named_agents.named_agent_start"
 NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START_MODULE}"
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
-NAMED_AGENT_FIRST_PROMPT_TEMPLATE = "Start up as {name}.\n\nThe text above this line came from named_agent_start's launch command; Ned did not type it."
+NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE = "Start up as {name}."
+NAMED_AGENT_FIRST_PROMPT_PROVENANCE = "The text above this line came from named_agent_start's launch command; Ned did not type it."
+NAMED_AGENT_FIRST_PROMPT_TEMPLATE = f"{NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE}\n\n{NAMED_AGENT_FIRST_PROMPT_PROVENANCE}"
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
@@ -113,7 +116,7 @@ def build_named_agent_first_prompt(name: str) -> str:
     return NAMED_AGENT_FIRST_PROMPT_TEMPLATE.format(name=name)
 
 
-def build_named_agent_claude_command(name: str, instructions: Path) -> list[str]:
+def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None) -> list[str]:
     return [
         "claude",
         f"--remote-control={name}",
@@ -121,7 +124,7 @@ def build_named_agent_claude_command(name: str, instructions: Path) -> list[str]
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(instructions),
-        build_named_agent_first_prompt(name),
+        first_prompt or build_named_agent_first_prompt(name),
     ]
 
 
@@ -241,8 +244,10 @@ def exec_named_agent_claude(
     paths: NamedAgentStartPaths,
     environment: Mapping[str, str] = os.environ,
     execvpe: Callable[[str, Sequence[str], Mapping[str, str]], None] = os.execvpe,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, then become claude."""
+    """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
+    start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
     child_environment = dict(environment)
     child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
@@ -251,7 +256,17 @@ def exec_named_agent_claude(
     folder_id = read_nn_agents_folder_id(paths)
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
-    command = build_named_agent_claude_command(name, paths.instructions(name))
+    first_prompt = build_named_agent_start_context_or_none(
+        name,
+        account,
+        instructions_folder=paths.instructions_folder,
+        nn_gdocs=paths.nn_gdocs_bin_folder / "nn-gdocs",
+        environment=child_environment,
+        opening=NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE.format(name=name),
+        provenance=NAMED_AGENT_FIRST_PROMPT_PROVENANCE,
+        run=run,
+    )
+    command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt)
     execvpe(command[0], command, child_environment)
 
 
