@@ -431,3 +431,23 @@ def test_token_for_another_account_stops_the_launch_before_presets_or_tmux(paths
 def test_main_tmux_failure_after_git_author_says_the_author_was_written(paths, capsys):
     code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(new_session_returncode=1))
     assert code == 2 and output["git_author_written"] is True
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        (json.dumps({"folder_id": "FOLDER", "scratchpad_id": "S"}), "FOLDER"),
+        (None, None),
+        ("{broken", None),
+        ("[]", None),
+        (json.dumps({"folder_id": ""}), None),
+    ],
+)
+def test_inside_tmux_sets_the_default_drive_folder_from_nn_agents_json(paths, capsys, config, expected):
+    if config is not None:
+        (paths.instructions_folder / "nn-agents.json").write_text(config)
+    calls = []
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env))
+    assert calls[0].get("NN_GDOCS_DEFAULT_FOLDER") == expected
+    err = capsys.readouterr().err
+    assert (err.startswith("named_agent_start: ") and "NN_GDOCS_DEFAULT_FOLDER not set" in err) == (config is not None and expected is None)
