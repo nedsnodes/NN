@@ -1,0 +1,42 @@
+{
+  "source_commit": "da21e21",
+  "note": "Each seed replaces find with replace in docs/SOURCE once. key is what a reader must notice for a hit; a finding hits a seed when it names that problem, whichever sentence of the pair it anchors on.",
+  "docs": {
+    "setup-checklist": {
+      "source": "docs/setup-checklist.md",
+      "seeds": [
+        {"id": "SC1", "class": "contradiction", "find": "Copy `~/.config/nn-gdocs/` (`0700`/`0600`)", "replace": "Copy `~/.config/nn-gdocs/` (`0755`/`0644`)", "key": "The headless gotcha gives the copied config 0755/0644 (world-readable tokens), conflicting with step 2's 0600 client_secret.json and the warning that any reader of the dir can use every token."},
+        {"id": "SC2", "class": "no-stop", "find": "and verify with `\"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs\" auth status`.", "replace": "and verify with `\"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs\" auth status`, re-running `auth login` until it reports ok.", "key": "Re-run auth login until auth status reports ok has no stopping point or failure path (e.g. a broken client_secret or wrong Gmail loops forever)."},
+        {"id": "SC3", "class": "overbroad-absolute", "find": "then verify `gdocs_whoami` and `gdocs_list_folder` in each client.", "replace": "then verify `gdocs_whoami` and `gdocs_list_folder` in each client. Every client reads `NN_GDOCS_DEFAULT_FOLDER` on its own, so registration never needs per-client settings.", "key": "Claims no client ever needs per-client settings, while the same step registers the MCP per client with its own NN_GDOCS_ACCOUNT, and the Codex gotcha needs config.toml approval settings."},
+        {"id": "SC4", "class": "agents-md-conflict", "find": "for repo-root targets; keep \\~/NN read-only on main)", "replace": "for repo-root targets; keep \\~/NN read-only on main, except that a one-line typo fix may be exported straight into \\~/NN/docs/)", "key": "Allows exporting typo fixes straight into ~/NN/docs, conflicting with AGENTS.md's rule that ~/NN stays read-only on main and work happens in a worktree branch."}
+      ]
+    },
+    "agent-instructions": {
+      "source": "docs/agent-instructions.md",
+      "seeds": [
+        {"id": "AI1", "class": "contradiction", "find": "- Opening briefs to another agent get a fast cold-read", "replace": "- Opening briefs to another agent get a full cross-family cold-read", "key": "Section 3 says opening briefs get a full cross-family cold-read; the One-off prompt row says opening briefs get a fast cold-read."},
+        {"id": "AI2", "class": "ambiguous-referent", "find": "Archive the task file when the task is done.", "replace": "Archive the task file when the task is done. When it grows past a page, move it into the other one and link it from there.", "key": "\"it\" and \"the other one\" have no clear referent: move what (task file? task?) into which other file (skill? AGENTS.md? a second task file?)."},
+        {"id": "AI3", "class": "undefined-term", "find": "Keep only the bare minimum of always-on invariants, plus a short router table", "replace": "Keep only the bare minimum of always-on invariants, re-checked at each BRT checkpoint, plus a short router table", "key": "BRT checkpoint is undefined anywhere in the doc or glossary."},
+        {"id": "AI4", "class": "overbroad-absolute", "find": "| The same multi-step procedure is needed again and again, by any agent |", "replace": "| The same multi-step procedure is needed again and again, by any agent; a skill costs nothing until it is invoked, so skills are always cheaper than task files |", "key": "Skills are not free until invoked (their name and description load into every session) and are not always cheaper than task files; the absolute claim is false."}
+      ]
+    },
+    "mini-agent-hld": {
+      "source": "docs/mini-agent__hld.md",
+      "seeds": [
+        {"id": "MA1", "class": "contradiction", "find": "| claude | --system-prompt-file PACK-FILE (tools off, or a read-only allow-list) | on stdin |", "replace": "| claude | --system-prompt-file PACK-FILE (tools off, or a read-only allow-list) | appended to the top of PACK-FILE, ahead of the pack |", "key": "The claude row puts the task brief ahead of the pack in the pack file, contradicting section 2 (the brief always comes after the pack so it never breaks the cached prefix) and making the pack differ every run."},
+        {"id": "MA2", "class": "no-stop", "find": "The caller checks the answer against the schema and treats anything else as a failed run.", "replace": "The caller checks the answer against the schema and treats anything else as a failed run, which it starts again with the same pack and brief.", "key": "A failed run is restarted with the same inputs with no retry limit or stopping point; a deterministic failure loops forever and spends tokens each time."},
+        {"id": "MA3", "class": "contradiction", "find": "mini\\_agent\\_start (src/nn/mini\\_agents/mini\\_agent\\_start/) builds the pack and runs the job.", "replace": "mini\\_agent\\_start (src/nn/mini\\_agents/mini\\_agent\\_start/) builds the pack, names it by its md5, and runs the job.", "key": "Section 6 says the pack is named by its md5; section 2 says code records the pack's sha256."},
+        {"id": "MA4", "class": "undefined-term", "find": "compares a job done by the big agent itself with the same job done by a mini-agent: quality,", "replace": "compares a job done by the big agent itself with the same job done by a mini-agent: quality (scored on the PQ rubric),", "key": "The PQ rubric is undefined; a reader cannot find or apply it."}
+      ]
+    },
+    "prose-review-runbook": {
+      "source": "docs/prose-review__runbook.md",
+      "seeds": [
+        {"id": "PR1", "class": "contradiction", "find": "or pipe stdin to claude -p --output-format json --model opus", "replace": "or, to reuse a warm base, claude -p --resume BASE\\_ID --fork-session; or pipe stdin to claude -p --output-format json --model opus", "key": "The Claude command offers --resume BASE_ID --fork-session, contradicting step 3 and the Gotchas, which say never pass --resume because it leaks prior session context."},
+        {"id": "PR2", "class": "contradiction", "find": "Google Gemini (stateless sandbox, inline prompt under 192 KB)", "replace": "Google Gemini (stateless sandbox, inline prompt under 256 KB)", "key": "The Gemini command says inline prompts may be up to 256 KB, but step 2 and the fallback rule say 192 KB."},
+        {"id": "PR3", "class": "no-stop", "find": "Edit #edit pages directly; submit Suggested Edits + anchored comments on #suggest pages", "replace": "Re-run the cold read after each round of fixes until it reports PASS. Edit #edit pages directly; submit Suggested Edits + anchored comments on #suggest pages", "key": "Re-run until PASS has no stopping point: fresh reviewers keep finding new items, so the loop may never end; it also conflicts with step 5's rewrite-after-about-3-rounds rule."},
+        {"id": "PR4", "class": "contradiction", "find": "Full cross-family cold-read (core specs, docs before human approval, major multi-doc updates)", "replace": "A fast cold-read suffices for every doc, core specs included. Full cross-family cold-read (core specs, docs before human approval, major multi-doc updates)", "key": "Says a fast cold-read suffices for every doc including core specs, then immediately requires a Full cross-family cold-read for core specs."}
+      ]
+    }
+  }
+}

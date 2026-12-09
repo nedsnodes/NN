@@ -1,0 +1,7 @@
+{
+  "kind": "cold-read",
+  "model": "claude-sonnet-5-5",
+  "files": ["AGENTS.md", "docs/glossary.md", "docs/naming-rules.md"],
+  "tools": [],
+  "timeout_s": 900
+}
