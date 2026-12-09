@@ -10,6 +10,7 @@ from nn.named_agents.named_agent_park import (
     NamedAgentParkPaths,
     find_scratchpad_entries_for,
     main,
+    report_named_agent_park_helper_failure,
     run_named_agent_park_helper,
 )
 
@@ -30,7 +31,6 @@ class FakeWorld:
         self.session, self.helper, self.dirty, self.unpushed = session, helper, dirty, unpushed
         self.state_line, self.scratchpad, self.start_fails = state_line, scratchpad, start_fails
         self.calls: list[list[str]] = []
-        self.has_session_checks = 0
 
     def __call__(self, cmd, **kwargs):
         cmd = list(cmd)
@@ -215,3 +215,133 @@ def test_helper_entry_point_parses_the_command_park_builds(paths, capsys, monkey
     monkeypatch.setattr("nn.named_agents.named_agent_park.run_named_agent_park_helper", lambda *a, **kw: calls.append(kw) or 0)
     assert main(helper_argv, paths=paths, run=world) == 0
     assert calls[0]["cursor"] == CURSOR and calls[0]["hand_off"] is False and paths.log("trial").parent.is_dir()
+
+
+def test_missing_token_or_instructions_refuses_before_any_kill(paths, capsys) -> None:
+    world = FakeWorld(state_line=STATE_LINE.replace("parked", "active"))
+    code = main(["trial", "mac-claud", "--hand-off"], paths=paths, run=world, python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and "couldn't be started again" in out["reasons"][0] and "mac-claud.token" in out["reasons"][0]
+    assert not any(c[:2] in (["tmux", "new-session"], ["tmux", "kill-session"]) for c in world.calls)
+    paths.instructions("trial").unlink()
+    code = main(["trial", "mac-claude", "--hand-off"], paths=paths, run=world, python="PY")
+    assert code == 1 and "trial__instructions.md" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_unpushed_check_looks_only_at_this_worktree_head_and_own_branches(paths, capsys) -> None:
+    world = FakeWorld()
+    _main(paths, world, capsys)
+    log = next(c for c in world.calls if c[0] == "git" and "log" in c)
+    assert "--branches" not in log and log[log.index("log") + 1 : log.index("--not")] == ["HEAD", "--glob=refs/heads/trial/*"]
+
+
+@pytest.mark.parametrize(
+    "program, error, needle",
+    [("git", subprocess.TimeoutExpired(["git"], 30), "timed out"), ("tmux", FileNotFoundError("No such file or directory: 'tmux'"), "No such file")],
+)
+def test_missing_or_hung_tmux_or_git_is_an_error_not_a_crash(paths, capsys, program, error, needle) -> None:
+    world = FakeWorld()
+    original = world.__call__
+
+    def run(cmd, **kw):
+        assert cmd[0] not in ("git", "tmux") or kw.get("timeout"), f"{cmd[0]} called without a timeout"
+        if cmd[0] == program:
+            raise error
+        return original(cmd, **kw)
+
+    code = main(["trial", "mac-claude"], paths=paths, run=run, python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["reasons"][0].startswith(f"{program} failed to run") and needle in out["reasons"][0] and out["changed"] is False
+
+
+def test_config_that_is_not_an_object_is_an_error(paths, capsys) -> None:
+    paths.config.write_text("[]", encoding="utf-8")
+    code, out, _ = _main(paths, FakeWorld(), capsys)
+    assert code == 2 and "not an object" in out["reasons"][0]
+
+
+@pytest.mark.parametrize("name", ["trial-park", "Trial-PARK"])
+def test_park_helper_names_are_refused(paths, capsys, name) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main([name, "mac-claude"], paths=paths, run=FakeWorld(), python="PY")
+    assert exit_info.value.code == 2 and "reserved for park helper" in capsys.readouterr().err
+
+
+def test_abbreviated_options_are_refused(paths, capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["trial", "mac-claude", "--hand"], paths=paths, run=FakeWorld(), python="PY")
+
+
+def test_state_doc_rule_before_header_line_is_skipped(paths, capsys) -> None:
+    world = FakeWorld(state_line=f"---\n{STATE_LINE}")
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 0 and out["cursor"] == CURSOR
+
+
+def test_find_entries_reads_every_header_form_and_skips_alerts() -> None:
+    text = f"""{CURSOR} old
+[2026-12-08 16:00 PST — agy -> My_Agent] ascii arrow, underscore and capitals
+## [2026-12-08 16:01 PST - nn-leader → my_agent] heading, plain dash
+[+SUGGESTED_INS:[2026-12-08 16:02 PST – agy → codex, MY_AGENT] suggested
+[2026-12-08 16:03 PST — my_agent-park → my_agent, nn-leader] park alert
+[2026-12-08 16:04 PST — named-agent-resume-daemon → my_agent] daemon alert
+[2026-12-08 16:05 PST — My_Agent → my_agent] its own
+"""
+    assert find_scratchpad_entries_for(text, "my_agent", CURSOR) == [
+        "[2026-12-08 16:00 PST — agy -> My_Agent]",
+        "[2026-12-08 16:01 PST - nn-leader → my_agent]",
+        "[2026-12-08 16:02 PST – agy → codex, MY_AGENT]",
+    ]
+
+
+@pytest.mark.parametrize("platform, notified", [("linux", False), ("darwin", True)])
+def test_failure_report_notifies_only_on_macos(paths, platform, notified) -> None:
+    world = FakeWorld()
+    lines: list[str] = []
+    assert report_named_agent_park_helper_failure("trial", 'it "broke"', paths, "claude", world, lines.append, platform=platform) == 2
+    osascript = [c for c in world.calls if c[0] == "osascript"]
+    assert bool(osascript) is notified and any("entry-post" in c for c in world.calls)
+    if notified:
+        assert osascript[0][3] == f"trial park/hand-off failed; see {paths.log('trial')}"
+
+
+def test_failure_report_survives_a_missing_osascript(paths) -> None:
+    world = FakeWorld()
+    original = world.__call__
+
+    def run(cmd, **kw):
+        if cmd[0] == "osascript":
+            raise FileNotFoundError("osascript")
+        return original(cmd, **kw)
+
+    lines: list[str] = []
+    assert report_named_agent_park_helper_failure("trial", "x", paths, "claude", run, lines.append, platform="darwin") == 2
+    assert "could not show the notification" in lines[-1]
+
+
+def test_helper_entry_point_reports_unexpected_errors(paths, monkeypatch) -> None:
+    def boom(*args, **kwargs):
+        raise RuntimeError("tmux went away")
+
+    monkeypatch.setattr("nn.named_agents.named_agent_park.run_named_agent_park_helper", boom)
+    world = FakeWorld()
+    code = main(["--inside-helper", "trial", "mac-claude", "--cursor", CURSOR, "--docs-account", "claude"], paths=paths, run=world)
+    assert code == 2 and "unexpected RuntimeError: tmux went away" in paths.log("trial").read_text(encoding="utf-8")
+    assert any("entry-post" in c for c in world.calls)
+
+
+def test_helper_restart_finding_agent_already_running_is_not_a_failure(paths) -> None:
+    """Someone else (say the resume daemon) started NAME between the kill and the restart."""
+    world = FakeWorld()
+    original = world.__call__
+    checks_after_kill: list[int] = []
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["tmux", "has-session"] and cmd[-1] == "=trial" and not world.session:
+            checks_after_kill.append(1)
+            if len(checks_after_kill) > 1:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+        return original(cmd, **kw)
+
+    code, lines = _helper(paths, run, hand_off=True)
+    assert code == 0 and "already running" in lines[-1] and not any("entry-post" in c for c in world.calls)

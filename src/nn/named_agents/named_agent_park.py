@@ -5,7 +5,9 @@ Usage (the agent runs it as its last tool call, from any folder):
 
 It checks, in plain code, and refuses unless every check passes:
   - NAME's tmux session is running and no park helper for NAME is running;
-  - the worktree ~/NN-worktrees/NAME has no uncommitted changes and no commit missing from origin;
+  - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
+  - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
+    commit missing from origin (other agents' branches in the shared repository don't count);
   - the first line of NAME's state doc ("NN Agent State — NAME") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
@@ -16,7 +18,7 @@ agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fails, posts an entry
-addressed to nn-leader and shows a macOS notification.
+addressed to nn-leader and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
 {"folder_id": "...", "scratchpad_id": "..."}.
@@ -39,10 +41,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn.named_agents.named_agent_start import (
+    NamedAgentAlreadyRunningError,
     NamedAgentStartError,
     NamedAgentStartPaths,
     build_argparse_type,
     check_named_agent_start_argument,
+    check_named_agent_start_inputs,
     start_named_agent,
 )
 
@@ -54,11 +58,19 @@ NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_par
 NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
+NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
+NAMED_AGENT_PARK_HELPER_SUFFIX = "-park"
+NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
 STATE_DOC_TITLE_TEMPLATE = "NN Agent State — {name}"
 STATE_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
 STATE_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
-# [2026-12-08 15:34 PST — sender → a, b]; the arrow part is optional on older entries.
-SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d [A-Z]{2,4}) — ([a-z0-9-]+)(?: → ([a-z0-9, -]+))?\]", re.MULTILINE)
+# The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'
+# dash, a heading's '#' prefix, or inside a pending suggestion ('[+SUGGESTED_INS:[...').
+SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
+    r"^(?:#+\s*)?(?:\[\+SUGGESTED_INS:)?\[?(?P<header>\[\d{4}-\d{2}-\d{2}(?: \d{1,2}:\d{2})?(?: [A-Za-z]{2,5})? [—–-] (?P<participants>[^\]\n]+?)\])"
+)
+SCRATCHPAD_ENTRY_ARROW_PATTERN = re.compile(r"\s*(?:→|->)\s*")
+HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -93,14 +105,26 @@ class NamedAgentParkChecks:
 def read_named_agent_park_config(paths: NamedAgentParkPaths) -> dict[str, str]:
     try:
         config = json.loads(paths.config.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise NamedAgentParkError(
             f'can\'t read {paths.config} ({error}); it must hold {{"folder_id": ..., "scratchpad_id": ...}} from NN Working Docs'
         ) from error
+    if not isinstance(config, dict):
+        raise NamedAgentParkError(
+            f'{paths.config} holds a JSON {type(config).__name__}, not an object; it must hold {{"folder_id": ..., "scratchpad_id": ...}}'
+        )
     missing = [key for key in ("folder_id", "scratchpad_id") if not isinstance(config.get(key), str) or not config[key]]
     if missing:
         raise NamedAgentParkError(f"{paths.config} lacks {missing}; copy the IDs from NN Working Docs")
     return config
+
+
+def run_named_agent_park_command(command: list[str], run: Runner, *, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> subprocess.CompletedProcess:
+    """Run tmux or git with a timeout; a missing program or a hang is a NamedAgentParkError, not a crash."""
+    try:
+        return run(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NamedAgentParkError(f"{command[0]} failed to run: {error}") from error
 
 
 def run_nn_gdocs_json(paths: NamedAgentParkPaths, docs_account: str, arguments: list[str], run: Runner) -> dict:
@@ -124,28 +148,33 @@ def read_named_agent_state_doc_first_line(name: str, config: dict[str, str], pat
     if len(ids) != 1:
         raise NamedAgentParkError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
     text = run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run).get("text", "")
-    lines = [line for line in text.splitlines() if line.strip() and not line.startswith(("Index:", "#"))]
+    lines = [line for line in text.splitlines() if line.strip() and not line.startswith(("Index:", "#")) and not HORIZONTAL_RULE_PATTERN.match(line)]
     return lines[0] if lines else ""
 
 
-def check_named_agent_park(name: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
+def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
     """Run every check and collect all failures, so the agent fixes them in one pass."""
     reasons: list[str] = []
     if name in NAMED_AGENT_NEVER_PARKS and not hand_off:
         reasons.append(f"{name} never parks; hand off instead with --hand-off")
-    if run(["tmux", "has-session", "-t", f"={name}"], capture_output=True).returncode != 0:
+    if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
         reasons.append(f"tmux session {name} isn't running, so there is nothing to park")
-    if run(["tmux", "has-session", "-t", f"={name}-park"], capture_output=True).returncode == 0:
+    if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"], run).returncode == 0:
         reasons.append(f"a park helper for {name} is already running (tmux session {name}-park); wait for it, or read {paths.log(name)}")
     worktree = paths.worktree(name)
     if not worktree.is_dir():
         raise NamedAgentParkError(f"no worktree {worktree}")
-    status = run(["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True)
+    try:
+        check_named_agent_start_inputs(name, account, paths)
+    except NamedAgentStartError as error:
+        reasons.append(f"the session couldn't be started again: {error}")
+    status = run_named_agent_park_command(["git", "-C", str(worktree), "status", "--porcelain"], run)
     if status.returncode != 0:
         raise NamedAgentParkError(f"git status failed in {worktree}: {status.stderr.strip()}")
     if status.stdout.strip():
         reasons.append(f"{worktree} has uncommitted changes; commit and push them to a {name}/TASK branch:\n{status.stdout.strip()[:500]}")
-    unpushed = run(["git", "-C", str(worktree), "log", "--branches", "--not", "--remotes", "--oneline"], capture_output=True, text=True)
+    # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
+    unpushed = run_named_agent_park_command(["git", "-C", str(worktree), "log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"], run)
     if unpushed.returncode != 0:
         raise NamedAgentParkError(f"git log failed in {worktree}: {unpushed.stderr.strip()}")
     if unpushed.stdout.strip():
@@ -172,15 +201,29 @@ def build_named_agent_park_helper_command(
 
 
 def find_scratchpad_entries_for(text: str, name: str, cursor: str) -> list[str]:
-    """Headers of entries addressed to name, not sent by it, after the cursor header (all of them if the cursor is absent)."""
-    headers = [
-        (m.group(0), m.group(2), [r.strip() for r in (m.group(3) or "").split(",") if r.strip()]) for m in SCRATCHPAD_ENTRY_HEADER_PATTERN.finditer(text)
-    ]
+    """Headers of entries addressed to name after the cursor header (all of them if the cursor is absent).
+
+    Names compare case-insensitively. Skipped: entries name sent itself, and alerts from park helpers (*-park) and
+    from named-agent-resume-daemon, which must not wake an agent.
+    """
+    headers: list[tuple[str, str, list[str]]] = []
+    for line in text.splitlines():
+        match = SCRATCHPAD_ENTRY_HEADER_PATTERN.match(line.strip())
+        if not match:
+            continue
+        parts = SCRATCHPAD_ENTRY_ARROW_PATTERN.split(match.group("participants").strip(), maxsplit=1)
+        recipients = [r.strip().lower() for r in parts[1].split(",") if r.strip()] if len(parts) == 2 else []
+        headers.append((match.group("header"), parts[0].strip().lower(), recipients))
     start = 0
     for index, (header, _, _) in enumerate(headers):
         if header == cursor:
             start = index + 1
-    return [header for header, sender, recipients in headers[start:] if name in recipients and sender != name]
+    me = name.lower()
+    return [
+        header
+        for header, sender, recipients in headers[start:]
+        if me in recipients and sender != me and not sender.endswith(NAMED_AGENT_PARK_HELPER_SUFFIX) and sender != NAMED_AGENT_RESUME_DAEMON_SENDER
+    ]
 
 
 def run_named_agent_park_helper(
@@ -198,9 +241,9 @@ def run_named_agent_park_helper(
     """Inside NAME-park: end NAME's session, then restart it (hand-off) or check for late entries (park)."""
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, cursor={cursor}")
     sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
-    run(["tmux", "kill-session", "-t", f"={name}"], capture_output=True)
+    run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
-        if run(["tmux", "has-session", "-t", f"={name}"], capture_output=True).returncode != 0:
+        if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
             break
         sleep(1)
     else:
@@ -224,6 +267,9 @@ def run_named_agent_park_helper(
     sleep(5)
     try:
         start_named_agent(name, account, paths, run=run)
+    except NamedAgentAlreadyRunningError:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else) before the {restart_reason} restart; nothing to do")
+        return 0
     except NamedAgentStartError as error:
         return report_named_agent_park_helper_failure(name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log)
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
@@ -231,7 +277,7 @@ def run_named_agent_park_helper(
 
 
 def report_named_agent_park_helper_failure(
-    name: str, message: str, paths: NamedAgentParkPaths, docs_account: str, run: Runner, log: Callable[[str], None]
+    name: str, message: str, paths: NamedAgentParkPaths, docs_account: str, run: Runner, log: Callable[[str], None], platform: str = sys.platform
 ) -> int:
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: FAILED: {message}")
     text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. To start it by hand: {NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} GITHUB-ACCOUNT"
@@ -244,18 +290,32 @@ def report_named_agent_park_helper_failure(
         )
     except (NamedAgentParkError, OSError, subprocess.TimeoutExpired) as error:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not post the alert: {error}")
-    run(["osascript", "-e", f'display notification "{name} park/hand-off failed; see {paths.log(name)}" with title "NN named_agent_park"'], capture_output=True)
+    if platform == "darwin":
+        notification = f"{name} park/hand-off failed; see {paths.log(name)}"
+        script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"
+        try:
+            run(["osascript", "-e", script, notification, "NN named_agent_park"], capture_output=True, timeout=NAMED_AGENT_PARK_COMMAND_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not show the notification: {error}")
     return 2
+
+
+def check_named_agent_park_name(argument: str) -> str:
+    """Return argument if it is a plain word not ending in -park, which names the park helper's own session."""
+    check_named_agent_start_argument(argument)
+    if argument.lower().endswith(NAMED_AGENT_PARK_HELPER_SUFFIX):
+        raise ValueError(f"{argument!r} ends in '-park', which is reserved for park helper sessions; it can't be a named agent")
+    return argument
 
 
 def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=NAMED_AGENT_PARK_COMMAND,
+        allow_abbrev=False,
         description="Exit 0 if parking or handing off started (with --dry-run: if it would), 1 if a check found it not ready to park, 2 if it could not tell. Parks a named agent, or hands it off with --hand-off.",
     )
-    plain_word = build_argparse_type(check_named_agent_start_argument)
-    parser.add_argument("name", metavar="NAME", type=plain_word)
-    parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word)
+    parser.add_argument("name", metavar="NAME", type=build_argparse_type(check_named_agent_park_name))
+    parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=build_argparse_type(check_named_agent_start_argument))
     parser.add_argument("--hand-off", action="store_true", help="hand off: start a fresh session after this one ends")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account of the agent's harness (default claude)")
     parser.add_argument("--dry-run", action="store_true", help="run every check; start nothing")
@@ -263,7 +323,7 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
 
 
 def build_named_agent_park_helper_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=f"{NAMED_AGENT_PARK_COMMAND} {NAMED_AGENT_PARK_HELPER_FLAG}")
+    parser = argparse.ArgumentParser(prog=f"{NAMED_AGENT_PARK_COMMAND} {NAMED_AGENT_PARK_HELPER_FLAG}", allow_abbrev=False)
     parser.add_argument("name")
     parser.add_argument("account")
     parser.add_argument("--cursor", required=True)
@@ -283,13 +343,16 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 log_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
                 log_file.flush()
 
-            return run_named_agent_park_helper(
-                helper.name, helper.account, hand_off=helper.hand_off, cursor=helper.cursor, docs_account=helper.docs_account, paths=paths, run=run, log=log
-            )
+            try:
+                return run_named_agent_park_helper(
+                    helper.name, helper.account, hand_off=helper.hand_off, cursor=helper.cursor, docs_account=helper.docs_account, paths=paths, run=run, log=log
+                )
+            except Exception as error:  # noqa: BLE001 - the helper runs detached, so every failure must reach the log and nn-leader
+                return report_named_agent_park_helper_failure(helper.name, f"unexpected {type(error).__name__}: {error}", paths, helper.docs_account, run, log)
     args = build_named_agent_park_parser().parse_args(arguments)
     output: dict = {"output_state": "error", "name": args.name, "hand_off": args.hand_off, "dry_run": args.dry_run, "changed": False, "reasons": []}
     try:
-        checks = check_named_agent_park(args.name, hand_off=args.hand_off, paths=paths, docs_account=args.docs_account, run=run)
+        checks = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, docs_account=args.docs_account, run=run)
         if checks.reasons:
             output.update(output_state="not_ready_to_park", reasons=checks.reasons)
             return print_named_agent_park_output(output, f"not_ready_to_park: {checks.reasons[0]}")
@@ -304,7 +367,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_named_agent_park_output(output)
-        started = run(command, capture_output=True, text=True)
+        started = run_named_agent_park_command(command, run)
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {args.name}-park: {started.stderr.strip()}")
         output["next"] = "end your turn now with one line; this session ends in about 20 seconds"
