@@ -49,9 +49,9 @@ A warm-started cold reader **MUST** satisfy two strict invariants:
 | **OpenAI Codex (`codex`)** | **(A) Byte-identical prompt prefix** (OpenAI prompt caching) AND **(B) Forkable clean base session** | `codex exec --json` (logs `input_tokens`, `cached_input_tokens`, `output_tokens`) · `codex exec fork <base_id>` | Test both stateless deterministic prefix AND `codex exec fork` from a clean prereq-only base session (note: keep `-C` pointed at an empty temp git repo so workspace files don't drift the prefix). |
 | **Antigravity (`agy`)** | **(A) Byte-identical prompt prefix** (Gemini implicit caching; 4,096-token minimum) | `agy-print-prompt-run-in-empty-home-sandbox.py --model gemini-4-neon-high` (or `agy --output-format stream-json`) | No `--fork-session` flag today; measure actual implicit cache hit rate and wall-clock speedup on identical prerequisite prefixes (\>4,096 tokens). |
 
-### CPC Implementation Shape (Once Validated)
+### Meta-Tool Implementation Shape (Once Validated)
 
-A deterministic Python CPC driver:
+A deterministic Python meta-tool:
 
 1. Reads current prerequisite bytes (AGENTS.md + [NN Glossary](./glossary.md) + [NN Naming Rules](./naming-rules.md) — \~8,000 tokens post-accept / \~5,000 tokens pre-accept, above every provider's minimum cache prefix size), records exact prereq\_bundle\_mode (accepted vs. post-accept-preview) and prereq\_sha256 at byte 0 of a byte-identical static prefix block.
 2. Appends **exactly one** target doc (or git diff) + concrete task probe after the boundary.
@@ -134,7 +134,7 @@ Real Unseeded Live-Doc Bugs Surfaced by Experiment 1 (Bonus Value):
 
 1\. [NN Setup Checklist](./setup-checklist.md): Step 1 omits \`gh auth login\` before \`gh auth setup-git\`, and Step 5 tells agents to export directly into \`\~/NN/docs/...\` (contradicting AGENTS.md's read-only \`\~/NN\` mirror rule; exports belong in \`\~/NN-worktrees/\<agent\>-\<task\>/docs/...\`).
 
-2\. [NN Agent Instructions](./agent-instructions.md): §1 lists instruction kinds (skills, CPC prompts, one-off prompts) that are missing from §2's table.
+2\. [NN Agent Instructions](./agent-instructions.md): §1 lists instruction kinds (skills, mini-agent prompts, one-off prompts) that are missing from §2's table.
 
 3\. [NN Documentation\_\_hld](./documentation__hld.md): §3's rule "Docs nearest NN Home are listed first" is incoherent for top-level docs (every top-level doc is distance 1 from [NN Home](./README.md)).
 

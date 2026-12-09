@@ -4,11 +4,11 @@ Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN
 
 ---
 
-Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or cpc-tool. Out of scope: code layout (NN Directory Structure), repo commands ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), names ([NN Naming Rules](./naming-rules.md)), and which rung a rule belongs on ([NN Enforcement Ladder](./enforcement-ladder.md)).
+Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), names ([NN Naming Rules](./naming-rules.md)), and which rung a rule belongs on ([NN Enforcement Ladder](./enforcement-ladder.md)).
 
-## 1. Tool or cpc-tool
+## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A tool is code only; a cpc-tool is a tool with a prompt inside, for the one step only a model can do, and the model's answer is checked against a schema before code acts on it (see cpc-tool in [NN Glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a cpc-tool.
+Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. A mini-agent step does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool in [NN Glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
 
 ## 2. One Entry Point
 

@@ -2,15 +2,21 @@
   "files": {
     "docs/README.md": {
       "applied_suggestion_ids": [
-        "suggest.8q6lmjxijgof",
-        "suggest.u5n2ckisgel4",
-        "suggest.w35cc488yyzi"
+        "suggest.5zug2ce4u3zg",
+        "suggest.nb9kcxnz1lyo",
+        "suggest.uoswaknf758d"
       ]
     },
     "docs/agent-instructions.md": {
       "applied_suggestion_ids": []
     },
+    "docs/agent-memory__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/agent-reincarnation__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/agent-tasks__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/citations.md": {
@@ -76,13 +82,15 @@
     },
     "docs/glossary.md": {
       "applied_suggestion_ids": [
-        "suggest.3mp9gvlfsmxn",
+        "suggest.2qex5r511gxw",
         "suggest.4qymnhgh0jt9",
+        "suggest.8hfs48wmt3nf",
+        "suggest.h6keh7yl08w7",
         "suggest.hv0eycw35igj",
         "suggest.jdgxfl63mey2",
         "suggest.jhv1k72q4g0d",
-        "suggest.ottnerl6g23",
-        "suggest.vhnm2gfal7zv"
+        "suggest.k8w8iinxxqqo",
+        "suggest.ottnerl6g23"
       ]
     },
     "docs/glossary__hld.md": {
@@ -101,7 +109,8 @@
         "suggest.hsgayej8qs4c",
         "suggest.ji1dt17op839",
         "suggest.lxju3mh7rhwy",
-        "suggest.vhyth65ha5m4"
+        "suggest.vhyth65ha5m4",
+        "suggest.x6q80nv03xyo"
       ]
     },
     "docs/google-docs-content-bridge__hld.md": {
@@ -109,7 +118,6 @@
     },
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
-        "suggest.2inzcjq8bl1x",
         "suggest.as27an7sp5pk",
         "suggest.qfglf4ij1jqd"
       ]
@@ -125,13 +133,15 @@
       "applied_suggestion_ids": []
     },
     "docs/mini-agent__hld.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.5vznjn21kde"
+      ]
     },
     "docs/named-agent-lifecycle__hld.md": {
       "applied_suggestion_ids": [
         "suggest.dl8x6bwjgh2x",
+        "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
-        "suggest.k2sxy9yfjyzj",
         "suggest.n9c7fcfnz1y",
         "suggest.z5ic2miprepe"
       ]
@@ -144,6 +154,8 @@
     "docs/naming-rules.md": {
       "applied_suggestion_ids": [
         "suggest.81vz8u2op6hh",
+        "suggest.aoy5f8uir1mr",
+        "suggest.ghauh0xkqj2l",
         "suggest.pha6w4ef3ods",
         "suggest.r4sdzvam661d",
         "suggest.v8e6f84u9kbo"
@@ -183,10 +195,15 @@
     },
     "docs/tags__glossary.md": {
       "applied_suggestion_ids": [
+        "suggest.12gc1i6jh37a",
         "suggest.1oquajhnlx7s",
         "suggest.8d7lv3hamkff",
+        "suggest.8edrqqxuf15j",
         "suggest.nc0w92qe1dow"
       ]
+    },
+    "docs/test-systems__hld.md": {
+      "applied_suggestion_ids": []
     },
     "docs/token-and-context-efficiency__hld.md": {
       "applied_suggestion_ids": []

@@ -22,6 +22,8 @@ Ned, 2026-12-08: "I'm starting to see some strong reasons to make this have a fu
 
 A scheduler (a cron job on ned-box or the Mac) takes the next experiment from the list in section 4, checks its budget, runs it with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py) under the ranked agent choices (NN Peer Agents\_\_hld §5), writes runs.jsonl and the report, and posts the summary. Ground truth comes from things NN already has: past doc revisions and what Ned later accepted, existing test suites, and seeded defects.
 
+Realistic conditions: a test proves something only if it runs where the change will live. Ned, 2026-12-08: "typically the proof isn't in these little tiny test cases. They're in messy things with, 200,000 tokens already in the context and stuff." So test on a fork of a warm agent that already carries a large, real context (claude --resume ID --fork-session, or codex exec fork ID), not on a toy case in a fresh session; the fork is a sandbox, so it may do anything that stays off main and out of the master Google Docs. Where these tests sit in a task's cost-benefit gate: [NN Agent Tasks\_\_hld](./agent-tasks__hld.md).
+
 ## 4. Experiments to Try
 
 | **Experiment** | **Compares** | **Status** |
@@ -35,7 +37,7 @@ A scheduler (a cron job on ned-box or the Mac) takes the next experiment from th
 | Mini-agent cold read | The big agent cold-reading vs. a mini-agent with a context pack | Queued |
 | Content bridge vs. MCP tools | Editing a doc through the bridge vs. today's tools | Done 2026-12-08 (fails promotion bar overall; see §4.1) |
 | Advisor consult | Sol alone vs. Sol consulting Astra (and Gemini neon vs. carbon) | Queued |
-| Escalating tier | hydrogen alone vs. hydrogen escalating to carbon on mechanical CPC nodes; carbon alone vs. carbon consulting neon on review and planning (agy's refinement of the advisor consult) | Queued |
+| Escalating tier | hydrogen alone vs. hydrogen escalating to carbon on mechanical meta-tool nodes; carbon alone vs. carbon consulting neon on review and planning (agy's refinement of the advisor consult) | Queued |
 | Gemini model ladder for fast cold reads | hydrogen vs. carbon vs. neon on the same cold-read tasks: quality, cost and latency (agy's proposal) | Queued |
 | Gemini prefix-cache layout | agy calls with the static prefix first vs. a dynamic header first, measuring Gemini's implicit cache hits (36–92% seen so far) and their threshold on neon, carbon and hydrogen (agy's proposal) | Queued |
 | Rebuild from an HLD | Building nn-gdocs from its HLD several ways, scored by its tests | After the HLD-from-code method |

@@ -70,7 +70,7 @@ Rule: a harness memory (Claude Code's memory files; agy's Knowledge Items under 
 
 Evidence from claude's own memories on 2026-12-08: of 7 memory files, 5 held rulings or facts that no project doc stated, and one contradicted AGENTS.md. The memory said agents may merge when agy and claude agree (Ned's 2026-12-04 ruling); AGENTS.md said "never merge unilaterally". Four are now suggested into their home docs (NN AGENTS.md (Draft) holds two of them, plus NN Naming Rules and NN Working with Other Agents\_\_hld); the fifth, the per-agent GitHub accounts, waits on Ned's ruling.
 
-Mechanism (#aspirational): a CPC memory audit compares each memory file with project state, proposes a suggestion for anything not yet there, and flags memories that contradict a doc.
+Mechanism (#aspirational): a memory-audit meta-tool compares each memory file with project state, proposes a suggestion for anything not yet there, and flags memories that contradict a doc.
 
 ## 7. Harness Task Lists
 
@@ -78,7 +78,7 @@ Ned, 2026-12-08: tasks "seem to work pretty well for Claude... let Claude plan o
 
 Rule: a harness task list is scratch work for one session. At each agent-state checkpoint, its open items go into the agent-state doc's Active threads, run through the bare-citation rewrite. A task that must outlive the agent becomes a GHI. A new agent starts from the agent-state doc, never from another session's task list.
 
-Mechanism (#aspirational): a CPC that reads the harness task list at a checkpoint, writes it into Active threads, and rewrites bare citations, so the copy is cited and readable by any agent.
+Mechanism (#aspirational): a meta-tool that reads the harness task list at a checkpoint, writes it into Active threads, and rewrites bare citations, so the copy is cited and readable by any agent.
 
 ## 8. Open Questions
 

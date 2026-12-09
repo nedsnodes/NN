@@ -19,7 +19,7 @@
 | **#aspirational** | **Doc header status tag (or inline on an unbuilt section of a #live doc). Definition: aspirational (#aspirational) in** [**NN Glossary**](./glossary.md)**.** |
 | **#blocked-by** | **Value-carrying tag on a step or task: #blocked-by: \<NN-citation\>. Definition: blocked-by (#blocked-by) in** [**NN Glossary**](./glossary.md)**.** |
 | **#blocking** | **Value-carrying tag on a step or task: #blocking: \<NN-citations\>. Definition: blocking (#blocking) in** [**NN Glossary**](./glossary.md)**.** |
-| **#edit** | **Doc header edit-permission tag (separate from Status). Definition: edit (#edit) in** [**NN Glossary**](./glossary.md)**.** |
+| **#edit** | **Doc header edit-mode tag (default when omitted; status tags don't change it). Definition: edit (#edit) in** [**NN Glossary**](./glossary.md)**.** |
 | `#live` | Doc header status tag (doc status only, never a table row status). Definition: live (#live) in [NN Glossary](./glossary.md). |
 | `#last-fast-review` | Doc header review-date tag: #last-fast-review: YYYY-MM-DD or pending. Definition: last-fast-review (#last-fast-review) in [NN Glossary](./glossary.md). |
 | `#last-full-review` | Doc header review-date tag: #last-full-review: YYYY-MM-DD or pending. Definition: last-full-review (#last-full-review) in [NN Glossary](./glossary.md). |
@@ -28,7 +28,7 @@
 | `#open-question` | Inline tag placed before an undecided point in prose. Definition: open-question (#open-question) in [NN Glossary](./glossary.md). |
 | `#placeholder` | `Doc header status tag (review dates stay pending until promoted). Definition: placeholder (#placeholder) in` [`NN Glossary`](./glossary.md)`.` |
 | `#revisit-after` | Value-carrying tag on a temporary rule or deferral: #revisit-after: \<date or milestone\>. Definition: revisit-after (#revisit-after) in [NN Glossary](./glossary.md). |
-| `#suggest` | Doc header edit-permission tag (default when omitted). Definition: suggest (#suggest) in [NN Glossary](./glossary.md). |
+| `#suggest` | Doc header edit-mode tag (Suggested Edits only). Definition: suggest (#suggest) in [NN Glossary](./glossary.md). |
 
 ## 2. Legacy v1 Tag that might be useful to NN, but NN only uses #hashtag not #hashtag#
 

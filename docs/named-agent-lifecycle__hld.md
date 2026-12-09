@@ -8,64 +8,74 @@
 
 This page owns the operational lifecycle of long-lived named agents: creation, permanent worktree setup, per-task topic branches, Remote Control naming, startup/restart, handoff/compaction, and retirement.
 
+Priority and approach (Ned, 2026-12-08): build the lifecycle now, before he reviews this design, because it is the precursor to an agent task list that assigns tasks to named agents that come and go as needed: "the first thing is to make the team larger by getting the named agent lifecycle to work so you can really multitask", and "in the process of building them, you'll learn so much that the questions to me will be much better after that." Questions for Ned are collected here as building answers them.
+
 ## Lifecycle Design
 
-A roster name marks an area of responsibility, not a session that runs all day. A named agent's session runs while its area has queued work; when the queue is empty, the agent is parked, and what it needs to pick up again lives in its agent-state doc, its worktree and the scratchpad. Each session then starts with a small context aimed at one task, and the number of live sessions (and the memory they hold) follows the work in flight, not the size of the roster.
+A roster name marks an area of responsibility, not an all-day session. A named agent's session runs while its area has queued work; when the queue is empty it parks, leaving what it needs in its agent-state doc, its worktree and the scratchpad. Each session starts small, aimed at one task, and live sessions (and their memory) follow the work in flight, not the size of the roster.
 
-Why: NN counts cost over days 1 to 999, not today's work. A fresh start is cheap (nn-trial started in 18 seconds for $0.12), while a session kept running re-reads its whole context on every call. Handing off to a fresh session from the agent-state doc beats compacting: in the first restore test, a fresh session reading a 4,509-byte state doc answered in-flight questions as well as the original 530,000-token session ([NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §5.1; one-turn recall only). The limit on throughput is serialization, meaning review and testing, so more running agents help only while reviews keep up. Google Docs is Ned's interface to all of it: the roster, each agent-state doc and the scratchpad.
+Why: NN counts cost over days 1 to 999. A fresh start is cheap (nn-trial: 18 seconds, $0.12), while a running session re-reads its whole context on every call. Handing off from the state doc beats compacting: in the first restore test, a fresh session reading a 4,509-byte state doc answered in-flight questions as well as the 530,000-token original ([NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §5.1; one-turn recall only). Throughput is limited by review and testing, so more running agents help only while reviews keep up.
 
-The stages: create runs once; start, hand off, park and resume repeat; retire ends the agent. Terms used below: the state doc is "NN Agent State — NAME" (sections in [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §3); the worktree is \~/NN-worktrees/NAME; the watcher is NN-GDOCS watch SCRATCHPAD-ID --to NAME, running inside the agent's session; the hello is the agent's first scratchpad entry after it starts. Agent-state docs and the scratchpad are Drive-only working docs, so they are named here but not linked.
+The stages: create runs once; start, hand off, park and resume repeat; retire ends the agent. Terms: the state doc is "NN Agent State — AGENT-NAME" (sections in [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §3, which does not yet have the status line or First Actions on Waking); its freshness line records Status (active or parked), what should wake it, and its cursor: the header of the last scratchpad entry it handled. The worktree is \~/NN-worktrees/AGENT-NAME. The watcher is NN-GDOCS watch SCRATCHPAD-ID --to AGENT-NAME inside the session; agents on one harness share a Google Docs account, so --to AGENT-NAME tells them apart. The hello is its first entry after starting. The tmux session name blocks a second session only on one machine, so each agent runs on one machine. State docs and the scratchpad are Drive-only, so not linked.
 
-Other kinds of agent: a mini-agent ([NN Mini-Agent\_\_hld](./mini-agent__hld.md)) lives for one job and has none of these stages. An independent peer ([NN Peer Agents\_\_hld](./peer-agents__hld.md)) needs the same pieces as a named agent (an agent-state doc, a watcher and a way to start its session), so it follows these stages once its harness has a start command.
+Other kinds of agent: a mini-agent ([NN Mini-Agent\_\_hld](./mini-agent__hld.md)) lives for one job and has none of these stages. An independent peer ([NN Peer Agents\_\_hld](./peer-agents__hld.md)) follows them once its harness has a start command.
+
+Where agents run (Ned, 2026-12-08): almost every named agent runs on ned-box, which has 16 cores and 59 GB of memory against the Mac's 16 GB. Only Mac-specific agents (mac-manager in NN Agents Roster) and test agents run on the Mac: "as soon as we start to use name agents, we should put almost all the name agents on \[ned-box\]". Measured 2026-12-08: a Claude Code agent session uses about 350-550 MB, so the Mac holds about 10 at once and ned-box about 80. The roster gets a machine column, and the resume daemon runs on each machine for the agents placed there.
 
 ### Create
 
-What: register the area, check identities, and make the worktree, state doc and instructions file (How to Create a Named Agent, steps 1–5). Why: done once per area; every later stage reuses these. Who: nn-leader or agent-ops-manager, after Ned approves the agent's row in [NN Agents Roster](./named-agents-roster.md). Before: a roster row. After: worktree on detached main with its .venv; state doc and instructions doc in Drive; instructions exported to \~/.config/nn-agents/NAME\_\_instructions.md; no session, watcher or hello yet. Link: How to Create a Named Agent (this page). Status: today, by hand.
+What: register the area, check identities, and make the worktree, state doc and instructions file (How to Create a Named Agent, steps 1–5). Who: nn-leader or agent-ops-manager, after Ned approves the agent's row in [NN Agents Roster](./named-agents-roster.md). After: worktree on detached main with its .venv; state doc (Status: parked) and instructions doc in Drive, each with a row in NN Working Docs; instructions exported to \~/.config/nn-agents/AGENT-NAME\_\_instructions.md; no session yet. Status: today, by hand.
 
 ### Start
 
-What: launch a session in the worktree with the instructions file; the session checks its identities, reads its state doc, runs the read-only reality check, starts its watcher and posts its hello. Why: every session begins this way; hand off and resume both end in a start. Who: Ned, nn-leader or another agent, with named\_agent\_start. Before: worktree, instructions file and GitHub token file exist, and no tmux session named NAME is running (otherwise the tool reports already\_running and changes nothing). After: tmux session NAME running claude under Remote Control name NAME; watcher running; hello posted. Link: Harness-Specific Steps (this page); src/nn/named\_agents/named\_agent\_start.py. Status: today for claude; agy and codex are open questions.
+What: launch a session in the worktree with the instructions file; it checks its identities, reads its state doc, sets Status: active, reads every entry for it since its cursor, runs the read-only reality check, starts its watcher and posts its hello. Who: anyone, with named\_agent\_start. Before: worktree, instructions file and token file exist; the agent's harness, GitHub account and machine are known; no tmux session AGENT-NAME (else it reports already\_running). Success test: the starter sees the hello within about 2 minutes and checks that the harness process, not just the tmux session, is alive; if not, tmux attach -t AGENT-NAME to look, or kill the session and start again. Link: Harness-Specific Steps (this page); src/nn/named\_agents/named\_agent\_start.py. Status: today for claude. Target: the launcher refreshes the instructions export from Drive, writes \~/.claude.json under a lock with an atomic rename, and sets the agent's git author name.
 
 ### Hand Off (Reincarnate)
 
-What: the session rewrites its state doc, and a helper tmux session ends it and starts a fresh one that resumes from the doc. Why: keeps context small without compaction, whose summary is private to one harness and outside NN's control. Who: the agent itself, when its context passes half the window, before a compaction, or when Ned asks. Before: running work finished or recorded; work committed and pushed; state doc rewritten and read back; the launcher's dry run reports already\_running. After: same name, new session; the old watcher stopped and a new one running; a new hello; item 1 of the state doc's First Actions on Waking started. Link: [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md). Status: today, by hand; the agent-reincarnator tool in [NN Tools List](./tools-list.md) is #aspirational.
+What: the session rewrites its state doc, and a helper tmux session ends it and starts a fresh one that resumes from the doc. Why: keeps context small without compaction, whose summary is private to one harness and outside NN's control. Who: the agent, when its context passes half the window (or, if the harness does not show this, at a task boundary), before a compaction, or when Ned asks. Before: running work finished or recorded; work committed and pushed; state doc rewritten and read back; the launcher's dry run reports already\_running, proving its inputs work before the old session ends. After: a new session, watcher and hello; item 1 of First Actions on Waking started. If the relaunch fails, the helper posts an alert addressed to nn-leader (see Unplanned End). Link: [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md). Status: today, by hand.
+
+Work in flight: in-process subagents (Claude Code's Agent tool) die with the session that started them; only their transcripts survive, so a hand-off loses their reports (old nedsnodes made background agents independent of the named agent for this reason). Design: a long job that must outlive the session runs as its own headless process (for example claude -p in a separate tmux session), writes its result to a file in the agent's durable state folder and posts an entry addressed to the agent, which the successor reads after its hello. Short reviews can stay in-process if they finish first. This is also the basis for automated hand-offs. Status: #aspirational, to be tested next on a small job.
 
 ### Park
 
-What: a hand off without the relaunch. The agent rewrites its state doc, posts a park notice, and ends its session; its watcher ends with it. The worktree stays. Why: an idle session holds memory and adds nothing; parking when the queue is empty is the normal end of a burst of work. Who: the agent itself, when its queue is empty and nothing it started is still running; nn-leader may park an idle agent to free memory. Before: no workers still running (their reports reach only the session that started them); work committed and pushed; state doc rewritten and read back, saying what should wake the agent. After: no tmux session NAME and no watcher; a park notice on the scratchpad; worktree kept. Link: none yet; it would reuse steps 1, 2 and 4 of [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md), and the named-agent manager row in [NN Tools List](./tools-list.md) lists exit as needed. Status: #aspirational.
+What: a hand off without the relaunch: the agent rewrites its state doc (Status: parked, wake condition, cursor), posts a park notice and ends its session and watcher; the worktree stays. Why: an idle session holds memory and adds nothing. Waiting on review or CI counts: push the AGENT-NAME/TASK branch, record the open PR in the state doc, and park. Who: the agent itself, when its queue is empty and no work or standing monitor it started is still needed. nn-leader may ask an idle agent to park; the agent parks itself, and killing one that does not answer is an unplanned end. nn-leader itself never parks. Before, checked in plain code that fails closed: no in-process workers or child processes; nothing uncommitted or unpushed; state doc rewritten and read back. Late entries: after the session ends, the park step rereads the scratchpad and restarts the agent if an entry for it arrived past its cursor. Link: none yet; it would reuse steps 1, 2 and 4 of [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md). Status: #aspirational.
 
 ### Resume
 
-What: start a parked agent because work arrived for it. It is a start: the start-up steps already read the state doc and the scratchpad tail, so the agent sees the work that woke it. Why: work, not the clock, starts an agent. Who: today, whoever has work for the agent runs named\_agent\_start by hand. Target: a process that notices work addressed to a parked agent and starts it; a parked agent has no watcher of its own to notice. Before: the agent is parked and some queued work names it. After: as for Start. Link: named\_agent\_start today; the named-agent manager row in [NN Tools List](./tools-list.md) lists resume as needed. Status: start by hand works today; automatic resume is #aspirational.
+What: start a parked agent because work arrived; it reads every entry since its cursor and continues any open branch its state doc records. Wake signal: only a scratchpad entry addressed to AGENT-NAME; whoever sees other work for it (a review, an issue, a request from Ned) posts one. Who: today, whoever posts the entry runs named\_agent\_start by hand. Status: by hand today; a waker (open question 2) is #aspirational, since a parked agent has no watcher.
 
 ### Retire
 
-What: end the agent: stop its session, remove its worktree and instructions file, trash its docs, and suggest removing its roster row. Why: only when its area of responsibility goes away or merges into another; an agent with no work is parked, not retired. Who: nn-leader or agent-ops-manager, after Ned agrees. Before: no uncommitted changes, unpushed commits or open NAME/\* branches. After: no session or watcher; no worktree or instructions file; docs in the Drive trash; a retirement notice on the scratchpad. Link: How to Retire a Named Agent (this page). Status: today, by hand.
+What: stop the session and watcher, then post a retirement notice (in that order, so the notice cannot wake it); remove the worktree, instructions file and NN Working Docs rows; trash the docs; suggest removing the roster row. Why: only when the area goes away or merges into another; an agent with no work parks instead. Renaming means retire and create anew. Who: nn-leader or agent-ops-manager, after Ned agrees. Before: no uncommitted changes, unpushed commits or open AGENT-NAME/\* branches. Link: How to Retire a Named Agent (this page). Status: today, by hand.
+
+### Unplanned End
+
+Not a stage: a session ends without parking, through a crash, an out-of-memory kill, a reboot, a hang (tmux alive, harness process dead or silent) or a failed hand-off. Sign: no live harness process while the state doc says active. Recovery: whoever notices (nn-leader, the waker or Ned) kills any hung session and runs Start; seeing Status: active, the new session treats its state doc as possibly stale and checks git status and its open branches first.
 
 ### What Exists Today vs. Target
 
 | Stage | Today | Target |
 | --- | --- | --- |
-| Create | Steps by hand (this page) | A command that runs the setup steps, including the instructions export (name TBD) #aspirational |
-| Start | named\_agent\_start, claude only | The same for agy and codex #aspirational |
-| Hand off | Steps by hand ([NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md)) | agent-reincarnator, plus the session-dialog extractor for searching the previous transcript #aspirational |
-| Park | Nothing | Part of the named-agent manager (name TBD) #aspirational |
-| Resume | named\_agent\_start by hand | Started automatically when work is addressed to a parked agent #aspirational |
-| Retire | Steps by hand (this page) | Part of the named-agent manager #aspirational |
+| Create | Steps by hand (this page) | A command that runs the setup steps, including the instructions export #aspirational |
+| Start | named\_agent\_start, claude only | The same for agy and codex once a roster agent runs on them #aspirational |
+| Hand off | Steps by hand ([NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md)) | Automated hand-offs: park, then start, with long jobs in their own processes #aspirational |
+| Park | By hand (runbook steps 1, 2 and 4; untested) | A park command with plain-code checks (open question 5) #aspirational |
+| Resume | named\_agent\_start by hand | A waker starts the agent when an entry is addressed to it #aspirational |
+| Retire | Steps by hand (this page) | Part of the same tool family (open question 5) #aspirational |
 
 ### Open Questions
 
-Open question (#open-question): what is an agent's queue? Scratchpad entries addressed to it, GitHub issues assigned to it, rows in NN User Tasks, or one queue per agent? Park and resume both depend on the answer.
+Open question (#open-question): what is an agent's queue? Recommendation: entries addressed to it, read from its cursor, are its only wake queue; GitHub issues are its backlog; NN User Tasks stays Ned's; no per-agent queue.
 
-Open question (#open-question): who wakes a parked agent? One process watching the scratchpad for every roster name (the Roster gives ux-manager a dispatcher process), or a per-harness mechanism? [NN Peer Agents\_\_hld](./peer-agents__hld.md) §6 asks the same for Codex.
+Open question (#open-question): who wakes a parked agent? (The Roster gives ux-manager a dispatcher process; [NN Peer Agents\_\_hld](./peer-agents__hld.md) §6 asks the same for Codex.) Recommendation: one plain-code waker per machine for every roster name there, later replacing the per-session watchers; nn-leader wakes agents by hand meanwhile.
 
-Open question (#open-question): where is "parked" recorded: a line in the state doc, the roster, or only the absence of a tmux session? A restart after a reboot needs it to start only agents that had work.
+Open question (#open-question): where is "parked" recorded? Recommendation, assumed above: the state doc's freshness line, not the roster.
 
-Open question (#open-question): how many sessions may run at once on each machine, given memory and the review and testing queue?
+Open question (#open-question): how many sessions may run at once on each machine? Recommendation: no cap yet; measure memory per session first.
 
-Open question (#open-question): should park and hand off be one tool (hand off = park, then resume at once), and is it the agent-reincarnator or the named-agent manager?
+Open question (#open-question): should park and hand off be one tool? Recommendation: yes: named\_agent\_park beside named\_agent\_start, with hand off as park then start; drop the separate agent-reincarnator.
 
-Open question (#open-question): how start, park and resume work on agy and codex.
+Open question (#open-question): how do start, park and resume work on agy and codex? Recommendation: defer until a roster agent runs on them.
 
 ## Worktree & Branching Rules
 
@@ -80,7 +90,7 @@ Tested 2026-12-08 by agy with a throwaway agent (nn-trial on claude): it started
 
 Inputs: AGENT-NAME (its row in NN Agents Roster); HARNESS (claude, agy or codex); GITHUB-ACCOUNT for that harness (NN GitHub Identities & Permissions §4: mac-claude for claude, ubuntu-claude for agy, mac-codex for codex); FOLDER-ID (the shared NN Drive folder) and SCRATCHPAD-ID (NN AGY-Claude Scratchpad), both listed on NN Working Docs. The Google Docs account is the harness name. Below, NN-GDOCS means \~/.local/share/nn-gdocs-venv/bin/nn-gdocs, since nn-gdocs isn't on PATH.
 
-1\. Roster: check that AGENT-NAME has a row in NN Agents Roster. If not, suggest one and wait for Ned.
+1\. Roster: check that AGENT-NAME has a row in NN Agents Roster. If not, add the row directly.
 
 2\. Identities: check that GH\_TOKEN="$(head -c 400 \~/.config/nedsnodes/GITHUB-ACCOUNT.token)" gh api user --jq .login prints GITHUB-ACCOUNT, and that NN-GDOCS --account HARNESS list-folder FOLDER-ID works. Do this first: every later step needs both.
 

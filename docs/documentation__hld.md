@@ -8,6 +8,8 @@ Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Glossary\
 
 This is the high-level design (HLD) of NN's documentation system: where docs live, how they link into one graph, what every page's header says, how statuses and reviews are tracked, and how docs reach Git. Rules for the act of editing a page live in [NN Google Docs\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [NN Glossary\_\_hld](./glossary__hld.md).
 
+Planning happens in these docs, not in chat (Ned, 2026-12-07: "The way we do planning is by updating these plan/design/spec documents"). Agents put proposals and recommendations into the doc they affect. When an agent processes one of Ned's comments, it replies on the thread starting with one status word: Done, Suggested, Question, or Deferred plus the reason. It never resolves his threads; he does.
+
 The NN docs are the master design of the whole project, so they must always be current. When something changes, update every doc it affects in the same pass. Delete obsolete material instead of leaving it marked as old. Aspirational content is welcome, but a reader must always be able to tell it apart from what is live (section 6 says how). Everything live describes NN as it actually is today. That makes it a claim someone can test, and it should be tested; a test that fails means the doc or the system is wrong, and one of them gets fixed.
 
 ## 2. Components
@@ -47,7 +49,7 @@ The NN docs are the master design of the whole project, so they must always be c
 
 Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds two short paragraphs:
 
-1. Index: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
+1. Index: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
 2. Related: \<links to sibling docs\>
 
 The owner is a named agent from [NN Agents Roster](./named-agents-roster.md). Most early system-wide pages are owned by the documentation agent.
@@ -63,7 +65,7 @@ Every page's header carries exactly one status, and a page climbs this ladder: #
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Those three stamps are the tracking record: a review whose date is earlier than #last-edit is stale.
 - Docs marked #placeholder do not need review until promoted (pending is expected).
 - How to run fast and full cold-reads, and what each requires before its date is stamped, is defined in [NN Prose Review\_\_runbook](./prose-review__runbook.md).
-- Target tool (#aspirational): a CPC tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
+- Target tool (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live
 
@@ -99,4 +101,4 @@ The scrubbed file lands through a PR and is reviewed like code. Until docs-to-Gi
 ## Gotchas
 
 - Never link a Drive-only working doc from a publishable doc: exporting the link publishes a private Drive ID.
-- The Google Docs API can suggest new table rows and tables (writeMode SUGGEST), but the nn-gdocs MCP tools cannot yet. Until they can, a new table row on a human-edited page needs a small script or an anchored comment naming the row.
+- The Google Docs API can suggest new table rows and tables (writeMode SUGGEST), but the nn-gdocs MCP tools cannot yet. Until they can, a new table row on a #suggest page needs a small script or an anchored comment naming the row.

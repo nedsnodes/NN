@@ -17,12 +17,12 @@ NN divides every artifact into three text-kinds (see text-kind in [NN Glossary](
 
 ## Boundary Rule: Prose, Code, and Data
 
-- **Prose track:** Human-facing docs, overviews, playbooks, and early-stage design/rule drafts before they are turned into code or CPC.
+- **Prose track:** Human-facing docs, overviews, playbooks, and early-stage design/rule drafts before they are turned into code or meta-tools.
 - **Code track:** Anything parsed or executed by programs or agents at runtime—Python modules, JSON state-machine definitions, `<node>__prompt.md` files (see [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md)), `AGENTS.md` / `SKILL.md` once committed to Git, pre-tool hooks ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), schemas, and machine-checked contracts.
 - Data split (versioned vs. runtime): Versioned data consumed by code or tests (configs, JSON/YAML schemas, state-machine definitions, sanitized test fixtures, golden files) lives in Git and follows the Code track (reviewed PR + schema/fixture tests + privacy grep). Ephemeral or host-specific runtime data (logs, session transcripts, caches, OAuth tokens, Drive-only working state) stays local (\~/.local/state/nn-agents/, \~/.config/nedsnodes/, git-ignored) or in Drive-only working docs and never enters public Git; tools validate it fail-closed on read.
 - Designs, contracts & mixed text (default rule): Early design exploration stays on the Prose track (Google Docs) until settled; once a design becomes a contract consumed by code or tests (or committed beside code in Git), changes follow the Code track. Per text-kind in [NN Glossary](./glossary.md), quoted spans keep their own kind (a command quoted in prose is code; an English message inside code is prose), and mixed artifacts follow the stricter track once parsed by code.
 
 ## Open Questions (To Settle Later)
 
-- **Automated merge gate (`#open-question`):** When should code-merge-expert (using ned-review-merge) automate approved squash-merges and the trusted approval-posting CPC bridge once the repo has multiple active branches?
+- **Automated merge gate (`#open-question`):** When should code-merge-expert (using ned-review-merge) automate approved squash-merges and the trusted approval-posting meta-tool once the repo has multiple active branches?
 - **Docs-to-Git publish trigger (`#open-question`):** Should exporting settled Google Docs into `NN/docs/` (and rewriting Google Doc URLs to relative `./<file>.md` / `docs/<file>.md` links) stay a manual CLI step for now, or become a small publish node once docs stabilize?
