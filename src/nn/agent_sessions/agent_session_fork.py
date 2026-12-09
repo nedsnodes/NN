@@ -19,7 +19,9 @@ never changed. Steps:
      with PROMPT on stdin, adding any CLAUDE-ARGS given after --, with GitHub cut off (no
      GH_TOKEN, an empty GH_CONFIG_DIR, so no push, PR or merge) and, unless
      --allow-docs, Google Docs cut off too (an empty NN_GDOCS_CONFIG_DIR);
-  5. removes the throwaway worktree unless --keep. The fork's transcript stays
+  5. removes the throwaway worktree unless --keep. With --cwd FOLDER it skips
+     steps 2 and 5 and runs in FOLDER as it is, for read-only forks that need
+     low latency (for example a docs expert answering many questions). The fork's transcript stays
      in ~/.claude/projects, so it can be read or resumed later.
 
 Output is one JSON object on stdout: output_state "forked" (exit 0; with the
@@ -34,6 +36,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -118,6 +121,21 @@ def build_fork_claude_command(source_session_id: str, claude_arguments: Sequence
     return ["claude", "-p", "--resume", source_session_id, "--fork-session", "--output-format", "json", *claude_arguments]
 
 
+def copy_transcript_into(transcript: Path, project_dir: Path) -> None:
+    """Copy transcript into project_dir atomically, so a parallel fork never reads half a file; nothing to do if it is already there."""
+    target = project_dir / transcript.name
+    if target.resolve() == transcript.resolve():
+        return
+    project_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=project_dir, prefix=f".{transcript.stem}.", suffix=".copying", delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+    try:
+        shutil.copy2(transcript, temporary_path)
+        os.replace(temporary_path, target)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def run_git(command: list[str], run: Runner) -> None:
     try:
         done = run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
@@ -139,14 +157,15 @@ def fork_agent_session(
     keep: bool = False,
     timeout: float = DEFAULT_FORK_TIMEOUT_S,
     dry_run: bool = False,
+    cwd: Path | None = None,
     run: Runner = subprocess.run,
     environment: Mapping[str, str] = os.environ,
 ) -> str:
-    """Fork transcript's session in a throwaway worktree and run prompt there; fill output and return its output_state."""
+    """Fork transcript's session in a throwaway worktree (or in cwd) and run prompt there; fill output and return its output_state."""
     source_session_id = transcript.stem
-    worktree = paths.forks_folder / label
+    worktree = cwd if cwd is not None else paths.forks_folder / label
     command = build_fork_claude_command(source_session_id, claude_arguments)
-    commit = find_source_commit(transcript, paths, run)
+    commit = None if cwd is not None else find_source_commit(transcript, paths, run)
     output.update(
         source_transcript=str(transcript),
         source_session_id=source_session_id,
@@ -156,20 +175,26 @@ def fork_agent_session(
         claude_command=command,
         docs_allowed=allow_docs,
     )
+    throwaway = cwd is None
+    if cwd is not None and not cwd.is_dir():
+        raise AgentSessionForkError(f"--cwd {cwd} is not a folder")
     if dry_run:
-        output["planned_actions"] = [
-            f"add worktree {worktree} at {commit}",
-            f"copy {transcript.name} into {paths.project_dir(worktree)}",
-            "run the claude command there with GitHub" + ("" if allow_docs else " and Google Docs") + " cut off",
-        ] + ([] if keep else [f"remove worktree {worktree}"])
+        output["planned_actions"] = (
+            ([f"add worktree {worktree} at {commit}"] if throwaway else [])
+            + [
+                f"copy {transcript.name} into {paths.project_dir(worktree)}",
+                "run the claude command there with GitHub" + ("" if allow_docs else " and Google Docs") + " cut off",
+            ]
+            + ([f"remove worktree {worktree}"] if throwaway and not keep else [])
+        )
         return "forked"
-    if worktree.exists():
+    if throwaway and worktree.exists():
         raise AgentSessionForkError(f"{worktree} already exists: pass another --label, or remove it with git -C ~/NN worktree remove --force {worktree}")
-    run_git(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run)
+    if throwaway:
+        run_git(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), commit], run)
     output["changed"] = True
     try:
-        paths.project_dir(worktree).mkdir(parents=True, exist_ok=True)
-        shutil.copy2(transcript, paths.project_dir(worktree) / transcript.name)
+        copy_transcript_into(transcript, paths.project_dir(worktree))
         with tempfile.TemporaryDirectory() as empty_folder:
             child_environment = build_fork_environment(environment, Path(empty_folder), allow_docs=allow_docs)
             try:
@@ -179,7 +204,7 @@ def fork_agent_session(
             except OSError as error:
                 raise AgentSessionForkError(f"claude failed to run: {error}") from error
     finally:
-        if not keep:
+        if throwaway and not keep:
             try:
                 run_git(["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run)
                 output["fork_worktree_removed"] = True
@@ -199,6 +224,7 @@ def fork_agent_session(
         duration_ms=result.get("duration_ms"),
         num_turns=result.get("num_turns"),
         usage=result.get("usage"),
+        structured_output=result.get("structured_output"),
     )
     if done.returncode != 0 or result.get("is_error") or not fork_session_id:
         output["reasons"].append(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
@@ -230,6 +256,12 @@ def build_agent_session_fork_parser() -> argparse.ArgumentParser:
     parser.add_argument("--label", help="the throwaway worktree's folder name (default fork-SOURCE8-TIME)")
     parser.add_argument("--allow-docs", action="store_true", help="keep the Google Docs login; point the prompt at test copies, never master docs")
     parser.add_argument("--keep", action="store_true", help="keep the throwaway worktree after the run")
+    parser.add_argument(
+        "--cwd",
+        type=Path,
+        metavar="FOLDER",
+        help="run the fork in this existing folder instead of a throwaway worktree (no git); only for forks that don't edit files",
+    )
     parser.add_argument("--timeout", type=float, default=DEFAULT_FORK_TIMEOUT_S, help=f"seconds before the fork is stopped (default {DEFAULT_FORK_TIMEOUT_S})")
     parser.add_argument("--dry-run", action="store_true", help="report the source and the command; write nothing")
     parser.add_argument("claude_arguments", nargs=argparse.REMAINDER, help="after --: more arguments for claude, e.g. -- --model sonnet")
@@ -263,7 +295,7 @@ def main(
             prompt = stdin() if args.prompt == "-" else args.prompt
             if not prompt.strip():
                 raise AgentSessionForkError("the prompt is blank")
-            label = args.label or f"fork-{transcript.stem[:8]}-{now():%Y%m%d-%H%M%S}"
+            label = args.label or f"fork-{transcript.stem[:8]}-{now():%Y%m%d-%H%M%S}-{os.getpid()}-{secrets.token_hex(2)}"
             state = fork_agent_session(
                 transcript,
                 prompt,
@@ -275,6 +307,7 @@ def main(
                 keep=args.keep,
                 timeout=args.timeout,
                 dry_run=args.dry_run,
+                cwd=args.cwd.expanduser().resolve() if args.cwd else None,
                 run=run,
             )
         except AgentSessionForkError as error:

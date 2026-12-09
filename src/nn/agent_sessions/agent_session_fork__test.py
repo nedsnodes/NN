@@ -216,3 +216,40 @@ def test_a_prompt_starting_with_a_dash_goes_to_claude_on_stdin_not_as_an_option(
     capsys.readouterr()
     assert code == 0 and run.claude_options["input"] == "--help me"
     assert "--help me" not in next(c for c in run.commands if c[0] == "claude")
+
+
+def test_structured_output_is_passed_through(paths, capsys):
+    result = {"session_id": "F", "result": "", "is_error": False, "structured_output": {"answer": "NN Glossary"}}
+    code, output = run_main(capsys, paths, FakeRun(claude_result=result))
+    assert code == 0 and output["structured_output"] == {"answer": "NN Glossary"}
+
+
+def test_default_labels_differ_within_the_same_second(paths, capsys):
+    labels = []
+    for _ in range(2):
+        main(["--agent", "tools-manager", "--prompt", "x", "--dry-run"], paths, run=FakeRun(), now=lambda: datetime(2026, 12, 8))
+        labels.append(json.loads(capsys.readouterr().out)["fork_worktree"])
+    assert labels[0] != labels[1]
+
+
+def test_cwd_runs_in_that_folder_without_git_and_copies_the_transcript_once(paths, capsys, tmp_path):
+    folder = tmp_path / "expert"
+    folder.mkdir()
+    run = FakeRun()
+    for _ in range(2):
+        code, output = run_main(capsys, paths, run, "--cwd", str(folder))
+        assert code == 0 and output["fork_commit"] is None and "fork_worktree_removed" not in output
+    assert [c for c in run.commands if c[0] == "git"] == []
+    assert run.claude_options["cwd"] == folder.resolve()
+    assert [p.name for p in paths.project_dir(folder.resolve()).iterdir()] == [f"{SOURCE_ID}.jsonl"]
+
+
+def test_cwd_that_is_the_source_folder_needs_no_copy(paths, capsys):
+    source_folder = paths.worktrees_folder / "tools-manager"
+    code, _ = run_main(capsys, paths, FakeRun(), "--cwd", str(source_folder))
+    assert code == 0 and len(list(paths.project_dir(source_folder.resolve()).iterdir())) == 1
+
+
+def test_cwd_that_is_not_a_folder_is_an_error(paths, capsys, tmp_path):
+    code, output = run_main(capsys, paths, FakeRun(), "--cwd", str(tmp_path / "missing"))
+    assert code == 2 and "is not a folder" in output["reasons"][0]
