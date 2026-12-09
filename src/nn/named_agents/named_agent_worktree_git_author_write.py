@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 GITHUB_NOREPLY_EMAIL_DOMAIN = "users.noreply.github.com"
+GIT_AUTHOR_COMMAND_TIMEOUT_S = 30
 
 
 class NamedAgentWorktreeGitAuthorError(Exception):
@@ -34,9 +35,16 @@ def build_github_noreply_email(account_id: int, account: str) -> str:
     return f"{account_id}+{account}@{GITHUB_NOREPLY_EMAIL_DOMAIN}"
 
 
+def run_git_config(worktree: Path, run: Callable[..., subprocess.CompletedProcess], arguments: tuple[str, ...]) -> subprocess.CompletedProcess:
+    try:
+        return run(["git", "-C", str(worktree), "config", *arguments], capture_output=True, text=True, timeout=GIT_AUTHOR_COMMAND_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NamedAgentWorktreeGitAuthorError(f"git config {' '.join(arguments)} in {worktree} failed to run: {error}") from error
+
+
 def read_worktree_git_config(worktree: Path, run: Callable[..., subprocess.CompletedProcess], *arguments: str) -> str | None:
     """Return the value git config prints for arguments, or None when the key is unset (git exits 1)."""
-    done = run(["git", "-C", str(worktree), "config", *arguments], capture_output=True, text=True)
+    done = run_git_config(worktree, run, arguments)
     if done.returncode == 1:
         return None
     if done.returncode != 0:
@@ -45,7 +53,7 @@ def read_worktree_git_config(worktree: Path, run: Callable[..., subprocess.Compl
 
 
 def write_worktree_git_config(worktree: Path, run: Callable[..., subprocess.CompletedProcess], *arguments: str) -> None:
-    done = run(["git", "-C", str(worktree), "config", *arguments], capture_output=True, text=True)
+    done = run_git_config(worktree, run, arguments)
     if done.returncode != 0:
         raise NamedAgentWorktreeGitAuthorError(f"git config {' '.join(arguments)} in {worktree} failed: {done.stderr.strip()}")
 
@@ -54,23 +62,33 @@ def fetch_github_account_id(account: str, token: str, run: Callable[..., subproc
     """Return the GitHub user ID that token signs in as, after checking its login is account."""
     child_environment = {**environment, "GH_TOKEN": token}
     try:
-        done = run(["gh", "api", "user"], capture_output=True, text=True, env=child_environment)
+        done = run(["gh", "api", "user"], capture_output=True, text=True, env=child_environment, timeout=GIT_AUTHOR_COMMAND_TIMEOUT_S)
     except FileNotFoundError as error:
         raise NamedAgentWorktreeGitAuthorError(
             "gh is not on PATH, so the git author could not be looked up. Install the GitHub CLI and run this again."
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise NamedAgentWorktreeGitAuthorError(
+            f"gh api user timed out after {GIT_AUTHOR_COMMAND_TIMEOUT_S}s; check the network and run this again once."
         ) from error
     if done.returncode != 0:
         raise NamedAgentWorktreeGitAuthorError(
             f"gh api user with the {account} token failed: {done.stderr.strip()}. "
             f'Check the token: GH_TOKEN="$(cat ~/.config/nedsnodes/{account}.token)" gh api user --jq .login'
         )
-    user = json.loads(done.stdout)
+    try:
+        user = json.loads(done.stdout)
+        account_id = int(user["id"])
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+        raise NamedAgentWorktreeGitAuthorError(
+            f"gh api user printed no user with an id ({error!r}); run this again once, and if it repeats, check gh's version"
+        ) from error
     if user.get("login") != account:
         raise NamedAgentWorktreeGitAuthorError(
             f"the {account} token signs in as {user.get('login')!r}, not {account}, so no git author was set. "
             f"Put {account}'s own token in ~/.config/nedsnodes/{account}.token (tokens are Ned's to change)."
         )
-    return int(user["id"])
+    return account_id
 
 
 def write_named_agent_worktree_git_author(
