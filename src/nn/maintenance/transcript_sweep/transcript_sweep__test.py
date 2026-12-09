@@ -133,6 +133,19 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
     assert "Pass a folder ID/URL" in flags[2].excerpt
 
 
+def test_sweep_transcript_merges_records_of_one_response(tmp_path):
+    partial = {"input_tokens": 3, "output_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 170_000}
+    final = {**partial, "output_tokens": 1_000_000}
+    records = [
+        _assistant("m1", usage=partial, content=[{"type": "text", "text": "Let me check."}]),
+        _assistant("m1", usage=final, content=[_tool_use("c1", "Bash", {"command": "ls"})]),
+    ]
+    summary, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert summary.turns == 1
+    assert summary.cost_usd == pytest.approx(price_turn("claude-opus-5-5", final))
+    assert flags == []  # the tool call in the second record means this was not a wasted wake
+
+
 def test_sweep_transcript_denial_text_in_successful_result_is_not_a_denial(tmp_path):
     records = [
         _assistant("m1", content=[_tool_use("c1", "Read", {"file_path": "x.md"})]),

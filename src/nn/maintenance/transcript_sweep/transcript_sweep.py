@@ -204,7 +204,7 @@ def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[Transcrip
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
     calls: dict[str, tuple[str, dict[str, Any]]] = {}
-    seen_requests: set[str] = set()
+    requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             try:
@@ -220,27 +220,34 @@ def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[Transcrip
                 summary.compactions += 1
             message = record.get("message") if isinstance(record.get("message"), dict) else {}
             if kind == "assistant":
-                _read_assistant(record, message, clock, summary, flags, calls, seen_requests)
+                _read_assistant(record, message, clock, summary, flags, calls, requests)
             elif kind == "user" and isinstance(message.get("content"), list):
                 _read_tool_results(record, message["content"], clock, summary, flags, calls)
+    _count_requests(requests, summary, flags)
     return summary, flags
 
 
-def _read_assistant(record, message, clock, summary, flags, calls, seen_requests) -> None:
-    usage = message.get("usage") or {}
-    request = message.get("id") or record.get("requestId")
-    model = message.get("model")
-    tool_uses = [part for part in message.get("content") or [] if isinstance(part, dict) and part.get("type") == "tool_use"]
-    if usage and request and request not in seen_requests and model != "<synthetic>":
-        seen_requests.add(request)
-        summary.turns += 1
-        summary.models[model] += 1
-        summary.cost_usd += price_turn(model, usage)
-        cached = usage.get("cache_creation_input_tokens", 0) or 0
-        if not tool_uses and cached >= WASTED_WAKE_CACHE_MIN and (usage.get("output_tokens", 0) or 0) <= WASTED_WAKE_OUTPUT_MAX:
-            flags.append(
-                Flag(WASTED_WAKE, summary.agent, clock, f"one turn re-cached {cached // 1000}K tokens for a short reply", excerpt(message.get("content")))
-            )
+@dataclass
+class _Request:
+    """One API response, which Claude Code may write as several records sharing message.id (one per content block)."""
+
+    model: str | None
+    clock: str
+    usage: dict[str, Any] = field(default_factory=dict)
+    has_tool_use: bool = False
+    text: list[Any] = field(default_factory=list)
+
+
+def _read_assistant(record, message, clock, summary, flags, calls, requests) -> None:
+    request_id = message.get("id") or record.get("requestId")
+    content = [part for part in message.get("content") or [] if isinstance(part, dict)]
+    tool_uses = [part for part in content if part.get("type") == "tool_use"]
+    if request_id and message.get("model") != "<synthetic>":
+        request = requests.setdefault(request_id, _Request(model=message.get("model"), clock=clock))
+        if message.get("usage"):
+            request.usage = message["usage"]  # the last record's usage is the response's final count
+        request.has_tool_use |= bool(tool_uses)
+        request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
         tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
         calls[part.get("id")] = (part.get("name") or "?", tool_input)
@@ -248,6 +255,20 @@ def _read_assistant(record, message, clock, summary, flags, calls, seen_requests
         for name in find_hard_stops(part.get("name") or "", tool_input):
             shown = tool_input.get("command") or tool_input.get("file_path") or tool_input
             flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
+
+
+def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, flags: list[Flag]) -> None:
+    for request in requests.values():
+        if not request.usage:
+            continue
+        summary.turns += 1
+        summary.models[request.model or "?"] += 1
+        summary.cost_usd += price_turn(request.model, request.usage)
+        cached = request.usage.get("cache_creation_input_tokens", 0) or 0
+        output = request.usage.get("output_tokens", 0) or 0
+        if not request.has_tool_use and cached >= WASTED_WAKE_CACHE_MIN and output <= WASTED_WAKE_OUTPUT_MAX:
+            what = f"one turn re-cached {cached // 1000}K tokens for a short reply"
+            flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
 def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
