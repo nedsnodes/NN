@@ -62,6 +62,7 @@ NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
 NAMED_AGENT_FIRST_PROMPT_TEMPLATE = "Start up as {name}.\n\nThe text above this line came from named_agent_start's launch command; Ned did not type it."
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
 
@@ -218,6 +219,15 @@ def start_named_agent(
     return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command, git_author_written=git_author_written)
 
 
+def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
+    """The NN Drive folder ID from ~/.config/nn-agents/nn-agents.json, or None if the file or key is missing or unreadable."""
+    try:
+        folder_id = json.loads((paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME).read_text(encoding="utf-8")).get("folder_id")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return None
+    return folder_id if isinstance(folder_id, str) and folder_id else None
+
+
 def exec_named_agent_claude(
     name: str,
     account: str,
@@ -225,10 +235,13 @@ def exec_named_agent_claude(
     environment: Mapping[str, str] = os.environ,
     execvpe: Callable[[str, Sequence[str], Mapping[str, str]], None] = os.execvpe,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN and IS_DEMO, then become claude."""
+    """Inside the tmux session: set GH_TOKEN, IS_DEMO and the default Drive folder, then become claude."""
     child_environment = dict(environment)
     child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
+    folder_id = read_nn_agents_folder_id(paths)
+    if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
+        child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
     command = build_named_agent_claude_command(name, paths.instructions(name))
     execvpe(command[0], command, child_environment)
 
