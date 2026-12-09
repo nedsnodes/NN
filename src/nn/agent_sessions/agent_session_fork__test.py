@@ -195,3 +195,15 @@ def test_failed_worktree_removal_still_reports_the_fork_result(paths, capsys):
     code, output = run_main(capsys, paths, run)
     assert code == 0 and output["fork_session_id"] == "FORK-ID" and output["fork_worktree_removed"] is False
     assert "worktree locked" in output["warnings"][0] and "worktree remove --force" in output["warnings"][0]
+
+
+def test_claude_printing_non_json_is_fork_failed_with_its_output(paths, capsys):
+    fake = FakeRun()
+
+    def run(command, **options):
+        if command[0] == "claude":
+            return subprocess.CompletedProcess(command, 0, "", "Error: session not found")
+        return fake(command, **options)
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 1 and output["output_state"] == "fork_failed" and "session not found" in output["reasons"][0]
