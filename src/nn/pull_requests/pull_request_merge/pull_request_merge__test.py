@@ -36,25 +36,25 @@ def check(name="lint-and-test", status="completed", conclusion="success"):
 
 
 def test_approved_by_another_account_with_green_checks_is_ready():
-    assert find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [check()]) == []
+    assert find_merge_blockers(pr(), [review("mac-codex", "APPROVED")], [check()]) == []
 
 
 @pytest.mark.parametrize(
     "the_pr, reviews, checks, expected",
     [
-        (pr(state="closed"), [review("ubuntu-claude", "APPROVED")], [check()], "PR is closed, not open"),
-        (pr(draft=True), [review("ubuntu-claude", "APPROVED")], [check()], "PR is a draft"),
+        (pr(state="closed"), [review("mac-codex", "APPROVED")], [check()], "PR is closed, not open"),
+        (pr(draft=True), [review("mac-codex", "APPROVED")], [check()], "PR is a draft"),
         (pr(), [], [check()], "no approval from an account other than the author (mac-claude)"),
         (pr(), [review("mac-claude", "APPROVED")], [check()], "no approval from an account other than the author"),
-        (pr(), [review("ubuntu-claude", "APPROVED", commit="b" * 40)], [check()], "is for an older commit"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [], "no status checks ran"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [check(status="in_progress", conclusion=None)], "is still in_progress"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [check(conclusion="failure")], "concluded failure"),
+        (pr(), [review("mac-codex", "APPROVED", commit="b" * 40)], [check()], "is for an older commit"),
+        (pr(), [review("mac-codex", "APPROVED")], [], "no status checks ran"),
+        (pr(), [review("mac-codex", "APPROVED")], [check(status="in_progress", conclusion=None)], "is still in_progress"),
+        (pr(), [review("mac-codex", "APPROVED")], [check(conclusion="failure")], "concluded failure"),
         (
             pr(),
-            [review("ubuntu-claude", "APPROVED"), review("mac-codex", "CHANGES_REQUESTED")],
+            [review("mac-codex", "APPROVED"), review("ubuntu-claude", "CHANGES_REQUESTED")],
             [check()],
-            "mac-codex requested changes",
+            "ubuntu-claude requested changes",
         ),
     ],
 )
@@ -65,19 +65,19 @@ def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
 
 def test_a_later_approval_replaces_an_earlier_change_request():
     reviews = [
-        review("ubuntu-claude", "CHANGES_REQUESTED", at="2026-12-08T09:00:00Z"),
-        review("ubuntu-claude", "APPROVED", at="2026-12-08T10:00:00Z"),
+        review("mac-codex", "CHANGES_REQUESTED", at="2026-12-08T09:00:00Z"),
+        review("mac-codex", "APPROVED", at="2026-12-08T10:00:00Z"),
     ]
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
 def test_comment_only_reviews_neither_approve_nor_block():
-    reviews = [review("ubuntu-claude", "APPROVED"), review("ubuntu-claude", "COMMENTED", at="2026-12-08T11:00:00Z")]
+    reviews = [review("mac-codex", "APPROVED"), review("mac-codex", "COMMENTED", at="2026-12-08T11:00:00Z")]
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
 def test_repo_without_ci_can_skip_the_checks_requirement():
-    assert find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [], checks_required=False) == []
+    assert find_merge_blockers(pr(), [review("mac-codex", "APPROVED")], [], checks_required=False) == []
 
 
 class FakeGh:
@@ -103,7 +103,7 @@ class FakeGh:
 
 
 def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert result.merged_sha == "c" * 40
@@ -121,7 +121,7 @@ def test_blocked_pr_is_not_merged():
 
 
 def test_branch_from_a_fork_is_not_deleted():
-    gh = FakeGh(pr(head_repo="someone/NN"), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo="someone/NN"), [review("mac-codex", "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -129,14 +129,14 @@ def test_branch_from_a_fork_is_not_deleted():
 
 
 def test_merge_refused_by_github_is_an_error():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge")
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="/merge")
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "error"
     assert "HTTP 405" in result.reasons[0]
 
 
 def test_failed_branch_delete_keeps_the_merge_and_says_so():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="git/refs")
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="git/refs")
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -189,7 +189,7 @@ def test_cli_blocked_exits_1_with_the_reasons_in_json_and_a_summary_on_stderr(to
 
 
 def test_cli_merged_exits_0_with_nothing_on_stderr(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()])
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 0
     assert output["output_state"] == "merged" and output["changed"] is True and output["dry_run"] is False
@@ -198,14 +198,14 @@ def test_cli_merged_exits_0_with_nothing_on_stderr(token_file, capsys):
 
 
 def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="git/refs")
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="git/refs")
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 0 and output["warnings"]
     assert err.startswith("pull_request_merge: warning: merged, but the branch wasn't deleted")
 
 
 def test_cli_refused_merge_is_an_error_on_stdout_and_stderr(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge")
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="/merge")
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and "HTTP 405" in output["reasons"][0]
     assert output["changed"] is False
@@ -213,7 +213,7 @@ def test_cli_refused_merge_is_an_error_on_stdout_and_stderr(token_file, capsys):
 
 
 def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge", error=GhTimeoutError("timed out"))
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="/merge", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2
     assert output["changed"] is None
@@ -223,14 +223,14 @@ def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_f
 
 
 def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and output["changed"] is False
     assert "may already have happened" not in output["reasons"][0]
 
 
 def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()])
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file, "--dry-run"], gh=gh)
     assert code == 0
     assert output["output_state"] == "merged"
@@ -245,7 +245,7 @@ def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(tok
 
 
 def test_dry_run_of_a_blocked_pr_exits_1_like_the_real_run(token_file, capsys):
-    gh = FakeGh(pr(draft=True), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(draft=True), [review("mac-codex", "APPROVED")], [check()])
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file, "--dry-run"], gh=gh)
     assert code == 1
     assert output["dry_run"] is True and output["changed"] is False and output["planned_actions"] == []
@@ -253,7 +253,7 @@ def test_dry_run_of_a_blocked_pr_exits_1_like_the_real_run(token_file, capsys):
 
 
 def test_dry_run_of_a_fork_pr_plans_no_branch_delete():
-    gh = FakeGh(pr(head_repo="someone/NN"), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo="someone/NN"), [review("mac-codex", "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", dry_run=True, gh=gh)
     assert result.planned_actions == [f"squash-merge PR 7 in {REPO} at head {HEAD}"]
 
@@ -290,7 +290,7 @@ def test_run_gh_turns_a_timeout_into_gh_timeout_error(monkeypatch):
 
 
 def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypatch):
-    responses = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()]).responses
+    responses = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()]).responses
 
     def fake_run(command, **options):
         path = next(a for a in command if a.startswith("repos/"))
@@ -332,7 +332,7 @@ def test_an_outsiders_approval_does_not_count():
 
 
 def test_pr_from_a_deleted_fork_merges_without_deleting_a_branch():
-    gh = FakeGh(pr(head_repo=None), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo=None), [review("mac-codex", "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -373,7 +373,7 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
 )
 def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected):
     files = [".github/workflows/ci.yml", "src/nn/pull_requests/pull_request_merge/__main__.py"]
-    gh = FakeGh({**pr(), "changed_files": 2}, [review("ubuntu-claude", "APPROVED"), *owner_reviews], [check()])
+    gh = FakeGh({**pr(), "changed_files": 2}, [review("mac-codex", "APPROVED"), *owner_reviews], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "moved.yml", "previous_filename": files[0]}], [{"filename": files[1]}]]
 
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
@@ -388,7 +388,7 @@ def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected)
 
 @pytest.mark.parametrize("current_pr", [{**pr(), "changed_files": 2}, {**pr(), "head": {"sha": "b" * 40}}])
 def test_unknown_gate_files_prevent_merge(current_pr):
-    fake = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    fake = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()])
 
     def gh(args, env):
         response = fake(args, env)
@@ -405,10 +405,50 @@ def test_unknown_gate_files_prevent_merge(current_pr):
 
 
 def test_failed_changed_file_lookup_prevents_merge():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/files?")
+    gh = FakeGh(pr(), [review("mac-codex", "APPROVED")], [check()], fail_on="/files?")
 
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
 
     assert result.output_state == "error"
     assert "/files?" in result.reasons[0]
     assert not any("PUT" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize(
+    ("author", "reviews", "expected"),
+    [
+        ("mac-claude", [review("ubuntu-claude", "APPROVED")], "from the author's own model family (claude)"),
+        ("mac-claude", [review("Ubuntu-Claude", "APPROVED")], "from the author's own model family (claude)"),
+        ("mac-claude", [review("new-bot", "APPROVED")], "new-bot doesn't count: no model family"),
+        ("stranger", [review("mac-codex", "APPROVED")], "author stranger has no model family"),
+        ("mac-claude", [review("ubuntu-claude", "APPROVED"), review("mac-codex", "APPROVED", commit="b" * 40)], "mac-codex is for an older commit"),
+    ],
+)
+def test_approval_from_the_authors_family_or_an_unmapped_account_does_not_count(author, reviews, expected):
+    blockers = find_merge_blockers(pr(author=author), reviews, [check()])
+    assert any(expected in b for b in blockers), blockers
+
+
+@pytest.mark.parametrize(
+    ("author", "approver"),
+    [("mac-claude", "mac-codex"), ("MAC-CODEX", "mac-claude"), ("mac-claude", "nedlern"), ("stranger", "nedlern")],
+)
+def test_approval_from_another_family_or_a_human_counts(author, approver):
+    assert find_merge_blockers(pr(author=author), [review(approver, "APPROVED")], [check()]) == []
+
+
+def test_a_same_family_change_request_still_blocks_a_cross_family_approval():
+    reviews = [review("mac-codex", "APPROVED"), review("ubuntu-claude", "CHANGES_REQUESTED")]
+    assert find_merge_blockers(pr(), reviews, [check()]) == ["ubuntu-claude requested changes"]
+
+
+def test_gate_change_with_same_family_approver_needs_nedlern_and_nedlern_alone_suffices():
+    blockers = find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [check()], gate_files=(".github/x.yml",))
+    assert any("own model family" in b for b in blockers) and any("nedlern must approve" in b for b in blockers)
+    ned = [review("nedlern", "APPROVED", association="OWNER")]
+    assert find_merge_blockers(pr(), ned, [check()], gate_files=(".github/x.yml",)) == []
+
+
+def test_the_family_map_is_lowercase_and_has_a_human():
+    assert all(login == login.lower() for login in node.ACCOUNT_MODEL_FAMILIES)
+    assert node.ACCOUNT_MODEL_FAMILIES["nedlern"] == node.HUMAN_MODEL_FAMILY
