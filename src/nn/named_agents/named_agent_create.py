@@ -20,7 +20,8 @@ again:
   6. creates "NN NAME__instructions" from FILE, with STATE-DOC-ID and
      SCRATCHPAD-ID replaced by the real IDs;
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
-     (Drive export with backslash escapes stripped), replacing the file atomically;
+     (accepted text only, never pending suggestions, with Google's Markdown
+     backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
   8. runs named_agent_start NAME GITHUB_ACCOUNT (skipped with --no-start), which
      also sets the worktree's git author.
 An existing doc with the same title is reused and never overwritten, so FILE
@@ -79,6 +80,8 @@ INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
 INSTRUCTIONS_STATE_DOC_ID_PLACEHOLDER = "STATE-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
+# Google's Markdown export escapes punctuation (\~/, \_\_, \[); an agent may copy those literally from its instructions.
+GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 UV_SYNC_TIMEOUT_S = 600
 STATE_DOC_MARKDOWN_TEMPLATE = """Index: NN Working Docs · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
 
@@ -193,12 +196,14 @@ def export_instructions(document_id: str, target: Path, paths: NamedAgentCreateP
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         exported = Path(folder) / target.name
-        nn_gdocs(paths, docs_account, ["export", document_id, "--drive-export", "--unescape", "-o", str(exported)], run)
-        content = exported.read_text(encoding="utf-8")
+        # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
+        nn_gdocs(paths, docs_account, ["export", document_id, "-o", str(exported)], run)
+        content = GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", exported.read_text(encoding="utf-8"))
         if not content.strip():
             raise NamedAgentCreateError(f"the export of instructions doc {document_id} is empty; {target} was left as it was")
         if target.is_file() and target.read_text(encoding="utf-8") == content:
             return False
+        exported.write_text(content, encoding="utf-8")
         os.replace(exported, target)
     return True
 
@@ -263,9 +268,13 @@ def create_named_agent(
     def add_worktree() -> None:
         run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
         run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
-        run_named_agent_create_command(["uv", "sync"], run, cwd=worktree, timeout=UV_SYNC_TIMEOUT_S)
 
-    step(f"add worktree {worktree} on origin/main and uv sync", not worktree.exists(), add_worktree)
+    step(f"add worktree {worktree} on origin/main", not worktree.exists(), add_worktree)
+    step(
+        f"uv sync in {worktree}",
+        not (worktree / ".venv").is_dir(),
+        lambda: run_named_agent_create_command(["uv", "sync"], run, cwd=worktree, timeout=UV_SYNC_TIMEOUT_S),
+    )
 
     def create_state_doc() -> None:
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))

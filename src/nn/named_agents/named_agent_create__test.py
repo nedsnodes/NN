@@ -14,12 +14,13 @@ INSTRUCTIONS = "You are NAME. State doc: STATE-DOC-ID. Scratchpad: SCRATCHPAD-ID
 class FakeWorld:
     """Stands in for subprocess.run: gh, nn-gdocs (Drive held in self.files), git, uv and tmux."""
 
-    def __init__(self, paths, *, files=None, gh_login="mac-claude", create_fails_for=None, session_running=False):
+    def __init__(self, paths, *, files=None, gh_login="mac-claude", create_fails_for=None, session_running=False, uv_fails=False):
         self.paths = paths
         self.files = dict(files or {"ROSTER": ("NN Agents Roster", ROSTER), "SCRATCH": ("NN AGY-Claude Scratchpad", SCRATCHPAD)})
         self.gh_login = gh_login
         self.create_fails_for = create_fails_for
         self.session_running = session_running
+        self.uv_fails = uv_fails
         self.commands = []
 
     def __call__(self, command, **options):
@@ -42,6 +43,7 @@ class FakeWorld:
                 self.files[doc_id] = (title, Path(command[command.index("--from-md") + 1]).read_text())
                 return ok(json.dumps({"output_state": "ok", "document_id": doc_id}))
             if verb == "export":
+                assert "--drive-export" not in command  # it would merge pending suggestions into the instructions
                 Path(command[command.index("-o") + 1]).write_text(self.files[command[4]][1])
                 return ok(json.dumps({"output_state": "ok"}))
         if command[:3] == ["git", "-C", str(self.paths.repo)]:
@@ -51,6 +53,9 @@ class FakeWorld:
         if command[0] == "git":  # the git-author step: report it already set, as named_agent_start's own tests cover it
             return ok({"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "42+mac-claude@users.noreply.github.com"}[command[-1]])
         if command[0] == "uv":
+            if self.uv_fails:
+                return subprocess.CompletedProcess(command, 2, "", "network unreachable")
+            (Path(options["cwd"]) / ".venv").mkdir()
             return ok()
         if command[:2] == ["tmux", "has-session"]:
             return subprocess.CompletedProcess(command, 0 if self.session_running else 1, "", "")
@@ -118,7 +123,8 @@ def test_second_run_writes_nothing(paths, capsys):
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["output_state"] == "created" and output["changed"] is False
     assert [c for c in world.writes() if c[3:4] != ["export"]] == []
-    assert output["done"] == [] and len(output["skipped"]) == 5
+    assert ["uv", "sync"] not in world.commands
+    assert output["done"] == [] and len(output["skipped"]) == 6
     assert not any("NN Working Docs" in warning for warning in output["warnings"])
 
 
@@ -148,7 +154,7 @@ def test_dry_run_reads_everything_and_writes_nothing(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, "--dry-run")
     assert code == 0 and output["dry_run"] is True and output["changed"] is True
-    assert len(output["planned"]) == 5 and output["done"] == []
+    assert len(output["planned"]) == 6 and output["done"] == []
     assert world.writes() == []
     assert not paths.instructions("docs-manager").exists()
 
@@ -193,3 +199,20 @@ def test_running_session_counts_as_started(paths, capsys):
     world = FakeWorld(paths, session_running=True)
     code, output = run_main(capsys, paths, world)
     assert code == 0 and "start docs-manager (its tmux session is already running)" in output["skipped"]
+
+
+def test_failed_uv_sync_is_retried_on_the_next_run(paths, capsys):
+    world = FakeWorld(paths, uv_fails=True)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "network unreachable" in output["reasons"][0]
+    assert output["done"] == [f"add worktree {paths.worktree('docs-manager')} on origin/main"]
+    world.uv_fails = False
+    code, output = run_main(capsys, paths, world)
+    assert code == 0 and output["done"][0] == f"uv sync in {paths.worktree('docs-manager')}"
+
+
+def test_export_strips_google_markdown_escapes_but_keeps_other_backslashes(paths, capsys):
+    escaped = "Run \\~/NN/named\\_agent\\_start; cursor \\[HEADER\\]; a real \\n stays.\n"
+    files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__instructions", escaped)}
+    run_main(capsys, paths, FakeWorld(paths, files=files), "--no-start")
+    assert paths.instructions("docs-manager").read_text() == "Run ~/NN/named_agent_start; cursor [HEADER]; a real \\n stays.\n"
