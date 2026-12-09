@@ -60,7 +60,7 @@ class FakeWorld:
         if cmd[0] == "git" and "log" in cmd:
             return ok(self.unpushed)
         if "list-folder" in cmd:
-            return ok(json.dumps({"files": [{"id": "STATE", "name": "NN Agent State — trial"}, {"id": "X", "name": "Other"}]}))
+            return ok(json.dumps({"files": [{"id": "STATE", "name": "NN trial__checkpoint"}, {"id": "X", "name": "Other"}]}))
         if "read" in cmd:
             text = self.scratchpad if cmd[-1] == "SCRATCH" else f"Index: header\n\n{self.state_line}\n## 0. First Actions"
             return ok(json.dumps({"text": text}))
@@ -129,7 +129,7 @@ def test_nn_leader_never_parks(paths, capsys, tmp_path) -> None:
 
     def run(cmd, **kw):
         if "list-folder" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"files": [{"id": "S", "name": "NN Agent State — nn-leader"}]}), "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"files": [{"id": "S", "name": "NN nn-leader__checkpoint"}]}), "")
         return world_list(cmd, **kw)
 
     code = main(["nn-leader", "mac-claude"], paths=paths, run=run, python="PY")
@@ -143,7 +143,7 @@ def test_dry_run_starts_nothing(paths, capsys) -> None:
     assert code == 0 and out["dry_run"] and out["planned_actions"] and not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
 
 
-def test_missing_config_or_state_doc_is_an_error(paths, capsys) -> None:
+def test_missing_config_or_checkpoint_doc_is_an_error(paths, capsys) -> None:
     paths.config.unlink()
     code, out, _ = _main(paths, FakeWorld(), capsys)
     assert code == 2 and "nn-agents.json" in out["reasons"][0]
@@ -278,7 +278,7 @@ def test_abbreviated_options_are_refused(paths, capsys) -> None:
         main(["trial", "mac-claude", "--hand"], paths=paths, run=FakeWorld(), python="PY")
 
 
-def test_state_doc_rule_before_header_line_is_skipped(paths, capsys) -> None:
+def test_checkpoint_doc_rule_before_header_line_is_skipped(paths, capsys) -> None:
     world = FakeWorld(state_line=f"---\n{STATE_LINE}")
     code, out, _ = _main(paths, world, capsys)
     assert code == 0 and out["cursor"] == CURSOR
@@ -431,7 +431,7 @@ def test_park_refuses_while_an_entry_for_the_agent_follows_the_cursor(paths, cap
     world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, cursor), scratchpad=scratchpad)
     code, out, _ = _main(paths, world, capsys)
     assert code == 1 and out["output_state"] == "not_ready_to_park"
-    assert f"follow your cursor: {late}" in out["reasons"][0] and f"to {late} in the state doc" in out["reasons"][0]
+    assert f"follow your cursor: {late}" in out["reasons"][0] and f"to {late} in the checkpoint doc" in out["reasons"][0]
     assert not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
     world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, late), scratchpad=scratchpad)
     code, out, _ = _main(paths, world, capsys)

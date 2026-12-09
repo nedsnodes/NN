@@ -1,12 +1,12 @@
 """The start-up context named_agent_start puts into a named agent's first prompt.
 
 Without it, every start spends its first turns on the same reads: the identity checks, a folder listing to find
-the state doc, the state doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
+the checkpoint doc, the checkpoint doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
 named_agent_start runs those reads once and puts what they found into the first prompt:
 
   - the GitHub login (gh api user) and the Google Docs account status (nn-gdocs auth status);
-  - the state doc, "NN Agent State — NAME", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
-  - the full text of each scratchpad entry addressed to NAME after the state doc's
+  - the checkpoint doc, "NN NAME__checkpoint", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
+  - the full text of each scratchpad entry addressed to NAME after the checkpoint doc's
     "Last scratchpad entry handled: [HEADER]", with the same skips as named_agent_park.
 
 Each part that can't be read becomes one line in the prompt saying what to read by hand, and any other failure
@@ -27,16 +27,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nn.named_agents.named_agent_scratchpad_entries import (
+    CHECKPOINT_DOC_CURSOR_PATTERN,
+    CHECKPOINT_DOC_TITLE_TEMPLATE,
     HORIZONTAL_RULE_PATTERN,
-    STATE_DOC_CURSOR_PATTERN,
-    STATE_DOC_TITLE_TEMPLATE,
     ScratchpadEntry,
     find_scratchpad_entries_addressed_to,
     parse_scratchpad_entry_headers,
 )
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
-NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES = 24_000
+NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES = 24_000
 NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
 # Agents started by named_agent_start run in Claude Code, whose Google Docs account is claude.
 NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT = "claude"
@@ -107,9 +107,9 @@ def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Run
     return lines
 
 
-def read_named_agent_start_state_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
-    """(doc ID, text) of NN Agent State — NAME."""
-    title = STATE_DOC_TITLE_TEMPLATE.format(name=name)
+def read_named_agent_start_checkpoint_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
+    """(doc ID, text) of NN NAME__checkpoint."""
+    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
     listing = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["list-folder", config["folder_id"]], run, environment)
     ids = [f["id"] for f in listing.get("files", []) if isinstance(f, dict) and f.get("name") == title]
     if len(ids) != 1:
@@ -120,12 +120,12 @@ def read_named_agent_start_state_doc(name: str, config: dict[str, str], nn_gdocs
     return ids[0], text
 
 
-def find_named_agent_state_doc_cursor(state_doc_text: str) -> str | None:
-    """The [HEADER] in the state doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
-    for line in state_doc_text.splitlines():
+def find_named_agent_checkpoint_doc_cursor(checkpoint_doc_text: str) -> str | None:
+    """The [HEADER] in the checkpoint doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
+    for line in checkpoint_doc_text.splitlines():
         if not line.strip() or line.startswith(("Index:", "#")) or HORIZONTAL_RULE_PATTERN.match(line):
             continue
-        match = STATE_DOC_CURSOR_PATTERN.search(line)
+        match = CHECKPOINT_DOC_CURSOR_PATTERN.search(line)
         return match.group(1) if match else None
     return None
 
@@ -147,8 +147,8 @@ def build_named_agent_start_context_prompt(
     *,
     snapshot: str,
     identity_lines: list[str],
-    state_doc: tuple[str, str] | None,
-    state_doc_error: str | None,
+    checkpoint_doc: tuple[str, str] | None,
+    checkpoint_doc_error: str | None,
     entries: list[ScratchpadEntry] | None,
     entries_note: str | None,
     opening: str,
@@ -160,8 +160,8 @@ def build_named_agent_start_context_prompt(
         "",
         (
             f"named_agent_start already ran your start-up reads at {snapshot}, before this session began: the identity checks, "
-            "your state doc and the scratchpad entries addressed to you after its cursor. The results are below, so don't run "
-            "those reads again. Still to do: set Status: active in your state doc, arm your watcher (it also delivers any entry "
+            "your checkpoint doc and the scratchpad entries addressed to you after its cursor. The results are below, so don't run "
+            "those reads again. Still to do: set Status: active in your checkpoint doc, arm your watcher (it also delivers any entry "
             "that arrived after this snapshot), post your hello, then handle the entries below. Each part that couldn't be "
             "preloaded says so; do that part yourself."
         ),
@@ -170,14 +170,14 @@ def build_named_agent_start_context_prompt(
         *identity_lines,
         "",
     ]
-    if state_doc is not None:
-        doc_id, text = state_doc
-        text, was_cut = cut_to_utf8_bytes(text, NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES)
-        head += [f"## Your state doc ({doc_id})", "<<<STATE DOC", text, "STATE DOC>>>"]
+    if checkpoint_doc is not None:
+        doc_id, text = checkpoint_doc
+        text, was_cut = cut_to_utf8_bytes(text, NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES)
+        head += [f"## Your checkpoint doc ({doc_id})", "<<<CHECKPOINT DOC", text, "CHECKPOINT DOC>>>"]
         if was_cut:
-            head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_STATE_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
+            head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
     else:
-        head += ["## Your state doc", f"Not preloaded ({state_doc_error}). Read it yourself."]
+        head += ["## Your checkpoint doc", f"Not preloaded ({checkpoint_doc_error}). Read it yourself."]
     head += ["", "## Scratchpad entries addressed to you after your cursor"]
     if entries_note:
         head.append(entries_note)
@@ -213,20 +213,20 @@ def build_named_agent_start_context(
     """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
     snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
     identity_lines = describe_named_agent_start_identities(account, nn_gdocs, run, environment)
-    state_doc = state_doc_error = entries = entries_note = None
+    checkpoint_doc = checkpoint_doc_error = entries = entries_note = None
     try:
         config = read_named_agent_start_context_config(instructions_folder)
     except NamedAgentStartContextError as error:
-        state_doc_error = str(error)
+        checkpoint_doc_error = str(error)
         entries_note = f"Not preloaded ({error}). Read the scratchpad from your cursor yourself."
     else:
         try:
-            state_doc = read_named_agent_start_state_doc(name, config, nn_gdocs, run, environment)
+            checkpoint_doc = read_named_agent_start_checkpoint_doc(name, config, nn_gdocs, run, environment)
         except NamedAgentStartContextError as error:
-            state_doc_error = str(error)
-        cursor = find_named_agent_state_doc_cursor(state_doc[1]) if state_doc else None
+            checkpoint_doc_error = str(error)
+        cursor = find_named_agent_checkpoint_doc_cursor(checkpoint_doc[1]) if checkpoint_doc else None
         if cursor is None:
-            entries_note = "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor was read from your state doc. Read the scratchpad yourself."
+            entries_note = "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor was read from your checkpoint doc. Read the scratchpad yourself."
         else:
             try:
                 text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", config["scratchpad_id"]], run, environment).get("text")
@@ -242,8 +242,8 @@ def build_named_agent_start_context(
         name,
         snapshot=snapshot,
         identity_lines=identity_lines,
-        state_doc=state_doc,
-        state_doc_error=state_doc_error,
+        checkpoint_doc=checkpoint_doc,
+        checkpoint_doc_error=checkpoint_doc_error,
         entries=entries,
         entries_note=entries_note,
         opening=opening,

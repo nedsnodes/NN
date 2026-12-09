@@ -8,7 +8,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin (other agents' branches in the shared repository don't count);
-  - the first line of NAME's state doc ("NN Agent State — NAME") says "Status: parked" (park) or
+  - the first line of NAME's checkpoint doc ("NN NAME__checkpoint") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
@@ -45,14 +45,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
+    CHECKPOINT_DOC_CURSOR_PATTERN,
+    CHECKPOINT_DOC_STATUS_PATTERN,
+    CHECKPOINT_DOC_TITLE_TEMPLATE,
     HORIZONTAL_RULE_PATTERN,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_RESUME_DAEMON_SENDER,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
-    STATE_DOC_CURSOR_PATTERN,
-    STATE_DOC_STATUS_PATTERN,
-    STATE_DOC_TITLE_TEMPLATE,
     find_scratchpad_entries_for,
     parse_scratchpad_entry_headers,
 )
@@ -145,8 +145,8 @@ def run_nn_gdocs_json(paths: NamedAgentParkPaths, docs_account: str, arguments: 
         raise NamedAgentParkError(f"nn-gdocs {arguments[0]} printed no JSON") from error
 
 
-def read_named_agent_state_doc_first_line(name: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> str:
-    title = STATE_DOC_TITLE_TEMPLATE.format(name=name)
+def read_named_agent_checkpoint_doc_first_line(name: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> str:
+    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
     listing = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)
     ids = [f["id"] for f in listing.get("files", []) if f.get("name") == title]
     if len(ids) != 1:
@@ -184,14 +184,14 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if unpushed.stdout.strip():
         reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
     config = read_named_agent_park_config(paths)
-    first_line = read_named_agent_state_doc_first_line(name, config, paths, docs_account, run)
+    first_line = read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
-    status_match = STATE_DOC_STATUS_PATTERN.search(first_line)
+    status_match = CHECKPOINT_DOC_STATUS_PATTERN.search(first_line)
     if not status_match or status_match.group(1) != wanted:
-        reasons.append(f"the first line of {STATE_DOC_TITLE_TEMPLATE.format(name=name)} must say 'Status: {wanted}'; rewrite the state doc first")
-    cursor_match = STATE_DOC_CURSOR_PATTERN.search(first_line)
+        reasons.append(f"the first line of {CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)} must say 'Status: {wanted}'; rewrite the checkpoint doc first")
+    cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(first_line)
     if not cursor_match:
-        reasons.append("the state doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")
+        reasons.append("the checkpoint doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")
     elif not hand_off:
         reasons += check_named_agent_park_cursor(name, cursor_match.group(1), config, paths, docs_account, run)
     return NamedAgentParkChecks(status=status_match.group(1) if status_match else "", cursor=cursor_match.group(1) if cursor_match else "", reasons=reasons)
@@ -205,14 +205,14 @@ def check_named_agent_park_cursor(name: str, cursor: str, config: dict[str, str]
     """
     text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
     if cursor not in {header for header, _, _ in parse_scratchpad_entry_headers(text)}:
-        return [f"the state doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
+        return [f"the checkpoint doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
     pending = find_scratchpad_entries_for(text, name, cursor)
     if not pending:
         return []
     return [
         (
             f"entries addressed to {name} follow your cursor: {', '.join(pending)}. Handle them (an FYI needs no action), then set "
-            f"'Last scratchpad entry handled:' to {pending[-1]} in the state doc's first line"
+            f"'Last scratchpad entry handled:' to {pending[-1]} in the checkpoint doc's first line"
         )
     ]
 

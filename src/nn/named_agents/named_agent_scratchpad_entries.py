@@ -10,9 +10,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-STATE_DOC_TITLE_TEMPLATE = "NN Agent State — {name}"
-STATE_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
-STATE_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
+CHECKPOINT_DOC_TITLE_TEMPLATE = "NN {name}__checkpoint"
+CHECKPOINT_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
+CHECKPOINT_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
 # The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'
 # dash, a heading's '#' prefix, or inside a pending suggestion ('[+SUGGESTED_INS:[...').
 SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
