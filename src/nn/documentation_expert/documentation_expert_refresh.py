@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_sessions.agent_session_fork import fork_agent_session, measure_transcript_context_tokens
+from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
 from nn.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
@@ -99,8 +99,8 @@ def replace_corpus_snapshot(paths: DocumentationExpertPaths, files: Mapping[str,
 
 def rebuild_expert(paths: DocumentationExpertPaths, config: SystemExpertConfig, model: str, target: str, run: Runner, environment: Mapping[str, str]) -> dict:
     files = {path: read_file_at_commit(paths, target, path, run) for path in list_corpus_files(paths, config, target, run)}
-    replace_corpus_snapshot(paths, files)
     result = run_warm_session_build(paths, config, model, build_warm_prompt(target, files), run, environment)
+    replace_corpus_snapshot(paths, files)  # only after the build, so a failed build leaves the snapshot matching the old session
     transcript = paths.transcript(result["session_id"])
     return {
         "warm_session_id": result["session_id"],
@@ -123,24 +123,27 @@ def diff_refresh_expert(
     deleted = [path for status, path in changes if status == "D"]
     changed = {path: read_file_at_commit(paths, target, path, run) for status, path in changes if status != "D"}
     new_state = {**state, "corpus_commit": target, "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"), "cost_usd": 0.0}
-    if not changes:  # only an excluded file such as docs/export-manifest.json moved
+    if not changes:  # the commit touched only files outside the corpus, such as a file in a docs subfolder
         return new_state
     source = paths.transcript(state["warm_session_id"])
     if not source.is_file():
         raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
     fork_output: dict = {"warnings": [], "reasons": []}
-    fork_state = fork_agent_session(
-        source,
-        build_refresh_prompt(target, changed, deleted),
-        "documentation-expert-refresh",
-        paths.fork_paths(),
-        fork_output,
-        claude_arguments=build_claude_arguments(config, state["model"]),
-        cwd=paths.home,
-        timeout=DIFF_REFRESH_TIMEOUT_S,
-        run=run,
-        environment=environment,
-    )
+    try:
+        fork_state = fork_agent_session(
+            source,
+            build_refresh_prompt(target, changed, deleted),
+            "documentation-expert-refresh",
+            paths.fork_paths(),
+            fork_output,
+            claude_arguments=build_claude_arguments(config, state["model"]),
+            cwd=paths.home,
+            timeout=DIFF_REFRESH_TIMEOUT_S,
+            run=run,
+            environment=environment,
+        )
+    except AgentSessionForkError as error:
+        fork_state, fork_output["reasons"] = "error", [str(error)]
     if fork_state != "forked" or not fork_output.get("structured_output"):
         reason = "; ".join(fork_output["reasons"]) or "the refresh turn returned no structured answer"
         raise DocumentationExpertError(

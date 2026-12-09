@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_sessions.agent_session_fork import fork_agent_session
+from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_ASK_COMMAND,
@@ -152,18 +152,21 @@ def ask_documentation_expert(
         )
     output.update(corpus_commit=state["corpus_commit"], model=state["model"])
     fork_output: dict = {"warnings": [], "reasons": []}
-    fork_state = fork_agent_session(
-        source,
-        question,
-        "documentation-expert-ask",
-        paths.fork_paths(),
-        fork_output,
-        claude_arguments=build_claude_arguments(DOCUMENTATION_EXPERT_CONFIG, state["model"]),
-        cwd=paths.home,
-        timeout=timeout,
-        run=run,
-        environment=environment,
-    )
+    try:
+        fork_state = fork_agent_session(
+            source,
+            question,
+            "documentation-expert-ask",
+            paths.fork_paths(),
+            fork_output,
+            claude_arguments=build_claude_arguments(DOCUMENTATION_EXPERT_CONFIG, state["model"]),
+            cwd=paths.home,
+            timeout=timeout,
+            run=run,
+            environment=environment,
+        )
+    except AgentSessionForkError as error:  # a timeout, or claude missing; the next refresh deletes any transcript left behind
+        raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}). " + SEARCH_YOURSELF) from error
     fork_transcript = paths.transcript(fork_output["fork_session_id"]) if fork_output.get("fork_session_id") else None
     output.update(fork_session_id=fork_output.get("fork_session_id"), duration_ms=fork_output.get("duration_ms"))
     if fork_transcript is not None:

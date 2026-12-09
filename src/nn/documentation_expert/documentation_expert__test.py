@@ -424,3 +424,36 @@ def test_ask_help_exits_0(capsys):
     with pytest.raises(SystemExit) as stopped:
         documentation_expert_ask.main(["--help"])
     assert stopped.value.code == 0 and "Exit 0 if NN's docs answer" in capsys.readouterr().out
+
+
+class TimingOutClaude(FakeClaude):
+    """A FakeClaude whose forks run past their timeout."""
+
+    def __call__(self, command, **options):
+        if command[0] == "claude" and "--resume" in command:
+            raise subprocess.TimeoutExpired(command, options.get("timeout"))
+        return super().__call__(command, **options)
+
+
+def test_ask_reports_a_fork_timeout_without_calling_it_unexpected(paths, capsys):
+    refresh(paths, FakeClaude(paths))
+    capsys.readouterr()
+    assert ask(paths, TimingOutClaude(paths), "--timeout", "5", "q") == 2
+    reason = last_json(capsys)["reasons"][-1]
+    assert "no answer within 5s" in reason and "grep -ril" in reason and "unexpected" not in reason
+
+
+def test_refresh_reports_a_diff_fork_timeout_and_keeps_the_old_session(paths, capsys):
+    refresh(paths, FakeClaude(paths))
+    commit_corpus(paths.repo, {"README.md": "# NN 2\n"}, "second")
+    capsys.readouterr()
+    assert refresh(paths, TimingOutClaude(paths)) == 2
+    assert "diff refresh failed" in last_json(capsys)["reasons"][0] and read_state(paths)["warm_session_id"] == "session-1"
+
+
+def test_a_failed_rebuild_leaves_the_old_snapshot(paths, capsys):
+    refresh(paths, FakeClaude(paths))
+    commit_corpus(paths.repo, {"README.md": "# NN 2\n"}, "second")
+    capsys.readouterr()
+    assert refresh(paths, FakeClaude(paths, returncode=1), "--rebuild") == 2
+    assert (paths.corpus / "README.md").read_text() == "# NN\n" and read_state(paths)["warm_session_id"] == "session-1"
