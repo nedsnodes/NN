@@ -256,3 +256,101 @@ def test_config_flag_points_at_another_drive_folder(paths, capsys, tmp_path):
     world = FakeWorld(paths)
     run_main(capsys, paths, world, "--dry-run", "--config", str(test_config))
     assert any(c[3:5] == ["list-folder", "TESTFOLDER"] for c in world.commands if len(c) > 4)
+
+
+class PatchedWorld(FakeWorld):
+    """A FakeWorld whose answer to one command is replaced: patch(command) returns a CompletedProcess, or None to fall through."""
+
+    def __init__(self, paths, patch, **options):
+        super().__init__(paths, **options)
+        self.patch = patch
+
+    def __call__(self, command, **options):
+        answer = self.patch(list(command))
+        if answer is None:
+            return super().__call__(command, **options)
+        self.commands.append(list(command))
+        return answer
+
+
+def answer(command, returncode=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+
+def test_empty_export_leaves_the_live_instructions_file_alone(paths, capsys):
+    run_main(capsys, paths, FakeWorld(paths), "--no-start")
+    before = paths.instructions("docs-manager").read_text()
+
+    def empty_export(command):
+        if "export" in command:
+            Path(command[command.index("-o") + 1]).write_text("\n")
+            return answer(command, 0, "{}")
+        return None
+
+    world = PatchedWorld(paths, empty_export)
+    world.files = FakeWorld(paths).files | {"S": ("NN Agent State — docs-manager", "x"), "I": ("NN docs-manager__instructions", "x")}
+    code, output = run_main(capsys, paths, world, "--no-start")
+    assert code == 2 and "export of instructions doc I is empty" in output["reasons"][0]
+    assert paths.instructions("docs-manager").read_text() == before
+
+
+def test_scratchpad_without_a_dated_header_stops_before_the_state_doc(paths, capsys):
+    world = FakeWorld(paths)
+    world.files["SCRATCH"] = ("NN AGY-Claude Scratchpad", "no entries here")
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "no dated entry header" in output["reasons"][0]
+    assert not any(c[3:4] == ["create"] for c in world.commands if len(c) > 3)
+
+
+def test_create_without_a_document_id_says_to_check_the_folder(paths, capsys):
+    world = PatchedWorld(paths, lambda c: answer(c, 0, json.dumps({"output_state": "ok"})) if "create" in c else None)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "printed no document_id" in output["reasons"][0] and "check the folder" in output["reasons"][0]
+
+
+def test_missing_roster_doc_is_an_error_before_any_write(paths, capsys):
+    world = FakeWorld(paths)
+    del world.files["ROSTER"]
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "no doc titled 'NN Agents Roster'" in output["reasons"][0]
+    assert world.writes() == []
+
+
+@pytest.mark.parametrize("token", [None, " \n"])
+def test_missing_or_blank_token_is_an_error_before_any_command(paths, capsys, token):
+    if token is None:
+        paths.github_token("mac-claude").unlink()
+    else:
+        paths.github_token("mac-claude").write_text(token)
+    world = FakeWorld(paths)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "no token file" in output["reasons"][0] and world.commands == []
+
+
+@pytest.mark.parametrize("content", ["", "  \n", b"\xff\xfe"])
+def test_blank_or_unreadable_instructions_md_is_an_error_before_any_write(paths, capsys, content):
+    source = paths.config.parent / "instructions.md"
+    source.write_bytes(content if isinstance(content, bytes) else content.encode())
+    world = FakeWorld(paths)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "--instructions-md" in output["reasons"][0]
+    assert world.writes() == []
+
+
+@pytest.mark.parametrize("failing", ["fetch", "worktree"])
+def test_git_failure_is_reported_with_its_cause(paths, capsys, failing):
+    world = PatchedWorld(paths, lambda c: answer(c, 128, "", "fatal: no network") if c[:1] == ["git"] and failing in c else None)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "exited 128: fatal: no network" in output["reasons"][0]
+    assert not paths.worktree("docs-manager").exists()
+
+
+def test_unexpected_exception_is_an_error_exit_2_with_a_resume_hint(paths, capsys):
+    def explode(command):
+        if "list-folder" in command:
+            raise RuntimeError("something nobody planned for")
+
+    code, output = run_main(capsys, paths, PatchedWorld(paths, explode))
+    assert code == 2 and output["output_state"] == "error"
+    assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
+    assert "--dry-run" in output["reasons"][0]
