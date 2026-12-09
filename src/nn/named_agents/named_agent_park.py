@@ -1,7 +1,7 @@
 """Park a named NN agent, or hand it off (park, then start a fresh session), as its last act.
 
 Usage (the agent runs it as its last tool call, from any folder):
-    uv run --project ~/NN python -m nn.named_agents.named_agent_park NAME GITHUB_ACCOUNT [--hand-off] [--dry-run]
+    uv run --project ~/NN python -m nn.named_agents.named_agent_park NAME GITHUB_ACCOUNT [--hand-off] [--config PATH] [--dry-run]
 
 It checks, in plain code, and refuses unless every check passes:
   - NAME's tmux session is running and no park helper for NAME is running;
@@ -21,7 +21,9 @@ The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fa
 addressed to nn-leader and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
-{"folder_id": "...", "scratchpad_id": "..."}.
+{"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
+config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
+its failure alert use the same scratchpad.
 
 Output is one JSON object on stdout: output_state "parking" or "handing_off" (the helper started),
 "not_ready_to_park" (a check failed; reasons say what to fix; nothing changed), or "error". Exit 0 for parking or
@@ -31,6 +33,7 @@ handing_off, 1 for not_ready_to_park, 2 for error. --dry-run runs every check an
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import re
 import subprocess
@@ -146,7 +149,7 @@ def read_named_agent_state_doc_first_line(name: str, config: dict[str, str], pat
     listing = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)
     ids = [f["id"] for f in listing.get("files", []) if f.get("name") == title]
     if len(ids) != 1:
-        raise NamedAgentParkError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
+        raise NamedAgentParkError(f"found {len(ids)} docs titled {title!r} in folder {config['folder_id']} (from {paths.config}); expected exactly one")
     text = run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run).get("text", "")
     lines = [line for line in text.splitlines() if line.strip() and not line.startswith(("Index:", "#")) and not HORIZONTAL_RULE_PATTERN.match(line)]
     return lines[0] if lines else ""
@@ -195,6 +198,7 @@ def build_named_agent_park_helper_command(
     name: str, account: str, *, hand_off: bool, cursor: str, docs_account: str, paths: NamedAgentParkPaths, python: str
 ) -> list[str]:
     inner = [python, "-m", NAMED_AGENT_PARK_MODULE, NAMED_AGENT_PARK_HELPER_FLAG, name, account, "--cursor", cursor, "--docs-account", docs_account]
+    inner += ["--config", str(paths.config)]
     if hand_off:
         inner.append("--hand-off")
     return ["tmux", "new-session", "-d", "-s", f"{name}-park", "-c", str(Path.home()), *inner]
@@ -318,6 +322,11 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=build_argparse_type(check_named_agent_start_argument))
     parser.add_argument("--hand-off", action="store_true", help="hand off: start a fresh session after this one ends")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account of the agent's harness (default claude)")
+    parser.add_argument(
+        "--config",
+        type=absolute_path,
+        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. a live test's nn-agents__test.json",
+    )
     parser.add_argument("--dry-run", action="store_true", help="run every check; start nothing")
     return parser
 
@@ -328,14 +337,25 @@ def build_named_agent_park_helper_parser() -> argparse.ArgumentParser:
     parser.add_argument("account")
     parser.add_argument("--cursor", required=True)
     parser.add_argument("--docs-account", required=True)
+    parser.add_argument("--config", type=absolute_path)
     parser.add_argument("--hand-off", action="store_true")
     return parser
+
+
+def absolute_path(argument: str) -> Path:
+    """Expand ~ and make the path absolute, because the helper session runs from the home folder."""
+    return Path(argument).expanduser().absolute()
+
+
+def with_config(paths: NamedAgentParkPaths, config: Path | None) -> NamedAgentParkPaths:
+    return paths if config is None else dataclasses.replace(paths, config=config)
 
 
 def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run: Runner = subprocess.run, python: str = sys.executable) -> int:
     paths = paths or NamedAgentParkPaths()
     if arguments and arguments[0] == NAMED_AGENT_PARK_HELPER_FLAG:
         helper = build_named_agent_park_helper_parser().parse_args(arguments[1:])
+        paths = with_config(paths, helper.config)
         paths.state_folder.mkdir(parents=True, exist_ok=True)
         with paths.log(helper.name).open("a", encoding="utf-8") as log_file:
 
@@ -350,6 +370,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             except Exception as error:  # noqa: BLE001 - the helper runs detached, so every failure must reach the log and nn-leader
                 return report_named_agent_park_helper_failure(helper.name, f"unexpected {type(error).__name__}: {error}", paths, helper.docs_account, run, log)
     args = build_named_agent_park_parser().parse_args(arguments)
+    paths = with_config(paths, args.config)
     output: dict = {"output_state": "error", "name": args.name, "hand_off": args.hand_off, "dry_run": args.dry_run, "changed": False, "reasons": []}
     try:
         checks = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, docs_account=args.docs_account, run=run)
