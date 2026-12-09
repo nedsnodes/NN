@@ -144,3 +144,23 @@ def test_reversed_dates_are_a_usage_error(capsys):
     with pytest.raises(SystemExit) as exc:
         run_pull_request_review_rounds_report_cli(["--merged-since", "2026-12-08", "--merged-until", "2026-12-07"], runner=FakeGh({}))
     assert exc.value.code == 2 and "before --merged-since" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exc", [FileNotFoundError("gh"), subprocess.TimeoutExpired("gh", 120)])
+def test_gh_that_cannot_run_is_an_error_with_a_retry_hint(exc, capsys):
+    def raises(cmd, **kwargs):
+        raise exc
+
+    code = run_pull_request_review_rounds_report_cli(["--merged-since", "2026-12-08", "--merged-until", "2026-12-08"], runner=raises)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and "could not run" in out["reasons"][0] and "run this again" in out["reasons"][0]
+
+
+def test_unwritable_output_is_an_error(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    gh = FakeGh({"2026-12-08": {None: page([pr_node()])}})
+    argv = ["--merged-since", "2026-12-08", "--merged-until", "2026-12-08", "--output", str(blocker / "rows.jsonl")]
+    code = run_pull_request_review_rounds_report_cli(argv, runner=gh)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["output_state"] == "error" and str(blocker) in out["reasons"][0]
