@@ -412,8 +412,8 @@ def request_live_test_park(live: LiveTestRun, *, hand_off: bool, step: str) -> N
     command = live.park_command(hand_off=hand_off)
     # The request names itself as the cursor, so a park helper treats only entries after it as late.
     header = live.post(
-        f"{verb} now. Your state doc is already updated. Run exactly this, then end your turn: {command} . "
-        "If it prints not_ready_to_park, wait 10 seconds and run it once more."
+        f"{verb} now. Your state doc is already updated. Run exactly this command, then end your turn; if it prints "
+        f"not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
     live.write_state_line(status, header)
     helper = f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"

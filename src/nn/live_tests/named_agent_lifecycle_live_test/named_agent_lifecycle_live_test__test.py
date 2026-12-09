@@ -14,6 +14,7 @@ from nn.live_tests.named_agent_lifecycle_live_test.named_agent_lifecycle_live_te
     LiveTestPaths,
     main,
 )
+from nn.named_agents.named_agent_park import build_named_agent_park_parser
 
 NAME = "nn-lifecycle-trial"
 
@@ -376,3 +377,18 @@ def test_a_failure_in_the_park_log_fails_the_step(paths, capsys) -> None:
     world = FakeLifecycle(helper_log_failure=paths.park_log(NAME))
     code, out = _run(paths, world, capsys)
     assert code == 1 and out["failed_step"] == "hand_off" and "restart for hand-off failed: boom" in out["reasons"][0]
+
+
+def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys) -> None:
+    """Round trip: the command the agent copies out of the entry must parse in named_agent_park, with nothing stray."""
+    world = FakeLifecycle()
+    _run(paths, world, capsys)
+    requests = [body for _, sender, _, body in world.entries if sender == LIVE_TEST_SENDER and body.startswith(("Park", "Hand off"))]
+    assert len(requests) == 4
+    for body in requests:
+        assert body.endswith("`")
+        command = body.rsplit("Command: `", 1)[1][:-1]
+        argv = command.split()
+        args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.named_agents.named_agent_park") + 1 :])
+        assert args.name == NAME and args.account == "mac-claude" and args.config == paths.checkout.parent / "test.json"
+        assert args.hand_off == body.startswith("Hand off")
