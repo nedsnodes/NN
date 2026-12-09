@@ -1,0 +1,5 @@
+import sys
+
+from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+
+sys.exit(run_cold_read_change_list_write_cli())
