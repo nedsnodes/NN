@@ -155,6 +155,7 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
 
 def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) removed."""
+    scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
 
     def clean(text: str) -> str:
         for path in scrub:
@@ -228,8 +229,10 @@ def review_pull_request_with_mini_agent(
     log_path: Path = PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH,
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    result: PullRequestMiniAgentReviewResult | None = None,
 ) -> PullRequestMiniAgentReviewResult:
-    result = PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
+    """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done."""
+    result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
     pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"]).stdout)
     head_sha, branch, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
     result.head_sha = head_sha
@@ -331,14 +334,23 @@ def review_pull_request_with_mini_agent(
         log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
-        body = build_pull_request_mini_agent_review_body(answer, head_sha, model=recipe.model, scrub=[tmp, str(Path(tmp).resolve())])
+        body = build_pull_request_mini_agent_review_body(
+            answer, head_sha, model=recipe.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+        )
 
-    posted = json.loads(
-        run_command(
-            runner,
-            ["gh", "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews", "-f", f"commit_id={head_sha}", "-f", "event=COMMENT", "-f", f"body={body}"],
-        ).stdout
-    )
+    result.changed = None  # from here a failure may come after GitHub saved the review
+    try:
+        posted = json.loads(
+            run_command(
+                runner,
+                ["gh", "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews", "-f", f"commit_id={head_sha}", "-f", "event=COMMENT", "-f", f"body={body}"],
+            ).stdout
+        )
+    except (PullRequestMiniAgentReviewError, json.JSONDecodeError) as exc:
+        raise PullRequestMiniAgentReviewError(
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it does nothing if the review for {head_sha[:7]} is there, "
+            "and posts it if not"
+        ) from exc
     result.changed = True
     result.output_state = answer["output_state"]
     result.summary = answer["summary"]
@@ -401,7 +413,7 @@ def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, run
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         scratchpad_id = read_pull_request_mini_agent_review_scratchpad_id(args.config)
-        result = review_pull_request_with_mini_agent(
+        review_pull_request_with_mini_agent(
             args.repo,
             args.number,
             repo_dir=args.repo_dir,
@@ -409,6 +421,7 @@ def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, run
             scratchpad_id=scratchpad_id,
             dry_run=args.dry_run,
             runner=runner,
+            result=result,
             **kwargs,
         )
     except (PullRequestMiniAgentReviewError, json.JSONDecodeError, KeyError) as exc:

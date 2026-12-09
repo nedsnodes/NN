@@ -247,3 +247,20 @@ def test_validate_answer_accepts_null_line():
 @pytest.mark.parametrize(("branch", "agent"), [("tools-manager/x", "tools-manager"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")])
 def test_author_agent_comes_from_the_branch_prefix(branch, agent):
     assert find_pull_request_author_agent(branch) == agent
+
+
+def test_body_scrubs_the_head_folder_under_both_var_spellings():
+    text = "See /private/var/t/head/src/nn/x.py and /var/t/head/AGENTS.md in /var/t."
+    scrub = ["/var/t/head", "/private/var/t/head", "/var/t", "/private/var/t"]
+    body = build_pull_request_mini_agent_review_body({**APPROVE, "summary": text}, HEAD, model="m", scrub=scrub)
+    assert "See src/nn/x.py and AGENTS.md in ." in body and "var" not in body
+
+
+def test_error_after_the_run_keeps_head_cost_and_time(env, capsys):
+    code, out = run(env, FakeRunner(answer={"output_state": "approve"}), capsys=capsys)
+    assert code == 2 and out["head_sha"] == HEAD and out["cost_usd"] == 0.18 and "wall_s" in out
+
+
+def test_post_failure_says_it_may_have_posted_and_changed_is_unknown(env, capsys):
+    code, out = run(env, FakeRunner(fail={"gh-post"}), capsys=capsys)
+    assert code == 2 and out["changed"] is None and "GitHub may have saved it" in out["reasons"][0] and out["cost_usd"] == 0.18
