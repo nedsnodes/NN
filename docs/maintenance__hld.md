@@ -22,7 +22,7 @@ When a finding becomes a job: maintenance-manager proposes the threshold here, p
 
 ## 4. Access to the Mac
 
-ned-box agents need a few Mac files, mainly transcripts. Today the Mac pushes them: a launchd job (com.nedsnodes.nn-mac-transcripts-push, every 10 minutes) rsyncs the Mac's \~/.claude/projects/-Users-el-NN\* transcripts to ned-box \~/.local/state/nn-agents/mac-transcripts/. ned-box gets no new access to the Mac. The old project's forced-command SSH key into the Mac still exists; widening it would be an access-scope change, which is Ned's call. Mac-side helpers belong to mac-manager once it exists.
+ned-box agents need a few Mac files, mainly transcripts. Today the Mac pushes them: a launchd job (com.nedsnodes.nn-mac-transcripts-push, every 10 minutes) rsyncs the Mac's NN transcript folders (\~/.claude/projects/-Users-USER-NN\*) to ned-box \~/.local/state/nn-agents/mac-transcripts/. ned-box gets no new access to the Mac. The old project's forced-command SSH key into the Mac still exists; widening it would be an access-scope change, which is Ned's call. Mac-side helpers belong to mac-manager once it exists.
 
 ## 5. Low-Priority Work (#aspirational, not yet)
 
