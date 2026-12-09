@@ -417,11 +417,12 @@ def test_failed_changed_file_lookup_prevents_merge():
 @pytest.mark.parametrize(
     ("author", "reviews", "expected"),
     [
-        ("mac-claude", [review("ubuntu-claude", "APPROVED")], "from the author's own model family (claude)"),
-        ("mac-claude", [review("Ubuntu-Claude", "APPROVED")], "from the author's own model family (claude)"),
+        ("mac-codex", [review("ubuntu-codex", "APPROVED")], "from the author's own model family (codex)"),
+        ("mac-codex", [review("Ubuntu-Codex", "APPROVED")], "from the author's own model family (codex)"),
+        ("mac-claude", [review("MAC-CLAUDE", "APPROVED")], "no approval from an account other than the author"),
         ("mac-claude", [review("new-bot", "APPROVED")], "new-bot doesn't count: no model family"),
         ("stranger", [review("mac-codex", "APPROVED")], "author stranger has no model family"),
-        ("mac-claude", [review("ubuntu-claude", "APPROVED"), review("mac-codex", "APPROVED", commit="b" * 40)], "mac-codex is for an older commit"),
+        ("mac-codex", [review("ubuntu-codex", "APPROVED"), review("mac-claude", "APPROVED", commit="b" * 40)], "mac-claude is for an older commit"),
     ],
 )
 def test_approval_from_the_authors_family_or_an_unmapped_account_does_not_count(author, reviews, expected):
@@ -431,7 +432,14 @@ def test_approval_from_the_authors_family_or_an_unmapped_account_does_not_count(
 
 @pytest.mark.parametrize(
     ("author", "approver"),
-    [("mac-claude", "mac-codex"), ("MAC-CODEX", "mac-claude"), ("mac-claude", "nedlern"), ("stranger", "nedlern")],
+    [
+        ("mac-claude", "mac-codex"),
+        ("MAC-CODEX", "mac-claude"),
+        ("mac-claude", "ubuntu-claude"),
+        ("ubuntu-claude", "mac-codex"),
+        ("mac-claude", "nedlern"),
+        ("stranger", "nedlern"),
+    ],
 )
 def test_approval_from_another_family_or_a_human_counts(author, approver):
     assert find_merge_blockers(pr(author=author), [review(approver, "APPROVED")], [check()]) == []
@@ -443,10 +451,11 @@ def test_a_same_family_change_request_still_blocks_a_cross_family_approval():
 
 
 def test_gate_change_with_same_family_approver_needs_nedlern_and_nedlern_alone_suffices():
-    blockers = find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [check()], gate_files=(".github/x.yml",))
+    blockers = find_merge_blockers(pr(author="mac-codex"), [review("ubuntu-codex", "APPROVED")], [check()], gate_files=(".github/x.yml",))
     assert any("own model family" in b for b in blockers) and any("nedlern must approve" in b for b in blockers)
-    ned = [review("nedlern", "APPROVED", association="OWNER")]
-    assert find_merge_blockers(pr(), ned, [check()], gate_files=(".github/x.yml",)) == []
+    for login in ("nedlern", "Nedlern"):
+        ned = [review(login, "APPROVED", association="OWNER")]
+        assert find_merge_blockers(pr(author="mac-codex"), ned, [check()], gate_files=(".github/x.yml",)) == []
 
 
 def test_the_family_map_is_lowercase_and_has_a_human():

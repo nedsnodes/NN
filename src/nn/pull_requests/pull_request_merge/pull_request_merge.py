@@ -48,8 +48,8 @@ HUMAN_MODEL_FAMILY = "human"
 ACCOUNT_MODEL_FAMILIES = {
     "nedlern": HUMAN_MODEL_FAMILY,
     "mac-claude": "claude",
-    # agy approves as ubuntu-claude until its own account exists (NN User Tasks).
-    "ubuntu-claude": "claude",
+    # ubuntu-claude is agy's account (NN Merge__hld §4).
+    "ubuntu-claude": "gemini",
     "mac-codex": "codex",
     "ubuntu-codex": "codex",
 }
@@ -116,6 +116,7 @@ def find_merge_blockers(
         blockers.append("PR is a draft")
     head = pr["head"]["sha"]
     author = pr["user"]["login"]
+    author_key = author.lower()
 
     if checks_required and not checks:
         blockers.append("no status checks ran on the head commit")
@@ -135,8 +136,8 @@ def find_merge_blockers(
     for login, review in latest.items():
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
-    approvers = [login for login, review in latest.items() if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head]
-    author_family = account_model_families.get(author.lower())
+    approvers = [login for login, review in latest.items() if login.lower() != author_key and review["state"] == "APPROVED" and review.get("commit_id") == head]
+    author_family = account_model_families.get(author_key)
     cross_family = []
     same_family = []
     unmapped = []
@@ -149,7 +150,7 @@ def find_merge_blockers(
         else:
             same_family.append(login)
     if not cross_family:
-        stale = [login for login, r in latest.items() if login != author and r["state"] == "APPROVED" and r.get("commit_id") != head]
+        stale = [login for login, r in latest.items() if login.lower() != author_key and r["state"] == "APPROVED" and r.get("commit_id") != head]
         if stale:
             blockers.append(f"approval by {', '.join(stale)} is for an older commit; re-review the head {head[:7]}")
         if author_family is None:
@@ -162,7 +163,7 @@ def find_merge_blockers(
             blockers.append(f"approval by {', '.join(unmapped)} doesn't count: no model family in pull_request_merge's ACCOUNT_MODEL_FAMILIES")
         if not approvers and not stale:
             blockers.append(f"no approval from an account other than the author ({author})")
-    if gate_files and "nedlern" not in approvers:
+    if gate_files and "nedlern" not in (login.lower() for login in approvers):
         blockers.append(f"nedlern must approve head {head[:7]} for changes to gate files: {', '.join(gate_files)}")
     return blockers
 
