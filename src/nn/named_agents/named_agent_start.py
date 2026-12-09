@@ -75,6 +75,7 @@ class NamedAgentStartPaths:
     instructions_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents")
     github_token_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nedsnodes")
     claude_json: Path = field(default_factory=lambda: Path.home() / ".claude.json")
+    nn_gdocs_bin_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin")
 
     def worktree(self, name: str) -> Path:
         return self.worktrees_folder / name
@@ -241,10 +242,12 @@ def exec_named_agent_claude(
     environment: Mapping[str, str] = os.environ,
     execvpe: Callable[[str, Sequence[str], Mapping[str, str]], None] = os.execvpe,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN, IS_DEMO and the default Drive folder, then become claude."""
+    """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, then become claude."""
     child_environment = dict(environment)
     child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
+    if paths.nn_gdocs_bin_folder.is_dir():  # so instructions can say plain `nn-gdocs`; the CLI lives in its own venv
+        child_environment["PATH"] = os.pathsep.join([str(paths.nn_gdocs_bin_folder), *filter(None, [child_environment.get("PATH")])])
     folder_id = read_nn_agents_folder_id(paths)
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
