@@ -121,7 +121,8 @@ def test_export_gdoc_working_copy_writes_files_and_refuses_tracked_git_dir(tmp_p
 
 
 def test_slugify_and_error_paths(tmp_path: Path) -> None:
-    assert slugify_doc_title("NN Agent State — agy", "id1") == "nn-agent-state-agy"
+    assert slugify_doc_title("NN agy__checkpoint", "id1") == "nn-agy-checkpoint"
+    assert slugify_doc_title("NN Test — NN agy__checkpoint", "id1") == "nn-test-nn-agy-checkpoint"
     assert slugify_doc_title("   !!!   ", "ABC_123") == "abc-123"
     with pytest.raises(GdocsBridgeError, match="document_id"):
         build_bridge_artifacts({"text": "hi"})

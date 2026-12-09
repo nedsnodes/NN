@@ -5,7 +5,7 @@ Usage (on ned-box):
 
 Plain code drives a real trial agent (a name ending in -trial) through every lifecycle step and judges each
 step only by what it can observe: tmux sessions and their pane PIDs, hello entries on the test scratchpad,
-the park helper's log, and the trial agent's state doc. No model runs the steps or reads the results; the
+the park helper's log, and the trial agent's checkpoint doc. No model runs the steps or reads the results; the
 trial agent is only the subject, and its worktree's .claude/settings.local.json must pin it to Haiku.
 
 Isolation (NN Test Systems__hld §4.4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
@@ -15,7 +15,7 @@ scratchpad, which the trial agent's park, its helper and the resume daemon all u
 NAME-park whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
 The driver plays nn-leader's part on the test scratchpad. Before each park or hand-off it rewrites the first
-line of the trial agent's state doc (Status and cursor) itself, then posts an entry asking the agent to run
+line of the trial agent's checkpoint doc (Status and cursor) itself, then posts an entry asking the agent to run
 the exact named_agent_park command, so the agent only runs a command it was given.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
@@ -52,13 +52,13 @@ from nn.live_tests.live_test_result__shared import (
     write_test_result,
 )
 from nn.named_agents.named_agent_park import (
+    CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_PARK_KILL_WAIT_S,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
-    STATE_DOC_TITLE_TEMPLATE,
 )
 
 LIVE_TEST_TOOL_NAME = "named_agent_lifecycle_live_test"
@@ -160,7 +160,7 @@ class LiveTestRun:
     clock: Clock
     folder_id: str = ""
     scratchpad_id: str = ""
-    state_doc_id: str = ""
+    checkpoint_doc_id: str = ""
     deadline: float = 0.0
     timings: dict[str, float] = field(default_factory=dict)
     step: str = "preflight"
@@ -202,7 +202,7 @@ class LiveTestRun:
     def session_exists(self, session: str) -> bool:
         return self.command(["tmux", "has-session", "-t", f"={session}"]).returncode == 0
 
-    # --- scratchpad and state doc ------------------------------------------
+    # --- scratchpad and checkpoint doc ------------------------------------------
 
     def scratchpad_entries(self) -> list[tuple[str, str, list[str]]]:
         """(header, sender, recipients) for every dated entry on the test scratchpad."""
@@ -230,15 +230,15 @@ class LiveTestRun:
         return header
 
     def write_state_line(self, status: str, cursor: str) -> None:
-        """Rewrite the trial agent's state doc so named_agent_park's checks pass for this step."""
-        revision = self.nn_gdocs(["read", self.state_doc_id]).get("revision_id", "")
+        """Rewrite the trial agent's checkpoint doc so named_agent_park's checks pass for this step."""
+        revision = self.nn_gdocs(["read", self.checkpoint_doc_id]).get("revision_id", "")
         stamp = time.strftime("%Y-%m-%d %H:%M %Z")
         text = (
             f"Index: test folder · Owner: {LIVE_TEST_SENDER} · Status: #placeholder · #edit\n\n"
             f"Last updated: {stamp} · Status: {status} · Last scratchpad entry handled: {cursor}\n\n"
             f"Written by {LIVE_TEST_TOOL_NAME}; the trial agent never edits it."
         )
-        self.nn_gdocs(["edit-replace-all", self.state_doc_id, "--text", text, "--expected-revision-id", revision])
+        self.nn_gdocs(["edit-replace-all", self.checkpoint_doc_id, "--text", text, "--expected-revision-id", revision])
 
     # --- waiting ----------------------------------------------------------
 
@@ -341,11 +341,11 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
             f"named_agent_start would write ~/.claude.json for {settings.name}; unattended runs must never write it. "
             f"Start {settings.name} once by hand (named_agent_start {settings.name} {settings.account}), then kill it, and run again"
         )
-    title = STATE_DOC_TITLE_TEMPLATE.format(name=settings.name)
+    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=settings.name)
     ids = [f["id"] for f in live.nn_gdocs(["list-folder", live.folder_id]).get("files", []) if f.get("name") == title]
     if len(ids) != 1:
         raise LiveTestInputError(f"found {len(ids)} docs titled {title!r} in the test folder {live.folder_id}; expected exactly one")
-    live.state_doc_id = ids[0]
+    live.checkpoint_doc_id = ids[0]
     return [
         f"start {settings.name} on {live.sha[:12]} and wait for its hello",
         "ask it to park, post a late entry while the park helper waits, and wait for the restart and a new hello",
@@ -407,7 +407,7 @@ def request_live_test_park(live: LiveTestRun, *, hand_off: bool, step: str) -> N
     command = live.park_command(hand_off=hand_off)
     # The request names itself as the cursor, so a park helper treats only entries after it as late.
     header = live.post(
-        f"{verb} now. Your state doc is already updated. Run exactly this command, then end your turn; if it prints "
+        f"{verb} now. Your checkpoint doc is already updated. Run exactly this command, then end your turn; if it prints "
         f"not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
     live.write_state_line(status, header)

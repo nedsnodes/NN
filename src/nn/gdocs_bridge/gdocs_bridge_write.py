@@ -863,7 +863,7 @@ def plan_bridge_write(
 
     actions_data: list[dict[str, Any]] | None = _load_actions_list(actions_path) if actions_path is not None else None
 
-    # Fast path for whole-body working-doc rewrites (e.g. NN Agent State docs).
+    # Fast path for whole-body working-doc rewrites (e.g. NN NAME__checkpoint docs).
     if write_mode == "replace_all":
         text_changed = edited_md != base_md
         replace_body: str | None = None

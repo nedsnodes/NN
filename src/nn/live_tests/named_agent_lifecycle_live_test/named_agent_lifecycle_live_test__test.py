@@ -146,7 +146,7 @@ class FakeLifecycle:
             return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
         sub = cmd[3]
         if sub == "list-folder":
-            return ok(json.dumps({"files": [{"id": "STATE", "name": f"NN Agent State — {NAME}"}]}))
+            return ok(json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__checkpoint"}]}))
         if sub == "read":
             if cmd[4] == "STATE":
                 return ok(json.dumps({"text": self.state_text, "revision_id": "R"}))
@@ -447,7 +447,7 @@ def _is_tool(module: str):
         (_when(_is_tool("named_agent_resume_daemon"), _answer(2)), "fail", "resume", "first pass"),
         (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight", "found 0 docs"),
         (
-            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN Agent State — {NAME}"} for i in "AB"]}))),
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN {NAME}__checkpoint"} for i in "AB"]}))),
             "error",
             "preflight",
             "found 2 docs",

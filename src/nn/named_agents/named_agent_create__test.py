@@ -8,7 +8,7 @@ from nn.named_agents.named_agent_create import NamedAgentCreatePaths, main, stri
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
-INSTRUCTIONS = "You are NAME. State doc: STATE-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"
+INSTRUCTIONS = "You are NAME. Checkpoint doc: CHECKPOINT-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"
 
 
 class FakeWorld:
@@ -105,10 +105,10 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["output_state"] == "created" and output["changed"] is True
-    state = world.doc("NN Agent State — docs-manager")
+    state = world.doc("NN docs-manager__checkpoint")
     assert "Status: parked" in state and "Last scratchpad entry handled: [2026-12-08 17:50 PST — nn-leader → agy]" in state
     instructions = world.doc("NN docs-manager__instructions")
-    assert f"State doc: {output['state_doc_id']}. Scratchpad: SCRATCH." in instructions
+    assert f"Checkpoint doc: {output['checkpoint_doc_id']}. Scratchpad: SCRATCH." in instructions
     assert paths.instructions("docs-manager").read_text() == instructions
     assert paths.worktree("docs-manager").is_dir()
     assert ["uv", "sync"] in world.commands
@@ -148,7 +148,7 @@ def test_trial_skips_the_roster_check(paths, capsys):
     code, output = run_main(capsys, paths, world, "--trial", "--no-start", name="nn-create-trial")
     assert code == 0 and "start nn-create-trial (--no-start)" in output["skipped"]
     world.doc("NN Test — NN nn-create-trial__instructions")
-    world.doc("NN Agent State — nn-create-trial")  # unprefixed: park finds it by this title
+    world.doc("NN nn-create-trial__checkpoint")  # unprefixed: park finds it by this title
     assert not any(c[3:5] == ["read", "ROSTER"] for c in world.commands if len(c) > 4)
 
 
@@ -166,11 +166,11 @@ def test_failure_partway_reports_what_was_done_and_a_rerun_finishes(paths, capsy
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "Drive quota exceeded" in output["reasons"][0]
     assert "run the same command again" in output["reasons"][0]
-    assert output["done"][-1].startswith("create 'NN Agent State — docs-manager'")
+    assert output["done"][-1].startswith("create 'NN docs-manager__checkpoint'")
     world.create_fails_for = None
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["done"][0].startswith("create 'NN docs-manager__instructions'")
-    assert len([t for t, _ in world.files.values() if t == "NN Agent State — docs-manager"]) == 1
+    assert len([t for t, _ in world.files.values() if t == "NN docs-manager__checkpoint"]) == 1
 
 
 def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys):
@@ -183,7 +183,7 @@ def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys)
 
 
 def test_duplicate_doc_titles_stop_the_run(paths, capsys):
-    files = FakeWorld(paths).files | {"A": ("NN Agent State — docs-manager", ""), "B": ("NN Agent State — docs-manager", "")}
+    files = FakeWorld(paths).files | {"A": ("NN docs-manager__checkpoint", ""), "B": ("NN docs-manager__checkpoint", "")}
     world = FakeWorld(paths, files=files)
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "found 2 docs titled" in output["reasons"][0]
@@ -288,13 +288,13 @@ def test_empty_export_leaves_the_live_instructions_file_alone(paths, capsys):
         return None
 
     world = PatchedWorld(paths, empty_export)
-    world.files = FakeWorld(paths).files | {"S": ("NN Agent State — docs-manager", "x"), "I": ("NN docs-manager__instructions", "x")}
+    world.files = FakeWorld(paths).files | {"S": ("NN docs-manager__checkpoint", "x"), "I": ("NN docs-manager__instructions", "x")}
     code, output = run_main(capsys, paths, world, "--no-start")
     assert code == 2 and "export of instructions doc I is empty" in output["reasons"][0]
     assert paths.instructions("docs-manager").read_text() == before
 
 
-def test_scratchpad_without_a_dated_header_stops_before_the_state_doc(paths, capsys):
+def test_scratchpad_without_a_dated_header_stops_before_the_checkpoint_doc(paths, capsys):
     world = FakeWorld(paths)
     world.files["SCRATCH"] = ("NN AGY-Claude Scratchpad", "no entries here")
     code, output = run_main(capsys, paths, world)
