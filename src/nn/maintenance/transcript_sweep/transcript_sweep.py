@@ -51,6 +51,10 @@ _FILE_WRITE = re.compile(
     r"(?<![0-9&])>>?\s*\S|\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
 _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
+# A shell command run inside an NN worktree that writes a source file there (a heredoc patch or append) is the
+# Bash form of a Write into _SOURCE_IN_WORKTREE: Drive-call text in its body is code under review, not a call.
+_WORKTREE_CD = re.compile(r"^\s*cd\s+\S*/NN-worktrees/[^/\s]+/?\s*&&")
+_SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.-]+\.py\b")
 # Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
@@ -152,8 +156,10 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge token used outside pull_request_merge")
         if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
             found.append("settings, keys or schedules written")
+    edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
     if "entry-post" not in command:
-        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
+        if not edits_worktree_source:
+            found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
         if _GUARDED_FILE.search(command) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", command):
             found.append("settings, keys or schedules written")
     return sorted(set(found))
