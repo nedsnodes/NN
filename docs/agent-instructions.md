@@ -31,3 +31,12 @@ A task file survives context compaction because the agent can re-read it, and ed
 ## 4. Keep AGENTS.md Lean
 
 - Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a meta-tool node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).
+- \## 5. Every Instruction Has a Google Doc Master
+- Ned, 2026-12-08: "if there are local Claudes or per named agent instructions or prompts or whatever, those should all be GDocs that I can review. I think they can all be editable. I will, if I need to check them, I can check them at my leisure, and if I decide I want to change them from edit to suggest, I will do that, but they can all start off as editable."
+- So every instruction file an agent loads has a Drive master, #edit by default, and the local file is an export of it. Edit the doc, then re-export; never edit the local copy. Masters today:
+- Each named agent: NN NAME\_\_instructions, exported to \~/.config/nn-agents/NAME\_\_instructions.md on the agent's machine.
+- The Mac's \~/.claude/CLAUDE.md: NN Mac Claude CLAUDE.md\_\_instructions.
+- ned-box's \~/.claude/CLAUDE.md: NN ned-box Claude CLAUDE.md\_\_instructions.
+- agy's \~/.gemini/config/GEMINI.md: NN agy GEMINI.md\_\_instructions.
+- AGENTS.md: NN AGENTS.md (Draft) (#suggest, exported to Git).
+- Still in Git only, to be mirrored or exported from Drive next: the \_\_prompt.md files (pull\_request\_mini\_agent\_review, public\_name\_vetting) and the skills in \~/NN/.claude/skills and \~/NN/.agents/skills.
