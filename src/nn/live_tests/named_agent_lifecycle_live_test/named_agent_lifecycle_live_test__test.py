@@ -61,7 +61,8 @@ class FakeLifecycle:
     def start(self) -> None:
         self.next_pid += 1
         self.sessions[NAME] = self.next_pid
-        if not self.faults.get("no_hello"):
+        self.starts = getattr(self, "starts", 0) + 1
+        if not self.faults.get("no_hello") and not (self.faults.get("no_hello_after_restart") and self.starts > 1):
             self.at(10, "hello")
 
     def _on_hello(self) -> None:
@@ -70,6 +71,8 @@ class FakeLifecycle:
 
     def _on_agent_parks(self, hand_off: bool, cursor_after: int) -> None:
         if NAME in self.sessions:
+            if self.faults.get("old_session_replies"):
+                self.add_entry(NAME, ["nn-leader"], "parking now")
             self.sessions[f"{NAME}-park"] = 1
             self.at(20, "helper_kills", hand_off=hand_off, cursor_after=cursor_after)
 
@@ -158,11 +161,14 @@ def paths(tmp_path: Path) -> LiveTestPaths:
         results_folder=tmp_path / "results",
         park_log_folder=tmp_path / "agents-state",
         alert_config=tmp_path / "nn-agents.json",
+        instructions_folder=tmp_path / "instructions",
         nn_gdocs=tmp_path / "nn-gdocs",
     )
     (p.checkout / ".git").mkdir(parents=True)
     (p.worktree(NAME) / ".claude").mkdir(parents=True)
     (p.worktree(NAME) / ".claude" / "settings.local.json").write_text('{"model": "haiku"}', encoding="utf-8")
+    p.instructions_folder.mkdir()
+    p.instructions(NAME).write_text("Your scratchpad is TEST-SCRATCH.", encoding="utf-8")
     p.alert_config.write_text(json.dumps({"folder_id": "REAL-FOLDER", "scratchpad_id": "REAL-SCRATCH"}), encoding="utf-8")
     (tmp_path / "test.json").write_text(
         json.dumps({"folder_id": "TEST-FOLDER", "scratchpad_id": "TEST-SCRATCH", "agents": {NAME: {"github_account": "mac-claude"}}}), encoding="utf-8"
@@ -255,11 +261,12 @@ def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypa
     assert out["output_state"] == "no_answer" and "not a code regression" in world.alerts[0]
 
 
-def test_hung_step_stops_at_the_run_limit(paths, capsys) -> None:
+def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys, monkeypatch) -> None:
+    monkeypatch.setattr("nn.live_tests.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_HELLO_TIMEOUT_S", 10**6)
     world = FakeLifecycle(no_hello=True)
-    world.t = 0
     _, out = _run(paths, world, capsys)
-    assert world.t < 30 * 60 and "not seen within 120s" in out["reasons"][0]
+    assert "1800s limit ran out" in out["reasons"][0] and 30 * 60 <= world.t < 30 * 60 + 10
+    assert NAME not in world.sessions
 
 
 def _input_error(paths, capsys, world=None, *args) -> dict:
@@ -325,13 +332,42 @@ def test_a_second_run_while_one_holds_the_lock_is_busy(paths, capsys) -> None:
     assert code == 2 and out["output_state"] == "busy" and not world.calls
 
 
-def test_unexpected_crash_is_an_error_json(paths, capsys) -> None:
+def test_unexpected_crash_is_an_error_json_and_is_still_recorded(paths, capsys) -> None:
     def boom(cmd, **kwargs):
         raise RuntimeError("kaboom")
 
     code = main(["--config", str(paths.checkout.parent / "test.json")], paths=paths, run=boom, clock=Clock(now=lambda: 0.0, sleep=lambda s: None))
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and out["output_state"] == "error" and "kaboom" in out["reasons"][0]
+    assert json.loads(paths.results().read_text(encoding="utf-8"))["output_state"] == "error"
+    assert len(list(paths.alerts_folder().iterdir())) == 1
+    assert any("couldn't record" in w for w in out["warnings"]), "the alert post also crashed, and that is reported"
+
+
+def test_instructions_naming_the_shared_scratchpad_are_refused(paths, capsys) -> None:
+    paths.instructions(NAME).write_text("Scratchpads: TEST-SCRATCH and REAL-SCRATCH.", encoding="utf-8")
+    out = _input_error(paths, capsys)
+    assert "never the shared one REAL-SCRATCH" in out["reasons"][0]
+
+
+def test_a_reply_from_the_old_session_is_not_taken_for_the_new_sessions_hello(paths, capsys) -> None:
+    world = FakeLifecycle(old_session_replies=True, no_hello_after_restart=True)
+    code, out = _run(paths, world, capsys)
+    assert code == 1 and out["failed_step"] == "late_entry" and "a hello from the restarted" in out["reasons"][0]
+
+
+def test_an_nn_gdocs_refusal_is_a_failure_not_no_answer(paths, capsys) -> None:
+    world = FakeLifecycle()
+    original = world.nn_gdocs
+
+    def refusing(cmd, ok, fail):
+        if cmd[3] == "edit-replace-all":
+            return subprocess.CompletedProcess(cmd, 1, "", "revision conflict")
+        return original(cmd, ok, fail)
+
+    world.nn_gdocs = refusing
+    code, out = _run(paths, world, capsys)
+    assert code == 1 and out["output_state"] == "fail" and "refused (exit 1)" in out["reasons"][0]
 
 
 def test_a_failure_in_the_park_log_fails_the_step(paths, capsys) -> None:

@@ -85,6 +85,7 @@ class LiveTestPaths:
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
     park_log_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     alert_config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
+    instructions_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents")
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def worktree(self, name: str) -> Path:
@@ -101,6 +102,9 @@ class LiveTestPaths:
 
     def alerts_folder(self) -> Path:
         return self.results_folder / "alerts"
+
+    def instructions(self, name: str) -> Path:
+        return self.instructions_folder / f"{name}__instructions.md"
 
     def park_log(self, name: str) -> Path:
         return self.park_log_folder / f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}.log"
@@ -171,6 +175,8 @@ class LiveTestRun:
 
     def nn_gdocs(self, arguments: list[str]) -> dict:
         completed = self.command([str(self.paths.nn_gdocs), "--account", self.settings.docs_account, *arguments], timeout=120)
+        if completed.returncode == 1:  # not found or refused: the test setup is wrong, not an outage
+            raise LiveTestStepFailed(f"nn-gdocs {arguments[0]} found nothing or refused (exit 1): {completed.stderr.strip()[-300:]}")
         if completed.returncode != 0:
             raise LiveTestNoAnswer(f"nn-gdocs {arguments[0]} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
         try:
@@ -294,6 +300,15 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
         raise LiveTestInputError(f"can't read the alert scratchpad from {paths.alert_config} ({error})") from error
     if alert_scratchpad == live.scratchpad_id:
         raise LiveTestInputError(f"the test config's scratchpad_id is the shared scratchpad from {paths.alert_config}; give the test its own scratchpad")
+    try:
+        instructions = paths.instructions(settings.name).read_text(encoding="utf-8")
+    except OSError as error:
+        raise LiveTestInputError(f"can't read the trial instructions {paths.instructions(settings.name)} ({error})") from error
+    if live.scratchpad_id not in instructions or alert_scratchpad in instructions:
+        raise LiveTestInputError(
+            f"{paths.instructions(settings.name)} must name the test scratchpad {live.scratchpad_id} and never the shared one "
+            f"{alert_scratchpad}, or the trial agent's watcher and hello land on the shared scratchpad"
+        )
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
         raise LiveTestInputError(f"no trial worktree {worktree}; create it per NN Named Agent Lifecycle__hld (Create)")
@@ -440,6 +455,7 @@ def run_live_test_late_entry(live: LiveTestRun) -> None:
         lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid,
         LIVE_TEST_SESSION_END_TIMEOUT_S + LIVE_TEST_HELLO_TIMEOUT_S,
     )
+    before = live.hellos()  # only the new session's entries count, not a reply from the parked one
     live.timings["late_entry_hello_s"] = live.wait_until(f"a hello from the restarted {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
@@ -496,6 +512,7 @@ def run_live_test_hand_off(live: LiveTestRun) -> None:
         lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid,
         LIVE_TEST_SESSION_END_TIMEOUT_S + LIVE_TEST_HELLO_TIMEOUT_S,
     )
+    before = live.hellos()  # only the new session's entries count, not a reply from the old one
     live.timings["hand_off_hello_s"] = live.wait_until(f"a hello from {name} after the hand-off", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
@@ -546,6 +563,7 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
         "output_state": "error",
         "suite": LIVE_TEST_SUITE,
         "name": settings.name,
+        "config": str(settings.config),
         "dry_run": dry_run,
         "started_at": started_at,
         "reasons": [],
@@ -558,7 +576,7 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
             planned = run_live_test_preflight(live, dry_run=dry_run)
             output["sha"] = live.sha
             if dry_run:
-                output.update(output_state="pass", changed=False, planned_actions=planned)
+                output.update(output_state="pass", changed=True, planned_actions=planned)
                 return output
             sessions_started = True
             with tempfile.TemporaryDirectory(prefix="nn-lifecycle-resume-") as folder:
@@ -605,7 +623,7 @@ def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, doc
     body = (
         f"Live test {LIVE_TEST_SUITE} {kind} on {output.get('sha', '')[:12] or 'an unknown SHA'}, at step {output.get('failed_step')}: "
         f"{'; '.join(output['reasons'])}. Results: {paths.results()}. Alert file: {alert}. Park log: {paths.park_log(output['name'])}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.live_tests.named_agent_lifecycle_live_test --config CONFIG"
+        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.live_tests.named_agent_lifecycle_live_test --config {output['config']}"
     )
     try:
         scratchpad = read_alert_scratchpad_id(paths.alert_config)
@@ -659,11 +677,20 @@ def main(arguments: Sequence[str], paths: LiveTestPaths | None = None, run: Runn
         return print_live_test_output({"output_state": "busy", "suite": LIVE_TEST_SUITE, "changed": False, "reasons": [str(error)]}, f"busy: {error}")
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         reason = f"unexpected {type(error).__name__}: {error}. Check tmux ls for {args.name} and {args.name}-park and kill any left running"
-        return print_live_test_output({"output_state": "error", "suite": LIVE_TEST_SUITE, "changed": None, "reasons": [reason]}, f"error: {reason}")
-    if not args.dry_run:
+        output = {
+            "output_state": "error",
+            "suite": LIVE_TEST_SUITE,
+            "name": args.name,
+            "config": str(args.config),
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "changed": None,
+            "reasons": [reason],
+            "warnings": [],
+        }
+    if not args.dry_run:  # a crash is recorded too, so a timer run never fails silently
         try:
             record_live_test_result(output, paths, run, args.docs_account)
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
     summary = None if output["output_state"] == "pass" else f"{output['output_state']}: {'; '.join(output['reasons'])}"
     return print_live_test_output(output, summary)
