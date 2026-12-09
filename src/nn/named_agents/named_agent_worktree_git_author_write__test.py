@@ -105,3 +105,38 @@ def test_running_the_helper_directly_refuses_with_exit_2():
     )
     assert done.returncode == 2 and done.stdout == ""
     assert done.stderr.startswith("named_agent_start: this module is a helper; run the tool instead")
+
+
+@pytest.mark.parametrize("stdout", ["not json", json.dumps({"login": "mac-claude"})])
+def test_gh_output_without_a_user_id_is_reported(repo_and_worktree, stdout):
+    _, worktree = repo_and_worktree
+
+    def run(command, **options):
+        if command[0] == "gh":
+            return subprocess.CompletedProcess(command, 0, stdout, "")
+        return GitWithFakeGh()(command, **options)
+
+    with pytest.raises(NamedAgentWorktreeGitAuthorError, match="gh api user printed no user with an id"):
+        write_named_agent_worktree_git_author(worktree, "mac-claude", "t", run=run, environment={})
+
+
+def test_a_hung_gh_is_reported(repo_and_worktree):
+    _, worktree = repo_and_worktree
+
+    def run(command, **options):
+        if command[0] == "gh":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return GitWithFakeGh()(command, **options)
+
+    with pytest.raises(NamedAgentWorktreeGitAuthorError, match="gh api user timed out after 30s"):
+        write_named_agent_worktree_git_author(worktree, "mac-claude", "t", run=run, environment={})
+
+
+def test_a_hung_git_is_reported(repo_and_worktree):
+    _, worktree = repo_and_worktree
+
+    def run(command, **options):
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    with pytest.raises(NamedAgentWorktreeGitAuthorError, match="git config .* failed to run"):
+        write_named_agent_worktree_git_author(worktree, "mac-claude", "t", run=run, environment={})
