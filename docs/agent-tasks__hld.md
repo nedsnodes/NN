@@ -1,0 +1,67 @@
+Index: [NN Home](./README.md) (this doc exports to docs/agent-tasks\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+
+Related: [NN Goals](./goals.md) · [NN Glossary](./glossary.md) · [NN User Tasks\_\_runbook](./user-tasks__runbook.md) · [NN Experiments\_\_hld](./experiments__hld.md) · [NN Test Systems\_\_hld](./test-systems__hld.md) · [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Root Cause](./root-cause.md)
+
+Scope: the shared list of work NN's agents do (NN Agent Tasks), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs Ned (NN User Tasks\_\_runbook), how experiments are run and budgeted (NN Experiments\_\_hld), and where tests run (NN Test Systems\_\_hld).
+
+## 1. Why
+
+Ned, 2026-12-08: "you should only make suggestions or edits that where the gain, the benefit is substantially greater than the cost. Benefit much greater than the cost." And: "every suggestion should be given some cost benefit analysis, and the benefits should far exceed the costs. If you're not sure, then that goes into the user tasks or into comments or something." And: "if you need to prioritize what to do, we are looking for to optimize the benefit to cost ratio over the long term." And on the task list itself: "when we do the task list, we'll have some sort of process we sit on top of each task to say, hey, does this pass? Does this test make sense? Have you done this kind of homework or research or mini test or something, or prototyping even?"
+
+Named agents divide and conquer NN's work by picking tasks from one shared list. This doc says what a task on that list looks like and the gate it passes, so that every task that lands has earned its cost, and tasks that can't earn it are dropped early and cheaply.
+
+## 2. The Task Record (#aspirational)
+
+NN Agent Tasks is a Drive doc (planned; it does not exist yet) with one record per task. Each record has:
+
+1. Title: what the task does, verb first, specific enough to grep.
+2. Owner: the named agent doing it (NN Agents Roster), or "unclaimed".
+3. $state: where it is in the gate (section 3).
+4. #blocked-by and #blocking: NN-citations of the tasks it waits on and the tasks waiting on it, kept cross-linked as the NN Glossary defines them.
+5. Cost-benefit line: "Benefit: about $B/day · Cost: about $C/day (including maintenance of about N added lines) · Ratio: B/C". Both sides are dollars per day averaged over the project's 1,000 days, the unit NN User Tasks\_\_runbook §2 already uses; harms are priced as NN-cost (NN Glossary). Following Ned, the initial implementation is ignored except as lines of code, which carry a maintenance cost every day they exist.
+6. Evidence: a link to whatever moved the task to its current $state (a research note, a prototype branch, an A/B report).
+7. Dropped reason, when the task ends in $agent\_task\_dropped.
+
+Example cost-benefit line: "Benefit: about $3/day (saves two re-reads of NN Glossary per session) · Cost: about $0.20/day (about 40 lines to maintain) · Ratio: 15."
+
+A plain-code reader, agent\_tasks\_next\_unblocked\_find, reads NN Agent Tasks and returns, for a given owner or for anyone, the open task with the highest ratio whose #blocked-by tasks are all done. Plain code, not a prompt: sorting and filtering are mechanical.
+
+## 3. The Gate (#aspirational)
+
+Every task moves through these $states in order. Any state can end in $agent\_task\_dropped as soon as the ratio fails, with the reason recorded, so a task that fails early costs only the stages it reached.
+
+| **$state** | **Means** | **Moves on when** |
+| --- | --- | --- |
+| $agent\_task\_proposed | Written down with a one-line why. | Someone fills in the cost-benefit line. |
+| $agent\_task\_priced | Has a cost-benefit estimate. | The benefit far exceeds the cost. If the estimator is unsure, the task waits for an answer (section 5). |
+| $agent\_task\_researched | Homework done: existing tools, docs and past experiments checked, and a mini-test or prototype run in a sandbox (section 6); the estimate is redone with what was learned. | The re-estimated ratio still passes, and a realistic test is designed. |
+| $agent\_task\_tested | Tested in realistic conditions: an A/B run or a live test, typically on a fork of a warm agent already carrying a large real context (NN Experiments\_\_hld). The result is recorded as evidence. | The test ran to completion and its evidence is linked. |
+| $agent\_task\_vetted | Judged on the test's evidence by an agent that did not run the test: did it work, and does the measured ratio still pass? | It lands through the normal PR or doc review. |
+| $agent\_task\_done | Landed on main or in the master Google Docs. | Terminal. |
+| $agent\_task\_dropped | Stopped at any stage because the ratio failed, with the reason recorded. | Terminal; reopen only with new evidence. |
+
+Vetting comes after testing because nothing can be judged good or bad until it actually works; many tasks fail the ratio during testing and never need vetting at all.
+
+Small, obviously cheap tasks skip stages, so the gate never costs more than it saves. A task may go straight from $agent\_task\_priced to $agent\_task\_done, relying on the normal review, when all three hold: it is reversible from Git or Drive history; its cost line is small and its benefit is plain on reading (a typo, a broken link, a one-line rule clarification); and a test would cost more than being wrong. A task with nothing to measure skips $agent\_task\_tested and $agent\_task\_vetted. Pricing is never skipped, but for these tasks it is one line. Hard stops (defined in NN AGENTS.md (Draft)) still wait for Ned at any state.
+
+## 4. Prioritization
+
+Work the open, unblocked task with the highest long-term benefit-to-cost ratio first. Among close ratios, prefer the task that blocks the most others. Re-estimate a task's ratio whenever a stage produces new evidence; the order follows the latest estimate.
+
+## 5. Where Uncertainty Goes
+
+When an agent is not sure a task passes (the estimate is too uncertain, or the decision changes a rule Ned set), it does not guess. It adds an anchored comment in the doc that holds the task or its design, saying what it is unsure of and what it recommends, and sends nn-leader one NN User Tasks line, "Read the comments in DOC", on the scratchpad (nn-leader is the only editor of NN User Tasks). The comments and the User Tasks line are two halves of one whole: the line tells Ned where to look, and the comments hold the detail. Ned (2026-12-08): "user tasks and comments are kind of two halves of a whole, because the user tasks, if there's a bunch of comments, the user task should be read this file and look for comments and reviews, suggestions and stuff." This is the Docs to Review list NN User Tasks\_\_runbook §1 already keeps (#live).
+
+## 6. The Sandbox Rule
+
+Anything not committed to main and not written to the master Google Docs is fair game for testing: forks of warm agents, branches and worktrees, and copies of docs. Ned (2026-12-08): "As long as it doesn't get committed to main ... or edit our actual master GDocs. You can do pretty much anything." This extends the ground rules in NN Experiments\_\_hld §2 (never touch live state, pre-register, budget caps, report rather than act), which still apply. Hard stops still apply too.
+
+## 7. What Exists Today
+
+Live (#live): the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py); forking a warm agent's session (claude --resume ID --fork-session, codex exec fork ID; measured in NN Warm-Start Cold Readers); the #blocked-by and #blocking tags (NN Glossary); NN User Tasks with its Docs to Review list.
+
+Aspirational (#aspirational): the NN Agent Tasks doc, the agent\_tasks\_next\_unblocked\_find reader, and the gate $states above. Named agents picking tasks from the list is also not built.
+
+## 8. Other Task Lists
+
+A harness task list is scratch work for one session (NN Project and Agent State\_\_hld §7). NN User Tasks lists only what needs Ned. NN Agent Tasks is the shared, cross-agent list of everything else.

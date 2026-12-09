@@ -16,11 +16,11 @@ Tokens spent are paid once. Context filled is paid again on every later turn of 
 
 A call is one request to the model. An agent works in a loop: the model reads its whole context and answers with text or a tool request; the harness runs the tool and appends the result; then the model is called again and reads the whole context once more, now with the result in it. So every tool use costs one more call, and every call re-reads everything in context. Tokens spent in a session are roughly the number of calls times the average context. Example: one claude session on 2026-12-08 made about 430 calls at an average of 326,000 tokens of context, which is about 139 million tokens read, against only 470,000 tokens written.
 
-Ned, 2026-12-08: put many mechanical steps behind one meta tool, and let that tool use CPC with minimal specialty agents, so the big agent isn't bothered. That's right, and it's the main lever. From cheapest to most expensive, do each step with the first of these that can do it:
+Ned, 2026-12-08: put many mechanical steps behind one meta-tool, and let that meta-tool use code with minimal specialty agents, so the big agent isn't bothered. That's right, and it's the main lever. From cheapest to most expensive, do each step with the first of these that can do it:
 
 1\. Plain code: no model at all. One tool call can do many steps (for example, ten doc edits in one script instead of ten MCP calls).
 
-2\. Code plus one small prompt (CPC): code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
+2\. Code plus one small prompt (a meta-tool with one mini-agent step): code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
 
 3\. A minimal agent loop: a fresh small agent with only the files it needs, for a judgment that needs exploring. Its calls re-read only its small context, and only its short answer reaches the big agent. It costs a start-up (its system prompt and tool definitions, often several thousand tokens) and a brief that must stand on its own.
 

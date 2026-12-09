@@ -4,7 +4,7 @@ Related: NN User Tasks (Drive only) · [NN Runbook Writing\_\_runbook](./runbook
 
 ---
 
-NN User Tasks is the one place that lists what needs Ned: tasks only he can do, questions only he can answer, and suggestions he should approve. This runbook says how agents keep it, so that he can cold-read it in about two minutes, act on the most important item, and answer in the doc.
+NN User Tasks is a digest Ned reads when he likes, not an approval queue: what agents did, plus the few items that need him. This runbook says how agents keep it, so that he can cold-read it in about two minutes, act on the most important item, and answer in the doc.
 
 When to run this: an agent has something only Ned can do or decide; Ned answers an item; or nn-leader reaches a checkpoint (the end of a round of work, before a compaction, or at half its context window, as in [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md)).
 
@@ -16,23 +16,23 @@ Done when: every open item is ready for Ned, under its topic, in order of import
 
 Why: Ned thinks in topics, so related items sit together; the most important topic comes first, and within a topic the most important item comes first.
 
-1\. Header: NN User Tasks is a working doc, kept in Drive only and never exported to Git. Its header line is "Index: NN Working Docs · Owner: nn-leader · #edit (Drive only; never exported to Git) · #last-edit: DATE". It is an exception to the #placeholder rule: Ned and nn-leader both edit it directly.
+1\. Header: NN User Tasks is a working doc, kept in Drive only and never exported to Git. Its header line is "Index: NN Working Docs · Owner: nn-leader · #edit (Drive only; never exported to Git) · #last-edit: DATE". Ned and nn-leader both edit it directly.
 
 2\. Top of the doc, three short lines: when it was refreshed (from the system clock); how to answer, including the answer words (A = approve our recommendation; yes, no, done, later, or free text) and that "in chat" means nn-leader's chat; and the "all yes" line (see §4).
 
 3\. Topics as Heading 2, numbered, most important first; keep about five, and add or merge topics as the work changes. Within a topic, order by importance: what blocks the most work first. Items that need care because they're irreversible or touch security go near the top of their topic, never below a long list.
 
-4\. Last: "Docs to Review", the list of docs with pending suggestions or Ned's open threads, with live counts and one line on what's in each, sorted by his open threads, then by suggestions; then drafts to read. Under its topic, a one-line item gives the totals and the top three docs.
+4\. Then "Docs to Review", the list of docs with pending suggestions or Ned's open threads, with live counts and one line on what's in each, sorted by his open threads, then by suggestions; then drafts to read. Under its topic, a one-line item gives the totals and the top three docs.
 
-5\. No "Done" or "FYI" section: when an item is finished, record the result where it belongs (§4) and delete the item.
+5\. Last, the digest: what merged, what agents edited directly (what and why), pending suggestions per doc with their age, and spend. A finished item becomes one digest line; record its result where it belongs (§4).
 
 ## 2. Item Format
 
 Why: Ned reads many items in one sitting; a fixed shape lets him jump straight to the ask and the recommendation.
 
-1\. A bold title that starts with its kind: "Task:" (something only he can do: his hands, his credentials or his accounts), "Question:" (a ruling only he can make), or "Suggestion:" (a change we recommend, which needs his approval because it changes a rule he set or can't be undone).
+1\. A bold title that starts with its kind: "Task:" (something only he can do: his hands, his credentials or his accounts), "Question:" (a ruling only he can make), or "Suggestion:" (a hard-stop action we recommend, which waits for his yes).
 
-2\. At most three short sentences, about 60 words, self-contained: what it is and why it matters, what it unblocks or costs, and "Recommendation: …". A Task's recommendation can be "No decision needed; do it when convenient." Detail goes in a linked doc.
+2\. At most three short sentences, about 60 words, self-contained: what it is and why it matters, what it unblocks or costs, and "Recommendation: …". A Task's recommendation can be "No decision needed; do it when convenient." Detail goes in a linked doc. Costs: give every cost or saving that lasts as dollars per day, averaged over the project's 1,000 days (for example "saves about $4/day"), never per use or for today's development alone; Ned (2026-12-08): "I don't care about today's cost or the cost of development. I only care about the long-term costs."
 
 3\. Link every doc, PR, issue and repo file it names, by type and title (never a bare number). Any doc to edit, trash or retire is always linked, so nobody searches Drive by title and trashes the wrong one. A command Ned runs is given whole, ready to copy.
 
@@ -66,7 +66,7 @@ Why: dense blocks are slow to cold-read; whitespace shows where one item ends.
 
 ## 5. Steps
 
-1\. Before adding an item, apply the test: it needs Ned's hands, his credentials, an irreversible or security decision, or a change to a rule he set. Everything else goes ahead under the one-approval and build-with-review rules, or as a suggestion in the doc it changes. Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
+1\. Before adding an item, apply the test: only his hands or credentials can do it, or it is a hard stop (unrestorable deletes or history rewrites, secrets/scopes, merge-gate changes, new spend over $20/day). Everything else: do it, then report it in the digest. Ned, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
 
 2\. Write it in the item format, under its topic, at the position its importance earns.
 

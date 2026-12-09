@@ -37,4 +37,4 @@ The A/B harness (src/nn/efficiency/) compares a job done by the big agent itself
 
 ## 6. Open Questions
 
-Open question (#open-question): where context-pack recipes live (beside each node as NODE\_\_context\_pack.json?) and who owns them. Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).
+A mini-agent recipe lives beside each node as NODE\_\_mini\_agent\_recipe.json, owned by the node's owner. It names a default model, the ordered files the context-pack is built from, and the claude tools allowed; mini\_agent\_start (src/nn/mini\_agents/mini\_agent\_start/) builds the pack and runs the job. The first recipes are code\_review and public\_name\_vetting, under src/nn/mini\_agents/. Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).

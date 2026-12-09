@@ -39,7 +39,7 @@ Google Docs keep their revision history, so a past review can be replayed:
 
 ## 5. Working With Any Subset of Agents
 
-Ned, 2026-12-08: if claude, agy and codex are all first-class peers, someone who picks up NN with access to only one or two of them can still use it. Today many CPC nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
+Ned, 2026-12-08: if claude, agy and codex are all first-class peers, someone who picks up NN with access to only one or two of them can still use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
 
 Rule: every node that calls a model names a ranked list of choices (harness, model, and an optional effort, since agy picks its tier by model name: neon, carbon, hydrogen), best first, instead of one. At run time it uses the first choice whose CLI is installed and signed in, and records which one ran (in the run record), so the A/B harness can keep tuning the ranking. If the first choice fails before starting (not signed in, out of quota), it falls back to the next and records why.
 

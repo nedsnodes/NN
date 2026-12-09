@@ -6,13 +6,13 @@ Related: [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-s
 
 ## 1. What Agent Instructions Are
 
-Agent-instructions are the prompts and Markdown files that instruct agents: AGENTS.md, CLAUDE.md, skills, \_\_instructions.md and \_\_prompt.md files, initial-agent-instructions, CPC prompts, and one-off prompts. Choose where an instruction lives by how long it must last and who must see it.
+Agent-instructions are the prompts and Markdown files that instruct agents: AGENTS.md, CLAUDE.md, skills, \_\_instructions.md and \_\_prompt.md files, initial-agent-instructions, mini-agent prompts, and one-off prompts. Choose where an instruction lives by how long it must last and who must see it.
 
 ## 2. Where Each Instruction Belongs
 
 | **Kind** | **Where it lives** | **Use it when** |
 | --- | --- | --- |
-| **CPC prompt** | **A \_\_prompt.md file read by a CPC node at runtime (see NN File Subtypes\_\_glossary)** | **The instruction is one judgment step inside a code-driven workflow; the code does the mechanical steps** |
+| **mini-agent prompt** | **A \_\_prompt.md file read by a meta-tool at runtime (see NN File Subtypes\_\_glossary)** | **The instruction is one judgment step inside a code-driven workflow; the code does the mechanical steps** |
 | Durable (long-term) | The agent's local AGENTS.md or CLAUDE.md | The rule applies to every session in that checkout |
 | Initial-agent-instructions | The prompt that starts an agent or subagent | You want the instruction forgotten once it no longer applies |
 | One-off prompt | A single-use prompt, such as a brief to a subagent or another agent; never committed to Git | A one-time task; opening briefs get a fast cold-read first |
@@ -30,4 +30,4 @@ A task file survives context compaction because the agent can re-read it, and ed
 
 ## 4. Keep AGENTS.md Lean
 
-- Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a CPC node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).
+- Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a meta-tool node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).

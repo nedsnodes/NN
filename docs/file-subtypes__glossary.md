@@ -20,14 +20,14 @@ Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`
 | `__shared.py` | Shared helper library imported by sibling modules inside the same subsystem | `review_loop__shared.py` |
 | `__test.py` | Unit or integration test file co-located beside its node under src/nn/\<system\>/\<node\>/ and discovered by default uv run pytest (testpaths = \["src"\], --import-mode=importlib; top-level tests/ is reserved for tests that don't fit in one system) | `doc_id_validator__test.py` |
 
-## 2. CPC & Agent Artifact Subtypes
+## 2. Meta-Tool & Agent Artifact Subtypes
 
 | **Subtype Suffix** | **Purpose** | **Example** |
 | --- | --- | --- |
 | `__instructions.md` | Standing role instructions loaded for a named agent (see [NN Named Agents Roster](./named-agents-roster.md)) | `pr-reviewer__instructions.md` |
-| `__prompt.md` | Prompt template read by a Code-Prompt-Code (`CPC`) node at runtime (Code track in [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)) | `pr_reviewer__prompt.md` |
-| `__schema.json` | JSON Schema validating structured input/output of a `CPC` node (node output states like `$pass`/`$fail` are serialized without `$` in JSON—see [NN Glossary](./glossary.md)) | `pr_reviewer__schema.json` |
-| `__state_machine.json` | Executable JSON state-machine definition wiring typed Python nodes and `CPC` prompts | `code_review__state_machine.json` |
+| `__prompt.md` | Prompt template for a mini-agent step, read by a meta-tool at runtime (Code track in [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)) | `pr_reviewer__prompt.md` |
+| `__schema.json` | JSON Schema validating structured input/output of a meta-tool node (node output states like `$pass`/`$fail` are serialized without `$` in JSON—see [NN Glossary](./glossary.md)) | `pr_reviewer__schema.json` |
+| `__state_machine.json` | Executable JSON state-machine definition wiring typed Python nodes and mini-agent prompts | `code_review__state_machine.json` |
 
 ## 3. Markdown & Review Artifact Subtypes
 

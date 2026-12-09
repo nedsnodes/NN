@@ -1,6 +1,6 @@
 *Index:* [*NN Code Review\_\_hld*](./code-review__hld.md) *(this doc exports to docs/code-review\_\_runbook.md) · Owner: code-review-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending*
 
-*Related:* [*NN Working with Other Agents\_\_hld*](./working-with-other-agents__hld.md) *·* [*NN File Subtypes\_\_glossary*](./file-subtypes__glossary.md) *·* [*NN How to Do a Cold Read*](./prose-review__runbook.md) *·* [*NN Prose Code Data\_\_hld*](./prose-code-data__hld.md) *·* [*NN Python Tooling & Pre-Tool Hooks*](./python-tooling-and-pre-tool-hooks.md) *(Pure prose playbook for now; convert to* [*Code-Prompt-Code (CPC)*](./glossary.md) *once settled.)*
+*Related:* [*NN Working with Other Agents\_\_hld*](./working-with-other-agents__hld.md) *·* [*NN File Subtypes\_\_glossary*](./file-subtypes__glossary.md) *·* [*NN How to Do a Cold Read*](./prose-review__runbook.md) *·* [*NN Prose Code Data\_\_hld*](./prose-code-data__hld.md) *·* [*NN Python Tooling & Pre-Tool Hooks*](./python-tooling-and-pre-tool-hooks.md) *(Pure prose playbook for now; convert to a* [*meta-tool*](./glossary.md) *once settled.)*
 
 ---
 

@@ -4,7 +4,7 @@ Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Token and
 
 ---
 
-Scope: a tool (or CPC node) that separates what a Google Doc says from how Google Docs stores and edits it, so agents read and write plain content and code does the Docs mechanics. Out of scope: Docs formatting beyond headings, lists, tables, links, bold and italics.
+Scope: a tool (or meta-tool node) that separates what a Google Doc says from how Google Docs stores and edits it, so agents read and write plain content and code does the Docs mechanics. Out of scope: Docs formatting beyond headings, lists, tables, links, bold and italics.
 
 ## 1. Why
 
