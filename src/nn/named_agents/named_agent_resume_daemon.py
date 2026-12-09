@@ -8,19 +8,30 @@ polls the scratchpad via ``nn-gdocs``, and whenever a new addressed dated entry
 tmux session is absent, starts it sequentially via ``named_agent_start``.
 
 Interlocks with ``named_agent_park``:
-  - Skips any agent whose ``NAME-park`` helper tmux session currently exists
-    (``named_agent_park`` already re-checks the scratchpad after shutdown).
-  - Never wakes any agent on entries sent by ``*-park`` (park/hand-off alerts)
-    or sent by that agent itself.
+  - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
+    after ``NAME-park`` exits, pops it if ``NAME`` is live or starts ``NAME``
+    if not (closing the late-entry race without double-starting).
+  - Never wakes any agent on entries sent by ``*-park`` (park/hand-off alerts),
+    sent by ``named-agent-resume-daemon`` itself (alert entries), or sent by
+    that agent itself.
 
 Safety guards:
   - Serializes starts one at a time.
-  - Enforces ``max_live_sessions`` (defers wakes until a live session parks),
-    ``max_starts_per_hour_per_agent``, ``max_starts_per_hour_total``, and
-    ``cooldown_seconds`` (wake/park loop guard).
+  - Enforces ``max_live_sessions``, ``cooldown_seconds``,
+    ``max_starts_per_hour_per_agent``, and ``max_starts_per_hour_total`` —
+    keeping blocked wakes pending until the cap clears instead of dropping them.
+  - Enforces ``max_starts_per_day_total`` (halts with exit 2 and alerts
+    ``nn-leader`` + macOS notification so runaway loops cannot burn unbounded
+    sessions).
+  - Survives transient poll outages without exiting for good; alerts once after
+    ``--alert-after-errors`` consecutive failed polls and logs recovery.
+  - Posts alerts to ``nn-leader`` on the scratchpad (and shows a macOS
+    notification on Darwin) for ``wake_failed``, ``blocked``, daily-cap halts,
+    poll outages, and fatal errors.
   - Persists seen entry headers, pending wakes, and wake timestamps atomically
     in a local state file (fails loudly with exit 2 if corrupt or mismatched).
-  - Supports ``--dry-run`` (writes nothing, starts nothing) and ``--once``.
+  - Supports ``--dry-run`` (writes nothing, starts nothing) and ``--once`` (one
+    pass, then exit 0).
 
 Run via:
     uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon
@@ -56,23 +67,30 @@ from nn.named_agents.named_agent_start import (
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
 NAMED_AGENT_RESUME_DAEMON_MODULE = "nn.named_agents.named_agent_resume_daemon"
+DAEMON_ALERT_SENDER = "named-agent-resume-daemon"
+DEFAULT_ALERT_RECIPIENT = "nn-leader"
 DEFAULT_NN_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_RESUME_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json"
 
 DEFAULT_POLL_INTERVAL_S = 30.0
-DEFAULT_MAX_ERRORS = 10
+DEFAULT_ALERT_AFTER_ERRORS = 10
 DEFAULT_MAX_LIVE_SESSIONS = 3
 DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT = 4
 DEFAULT_MAX_STARTS_PER_HOUR_TOTAL = 12
+DEFAULT_MAX_STARTS_PER_DAY_TOTAL = 40
 DEFAULT_COOLDOWN_SECONDS = 300.0
 _ONE_HOUR_S = 3600.0
+_ONE_DAY_S = 86400.0
 _SUBPROCESS_TIMEOUT_S = 60.0
+_ALERT_TIMEOUT_S = 30.0
+_NOTIFY_TIMEOUT_S = 10.0
 _SUPPORTED_HARNESSES = frozenset({"claude"})
 _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
     {
         "max_live_sessions",
         "max_starts_per_hour_per_agent",
         "max_starts_per_hour_total",
+        "max_starts_per_day_total",
         "cooldown_seconds",
     }
 )
@@ -87,10 +105,15 @@ _RECIPIENT_ARROW_RE = re.compile(r"\s*(?:→|->)\s*")
 
 ResumeDaemonCommandRunner = Callable[..., subprocess.CompletedProcess]
 ScratchpadTextReader = Callable[[], str]
+ResumeDaemonAlerter = Callable[[str, str], None]
 
 
 class NamedAgentResumeDaemonError(Exception):
     """Configuration, state-file, or runtime error in the resume daemon (exit 2)."""
+
+
+class _DailyCapHaltedError(Exception):
+    """Internal signal that the daily start cap was hit and the daemon must halt cleanly."""
 
 
 @dataclass(frozen=True)
@@ -108,6 +131,7 @@ class ResumeDaemonConfig:
     max_live_sessions: int = DEFAULT_MAX_LIVE_SESSIONS
     max_starts_per_hour_per_agent: int = DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT
     max_starts_per_hour_total: int = DEFAULT_MAX_STARTS_PER_HOUR_TOTAL
+    max_starts_per_day_total: int = DEFAULT_MAX_STARTS_PER_DAY_TOTAL
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
 
 
@@ -220,6 +244,7 @@ def load_named_agent_resume_daemon_config(
     max_live = _pos_int("max_live_sessions", DEFAULT_MAX_LIVE_SESSIONS)
     max_per_agent = _pos_int("max_starts_per_hour_per_agent", DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT)
     max_total = _pos_int("max_starts_per_hour_total", DEFAULT_MAX_STARTS_PER_HOUR_TOTAL)
+    max_daily = _pos_int("max_starts_per_day_total", DEFAULT_MAX_STARTS_PER_DAY_TOTAL)
 
     raw_cooldown = limits.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS)
     if isinstance(raw_cooldown, bool) or not isinstance(raw_cooldown, (int, float)) or not math.isfinite(raw_cooldown) or raw_cooldown < 0:
@@ -232,6 +257,7 @@ def load_named_agent_resume_daemon_config(
         max_live_sessions=max_live,
         max_starts_per_hour_per_agent=max_per_agent,
         max_starts_per_hour_total=max_total,
+        max_starts_per_day_total=max_daily,
         cooldown_seconds=float(raw_cooldown),
     )
 
@@ -284,6 +310,66 @@ def make_scratchpad_reader(
     return _read
 
 
+def make_resume_daemon_alerter(
+    nn_gdocs_bin: str,
+    account: str,
+    scratchpad_id: str,
+    *,
+    recipient: str = DEFAULT_ALERT_RECIPIENT,
+    run: ResumeDaemonCommandRunner = subprocess.run,
+    platform: str = sys.platform,
+    err: TextIO = sys.stderr,
+) -> ResumeDaemonAlerter:
+    """Create a best-effort alerter that posts to ``nn-leader`` and notifies macOS on Darwin."""
+
+    def _alert(title: str, message: str) -> None:
+        clean_title = _one_line(title)
+        clean_msg = _one_line(message)
+        post_cmd = [
+            nn_gdocs_bin,
+            "--account",
+            account,
+            "entry-post",
+            scratchpad_id,
+            "--from",
+            DAEMON_ALERT_SENDER,
+            "--to",
+            recipient,
+            f"{clean_title}: {clean_msg}",
+        ]
+        try:
+            proc = run(post_cmd, capture_output=True, text=True, check=False, timeout=_ALERT_TIMEOUT_S)
+            if proc.returncode != 0:
+                detail = _one_line(proc.stderr or proc.stdout or f"exit {proc.returncode}")
+                print(
+                    f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post failed ({proc.returncode}): {detail[:200]}",
+                    file=err,
+                    flush=True,
+                )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post error: {_one_line(exc)}", file=err, flush=True)
+
+        if platform == "darwin":
+            notify_cmd = [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title (item 2 of argv)",
+                "-e",
+                "end run",
+                "--",
+                clean_msg[:240],
+                clean_title[:80],
+            ]
+            try:
+                run(notify_cmd, capture_output=True, text=True, check=False, timeout=_NOTIFY_TIMEOUT_S)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+    return _alert
+
+
 def _tmux_session_exists(session_name: str, *, run: ResumeDaemonCommandRunner) -> bool:
     try:
         proc = run(["tmux", "has-session", "-t", f"={session_name}"], capture_output=True, text=True, check=False, timeout=15)
@@ -311,52 +397,59 @@ def _write_json_atomically(path: Path, payload: dict[str, Any]) -> None:
                 pass
 
 
+def _corrupt_state_error(state_file: Path, detail: str) -> NamedAgentResumeDaemonError:
+    return NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: {detail} Move {state_file} aside to reseed from the current scratchpad.")
+
+
 def _load_resume_daemon_state(state_file: Path, scratchpad_id: str) -> _ResumeDaemonState | None:
     if not state_file.exists():
         return None
     try:
         raw = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
-        raise NamedAgentResumeDaemonError(f"Cannot read state file {state_file}: {exc}") from exc
+        raise NamedAgentResumeDaemonError(f"Cannot read state file {state_file}: {exc}. Fix permissions or move {state_file} aside to reseed.") from exc
     except json.JSONDecodeError as exc:
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file} (invalid JSON): {exc}") from exc
+        raise _corrupt_state_error(state_file, f"invalid JSON ({exc}).") from exc
     if not isinstance(raw, dict):
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: root must be a JSON object.")
+        raise _corrupt_state_error(state_file, "root must be a JSON object.")
     if raw.get("scratchpad_id") != scratchpad_id:
-        raise NamedAgentResumeDaemonError(f"State file {state_file} belongs to scratchpad {raw.get('scratchpad_id')!r}, not {scratchpad_id!r}.")
+        raise NamedAgentResumeDaemonError(
+            f"State file {state_file} belongs to scratchpad {raw.get('scratchpad_id')!r}, not {scratchpad_id!r}. "
+            f"Move {state_file} aside to reseed from the current scratchpad."
+        )
 
     raw_counts = raw.get("seen_header_counts", {})
     if not isinstance(raw_counts, dict) or not all(
         isinstance(k, str) and not isinstance(v, bool) and isinstance(v, int) and v >= 0 for k, v in raw_counts.items()
     ):
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: seen_header_counts must map string -> non-negative int.")
+        raise _corrupt_state_error(state_file, "seen_header_counts must map string -> non-negative int.")
 
     raw_wakes = raw.get("wake_timestamps", {})
     if not isinstance(raw_wakes, dict):
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: wake_timestamps must be a JSON object.")
+        raise _corrupt_state_error(state_file, "wake_timestamps must be a JSON object.")
     wake_timestamps: dict[str, list[float]] = {}
     for agent_name, ts_list in raw_wakes.items():
         if not isinstance(agent_name, str) or not isinstance(ts_list, list):
-            raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: wake_timestamps[{agent_name!r}] must be a list of numbers.")
+            raise _corrupt_state_error(state_file, f"wake_timestamps[{agent_name!r}] must be a list of numbers.")
         parsed_ts: list[float] = []
         for ts in ts_list:
             if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
-                raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: invalid timestamp in wake_timestamps[{agent_name!r}].")
+                raise _corrupt_state_error(state_file, f"invalid timestamp in wake_timestamps[{agent_name!r}].")
             parsed_ts.append(float(ts))
         wake_timestamps[agent_name] = parsed_ts
 
     raw_global = raw.get("global_wake_timestamps", [])
     if not isinstance(raw_global, list):
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: global_wake_timestamps must be a list of numbers.")
+        raise _corrupt_state_error(state_file, "global_wake_timestamps must be a list of numbers.")
     global_wake_timestamps: list[float] = []
     for ts in raw_global:
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
-            raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: invalid timestamp in global_wake_timestamps.")
+            raise _corrupt_state_error(state_file, "invalid timestamp in global_wake_timestamps.")
         global_wake_timestamps.append(float(ts))
 
     raw_pending = raw.get("pending_wakes", {})
     if not isinstance(raw_pending, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw_pending.items()):
-        raise NamedAgentResumeDaemonError(f"Corrupt state file {state_file}: pending_wakes must map string -> string.")
+        raise _corrupt_state_error(state_file, "pending_wakes must map string -> string.")
 
     return _ResumeDaemonState(
         seen_header_counts=Counter(raw_counts),
@@ -377,11 +470,14 @@ def _save_resume_daemon_state(state_file: Path | None, scratchpad_id: str, state
         "global_wake_timestamps": state.global_wake_timestamps,
         "pending_wakes": state.pending_wakes,
     }
-    _write_json_atomically(state_file, payload)
+    try:
+        _write_json_atomically(state_file, payload)
+    except OSError as exc:
+        raise NamedAgentResumeDaemonError(f"Failed to write state file {state_file}: {exc}") from exc
 
 
-def _prune_old_timestamps(timestamps: list[float], now_ts: float) -> list[float]:
-    cutoff = now_ts - _ONE_HOUR_S
+def _prune_old_timestamps(timestamps: list[float], now_ts: float, window_s: float = _ONE_HOUR_S) -> list[float]:
+    cutoff = now_ts - window_s
     return [ts for ts in timestamps if ts > cutoff]
 
 
@@ -404,8 +500,8 @@ def _collect_wake_candidates(
     candidates: dict[str, str] = {}
     for entry in entries:
         sender_low = entry.sender.lower()
-        # Interlock #3: park / hand-off alerts come from NAME-park; never wake on those.
-        if sender_low.endswith("-park"):
+        # Interlock #3: never wake on park/hand-off alerts or the daemon's own alerts.
+        if sender_low.endswith("-park") or sender_low == DAEMON_ALERT_SENDER:
             continue
         for raw_recipient in entry.recipients:
             rec_low = raw_recipient.lower()
@@ -423,9 +519,10 @@ def run_named_agent_resume_daemon(
     read_scratchpad: ScratchpadTextReader,
     paths: NamedAgentStartPaths | None = None,
     run: ResumeDaemonCommandRunner = subprocess.run,
+    alert: ResumeDaemonAlerter | None = None,
     python: str = sys.executable,
     interval: float = DEFAULT_POLL_INTERVAL_S,
-    max_errors: int = DEFAULT_MAX_ERRORS,
+    alert_after_errors: int = DEFAULT_ALERT_AFTER_ERRORS,
     once: bool = False,
     dry_run: bool = False,
     state_file: Path | None = None,
@@ -436,13 +533,14 @@ def run_named_agent_resume_daemon(
 ) -> int:
     """Poll the scratchpad and wake parked managed agents sequentially under safety caps.
 
-    Emits one compact JSON line per wake/skip/block/error event to ``out`` (silent when quiet)
-    and ``named_agent_resume_daemon: ...`` diagnostic lines to ``err``.
+    Emits one compact JSON line per wake/defer/block/halt/outage/error event to ``out``
+    (silent when quiet in continuous mode; always prints one JSON line in ``--once`` or
+    ``--dry-run``) and ``named_agent_resume_daemon: ...`` diagnostic lines to ``err``.
     """
     if not math.isfinite(interval) or interval <= 0:
         raise NamedAgentResumeDaemonError("--interval must be a finite number > 0.")
-    if max_errors < 1:
-        raise NamedAgentResumeDaemonError("--max-errors must be >= 1.")
+    if alert_after_errors < 1:
+        raise NamedAgentResumeDaemonError("--alert-after-errors must be >= 1.")
 
     start_paths = paths or NamedAgentStartPaths()
     managed_by_lower = {name.lower(): spec for name, spec in config.agents.items()}
@@ -453,6 +551,14 @@ def run_named_agent_resume_daemon(
     def _log_err(msg: str) -> None:
         print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: {_one_line(msg)}", file=err, flush=True)
 
+    def _send_alert(title: str, msg: str) -> None:
+        if dry_run or alert is None:
+            return
+        try:
+            alert(title, msg)
+        except Exception as exc:  # noqa: BLE001 - best-effort alerting must never crash the daemon
+            _log_err(f"warning: alert callback failed: {exc}")
+
     # Load persisted state (fail loudly with exit 2 on corrupt or mismatched state file).
     state = _load_resume_daemon_state(state_file, config.scratchpad_id) if state_file is not None else None
 
@@ -460,15 +566,22 @@ def run_named_agent_resume_daemon(
     lock_fh = None
     if state_file is not None and not dry_run:
         lock_path = state_file.with_suffix(state_file.suffix + ".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_fh = lock_path.open("w", encoding="utf-8")
         try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_fh = lock_path.open("w", encoding="utf-8")
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            lock_fh.close()
-            raise NamedAgentResumeDaemonError(f"Another {NAMED_AGENT_RESUME_DAEMON_TOOL_NAME} instance already holds {lock_path}.") from exc
+            if lock_fh is not None:
+                lock_fh.close()
+                lock_fh = None
+            raise NamedAgentResumeDaemonError(
+                f"Another {NAMED_AGENT_RESUME_DAEMON_TOOL_NAME} instance already holds {lock_path} (or cannot lock it): {exc}"
+            ) from exc
 
-    reported_deferred: set[tuple[str, str, str]] = set()
+    reported_pending: set[tuple[str, str, str]] = set()
+
+    def _clear_reported(agent_name: str) -> None:
+        reported_pending.difference_update({k for k in reported_pending if k[0] == agent_name})
 
     try:
         # Initial baseline read: fail immediately on startup error so a broken setup never looks quiet.
@@ -478,12 +591,14 @@ def run_named_agent_resume_daemon(
             msg = f"first read failed: {_one_line(exc)}"
             _log_err(msg)
             _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+            _send_alert("Resume daemon startup failed", msg)
             return 2
 
         init_entries = parse_scratchpad_addressed_entries(init_text)
-        startup_candidates: dict[str, str] = {}
+        seeded_fresh = False
         if state is None:
             # First run without a state file: seed current headers so historical entries never wake agents.
+            seeded_fresh = True
             state = _ResumeDaemonState(seen_header_counts=Counter(e.header for e in init_entries))
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
@@ -504,103 +619,148 @@ def run_named_agent_resume_daemon(
                 if _tmux_session_exists(agent_name, run=run):
                     live_sessions.add(agent_name)
 
-            state.global_wake_timestamps = _prune_old_timestamps(state.global_wake_timestamps, now_ts)
+            state.global_wake_timestamps = _prune_old_timestamps(state.global_wake_timestamps, now_ts, window_s=_ONE_DAY_S)
 
             for agent_name in list(state.pending_wakes):
                 trigger_header = state.pending_wakes[agent_name]
                 spec = config.agents.get(agent_name)
                 if spec is None:
                     state.pending_wakes.pop(agent_name, None)
+                    _clear_reported(agent_name)
                     continue
 
                 if agent_name in live_sessions:
                     state.pending_wakes.pop(agent_name, None)
+                    _clear_reported(agent_name)
                     continue
 
-                # Interlock #2: skip while NAME-park helper session exists (it closes the park race itself).
+                # Interlock #2: keep wake pending while NAME-park runs; on a later tick after NAME-park
+                # finishes, we pop if NAME is live or start NAME if not (closing the late-entry race).
                 if _tmux_session_exists(f"{agent_name}-park", run=run):
-                    state.pending_wakes.pop(agent_name, None)
+                    defer_key = (agent_name, trigger_header, "parking_in_progress")
+                    if defer_key not in reported_pending:
+                        reported_pending.add(defer_key)
+                        _emit(
+                            {
+                                "kind": "deferred",
+                                "output_state": "ok",
+                                "agent": agent_name,
+                                "reason": "parking_in_progress",
+                                "trigger_header": trigger_header,
+                                "dry_run": dry_run,
+                                "timestamp_utc": _utc_now_iso(),
+                            }
+                        )
+                        emitted_any = True
+                    continue
+
+                # Daily spending guard: halt the daemon and alert nn-leader if the 24h cap is reached.
+                if len(state.global_wake_timestamps) >= config.max_starts_per_day_total:
+                    msg = (
+                        f"reached daily start cap ({len(state.global_wake_timestamps)}/{config.max_starts_per_day_total} "
+                        f"starts in last 24h) while waking {agent_name}; halting daemon"
+                    )
+                    _log_err(msg)
                     _emit(
                         {
-                            "kind": "skipped",
-                            "output_state": "ok",
+                            "kind": "halted",
+                            "output_state": "error",
+                            "reason": "daily_cap_reached",
                             "agent": agent_name,
-                            "reason": "parking_in_progress",
+                            "starts_in_last_day": len(state.global_wake_timestamps),
+                            "limit": config.max_starts_per_day_total,
                             "trigger_header": trigger_header,
                             "dry_run": dry_run,
+                            "reasons": [msg],
                             "timestamp_utc": _utc_now_iso(),
                         }
                     )
-                    emitted_any = True
-                    continue
+                    _send_alert("Resume daemon halted (daily cap)", msg)
+                    raise _DailyCapHaltedError(msg)
 
-                # Check wake/park loop cooldown guard.
-                agent_ts = _prune_old_timestamps(state.wake_timestamps.get(agent_name, []), now_ts)
+                # Wake/park loop cooldown guard (keep wake pending until cooldown expires).
+                agent_ts = _prune_old_timestamps(state.wake_timestamps.get(agent_name, []), now_ts, window_s=_ONE_HOUR_S)
                 state.wake_timestamps[agent_name] = agent_ts
                 if agent_ts and (now_ts - agent_ts[-1]) < config.cooldown_seconds:
                     remaining = round(config.cooldown_seconds - (now_ts - agent_ts[-1]), 1)
-                    state.pending_wakes.pop(agent_name, None)
-                    _log_err(f"blocked wake for {agent_name}: cooldown active ({remaining}s remaining)")
-                    _emit(
-                        {
-                            "kind": "blocked",
-                            "output_state": "refused",
-                            "agent": agent_name,
-                            "reason": "cooldown",
-                            "cooldown_remaining_s": remaining,
-                            "trigger_header": trigger_header,
-                            "dry_run": dry_run,
-                            "timestamp_utc": _utc_now_iso(),
-                        }
-                    )
-                    emitted_any = True
+                    block_key = (agent_name, trigger_header, "cooldown")
+                    if block_key not in reported_pending:
+                        reported_pending.add(block_key)
+                        msg = f"deferred wake for {agent_name}: cooldown active ({remaining}s remaining; wake kept pending)"
+                        _log_err(msg)
+                        _emit(
+                            {
+                                "kind": "blocked",
+                                "output_state": "refused",
+                                "agent": agent_name,
+                                "reason": "cooldown",
+                                "kept_pending": True,
+                                "cooldown_remaining_s": remaining,
+                                "trigger_header": trigger_header,
+                                "dry_run": dry_run,
+                                "timestamp_utc": _utc_now_iso(),
+                            }
+                        )
+                        _send_alert(f"Resume daemon delayed {agent_name} (cooldown)", msg)
+                        emitted_any = True
                     continue
 
-                # Check per-agent starts-per-hour cap.
+                # Per-agent starts-per-hour cap (keep wake pending until window clears).
                 if len(agent_ts) >= config.max_starts_per_hour_per_agent:
-                    state.pending_wakes.pop(agent_name, None)
-                    _log_err(f"blocked wake for {agent_name}: reached {config.max_starts_per_hour_per_agent} starts/hour")
-                    _emit(
-                        {
-                            "kind": "blocked",
-                            "output_state": "refused",
-                            "agent": agent_name,
-                            "reason": "rate_limited_agent",
-                            "starts_in_last_hour": len(agent_ts),
-                            "limit": config.max_starts_per_hour_per_agent,
-                            "trigger_header": trigger_header,
-                            "dry_run": dry_run,
-                            "timestamp_utc": _utc_now_iso(),
-                        }
-                    )
-                    emitted_any = True
+                    block_key = (agent_name, trigger_header, "rate_limited_agent")
+                    if block_key not in reported_pending:
+                        reported_pending.add(block_key)
+                        msg = f"deferred wake for {agent_name}: reached {config.max_starts_per_hour_per_agent} starts/hour (wake kept pending)"
+                        _log_err(msg)
+                        _emit(
+                            {
+                                "kind": "blocked",
+                                "output_state": "refused",
+                                "agent": agent_name,
+                                "reason": "rate_limited_agent",
+                                "kept_pending": True,
+                                "starts_in_last_hour": len(agent_ts),
+                                "limit": config.max_starts_per_hour_per_agent,
+                                "trigger_header": trigger_header,
+                                "dry_run": dry_run,
+                                "timestamp_utc": _utc_now_iso(),
+                            }
+                        )
+                        _send_alert(f"Resume daemon rate-limited {agent_name}", msg)
+                        emitted_any = True
                     continue
 
-                # Check global starts-per-hour cap.
-                if len(state.global_wake_timestamps) >= config.max_starts_per_hour_total:
-                    state.pending_wakes.pop(agent_name, None)
-                    _log_err(f"blocked wake for {agent_name}: reached global limit {config.max_starts_per_hour_total} starts/hour")
-                    _emit(
-                        {
-                            "kind": "blocked",
-                            "output_state": "refused",
-                            "agent": agent_name,
-                            "reason": "rate_limited_total",
-                            "starts_in_last_hour": len(state.global_wake_timestamps),
-                            "limit": config.max_starts_per_hour_total,
-                            "trigger_header": trigger_header,
-                            "dry_run": dry_run,
-                            "timestamp_utc": _utc_now_iso(),
-                        }
-                    )
-                    emitted_any = True
+                # Global starts-per-hour cap (keep wake pending until window clears).
+                global_hour_count = sum(1 for ts in state.global_wake_timestamps if ts > now_ts - _ONE_HOUR_S)
+                if global_hour_count >= config.max_starts_per_hour_total:
+                    block_key = (agent_name, trigger_header, "rate_limited_total")
+                    if block_key not in reported_pending:
+                        reported_pending.add(block_key)
+                        msg = f"deferred wake for {agent_name}: reached global limit {config.max_starts_per_hour_total} starts/hour (wake kept pending)"
+                        _log_err(msg)
+                        _emit(
+                            {
+                                "kind": "blocked",
+                                "output_state": "refused",
+                                "agent": agent_name,
+                                "reason": "rate_limited_total",
+                                "kept_pending": True,
+                                "starts_in_last_hour": global_hour_count,
+                                "limit": config.max_starts_per_hour_total,
+                                "trigger_header": trigger_header,
+                                "dry_run": dry_run,
+                                "timestamp_utc": _utc_now_iso(),
+                            }
+                        )
+                        _send_alert("Resume daemon hit global hourly cap", msg)
+                        emitted_any = True
                     continue
 
-                # Check live-session concurrency cap (keep pending so it wakes once a slot frees!).
+                # Live-session concurrency cap (keep pending so it wakes once a slot frees).
                 if len(live_sessions) >= config.max_live_sessions:
                     defer_key = (agent_name, trigger_header, "max_live_sessions")
-                    if defer_key not in reported_deferred:
-                        reported_deferred.add(defer_key)
+                    if defer_key not in reported_pending:
+                        reported_pending.add(defer_key)
                         _emit(
                             {
                                 "kind": "deferred",
@@ -629,10 +789,12 @@ def run_named_agent_resume_daemon(
                     )
                 except NamedAgentAlreadyRunningError:
                     state.pending_wakes.pop(agent_name, None)
+                    _clear_reported(agent_name)
                     live_sessions.add(agent_name)
                     continue
                 except NamedAgentStartError as exc:
                     state.pending_wakes.pop(agent_name, None)
+                    _clear_reported(agent_name)
                     err_msg = _one_line(exc)
                     _log_err(f"failed to wake {agent_name}: {err_msg}")
                     _emit(
@@ -647,11 +809,12 @@ def run_named_agent_resume_daemon(
                             "timestamp_utc": _utc_now_iso(),
                         }
                     )
+                    _send_alert(f"Resume daemon failed to wake {agent_name}", err_msg)
                     emitted_any = True
                     continue
 
                 state.pending_wakes.pop(agent_name, None)
-                reported_deferred.difference_update({k for k in reported_deferred if k[0] == agent_name})
+                _clear_reported(agent_name)
                 live_sessions.add(agent_name)
                 if not dry_run:
                     state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
@@ -664,7 +827,7 @@ def run_named_agent_resume_daemon(
                         "github_account": spec.github_account,
                         "trigger_header": trigger_header,
                         "dry_run": dry_run,
-                        "changed": not dry_run,
+                        "changed": True,
                         "planned_actions": [f"start tmux session {agent_name} via named_agent_start"] if dry_run else [],
                         "tmux_command": start_res.tmux_command,
                         "timestamp_utc": _utc_now_iso(),
@@ -679,17 +842,50 @@ def run_named_agent_resume_daemon(
         if state.pending_wakes:
             try:
                 emitted_startup = _process_pending_wakes(wall_time())
+            except _DailyCapHaltedError:
+                if not dry_run:
+                    _save_resume_daemon_state(state_file, config.scratchpad_id, state)
+                return 2
             except NamedAgentResumeDaemonError as exc:
                 msg = _one_line(exc)
                 _log_err(msg)
                 _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+                _send_alert("Resume daemon startup error", msg)
                 return 2
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
-        if once and (emitted_startup or dry_run):
+
+        if (once or dry_run) and not emitted_startup:
+            if seeded_fresh:
+                planned = [f"seed state file {state_file} with {len(init_entries)} existing scratchpad headers"] if (dry_run and state_file is not None) else []
+                _emit(
+                    {
+                        "kind": "seeded",
+                        "output_state": "ok",
+                        "dry_run": dry_run,
+                        "changed": state_file is not None,
+                        "planned_actions": planned,
+                        "seen_entries": len(init_entries),
+                        "timestamp_utc": _utc_now_iso(),
+                    }
+                )
+            elif once:
+                _emit(
+                    {
+                        "kind": "idle",
+                        "output_state": "ok",
+                        "dry_run": dry_run,
+                        "changed": False,
+                        "planned_actions": [],
+                        "timestamp_utc": _utc_now_iso(),
+                    }
+                )
+
+        if once:
             return 0
 
         consecutive_errors = 0
+        outage_alerted = False
         while True:
             sleep(interval)
             now_ts = wall_time()
@@ -699,25 +895,48 @@ def run_named_agent_resume_daemon(
                 fresh = _extract_new_entries(entries, state.seen_header_counts)
                 new_candidates = _collect_wake_candidates(fresh, managed_by_lower)
                 state.seen_header_counts = Counter(e.header for e in entries)
+                prev_pending = dict(state.pending_wakes)
                 state.pending_wakes.update(new_candidates)
                 emitted_this_tick = _process_pending_wakes(now_ts)
+            except _DailyCapHaltedError:
+                if not dry_run:
+                    _save_resume_daemon_state(state_file, config.scratchpad_id, state)
+                return 2
             except (NamedAgentResumeDaemonError, OSError, RuntimeError, ValueError) as exc:
                 consecutive_errors += 1
                 err_text = _one_line(exc)
-                if consecutive_errors >= max_errors:
-                    msg = f"{consecutive_errors} ticks in a row failed; stopping. Last error: {err_text}"
+                if consecutive_errors == alert_after_errors and not outage_alerted:
+                    outage_alerted = True
+                    msg = f"{consecutive_errors} poll ticks in a row failed (daemon still retrying): {err_text}"
                     _log_err(msg)
-                    _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
-                    return 2
-                _log_err(f"transient error ({consecutive_errors}/{max_errors}): {err_text}")
+                    _emit(
+                        {
+                            "kind": "poll_outage",
+                            "output_state": "error",
+                            "consecutive_errors": consecutive_errors,
+                            "reasons": [msg],
+                            "timestamp_utc": _utc_now_iso(),
+                        }
+                    )
+                    _send_alert("Resume daemon poll outage", msg)
+                else:
+                    _log_err(f"transient error ({consecutive_errors}): {err_text}")
                 continue
 
+            if outage_alerted:
+                outage_alerted = False
+                _log_err(f"poll recovered after {consecutive_errors} consecutive failed ticks")
+                _emit(
+                    {
+                        "kind": "poll_recovered",
+                        "output_state": "ok",
+                        "previous_consecutive_errors": consecutive_errors,
+                        "timestamp_utc": _utc_now_iso(),
+                    }
+                )
             consecutive_errors = 0
-            if not dry_run and (fresh or emitted_this_tick):
+            if not dry_run and (fresh or emitted_this_tick or state.pending_wakes != prev_pending):
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
-
-            if once and (emitted_this_tick or dry_run):
-                return 0
     finally:
         if lock_fh is not None:
             try:
@@ -730,10 +949,11 @@ def run_named_agent_resume_daemon(
 def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=NAMED_AGENT_RESUME_DAEMON_TOOL_NAME,
+        allow_abbrev=False,
         description=(
             "Watch the NN scratchpad and wake parked named agents on this machine via named_agent_start "
-            "under concurrency, cooldown, and starts-per-hour caps. Exit 0 on clean --once/--dry-run, "
-            "2 on config/state/runtime errors, 130 on Ctrl-C."
+            "under concurrency, cooldown, hourly, and daily start caps. Exit 0 on clean --once, "
+            "2 on config/state/daily-cap/runtime errors, 130 on Ctrl-C."
         ),
     )
     parser.add_argument(
@@ -753,10 +973,15 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-state-file", action="store_true", help="Disable state-file persistence.")
     parser.add_argument("--interval", type=float, default=DEFAULT_POLL_INTERVAL_S, help=f"Seconds between polls (default: {DEFAULT_POLL_INTERVAL_S}).")
     parser.add_argument(
-        "--max-errors", type=int, default=DEFAULT_MAX_ERRORS, help=f"Stop after this many consecutive failed ticks (default: {DEFAULT_MAX_ERRORS})."
+        "--alert-after-errors",
+        type=int,
+        default=DEFAULT_ALERT_AFTER_ERRORS,
+        help=f"Alert nn-leader once after this many consecutive failed poll ticks while continuing to retry (default: {DEFAULT_ALERT_AFTER_ERRORS}).",
     )
-    parser.add_argument("--once", action="store_true", help="Exit 0 after the first tick that emits event(s) (or immediately with --dry-run).")
-    parser.add_argument("--dry-run", action="store_true", help="Check inputs and report planned wakes without starting tmux sessions or writing state.")
+    parser.add_argument("--once", action="store_true", help="Run one check pass and exit 0.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Check inputs and report planned wakes without starting tmux sessions, alerting, or writing state."
+    )
     return parser
 
 
@@ -769,17 +994,20 @@ def run_named_agent_resume_daemon_cli(
 ) -> int:
     parser = build_named_agent_resume_daemon_parser()
     args = parser.parse_args(argv)
+    alerter: ResumeDaemonAlerter | None = None
     try:
         config = load_named_agent_resume_daemon_config(args.config, account_override=args.account)
         nn_gdocs_bin = resolve_resume_daemon_nn_gdocs_bin(args.nn_gdocs_bin)
         reader = make_scratchpad_reader(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run)
+        alerter = make_resume_daemon_alerter(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run, err=err)
         effective_state_file = None if args.no_state_file else args.state_file
         return run_named_agent_resume_daemon(
             config=config,
             read_scratchpad=reader,
             run=run,
+            alert=alerter,
             interval=args.interval,
-            max_errors=args.max_errors,
+            alert_after_errors=args.alert_after_errors,
             once=args.once,
             dry_run=args.dry_run,
             state_file=effective_state_file,
@@ -792,6 +1020,21 @@ def run_named_agent_resume_daemon_cli(
         msg = _one_line(exc)
         print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: {msg}", file=err, flush=True)
         print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
+        if alerter is not None and not args.dry_run:
+            try:
+                alerter("Resume daemon fatal error", msg)
+            except Exception as alert_exc:  # noqa: BLE001 - best-effort alert on fatal exit
+                print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: fatal alert failed: {_one_line(alert_exc)}", file=err, flush=True)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - top-level CLI boundary (NN How to Write a Tool §3)
+        msg = f"unexpected error ({type(exc).__name__}): {_one_line(exc)}"
+        print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: {msg}", file=err, flush=True)
+        print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
+        if alerter is not None and not args.dry_run:
+            try:
+                alerter("Resume daemon unexpected error", msg)
+            except Exception as alert_exc:  # noqa: BLE001 - best-effort alert on fatal exit
+                print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: fatal alert failed: {_one_line(alert_exc)}", file=err, flush=True)
         return 2
 
 
