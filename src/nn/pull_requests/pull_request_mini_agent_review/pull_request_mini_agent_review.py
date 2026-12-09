@@ -12,8 +12,9 @@ except the review itself:
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): it needs the full
      cross-family review.
   3. Export the head commit into a temporary folder, where the mini-agent runs and reads, and build its context pack
-     from the code_review recipe's files on the base branch, so a PR can't change its own reviewer's rules and the
-     pack stays byte-identical (and cached) across PRs.
+     from the code_review recipe's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
+     first), so a PR can't change its own reviewer's rules, PRs in other repos (nedsnodes/nn-gdocs) get NN's rules,
+     and the pack stays byte-identical (and cached) across PRs.
   4. Run the mini-agent (NN Mini-Agent__hld) with the brief in pull_request_mini_agent_review__prompt.md, and check
      its answer against the answer shape before acting on it.
   5. Post a GitHub review with event COMMENT on the head commit, built only from the answer's checked fields. A
@@ -65,6 +66,9 @@ PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn
 PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH = "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
+# The NN checkout this file is in: src/nn/pull_requests/pull_request_mini_agent_review/ is four folders below it.
+PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
+PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
@@ -228,6 +232,7 @@ def review_pull_request_with_mini_agent(
     pack_dir: Path = MINI_AGENT_PACK_DIR,
     log_path: Path = PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH,
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
+    nn_dir: Path = PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     result: PullRequestMiniAgentReviewResult | None = None,
 ) -> PullRequestMiniAgentReviewResult:
@@ -270,13 +275,15 @@ def review_pull_request_with_mini_agent(
         head_dir.mkdir()
         base_dir.mkdir()
         extract_git_tree(runner, repo_dir, head_sha, head_dir)
-        extract_git_tree(runner, repo_dir, base, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
+        pack_ref = PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF
+        run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+        extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
         try:
             recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)
-            extract_git_tree(runner, repo_dir, base, base_dir, list(recipe.files))
+            extract_git_tree(runner, nn_dir, pack_ref, base_dir, list(recipe.files))
             pack = build_mini_agent_context_pack(recipe, base_dir)
         except MiniAgentStartError as exc:
-            raise PullRequestMiniAgentReviewError(f"the code_review recipe on {base} is unusable: {exc}") from exc
+            raise PullRequestMiniAgentReviewError(f"the code_review recipe on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
         brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
             number=number,
             repo=repo,

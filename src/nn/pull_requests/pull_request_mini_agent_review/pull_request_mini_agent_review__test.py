@@ -264,3 +264,15 @@ def test_error_after_the_run_keeps_head_cost_and_time(env, capsys):
 def test_post_failure_says_it_may_have_posted_and_changed_is_unknown(env, capsys):
     code, out = run(env, FakeRunner(fail={"gh-post"}), capsys=capsys)
     assert code == 2 and out["changed"] is None and "GitHub may have saved it" in out["reasons"][0] and out["cost_usd"] == 0.18
+
+
+def test_pack_comes_from_nn_main_even_for_another_repo(env, tmp_path, capsys):
+    runner = FakeRunner()
+    argv = ["7", "--repo", "nedsnodes/nn-gdocs", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", "/clone/nn-gdocs"]
+    code = run_pull_request_mini_agent_review_cli(argv, runner=runner, pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN"))
+    assert code == 0, capsys.readouterr().out
+    archives = [c for c in runner.calls if FakeRunner.key(c) == "git-archive"]
+    assert archives[0][2] == "/clone/nn-gdocs" and archives[0][5] == HEAD
+    assert all(c[2] == "/clone/NN" and c[5] == "origin/main" for c in archives[1:]) and len(archives) == 3
+    fetches = [c for c in runner.calls if FakeRunner.key(c) == "git-fetch"]
+    assert any(c[2] == "/clone/NN" and c[-1] == "+refs/heads/main:refs/remotes/origin/main" for c in fetches)
