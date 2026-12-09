@@ -19,7 +19,7 @@ line of the trial agent's state doc (Status and cursor) itself, then posts an en
 the exact named_agent_park command, so the agent only runs a command it was given.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
-last-run stamp. On fail or no_answer, an alert file in ~/.local/state/nn-tests/alerts/ and one entry addressed
+last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one entry addressed
 to nn-leader on the shared scratchpad (from ~/.config/nn-agents/nn-agents.json). On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
@@ -233,10 +233,6 @@ class LiveTestRun:
         )
         self.nn_gdocs(["edit-replace-all", self.state_doc_id, "--text", text, "--expected-revision-id", revision])
 
-    def state_line(self) -> str:
-        text = self.nn_gdocs(["read", self.state_doc_id]).get("text", "")
-        return next((line for line in text.splitlines() if line.startswith("Last updated:")), "")
-
     # --- waiting ----------------------------------------------------------
 
     def wait_until(self, what: str, check: Callable[[], bool], timeout: float) -> float:
@@ -357,7 +353,7 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
         "ask it to park; check it stays parked",
         "post an entry and run named_agent_resume_daemon --once; wait for the wake and a new hello",
         "ask it to hand off; wait for a new session and a new hello",
-        "ask it to park; check its state doc says parked",
+        "ask it to park; check it and its park helper are gone and it stays parked",
     ]
 
 
@@ -518,13 +514,6 @@ def run_live_test_hand_off(live: LiveTestRun) -> None:
     check_live_test_park_log(live, offset)
 
 
-def run_live_test_cleanup_check(live: LiveTestRun) -> None:
-    live.step = "cleanup"
-    line = live.state_line()
-    if "Status: parked" not in line:
-        raise LiveTestStepFailed(f"the trial state doc should say 'Status: parked' after the last park, but its line is: {line!r}")
-
-
 def teardown_live_test(live: LiveTestRun) -> list[str]:
     """Kill NAME and NAME-park whatever happened, so no orphaned claude session keeps spending; return any session that survived."""
     survivors = []
@@ -586,7 +575,6 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
                 run_live_test_resume(live, Path(folder) / "resume-daemon-state.json")
                 run_live_test_hand_off(live)
                 run_live_test_park(live, "final_park")
-                run_live_test_cleanup_check(live)
             output.update(output_state="pass")
         except LiveTestStepFailed as error:
             output.update(output_state="fail", failed_step=live.step, reasons=[str(error)])

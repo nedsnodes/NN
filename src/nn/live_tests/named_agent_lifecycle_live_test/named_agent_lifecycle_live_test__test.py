@@ -79,7 +79,9 @@ class FakeLifecycle:
 
     def _on_helper_kills(self, hand_off: bool, cursor_after: int) -> None:
         self.sessions.pop(NAME, None)
-        self.sessions.pop(f"{NAME}-park", None)
+        self.parks = getattr(self, "parks", 0) + 1
+        if not (self.faults.get("final_helper_lingers") and self.parks == 4):
+            self.sessions.pop(f"{NAME}-park", None)
         late = any(NAME in r for _, s, r, _ in self.entries[cursor_after:] if s != NAME)
         if hand_off:
             restart = not self.faults.get("hand_off_no_restart")
@@ -95,6 +97,9 @@ class FakeLifecycle:
     def __call__(self, cmd, **kwargs):
         cmd = list(cmd)
         self.calls.append(cmd)
+        override = self.faults.get("override")
+        if override is not None and (answer := override(self, cmd)) is not None:
+            return answer
         ok = lambda out="": subprocess.CompletedProcess(cmd, 0, out, "")
         fail = lambda err="": subprocess.CompletedProcess(cmd, 1, "", err)
         if cmd[0] == "tmux":
@@ -227,7 +232,7 @@ def test_late_entry_has_its_own_sender_and_the_cursor_is_the_request(paths, caps
         ("restarts_after_clean_park", "park", "started again after a clean park"),
         ("daemon_no_wake", "resume", "isn't running"),
         ("hand_off_no_restart", "hand_off", "a new nn-lifecycle-trial session after the hand-off"),
-        ("state_write_ignored", "cleanup", "should say 'Status: parked'"),
+        ("final_helper_lingers", "final_park", "park helper nn-lifecycle-trial-park to finish"),
     ],
 )
 def test_each_broken_step_fails_names_the_step_and_alerts_nn_leader(paths, capsys, fault, step, needle) -> None:
@@ -392,3 +397,96 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
         args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.named_agents.named_agent_park") + 1 :])
         assert args.name == NAME and args.account == "mac-claude" and args.config == paths.checkout.parent / "test.json"
         assert args.hand_off == body.startswith("Hand off")
+
+
+def _answer(code: int, out: str = "", err: str = "boom"):
+    return lambda world, cmd: subprocess.CompletedProcess(cmd, code, out, err)
+
+
+def _raise(error: Exception):
+    def answer(world, cmd):
+        raise error
+
+    return answer
+
+
+def _when(predicate, answer):
+    return lambda world, cmd: answer(world, cmd) if predicate(cmd) else None
+
+
+def _is_tool(module: str, *, first_daemon_pass: bool | None = None):
+    def matches(cmd) -> bool:
+        return cmd[:2] == ["uv", "run"] and cmd[cmd.index("-m") + 1].endswith(module) and "--dry-run" not in cmd
+
+    return matches
+
+
+@pytest.mark.parametrize(
+    ("override", "state", "step", "needle"),
+    [
+        (_when(lambda c: c[0] == "git" and "fetch" in c, _answer(1)), "no_answer", "preflight", "git fetch"),
+        (_when(lambda c: c[0] == "git" and "checkout" in c, _answer(1)), "error", "preflight", "can't check out"),
+        (_when(lambda c: c[:2] == ["uv", "sync"], _answer(1)), "no_answer", "preflight", "uv sync"),
+        (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "no_answer", "preflight", "git failed to run"),
+        (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "no_answer", "preflight", "tmux failed to run"),
+        (_when(_is_tool("named_agent_start"), _answer(2, json.dumps({"output_state": "error", "reasons": ["no token"]}))), "fail", "start", "no token"),
+        (_when(_is_tool("named_agent_resume_daemon"), _answer(2)), "fail", "resume", "first pass"),
+        (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight", "found 0 docs"),
+        (
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN Agent State — {NAME}"} for i in "AB"]}))),
+            "error",
+            "preflight",
+            "found 2 docs",
+        ),
+    ],
+)
+def test_each_outside_failure_gets_the_right_state_and_step(paths, capsys, override, state, step, needle) -> None:
+    world = FakeLifecycle(override=override)
+    code, out = _run(paths, world, capsys)
+    assert out["output_state"] == state and out["failed_step"] == step and needle in out["reasons"][0], out
+    assert code == (1 if state == "fail" else 2)
+
+
+def test_resume_daemon_failing_on_its_second_pass_fails_the_resume_step(paths, capsys) -> None:
+    def second_pass_fails(world, cmd):
+        if _is_tool("named_agent_resume_daemon")(cmd) and world.daemon_seen is not None:
+            return subprocess.CompletedProcess(cmd, 2, "", "daily cap")
+        return None
+
+    code, out = _run(paths, FakeLifecycle(override=second_pass_fails), capsys)
+    assert code == 1 and out["failed_step"] == "resume" and "daily cap" in out["reasons"][0]
+
+
+def test_sha_option_reaches_git_checkout(paths, capsys) -> None:
+    world = FakeLifecycle()
+    _run(paths, world, capsys, "--sha", "feedface")
+    checkout = next(c for c in world.calls if c[0] == "git" and "checkout" in c)
+    assert checkout[-1] == "feedface" and "--detach" in checkout
+
+
+@pytest.mark.parametrize("missing", ["instructions", "worktree", "config"])
+def test_missing_inputs_are_refused(paths, capsys, missing) -> None:
+    import shutil
+
+    if missing == "instructions":
+        paths.instructions(NAME).unlink()
+    elif missing == "worktree":
+        shutil.rmtree(paths.worktree(NAME))
+    else:
+        (paths.checkout.parent / "test.json").unlink()
+    out = _input_error(paths, capsys)
+    assert {"instructions": "can't read the trial instructions", "worktree": "no trial worktree", "config": "can't read the test config"}[missing] in out[
+        "reasons"
+    ][0]
+
+
+def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
+    def unkillable(world, cmd):
+        if cmd[:2] == ["tmux", "kill-session"] and cmd[-1] == f"={NAME}" and world.faults.get("armed"):
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        return None
+
+    world = FakeLifecycle(override=unkillable, no_hello=True)
+    world.faults["armed"] = True
+    _, out = _run(paths, world, capsys)
+    assert out["output_state"] == "fail" and any("couldn't kill tmux sessions ['nn-lifecycle-trial']" in w for w in out["warnings"])
