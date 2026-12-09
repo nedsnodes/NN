@@ -220,12 +220,18 @@ def start_named_agent(
 
 
 def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
-    """The NN Drive folder ID from ~/.config/nn-agents/nn-agents.json, or None if the file or key is missing or unreadable."""
-    try:
-        folder_id = json.loads((paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME).read_text(encoding="utf-8")).get("folder_id")
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+    """The NN Drive folder ID from ~/.config/nn-agents/nn-agents.json; None, with one line on stderr unless the file is just missing, otherwise."""
+    config = paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
+    if not config.exists():
         return None
-    return folder_id if isinstance(folder_id, str) and folder_id else None
+    try:
+        folder_id = json.loads(config.read_text(encoding="utf-8")).get("folder_id")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as error:
+        folder_id = error
+    if isinstance(folder_id, str) and folder_id:
+        return folder_id
+    print(f"{NAMED_AGENT_START_TOOL_NAME}: {config} has no usable folder_id ({folder_id!r}); NN_GDOCS_DEFAULT_FOLDER not set", file=sys.stderr)
+    return None
 
 
 def exec_named_agent_claude(
