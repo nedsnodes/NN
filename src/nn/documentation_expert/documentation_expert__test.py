@@ -243,8 +243,8 @@ def test_refresh_rebuilds_when_the_model_changes(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
     capsys.readouterr()
-    assert refresh(paths, run, "--model", "claude-opus-5-5") == 0
-    assert last_json(capsys)["action"] == "rebuild" and read_state(paths)["model"] == "claude-opus-5-5"
+    assert refresh(paths, run, "--model", "claude-sonnet-5-5") == 0
+    assert last_json(capsys)["action"] == "rebuild" and read_state(paths)["model"] == "claude-sonnet-5-5"
 
 
 def test_refresh_dry_run_writes_nothing(paths, capsys):
