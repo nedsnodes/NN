@@ -1,5 +1,6 @@
 import io
 import json
+import shlex
 import subprocess
 import tarfile
 from datetime import UTC, datetime
@@ -11,7 +12,9 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
     build_pull_request_mini_agent_review_body,
+    build_pull_request_reviewer_request,
     find_pull_request_author_agent,
+    find_pull_request_cross_family_reviewer,
     find_pull_request_mini_agent_review_verdict,
     run_pull_request_mini_agent_review_cli,
     validate_pull_request_mini_agent_review_answer,
@@ -176,6 +179,48 @@ def test_approve_label_with_an_important_finding_becomes_request_changes(env, ca
     assert code == 1 and out["output_state"] == "request_changes"
 
 
+def test_approve_prints_the_entry_post_line_that_asks_the_reviewer(env, capsys):
+    code, out = run(env, FakeRunner(), capsys=capsys)
+    argv = shlex.split(out["reviewer_request"])
+    assert code == 0 and out["reviewer"] == "agy"
+    assert argv[1:8] == ["--account", "claude", "entry-post", "SCRATCH", "--from", "agent-ops-manager", "--to"] and argv[8] == "agy"
+    assert "nedsnodes/NN PR 7 (Add a flag) at aaaaaaa" in argv[9] and "#pullrequestreview-1" in argv[9]
+
+
+def test_agy_authored_pr_asks_code_review_manager(env, capsys):
+    code, out = run(env, FakeRunner(branch="agy/x"), capsys=capsys)
+    assert code == 0
+    assert out["reviewer"] == "code-review-manager" and shlex.split(out["reviewer_request"])[5:9] == ["--from", "agy", "--to", "code-review-manager"]
+
+
+def test_request_changes_prints_no_reviewer_request(env, capsys):
+    code, out = run(env, FakeRunner(answer=CHANGES), capsys=capsys)
+    assert code == 1 and "reviewer_request" not in out and "reviewer" not in out
+
+
+def test_already_approved_head_still_prints_the_reviewer_request(env, capsys):
+    prior = {"body": f"old\n<!-- pull_request_mini_agent_review sha={HEAD} verdict=approve -->"}
+    runner = FakeRunner(reviews=[prior])
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 0 and out["reviewer"] == "agy" and "--to agy" in out["reviewer_request"] and "claude" not in runner.call_kinds()
+
+
+def test_reviewer_request_quotes_a_title_with_shell_characters():
+    title = 'Don\'t run `rm -rf` $HOME; "ok"'
+    reviewer, line = build_pull_request_reviewer_request(
+        "nedsnodes/nn-gdocs", 3, title, HEAD, None, author_agent="tools-manager", gdocs_account="claude", scratchpad_id="S", nn_gdocs_bin=Path("/x/nn-gdocs")
+    )
+    text = shlex.split(line)[-1]
+    assert reviewer == "agy" and f"nedsnodes/nn-gdocs PR 3 ({title})" in text and "https://github.com/nedsnodes/nn-gdocs/pull/3" in text
+
+
+@pytest.mark.parametrize(
+    ("author", "reviewer"), [("agy", "code-review-manager"), ("tools-manager", "agy"), ("nn-leader", "agy"), ("code-review-manager", "agy")]
+)
+def test_cross_family_reviewer_is_never_the_author(author, reviewer):
+    assert find_pull_request_cross_family_reviewer(author) == reviewer
+
+
 def test_head_already_reviewed_runs_and_posts_nothing(env, capsys):
     prior = {"body": f"old\n<!-- pull_request_mini_agent_review sha={HEAD} verdict=request_changes -->"}
     runner = FakeRunner(reviews=[prior])
@@ -221,6 +266,7 @@ def test_dry_run_runs_no_mini_agent_and_posts_nothing(env, capsys):
     code, out = run(env, runner, "--dry-run", capsys=capsys)
     assert code == 0 and out["output_state"] == "planned" and out["dry_run"] is True and out["changed"] is True
     assert any("COMMENT review on PR 7" in a for a in out["planned_actions"])
+    assert any("asks agy to review" in a for a in out["planned_actions"]) and "reviewer_request" not in out
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds() and not env["log"].exists()
 
 

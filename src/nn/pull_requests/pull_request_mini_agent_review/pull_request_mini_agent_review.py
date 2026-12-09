@@ -27,6 +27,10 @@ except the review itself:
      tool's exit code, and an entry to itself would only cost it a watcher turn.
   7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
+  8. If the head is approved (now or by an earlier run), put in reviewer_request the exact nn-gdocs entry-post
+     command that asks the cross-family reviewer, from the author agent, addressed --to that reviewer (a watcher
+     wakes only for entries addressed to it). The author runs it as printed; on a Full-tier PR the author also runs
+     Codex (NN Code Review__runbook step 4).
 
 Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
 planned: if it would run), 1 if it requests changes or the PR
@@ -39,6 +43,7 @@ import argparse
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -101,6 +106,8 @@ class PullRequestMiniAgentReviewResult:
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     scratchpad_entry: str | None = None
+    reviewer: str | None = None
+    reviewer_request: str | None = None
 
     def to_json(self) -> dict:
         data = {k: v for k, v in self.__dict__.items() if v not in (None, [])}
@@ -194,6 +201,26 @@ def find_pull_request_author_agent(branch: str) -> str:
     return prefix if "/" in branch and HANDLE_PATTERN.fullmatch(prefix) else "nn-leader"
 
 
+def find_pull_request_cross_family_reviewer(author_agent: str) -> str:
+    """The agent who gives a Light or Standard PR its cross-family review (NN Code Review__hld §2): agy, or
+    code-review-manager (Claude family) when agy is the author. Full-tier PRs add Codex, which isn't asked on the
+    scratchpad."""
+    return "code-review-manager" if author_agent == "agy" else "agy"
+
+
+def build_pull_request_reviewer_request(
+    repo: str, number: int, title: str, head_sha: str, review_url: str | None, *, author_agent: str, gdocs_account: str, scratchpad_id: str, nn_gdocs_bin: Path
+) -> tuple[str, str]:
+    """The cross-family reviewer and the shell-quoted entry-post command that asks it to review the approved head."""
+    reviewer = find_pull_request_cross_family_reviewer(author_agent)
+    where = f" ({review_url})" if review_url else ""
+    text = (
+        f"Please review {repo} PR {number} ({title}) at {head_sha[:7]}: https://github.com/{repo}/pull/{number}. The code_review mini-agent approved it{where}."
+    )
+    cmd = [str(nn_gdocs_bin), "--account", gdocs_account, "entry-post", scratchpad_id, "--from", author_agent, "--to", reviewer, text]
+    return reviewer, shlex.join(cmd)
+
+
 def is_pull_request_branch_checked_out(runner: Runner, repo_dir: Path, branch: str) -> bool:
     """True when repo_dir has branch checked out, so the caller is the PR's author; False when detached or on another branch."""
     return run_command(runner, ["git", "-C", str(repo_dir), "branch", "--show-current"]).stdout.strip() == branch
@@ -258,6 +285,18 @@ def review_pull_request_with_mini_agent(
     if prior:
         result.output_state = prior
         result.reasons.append(f"head {head_sha[:7]} already has this tool's review ({prior}); push a new commit to review again")
+        if prior == "approve":
+            result.reviewer, result.reviewer_request = build_pull_request_reviewer_request(
+                repo,
+                number,
+                pr["title"],
+                head_sha,
+                None,
+                author_agent=find_pull_request_author_agent(branch),
+                gdocs_account=gdocs_account,
+                scratchpad_id=scratchpad_id,
+                nn_gdocs_bin=nn_gdocs_bin,
+            )
         return result
 
     base = f"origin/{base_ref}"
@@ -322,6 +361,7 @@ def review_pull_request_with_mini_agent(
                 f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
                 if author_is_caller
                 else f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
+                f"if it approves, print the entry-post command that asks {find_pull_request_cross_family_reviewer(author_agent)} to review",
                 f"append a cost line to {log_path}",
             ]
             return result
@@ -380,6 +420,18 @@ def review_pull_request_with_mini_agent(
     result.summary = answer["summary"]
     result.findings = answer["findings"]
     result.review_url = posted.get("html_url")
+    if result.output_state == "approve":
+        result.reviewer, result.reviewer_request = build_pull_request_reviewer_request(
+            repo,
+            number,
+            pr["title"],
+            head_sha,
+            result.review_url,
+            author_agent=author_agent,
+            gdocs_account=gdocs_account,
+            scratchpad_id=scratchpad_id,
+            nn_gdocs_bin=nn_gdocs_bin,
+        )
     if result.output_state == "request_changes" and author_is_caller:
         result.scratchpad_entry = f"skipped: {repo_dir} has {branch} checked out, so you are its author"
     elif result.output_state == "request_changes":
@@ -425,7 +477,8 @@ def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, run
         prog=PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND,
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
-            "Runs the code_review mini-agent on a PR and posts its review as a GitHub COMMENT, which never counts toward the merge gate."
+            "Runs the code_review mini-agent on a PR and posts its review as a GitHub COMMENT, which never counts toward the merge gate. "
+            "On approval, reviewer_request holds the entry-post command that asks the cross-family reviewer; run it as printed."
         ),
         allow_abbrev=False,
     )
