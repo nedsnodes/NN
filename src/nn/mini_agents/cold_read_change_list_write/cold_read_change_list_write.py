@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.mini_agents.cold_read_change_list_write (--doc DOC | --file PATH) --change-list-file OUT
-        [--reader fast-clarify] [--reader defect-hunt] [--account claude] [--model MODEL] [--dry-run]
+        [--reader fast-clarify] [--reader defect-hunt] [--zero-context] [--account claude] [--model MODEL] [--dry-run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text: inline links keep only their
 text and heading marks are dropped, because the change-list applier matches anchors against visible text. --file
@@ -12,6 +12,11 @@ cold-read recipe (src/nn/mini_agents/cold_read/), run in parallel. Their finding
 change-list-apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
 from the text or occurs more than once are listed under unplaced instead.
 
+By default each reader gets the Minimal-Context pack (the recipe's files: AGENTS.md, NN Glossary, NN Naming Rules).
+--zero-context gives it no pack: the reader sees only the doc's text, and its prompt has the sentences about standing
+context swapped for ones that say it has none (COLD_READ_ZERO_CONTEXT_SWAPS). Use it for docs that must work for an
+agent with no other context, such as the pack's own docs.
+
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed or gave no findings list (a lost answer is never a clean read).
@@ -20,6 +25,7 @@ including a reader that failed or gave no findings list (a lost answer is never 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -33,6 +39,7 @@ from pathlib import Path
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     NN_GDOCS_DEFAULT_BIN,
+    MiniAgentContextPack,
     MiniAgentStartError,
     _write_mini_agent_file_atomically,
     build_mini_agent_context_pack,
@@ -51,6 +58,40 @@ COLD_READ_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__prompt.md",
 }
+COLD_READ_ZERO_CONTEXT_SWAPS = {
+    "fast-clarify": (
+        (
+            (
+                "Before the document, read your standing context (AGENTS.md, the NN Glossary and NN Naming Rules): everyone who acts on the "
+                "document has read them. Your context is deliberately minimal — that standing context and the document under review. Nothing "
+                "else. Report findings only about the document under review, not about your standing context."
+            ),
+            (
+                "You have no standing context: no repo, no glossary and no other docs. Your context is deliberately minimal — the document "
+                "under review. Nothing else."
+            ),
+        ),
+        ("that neither the NN Glossary nor plain English gives them", "that plain English does not give them"),
+    ),
+    "defect-hunt": (
+        (
+            (
+                "your standing context (AGENTS.md, the NN Glossary and NN Naming Rules), which you read before the document, and the document "
+                "under review. Nothing else. Report findings only about the document under review, not about your standing context."
+            ),
+            "the document under review, with no repo, no glossary and no other docs. Nothing else.",
+        ),
+        ("neither the target document nor your standing context provide", "the target document does not provide"),
+        (
+            "duplicates or conflicts with a definition in AGENTS.md or the NN Glossary — quote both definitions",
+            "it also defines elsewhere with a different meaning — quote both definitions",
+        ),
+    ),
+}
+COLD_READ_ZERO_CONTEXT_PACK_TEXT = (
+    "You are a mini-agent of kind cold-read. You have no standing context: no repo, no glossary and no other docs. "
+    "Your task brief follows as the user message.\n"
+)
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*\[(\"])")
@@ -112,8 +153,27 @@ def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
     return f"the anchor occurs {count} times"
 
 
-def build_cold_read_brief(reader: str, target: ColdReadTarget) -> str:
+def zero_context_prompt(reader: str, prompt: str) -> str:
+    """The reader's prompt with each standing-context sentence swapped; a swap that no longer matches is an error, never skipped."""
+    for old, new in COLD_READ_ZERO_CONTEXT_SWAPS[reader]:
+        if prompt.count(old) != 1:
+            raise ColdReadChangeListWriteError(
+                f"--zero-context: the {reader} prompt no longer holds this text exactly once: {old[:60]!r}...; "
+                "update COLD_READ_ZERO_CONTEXT_SWAPS to match the prompt (prose-review-manager owns both)"
+            )
+        prompt = prompt.replace(old, new)
+    return prompt
+
+
+def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
+    text = COLD_READ_ZERO_CONTEXT_PACK_TEXT
+    return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+
+def build_cold_read_brief(reader: str, target: ColdReadTarget, *, zero_context: bool = False) -> str:
     prompt = COLD_READ_READERS[reader].read_text(encoding="utf-8").rstrip()
+    if zero_context:
+        prompt = zero_context_prompt(reader, prompt)
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
     answer_format = COLD_READ_ANSWER_FORMAT_FILE.read_text(encoding="utf-8").rstrip()
     return f"{prompt}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
@@ -151,7 +211,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
     )
 
 
-def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget) -> tuple[list[dict], list[dict]]:
+def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
     """Comment changes in document order (overlapping spans merged) and the findings that could not be placed."""
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
@@ -163,7 +223,7 @@ def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdRea
                 unplaced.append({"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where})
                 continue
             unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
-            placed.append((where[0], where[1], f"Cold read ({reader}): {problem}{unsure}"))
+            placed.append((where[0], where[1], f"Cold read ({reader}{label_suffix}): {problem}{unsure}"))
     placed.sort()
     merged: list[list] = []
     for start, end, comment in placed:
@@ -202,6 +262,11 @@ def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
     src.add_argument("--file", type=Path, help="local text or Markdown file to cold-read instead of a Google Doc")
     p.add_argument("--change-list-file", type=Path, required=True, help="where to write the change list (a JSON list)")
     p.add_argument("--reader", action="append", choices=sorted(COLD_READ_READERS), help="reader prompt; repeat for several (default: fast-clarify)")
+    p.add_argument(
+        "--zero-context",
+        action="store_true",
+        help="give readers only the doc's text, with no AGENTS.md, glossary or naming rules (for foundational and newcomer docs)",
+    )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, for --doc (default: claude)")
     p.add_argument("--model", help="override the recipe's model")
     p.add_argument("--dry-run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
@@ -213,10 +278,16 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     recipe = read_mini_agent_recipe(COLD_READ_RECIPE_FILE)
     if args.model:
         recipe = replace(recipe, model=args.model)
-    pack = build_mini_agent_context_pack(recipe, REPO_ROOT)
+    pack = build_cold_read_zero_context_pack() if args.zero_context else build_mini_agent_context_pack(recipe, REPO_ROOT)
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    briefs = {reader: build_cold_read_brief(reader, target) for reader in readers}
-    base = {"doc": target.doc, "file": str(args.file) if args.file else None, "revision_id": target.revision_id, "model": recipe.model}
+    briefs = {reader: build_cold_read_brief(reader, target, zero_context=args.zero_context) for reader in readers}
+    base = {
+        "doc": target.doc,
+        "file": str(args.file) if args.file else None,
+        "revision_id": target.revision_id,
+        "model": recipe.model,
+        "context": "zero" if args.zero_context else "minimal",
+    }
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
@@ -247,7 +318,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             )
         else:
             findings_by_reader[reader] = findings
-    changes, unplaced = build_change_list(findings_by_reader, target)
+    changes, unplaced = build_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
     result = {**base, "readers": reader_rows, "changes": len(changes), "unplaced": unplaced}
     try:
         _write_mini_agent_file_atomically(args.change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
