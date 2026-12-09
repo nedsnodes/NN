@@ -9,7 +9,7 @@ Then apply these tests. A name fails a test when:
 2. Duplicate: NN already calls the same thing by another name (in a glossary, the code or the docs). Quote it.
 3. Two meanings: the name carries a second meaning in NN, in software engineering or in technical writing, so a reader must pick one each time.
 4. Clash: the name is already established with a different meaning. Quote where.
-5. Rules: the name breaks NN Naming Rules (word count, word order, casing, verb-first for functions, subtype suffix). Quote the rule.
+5. Rules: the name breaks NN Naming Rules (word order, casing, verb-first for functions, subtype suffix). Quote the rule.
 6. Unguessable: a reader who knows the ordinary and software meanings of its words, plus NN Glossary, would guess wrong or not at all from the sentence where it first appears.
 
 Established glossary names are settled: never propose renaming one; flag only misuse. Clarity beats brevity: an extra word is cheap next to an agent misreading a name.
