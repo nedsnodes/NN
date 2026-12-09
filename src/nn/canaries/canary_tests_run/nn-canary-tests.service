@@ -1,0 +1,12 @@
+# Install on ned-box: copy this file and nn-canary-tests.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-canary-tests.timer
+[Unit]
+Description=NN canary tests: check the outside programs and APIs NN relies on (NN Test Systems__hld §5)
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv and gh.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.canaries.canary_tests_run
+TimeoutStartSec=15min
+Nice=10

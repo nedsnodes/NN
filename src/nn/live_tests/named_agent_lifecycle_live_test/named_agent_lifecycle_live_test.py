@@ -43,6 +43,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.live_tests.live_test_result__shared import (
+    TEST_ALERT_KINDS,
+    live_test_last_run_stamp,
+    live_test_results_file,
+    post_test_alert,
+    read_alert_scratchpad_id,
+    write_test_result,
+)
 from nn.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
@@ -70,7 +78,6 @@ LIVE_TEST_PARK_REQUEST_TIMEOUT_S = 180
 # After a clean park, how long the driver waits to be sure nothing restarts NAME.
 LIVE_TEST_STAYS_PARKED_S = 30
 LIVE_TEST_POLL_S = 5
-LIVE_TEST_ALERT_RECIPIENT = "nn-leader"
 LIVE_TEST_TRIAL_MODEL = "haiku"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -92,10 +99,10 @@ class LiveTestPaths:
         return self.worktrees_folder / name
 
     def results(self) -> Path:
-        return self.results_folder / f"{LIVE_TEST_SUITE}.jsonl"
+        return live_test_results_file(self.results_folder, LIVE_TEST_SUITE)
 
     def last_run_stamp(self) -> Path:
-        return self.results_folder / f"{LIVE_TEST_SUITE}.last-run"
+        return live_test_last_run_stamp(self.results_folder, LIVE_TEST_SUITE)
 
     def lock(self) -> Path:
         return self.results_folder / f"{LIVE_TEST_SUITE}.lock"
@@ -273,14 +280,6 @@ def read_live_test_config(path: Path, name: str) -> dict:
     if not isinstance(agents, dict) or name not in agents:
         raise LiveTestInputError(f"the test config {path} has no agents[{name!r}], so the resume daemon would never wake {name}")
     return config
-
-
-def read_alert_scratchpad_id(path: Path) -> str:
-    config = json.loads(path.read_text(encoding="utf-8"))
-    scratchpad_id = config.get("scratchpad_id") if isinstance(config, dict) else None
-    if not isinstance(scratchpad_id, str) or not scratchpad_id:
-        raise ValueError(f"{path} has no scratchpad_id")
-    return scratchpad_id
 
 
 def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
@@ -598,38 +597,21 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
 
 
 def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, docs_account: str) -> None:
-    """Append the results line and stamp; on fail or no_answer, write an alert file and tell nn-leader."""
-    paths.results_folder.mkdir(parents=True, exist_ok=True)
-    with paths.results().open("a", encoding="utf-8") as results:
-        results.write(json.dumps(output) + "\n")
-    paths.last_run_stamp().write_text(output["started_at"] + "\n", encoding="utf-8")
-    if output["output_state"] not in ("fail", "no_answer", "error"):
+    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell nn-leader."""
+    alert = write_test_result(output, paths.results_folder, LIVE_TEST_SUITE)
+    if alert is None:
         return
-    paths.alerts_folder().mkdir(parents=True, exist_ok=True)
-    alert = paths.alerts_folder() / f"{LIVE_TEST_SUITE}-{output['started_at'].replace(':', '')}.json"
-    alert.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-    kind = {
-        "fail": "FAILED",
-        "no_answer": "could not reach a verdict (no_answer: something outside NN was unavailable, so this is not a code regression)",
-        "error": "could not run (error: its inputs or setup on ned-box are broken)",
-    }[output["output_state"]]
     body = (
-        f"Live test {LIVE_TEST_SUITE} {kind} on {output.get('sha', '')[:12] or 'an unknown SHA'}, at step {output.get('failed_step')}: "
-        f"{'; '.join(output['reasons'])}. Results: {paths.results()}. Alert file: {alert}. Park log: {paths.park_log(output['name'])}. "
+        f"Live test {LIVE_TEST_SUITE} {TEST_ALERT_KINDS[output['output_state']]} on {output.get('sha', '')[:12] or 'an unknown SHA'}, "
+        f"at step {output.get('failed_step')}: {'; '.join(output['reasons'])}. Results: {paths.results()}. Alert file: {alert}. "
+        f"Park log: {paths.park_log(output['name'])}. "
         f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.live_tests.named_agent_lifecycle_live_test --config {output['config']}"
     )
-    try:
-        scratchpad = read_alert_scratchpad_id(paths.alert_config)
-        posted = run(
-            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", LIVE_TEST_SENDER, "--to", LIVE_TEST_ALERT_RECIPIENT, body],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if posted.returncode != 0:
-            output["warnings"].append(f"couldn't post the alert to {LIVE_TEST_ALERT_RECIPIENT} (nn-gdocs exit {posted.returncode}); it is in {alert}")
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        output["warnings"].append(f"couldn't post the alert to {LIVE_TEST_ALERT_RECIPIENT} ({error}); it is in {alert}")
+    warning = post_test_alert(
+        body, alert, nn_gdocs=paths.nn_gdocs, alert_config=paths.alert_config, docs_account=docs_account, sender=LIVE_TEST_SENDER, run=run
+    )
+    if warning:
+        output["warnings"].append(warning)
 
 
 def build_named_agent_lifecycle_live_test_parser() -> argparse.ArgumentParser:

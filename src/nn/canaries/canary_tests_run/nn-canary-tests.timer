@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily, run NN's canary tests
+
+[Timer]
+OnCalendar=*-*-* 07:00
+RandomizedDelaySec=300
+# A day missed while ned-box was off runs at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
