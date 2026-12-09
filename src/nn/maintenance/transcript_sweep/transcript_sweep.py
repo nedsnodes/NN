@@ -77,6 +77,7 @@ class TranscriptRoot:
     machine: str
     path: Path
     folder_glob: str
+    required: bool = True  # a missing required root means the sweep could not answer (exit 2)
 
 
 @dataclass
@@ -296,6 +297,9 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime) 
     since = now - timedelta(minutes=minutes)
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
+    missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
+    if missing_required:
+        raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
     missing = [str(root.path) for root in roots if not root.path.is_dir()]
     for root in roots:
         if not root.path.is_dir():
@@ -325,7 +329,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime) 
 def default_roots(home: Path) -> list[TranscriptRoot]:
     return [
         TranscriptRoot("ned-box", home / ".claude" / "projects", f"-{str(home).strip('/').replace('/', '-')}-NN*"),
-        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*"),
+        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*", required=False),
     ]
 
 

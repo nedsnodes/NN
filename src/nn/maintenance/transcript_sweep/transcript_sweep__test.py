@@ -164,7 +164,7 @@ def test_sweep_transcript_denial_from_permission_decision(tmp_path):
 def _roots(tmp_path):
     return [
         TranscriptRoot("ned-box", tmp_path / "projects", "-home-u-NN*"),
-        TranscriptRoot("mac", tmp_path / "mac", "-*-NN*"),
+        TranscriptRoot("mac", tmp_path / "mac", "-*-NN*", required=False),
     ]
 
 
@@ -211,6 +211,13 @@ def test_cli_exit_2_on_bad_minutes(tmp_path, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["output_state"] == "error"
     assert captured.err.startswith("transcript_sweep: --minutes must be positive")
+
+
+def test_cli_exit_2_when_ned_box_transcripts_missing(tmp_path, capsys):
+    assert run_transcript_sweep_cli([], home=tmp_path, now=NOW) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["output_state"] == "error"
+    assert "transcript folder not found" in out["reasons"][0] and "check the home path" in out["reasons"][0]
 
 
 def test_cli_usage_error_exits_2(capsys):
