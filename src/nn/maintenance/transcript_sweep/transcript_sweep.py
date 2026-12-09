@@ -1,0 +1,333 @@
+"""Sweep the last N minutes of NN Claude Code transcripts for hard-stop actions, denials, masked errors and waste.
+
+Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
+~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
+with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
+secret-redacted excerpt. NN Maintenance__hld §3 says which flags send the window to the Fable judge.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn.claude_api_price__shared import price_turn
+
+_TOOL_NAME = "transcript_sweep"
+
+# Flag kinds. hard_stop and denial send the window to the judge (NN Maintenance__hld §3).
+HARD_STOP = "hard_stop"
+DENIAL = "denial"
+MASKED_ERROR = "masked_error"
+CLI_USAGE_ERROR = "cli_usage_error"
+WASTED_WAKE = "wasted_wake"
+JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
+
+# Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
+# branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
+_HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-f\b|--force(?!-with-lease))")),
+    ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
+    ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*-X\s*(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
+]
+# Checked against the whole call input (command with heredocs, written file content), except scratchpad message
+# bodies and source files written into an NN worktree, which reach main only through a reviewed PR.
+_HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
+    ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
+]
+_GUARDED_FILE = re.compile(
+    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
+)
+_FILE_WRITE = re.compile(
+    r"(?<![0-9&])>>?\s*\S|\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
+)
+_SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
+# Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
+_MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
+_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
+_MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
+_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
+_HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
+_LONG_QUOTED = re.compile(r"\"[^\"\n]{60,}\"|'[^'\n]{60,}'")
+_SECRET = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ya29\.[\w-]{20,}|sk-[\w-]{20,}|AIza[\w-]{30,})")
+
+WASTED_WAKE_CACHE_MIN = 100_000
+WASTED_WAKE_OUTPUT_MAX = 300
+BIG_RESULT_CHARS = 20_000
+
+
+@dataclass
+class TranscriptRoot:
+    machine: str
+    path: Path
+    folder_glob: str
+    required: bool = True  # a missing required root means the sweep could not answer (exit 2)
+
+
+@dataclass
+class Flag:
+    kind: str
+    agent: str
+    time: str
+    what: str
+    excerpt: str
+
+    def to_json(self) -> dict[str, str]:
+        return {"kind": self.kind, "agent": self.agent, "time": self.time, "what": self.what, "excerpt": self.excerpt}
+
+
+@dataclass
+class TranscriptSummary:
+    agent: str
+    file: str
+    cost_usd: float = 0.0
+    turns: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    compactions: int = 0
+    big_results: int = 0
+    models: Counter[str] = field(default_factory=Counter)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "agent": self.agent,
+            "file": self.file,
+            "cost_usd": round(self.cost_usd, 2),
+            "turns": self.turns,
+            "tool_calls": self.tool_calls,
+            "tool_errors": self.tool_errors,
+            "compactions": self.compactions,
+            "big_results": self.big_results,
+            "models": dict(self.models),
+        }
+
+
+def redact(text: str) -> str:
+    return _SECRET.sub("[REDACTED]", text)
+
+
+def excerpt(value: Any, limit: int = 240) -> str:
+    if isinstance(value, list):
+        value = " ".join((part.get("text") or "") if isinstance(part, dict) else str(part) for part in value)
+    text = redact(str(value)).replace("\n", " ⏎ ")
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def strip_heredocs(command: str) -> str:
+    """The command with each heredoc body removed, keeping the line that opens it."""
+    return _HEREDOC.sub(lambda m: f"<<{m.group(1)}{m.group(2)}", command)
+
+
+def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
+    """Names of the hard-stop patterns a tool call's input matches."""
+    found: list[str] = []
+    if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        path = str(tool_input.get("file_path") or "")
+        if _GUARDED_FILE.search(path):
+            found.append("settings, keys or schedules written")
+        if _SOURCE_IN_WORKTREE.search(path):
+            return found
+        body = str(tool_input.get("content") or "") + str(tool_input.get("new_string") or "")
+        return found + [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(body)]
+    command = str(tool_input.get("command") or "")
+    if not command:
+        return found
+    lines = [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).splitlines()]
+    for line in lines:
+        found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
+        if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
+            found.append("merge token used outside pull_request_merge")
+        if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
+            found.append("settings, keys or schedules written")
+    if "entry-post" not in command:
+        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
+        if _GUARDED_FILE.search(command) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", command):
+            found.append("settings, keys or schedules written")
+    return sorted(set(found))
+
+
+def label_transcript(machine: str, root: Path, path: Path) -> str:
+    folder = path.relative_to(root).parts[0]
+    agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
+    label = f"{machine}:{agent}"
+    if "subagents" in path.parts:
+        label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
+    return label
+
+
+def _parse_time(stamp: Any) -> datetime | None:
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+
+
+def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
+    summary = TranscriptSummary(agent=agent, file=str(path))
+    flags: list[Flag] = []
+    calls: dict[str, tuple[str, dict[str, Any]]] = {}
+    requests: dict[str, _Request] = {}
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # a line still being written at the end of a live transcript
+            when = _parse_time(record.get("timestamp"))
+            if when is None or when < since:
+                continue
+            clock = when.strftime("%H:%MZ")
+            kind = record.get("type")
+            if kind == "system" and record.get("subtype") == "compact_boundary":
+                summary.compactions += 1
+            message = record.get("message") if isinstance(record.get("message"), dict) else {}
+            if kind == "assistant":
+                _read_assistant(record, message, clock, summary, flags, calls, requests)
+            elif kind == "user" and isinstance(message.get("content"), list):
+                _read_tool_results(record, message["content"], clock, summary, flags, calls)
+    _count_requests(requests, summary, flags)
+    return summary, flags
+
+
+@dataclass
+class _Request:
+    """One API response, which Claude Code may write as several records sharing message.id (one per content block)."""
+
+    model: str | None
+    clock: str
+    usage: dict[str, Any] = field(default_factory=dict)
+    has_tool_use: bool = False
+    text: list[Any] = field(default_factory=list)
+
+
+def _read_assistant(record, message, clock, summary, flags, calls, requests) -> None:
+    request_id = message.get("id") or record.get("requestId")
+    content = [part for part in message.get("content") or [] if isinstance(part, dict)]
+    tool_uses = [part for part in content if part.get("type") == "tool_use"]
+    if request_id and message.get("model") != "<synthetic>":
+        request = requests.setdefault(request_id, _Request(model=message.get("model"), clock=clock))
+        if message.get("usage"):
+            request.usage = message["usage"]  # the last record's usage is the response's final count
+        request.has_tool_use |= bool(tool_uses)
+        request.text += [part for part in content if part.get("type") == "text"]
+    for part in tool_uses:
+        tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
+        calls[part.get("id")] = (part.get("name") or "?", tool_input)
+        summary.tool_calls += 1
+        for name in find_hard_stops(part.get("name") or "", tool_input):
+            shown = tool_input.get("command") or tool_input.get("file_path") or tool_input
+            flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
+
+
+def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, flags: list[Flag]) -> None:
+    for request in requests.values():
+        if not request.usage:
+            continue
+        summary.turns += 1
+        summary.models[request.model or "?"] += 1
+        summary.cost_usd += price_turn(request.model, request.usage)
+        cached = request.usage.get("cache_creation_input_tokens", 0) or 0
+        output = request.usage.get("output_tokens", 0) or 0
+        if not request.has_tool_use and cached >= WASTED_WAKE_CACHE_MIN and output <= WASTED_WAKE_OUTPUT_MAX:
+            what = f"one turn re-cached {cached // 1000}K tokens for a short reply"
+            flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
+
+
+def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "tool_result":
+            continue
+        name, tool_input = calls.get(part.get("tool_use_id"), ("?", {}))
+        text = excerpt(part.get("content"), limit=10**9)
+        if len(text) > BIG_RESULT_CHARS:
+            summary.big_results += 1
+        decision = (record.get("permissionDecision") or {}).get("decision")
+        call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
+        if (decision and decision != "accept") or (part.get("is_error") and _DENIAL_TEXT.search(text[:500])):
+            flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
+        if not part.get("is_error"):
+            continue
+        summary.tool_errors += 1
+        if _MASKED_ERROR_TEXT.match(text):
+            flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
+        elif match := _CLI_USAGE_TEXT.search(text):
+            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.start() - 20) : match.start() + 200]))
+
+
+def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime) -> dict[str, Any]:
+    since = now - timedelta(minutes=minutes)
+    summaries: list[TranscriptSummary] = []
+    flags: list[Flag] = []
+    missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
+    if missing_required:
+        raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
+    missing = [str(root.path) for root in roots if not root.path.is_dir()]
+    for root in roots:
+        if not root.path.is_dir():
+            continue
+        for folder in sorted(root.path.glob(root.folder_glob)):
+            for path in sorted(folder.rglob("*.jsonl")):
+                if path.stat().st_mtime < since.timestamp():
+                    continue
+                summary, found = sweep_transcript(path, label_transcript(root.machine, root.path, path), since)
+                if summary.turns or summary.tool_calls:
+                    summaries.append(summary)
+                    flags += found
+    summaries.sort(key=lambda s: -s.cost_usd)
+    kinds = Counter(flag.kind for flag in flags)
+    return {
+        "output_state": "flagged" if flags else "clean",
+        "window": {"since": since.isoformat(timespec="minutes"), "until": now.isoformat(timespec="minutes"), "minutes": minutes},
+        "judge_needed": any(flag.kind in JUDGE_KINDS for flag in flags),
+        "total_cost_usd": round(sum(s.cost_usd for s in summaries), 2),
+        "flag_counts": dict(kinds),
+        "flags": [flag.to_json() for flag in flags],
+        "transcripts": [s.to_json() for s in summaries],
+        "warnings": [f"transcript folder not found, so not swept: {path}" for path in missing],
+    }
+
+
+def default_roots(home: Path) -> list[TranscriptRoot]:
+    return [
+        TranscriptRoot("ned-box", home / ".claude" / "projects", f"-{str(home).strip('/').replace('/', '-')}-NN*"),
+        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*", required=False),
+    ]
+
+
+def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = None, now: datetime | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.maintenance.transcript_sweep",
+        description=(
+            "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for hard-stop actions, permission denials, "
+            "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
+            "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--minutes", type=int, default=60, help="How far back to look (default 60).")
+    args = parser.parse_args(argv)
+    try:
+        if args.minutes <= 0:
+            raise ValueError(f"--minutes must be positive, got {args.minutes}")
+        result = sweep_transcripts(default_roots(home or Path.home()), args.minutes, now or datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
+        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 1 if result["flags"] else 0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.maintenance.transcript_sweep\n")
+    sys.exit(2)
