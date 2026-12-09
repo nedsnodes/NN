@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, main
+from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, main, measure_fork_own_usage
+from nn.maintenance.transcript_sweep.transcript_sweep import price_turn
 
 SOURCE_ID = "11111111-2222-3333-4444-555555555555"
 TRANSCRIPT_LINES = [
@@ -253,3 +254,57 @@ def test_cwd_that_is_the_source_folder_needs_no_copy(paths, capsys):
 def test_cwd_that_is_not_a_folder_is_an_error(paths, capsys, tmp_path):
     code, output = run_main(capsys, paths, FakeRun(), "--cwd", str(tmp_path / "missing"))
     assert code == 2 and "is not a folder" in output["reasons"][0]
+
+
+def write_transcript(path, records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(record) for record in records) + "\nnot json\n")
+
+
+def response(message_id, model="claude-sonnet-5-5", **usage):
+    return {"type": "assistant", "message": {"id": message_id, "model": model, "usage": usage}}
+
+
+def test_fork_own_usage_counts_only_new_responses_once_each(tmp_path):
+    source, fork = tmp_path / "source.jsonl", tmp_path / "fork.jsonl"
+    write_transcript(source, [response("old", input_tokens=5, output_tokens=999_999)])
+    write_transcript(
+        fork,
+        [
+            response("old", input_tokens=5, output_tokens=999_999),  # replayed from the source
+            response("new", cache_read_input_tokens=184_881, output_tokens=1),  # first record of a response
+            response("new", cache_read_input_tokens=184_881, output_tokens=40),  # its last record: the final count
+            {"type": "user", "message": {"id": "u", "usage": {"input_tokens": 7}}},
+        ],
+    )
+    usage, warnings = measure_fork_own_usage(fork, source)
+    assert warnings == []
+    assert usage["requests"] == 1 and usage["cache_read_input_tokens"] == 184_881 and usage["output_tokens"] == 40
+    assert usage["input_tokens"] == 0 and usage["cost_usd"] == pytest.approx(
+        round(price_turn("claude-sonnet-5-5", {"cache_read_input_tokens": 184_881, "output_tokens": 40}), 4)
+    )
+    assert 0 < usage["cost_usd"] < 0.1
+
+
+def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
+    source, fork = tmp_path / "source.jsonl", tmp_path / "fork.jsonl"
+    write_transcript(source, [])
+    write_transcript(fork, [response("a", model="<synthetic>", output_tokens=10)])
+    usage, warnings = measure_fork_own_usage(fork, source)
+    assert usage["requests"] == 1 and usage["cost_usd"] == 0
+    assert len(warnings) == 1 and "<synthetic>" in warnings[0]
+
+
+def test_forked_output_has_the_forks_own_usage(paths, capsys):
+    source = paths.project_dir(paths.worktrees_folder / "tools-manager") / f"{SOURCE_ID}.jsonl"
+    write_transcript(source, [response("old", input_tokens=1)])
+    write_transcript(paths.project_dir(paths.forks_folder / "fork-a") / "FORK-ID.jsonl", [response("old", input_tokens=1), response("new", output_tokens=3)])
+    code, output = run_main(capsys, paths, FakeRun())
+    assert code == 0 and output["total_cost_usd"] == 0.01
+    assert output["fork_own_usage"]["requests"] == 1 and output["fork_own_usage"]["output_tokens"] == 3
+
+
+def test_missing_fork_transcript_is_a_warning_not_a_failure(paths, capsys):
+    code, output = run_main(capsys, paths, FakeRun())
+    assert code == 0 and output["fork_own_usage"] is None
+    assert any("could not read the fork transcript" in warning for warning in output["warnings"])
