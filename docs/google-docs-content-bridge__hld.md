@@ -20,6 +20,8 @@ Write: the agent edits the working copy with ordinary file tools. To comment or 
 
 Mechanical steps are code. A prompt runs only when code can't map a change (for example a moved paragraph or an edited table), and returns $needs\_human when it can't decide either.
 
+Change lists instead of a working copy (2026-12-08). For most edits, agents now skip the working copy and send a change list to nn-gdocs change-list-apply (MCP gdocs\_change\_list\_apply). A change list is a JSON list of replace, insert\_after, append, comment and reply changes, each anchored on exact text and optionally naming its own doc. The tool reads each doc once, refuses the changes it can't place safely (a missing anchor, a repeated one, one on a pending suggestion, or one overlapping another change), and applies the rest in one batchUpdate pinned to the read's revision. It then re-reads to confirm, and returns each edited paragraph. The format and the tool's design are in NN Meta-Tools\_\_hld §7. It keeps three things from this design: the base revision pin, the refusal of edits on pending suggestions, and the mode taken from the doc's tag. It drops the Markdown working copy, the word diff and the three-way merge, which cost more than plain MCP calls in the §4.1 A/B. The bridge stays for large prose rewrites, where writing a whole section beats listing its edits.
+
 ## 3. Format: Markdown for Content, JSON for Metadata
 
 Measured 2026-12-08: the same doc as JSON blocks is 1.19–1.23 times the bytes of its Markdown (1.36–1.39 times when indented), before counting JSON's extra punctuation tokens, and models read and write prose more reliably as Markdown. So content stays Markdown; the metadata block (ids, anchors, counts) is JSON, where structure is the point.

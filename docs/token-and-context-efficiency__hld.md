@@ -158,6 +158,67 @@ Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=
 
 \*Key findings: (1) Safety confirmed — on implicit\_safety\_check (no mention of 'comment'), B read the tool description and passed include\_comments=true, include\_suggestions=true on turn 1 (2/2 runs, 1.000 quality, 9.0s, $0.013–$0.062), catching Ned's 'NN weak names' comment and all pending suggestions. On explicit\_comment\_check (scored 0.667 only because B counted Ned's 9 open comments rather than all 14 open comments), B read and quoted Ned's comments accurately and spontaneously combined outline\_only=true + include\_comments=true on r2 (saving 8k context tokens). (2) MCP size-cap spillover bug uncovered — old gdocs\_read returned 65K chars on NN Naming Rules and 131K chars on NN Glossary, exceeding Claude Code's inline MCP tool-result size limit ('exceeds maximum allowed tokens; saved to tool-results/...'), forcing spillover retries or failure in Read-less/read-only flows and explaining the $1.50 multi-turn blowups in §8.3. Trimmed gdocs\_read fits inline on every call (\~4x cheaper, \~4x faster, zero spillover), and its +377-token schema cost pays back \~30x on the first read.
 
+## 9. Where the Old Project's Money Went (Measured 2026-12-08)
+
+Source: every Claude Code transcript left from the old NedsNodes fleet on ned-box: 40,953 transcripts (21 GB) and 512,427 API calls after deduplication by message ID, over 25 active days from 2026-11-08 to 2026-12-02. Earlier days have already aged out of the corpus. Prices are list rates from the claude-api skill (Opus 5.5: $4 input, $20 output, $0.20 cache read; cache writes cost 1.25× input for 5 minutes and 2× for 1 hour). They match Claude Code's own per-session cost records (median ratio 1.00 over 1,604 sessions). Opus 5.5 accounts for 91% of the spend.
+
+Baseline: $37,625 over 25 days, or $1,505/day. The fleet merged 2,689 PRs into nedsnodes/nedsnodes over the same days (108 a day), so the old process cost about $14–16 per merged PR, which would be about $280–320/day at Ned's projected 20 PRs/day. (The $16 counts only the 2,355 PRs, 88% of them, authored by ned-box's Claude account; the Mac's PRs are not in this corpus.) Subagents spent 46% of the total. Forked subagents, which inherit the parent's whole context, spent 22% on their own.
+
+### 9.1 By What the Session Was For
+
+Each transcript is labelled with its purpose, taken from its seat's folder name and, for a subagent, from its task description. Only 0.1% of spend is left unlabelled.
+
+| **#** | **Purpose** | **$/day** | **Share** | **$/merged PR** | **What drove it** |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Review and checking | 513 | 34% | 4.75 | Subagents spent 41% of it, merge-lane seats' main loops 39%, and per-PR review sessions 16%. There were 884 review sessions a day (8.2 per merged PR), but those costing under $0.10 carry only 2% of the money; the median review call re-reads 108K tokens. Cross-check subagents (cold reads, grading, judging, name checks) cost $94/day. |
+| 2 | Coding and building | 261 | 17% | 2.42 | 193 sessions a day, at 16 calls each. |
+| 3 | Docs and prose (Markdown, instructions, cold reads, naming) | 244 | 16% | 2.26 | 214 sessions a day. |
+| 4 | Fleet plumbing and coordination | 210 | 14% | 1.95 | Seat restarts, helpers and sweeps. NN v2's watch, start, park and resume replace most of this. |
+| 5 | Rework after review (fix rounds, follow-ups, conflict replacements) | 191 | 13% | 1.77 | 85 sessions a day, or 0.8 per merged PR. Each starts with a median 152K tokens of context (forks spent 81% of rework money) and runs 30 calls. |
+| 6 | Experiments and benchmarks | 50 | 3% | 0.46 |  |
+| 7 | Testing (dedicated test sessions) | 35 | 2% | 0.32 | Most test runs happen inside review and rework sessions; see 9.2. |
+
+Review plus rework comes to $704/day: 47% of all spend, or $6.5 per merged PR.
+
+### 9.2 By Tool Activity
+
+A call's output and cache reads are charged to the tools it called, split evenly across parallel calls. The cache write that stores a tool's result is charged to that tool. Wall-h/day is the time from each call to its result, capped at one hour per call, summed over a day.
+
+| **#** | **Activity** | **$/day** | **Share** | **Calls/day** | **Wall-h/day** |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Reading and searching code (Read, Grep, Glob, cat, grep) | 275 | 18.3% | 5,285 | 0.8 |
+| 2 | New prompts and session starts (cache writes not caused by a tool result) | 273 | 18.1% | — | — |
+| 3 | Coordination and messaging (SendMessage; seat, tmux and handoff scripts) | 183 | 12.2% | 3,644 | 12.4 |
+| 4 | Git operations | 119 | 7.9% | 2,573 | 5.2 |
+| 5 | Replies and thinking with no tool | 115 | 7.7% | — | — |
+| 6 | Other shell | 96 | 6.4% | 1,995 | 1.5 |
+| 7 | Running scripts (uv run, python, node) | 94 | 6.2% | 1,722 | 10.8 |
+| 8 | Writing Markdown (Write and Edit on .md files) | 75 | 5.0% | 967 | 0.1 |
+| 9 | PR review reads (gh pr diff, view, checks) | 55 | 3.7% | 1,043 | 1.9 |
+| 10 | Running tests and linters | 52 | 3.4% | 921 | 6.1 |
+| 11 | Todo and planning tools | 42 | 2.8% | 1,227 | 0.4 |
+| 12 | Waiting and polling | 27 | 1.8% | 603 | 21.2 |
+| 13 | All other tools (ToolSearch, spawning subagents, code writes, gh, web) | 99 | 6.6% | 2,739 | 1.5 |
+
+### 9.3 What This Means for NN
+
+- Checking, not coding, was the cost. Review plus rework cost 2.7 times as much as building. Writing code (Write and Edit on code files) was 1.1% of spend.
+- Tests were cheap in tokens (3.4%, $52/day) but slow: 6.1 wall-hours a day of foreground test runs, plus 10.8 hours of script runs, some of which were test suites. 57% of test-run spend came inside review and rework sessions, re-running suites. The transcripts don't record CPU, and the old repo ran no GitHub Actions, so this section does not measure CPU cost.
+- The context a session starts with multiplies its cost. A rework fork starts with a median 152K tokens inherited from its parent. Re-reading just that inherited context over its 30 calls costs about $0.91 of the session's median $1.72.
+- Coordination took 12% of spend by call and 14% by session. NN v2's design removes most of it. The call figure is an upper bound: 30% of those calls are SendMessage and ListAgents, and the rest are shell commands that mention seats, the fleet or handoffs, some only in a path.
+- Permission checks cost little: hooks and settings rejected 2,544 calls in 25 days (about 100 a day, roughly $7/day, under 0.5%). Cross-checking costs more: cross-check subagents spent $94/day (6%), and that money sits inside review and docs in 9.1.
+- Docs: Markdown writes cost $75–82/day, about 5%, but about half of that ($38/day) went to review answer files. Writes to real docs (instructions, READMEs, design docs) cost $43/day. Ned estimates that Google Docs edits cost two to three times as much, which gives $86–129/day at the old volume, or $16–24/day at 20 PRs/day; counting all Markdown writes gives $28–46/day at 20 PRs/day. In NN today (Mac transcripts from 2026-12-05 to 12-08), 60% of tool calls and 57% of turns touch Google Docs, at a mean of 216K tokens re-read per turn.
+- Method: one parallel pass over all transcripts (about 20 seconds on ned-box) writes a per-call table with no raw text, then a classifier and a pricer run over it. The scripts are in efficiency-manager's state directory on ned-box (extract.py, price.py, analyze.py, refine.py).
+
+## 10. Core Optimizations
+
+These are Ned's four levers, each priced from the old corpus (§9). The mean call there cost $0.073, of which 39% was cache reads (re-reading context), 40% cache writes (adding new context) and 20% output.
+
+- Batching. 73% of calls carried exactly one tool call, and only 14% carried two or more. 19% of calls ($229/day, 15% of spend) were a single tool call of the same kind as the call before it: a read after a read, an edit after an edit, a git command after a git command. Those are the easiest to fold into one call, for example a change list applied in bulk by one tool.
+- Small, focused contexts and narrow agents. Context is paid for twice: 40% of spend went to writing new context and 39% to re-reading it. A rework fork inherits a median 152K tokens from its parent, and re-reading just that over its 30 calls costs about $0.91 of the session's median $1.72. Forks spent 22% of the old fleet's money, and 81% of rework money. Start a narrow agent with just the brief it needs; use a fork only when the inherited context is the point.
+- Moving work from prompts into tools. 47% of calls (41% of spend, $611/day) were mechanical: under 120 characters of visible text and at most 400 output tokens, so the model was only picking the next command. Each such step done by code inside one tool saves a full context re-read, $0.073 on average. Tool output costs too: every 1K tokens a tool returns costs about $0.008 to write into the cache, plus $0.0002 on every later call. Tools should return short, structured results.
+- Longer prompts cost little, so A/B them. Each 1K tokens of standing prompt costs $0.0002 per call (cache read) plus $0.008 per session start (1-hour cache write). At the old fleet's 20,500 calls and 1,635 session starts a day, that is about $17/day, or 1.1% of spend; NN has far fewer sessions, so it costs less. A prompt 5K tokens longer costs about $0.05 per session, so it pays for itself if it prevents one rework session (a median $1.72) in about 30. Measure it with the A/B harness (§4) before adopting it.
+
 ## Notes
 
 This session is an example: at this point its context held about 300,000 tokens, roughly 30% of the window. Every turn re-reads that context, mostly as cache reads.

@@ -4,6 +4,7 @@
       "applied_suggestion_ids": [
         "suggest.5zug2ce4u3zg",
         "suggest.nb9kcxnz1lyo",
+        "suggest.pmcyhm7lajw4",
         "suggest.uoswaknf758d"
       ]
     },
@@ -87,10 +88,12 @@
         "suggest.8hfs48wmt3nf",
         "suggest.h6keh7yl08w7",
         "suggest.hv0eycw35igj",
+        "suggest.ihlrtmrj6w95",
         "suggest.jdgxfl63mey2",
         "suggest.jhv1k72q4g0d",
         "suggest.k8w8iinxxqqo",
-        "suggest.ottnerl6g23"
+        "suggest.ottnerl6g23",
+        "suggest.z5oiivfbuiy4"
       ]
     },
     "docs/glossary__hld.md": {
@@ -104,6 +107,7 @@
         "suggest.941axb7kcem4",
         "suggest.9vsq72trujau",
         "suggest.aatvpue4vy00",
+        "suggest.faxgxeqzoo7u",
         "suggest.fiw9fregmq46",
         "suggest.h48nhsbq2fvf",
         "suggest.hsgayej8qs4c",
@@ -129,7 +133,13 @@
         "suggest.z7n7n322bsgl"
       ]
     },
+    "docs/maintenance__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/merge__hld.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/meta-tools__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/mini-agent__hld.md": {

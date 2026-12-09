@@ -8,7 +8,9 @@ Scope: the systems that test NN's code and its running setup, where each runs, w
 
 ## 1. Why
 
-Ned, 2026-12-08: "I would move all non mac specific tests to ned-box. I'd also try to make tests run. where possible, independently of agents, that is just a batch job kind of thing. I guess this should go into the test\_system\_\_HLD ?" And: "there might be multiple test systems so Test\_Systems\_\_HLD might be a better name." And: "we'll need a different system for canary tests, I think, for instance."
+Ned, 2026-12-08: "I would move all non mac specific tests to ned-box. I'd also try to make tests run. where possible, independently of agents, that is just a batch job kind of thing. I guess this should go into the test\_system\_\_HLD ?" And: "there might be multiple test systems so Test\_Systems\_\_HLD might be a better name." And: "we'll need a different system for canary tests, I think, for instance." And: "test like crazy ... You don't have to ask me about testing. Whenever you want to do tests, do tests."
+
+Testing never waits for Ned. Agents run any test, probe or A/B run whenever it's worth its cost: forked warm agents, throwaway branches, worktrees and PRs, scratch or retired docs. Only the hard stops apply, and a test that touches main or a master doc is no longer a test.
 
 Today only the unit tests run without an agent. Every test that starts a real Claude Code session is run by an agent, by hand, and the agent reads the results. That costs agent tokens, depends on an agent remembering to do it, and puts the result in a chat instead of a log. The goal: each kind of test runs as a plain-code batch job on the machine that suits it, and an agent or Ned hears only when something fails.
 
@@ -62,7 +64,7 @@ Measured so far:
 | Hand off: new session up | +25 s | +25 s |
 | Memory per session | 244–550 MB | about 300 MB just after start (claude 200 MB, nn-gdocs MCP 100 MB) |
 
-Target (#aspirational): a driver script runs the same trial with no agent in the loop. It plays nn-leader's part by posting scratchpad entries with nn-gdocs entry-post, and checks each step through things it can observe. Order: start, park with a late entry, park, wake through the resume daemon, hand off, park.
+Target (#aspirational): a driver script runs the same trial with no agent in the loop. It plays nn-leader's part by posting scratchpad entries with nn-gdocs entry-post. Before each park or hand-off it writes the trial state doc's status line and cursor itself, then posts the exact named\_agent\_park command for the agent to run, so the trial agent only runs what it is given. It checks each step through things it can observe. Order: start, park with a late entry, park, wake through the resume daemon, hand off, park.
 
 | **Check** | **Pass condition** |
 | --- | --- |
@@ -70,7 +72,7 @@ Target (#aspirational): a driver script runs the same trial with no agent in the
 | Park | the agent's named\_agent\_park prints "parking"; session NAME is gone within 20 s + 60 s + 30 s slack; the park log shows no error |
 | Late entry | an entry addressed to NAME, posted after the cursor but before the kill, brings session NAME back and a new hello within 120 s. Resume: after a clean park, an entry addressed to NAME plus one named\_agent\_resume\_daemon --once run does the same |
 | Hand off | "handing\_off"; the old session ends and a new hello appears within 120 s |
-| Cleanup | session NAME and NAME-park are gone at the end; the state doc says parked |
+| Cleanup | session NAME and NAME-park are gone at the end and stay gone (the final park step checks this; the driver writes the state doc itself, so checking it proves nothing) |
 
 The pass limits come from the tools' own constants (20 s helper delay, 60 s kill wait, 30 s command timeout) plus the start budget of about 2 minutes in [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md), not from a single measured run. The driver records every timing, so trends show up before a limit is hit.
 
@@ -78,7 +80,7 @@ The pass limits come from the tools' own constants (20 s helper delay, 60 s kill
 
 Each run appends one JSON line to a results file in ned-box's local state folder (\~/.local/state/nn-tests/): suite, commit, start time, output\_state ($pass, $fail or $no\_answer, per [NN Tags\_\_glossary](./tags__glossary.md)), each step's timing and the failing step's reason. $fail means NN's code or setup is wrong. $no\_answer means the test couldn't reach a verdict because something outside was unavailable: a claude usage limit, a Google API quota, the network. Both are reported, but a $no\_answer is labelled as such and never reads as a code regression.
 
-On $pass, nobody is told. On $fail or $no\_answer, the driver posts one entry on the shared agent scratchpad addressed to nn-leader, naming the suite, the step, what it expected, what it saw, and the log path. nn-leader triages: fixes it, assigns it, or adds an item to NN User Tasks if only Ned can act (per [NN User Tasks\_\_runbook](./user-tasks__runbook.md)). The driver never alerts Ned directly.
+On $pass, nobody is told. On $fail, $no\_answer or an error (the driver's own inputs broken, or a crash), the driver posts one entry on the shared agent scratchpad addressed to nn-leader, naming the suite, the step, what it expected, what it saw, and the log path. nn-leader triages: fixes it, assigns it, or adds an item to NN User Tasks if only Ned can act (per [NN User Tasks\_\_runbook](./user-tasks__runbook.md)). The driver never alerts Ned directly.
 
 A job that silently stops running looks the same as one that always passes. So each suite also writes a last-run stamp, and the daily canary run (§5) fails if any live suite's last run is more than 8 days old.
 
@@ -87,7 +89,7 @@ A job that silently stops running looks the same as one that always passes. So e
 A live test must not wake a real agent, write to a real agent's state, or send Ned an alert. Three things in today's tools stand in the way:
 
 - named\_agent\_park reads its Drive IDs from one fixed file, \~/.config/nn-agents/nn-agents.json (the NN folder and the shared scratchpad). It finds the state doc by title in that folder and posts its restart-failure alert, addressed to nn-leader, on that scratchpad.
-- Every start writes the shared claude.json file, which real agents' starts also write.
+- A start writes the shared claude.json file when the agent's folder-trust or onboarding presets are missing; real agents' starts and Claude Code itself also write it.
 - On macOS, a failed restart shows a notification on Ned's screen.
 
 Decision (#aspirational):
@@ -98,7 +100,7 @@ Decision (#aspirational):
 4. One run at a time: the driver holds a lock file, so a timer run and an on-demand run never overlap. Each run has a hard timeout of 30 minutes, and teardown runs in a finally block: whatever step fails or hangs, the driver kills tmux sessions NAME and NAME-park, so no orphaned claude session keeps spending.
 5. Its own checkout: the driver tests from a dedicated checkout, \~/NN-test, which it moves to the SHA under test with git fetch and a detached checkout. It never pulls \~/NN, which live agents run their tools from.
 
-Prerequisite before unattended runs: the claude.json write takes a lock (flock) and replaces the file atomically, as planned in [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md); without it, a test start and a real start can corrupt the file. Remaining shared state, accepted for now: the claude Google Docs account's write quota; and trial sessions showing up in Ned's claude.ai Remote Control list.
+claude.json: the write already replaces the file atomically (temporary file, then rename), so a test start can't corrupt it. After the trial agent's first start its presets exist, so later starts write nothing (named\_agent\_start --dry-run reports presets\_needed false; checked on ned-box 2026-12-08). The driver runs that dry run before each run and stops if presets are needed, so unattended runs never write the file. No lock is needed for the suite. Remaining shared state, accepted for now: the claude Google Docs account's write quota; and trial sessions showing up in Ned's claude.ai Remote Control list.
 
 The ground rules for unattended runs in [NN Experiments\_\_hld](./experiments__hld.md) §2 apply here too: never touch live state, cap each run's time and spend, and report rather than act.
 
@@ -106,7 +108,7 @@ The ground rules for unattended runs in [NN Experiments\_\_hld](./experiments__h
 
 Estimate, not measured: one lifecycle run starts four claude sessions (the first start, the restart on a late entry, the resume-daemon wake, and the hand-off). A start to hello cost $0.12 when nn-trial was measured on 2026-12-08. Each session here also handles one request (rewrite its state doc, run named\_agent\_park), so allow about $0.30 per session, or about $1.20 per run. The driver itself costs nothing.
 
-At the recommended trigger (§6), about 2 runs a week from merges that touch src/nn/named\_agents/ plus 1 weekly run: about 3 runs a week, or about $0.50/day averaged over 1,000 days. Running daily instead would cost about $1.20/day. Cheaper option, recommended: add a --model flag to named\_agent\_start and run -trial sessions on Haiku. The suite tests tmux, claude start-up, the MCP connection and named\_agent\_park, not the model's judgment. agy estimates this cuts the cost 5–10×, to about $0.05/day at 3 runs a week, or about $0.15/day run daily. Replace these estimates with measured costs once the driver logs them.
+At the recommended trigger (§6), about 2 runs a week from merges that touch src/nn/named\_agents/ plus 1 weekly run: about 3 runs a week, or about $0.50/day averaged over 1,000 days. Running daily instead would cost about $1.20/day. Cheaper option, recommended: run -trial sessions on Haiku by putting {"model": "haiku"} in the trial worktree's .claude/settings.local.json (gitignored). Every start reads it, including the park helper's and the resume daemon's restarts, which a --model flag on named\_agent\_start would miss; verified 2026-12-08 with claude -p (claude-haiku-5-5, $0.003). The suite tests tmux, claude start-up, the MCP connection and named\_agent\_park, not the model's judgment. agy estimates this cuts the cost 5–10×, to about $0.05/day at 3 runs a week, or about $0.15/day run daily. Replace these estimates with measured costs once the driver logs them.
 
 ## 5. Canary Tests (#aspirational)
 
@@ -157,8 +159,8 @@ Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. Th
 
 ## 8. Building It
 
-1. Prerequisites in code: --config on named\_agent\_park, passed on to --inside-helper; --model on named\_agent\_start; a locked, atomic claude.json write; and named\_agent\_resume\_daemon merged. Unit tests cover each (CI).
-2. Create the test Drive folder, the test scratchpad, nn-agents\_\_test.json and the \~/NN-test checkout on ned-box; Ned or nn-leader records the IDs in NN Working Docs.
+1. Prerequisites in code: --config on named\_agent\_park, passed on to --inside-helper (PR [named\_agent\_park: add --config, passed on to the park helper](https://github.com/nedsnodes/NN/pull/37)); and named\_agent\_resume\_daemon merged. Unit tests cover each (CI).
+2. Create the test Drive folder, the test scratchpad, nn-agents\_\_test.json, the \~/NN-test checkout and the trial worktree's Haiku setting on ned-box; Ned or nn-leader records the IDs in NN Working Docs.
 3. Write the lifecycle driver as an NN tool under src/nn/, following [NN Tool Writing\_\_runbook](./tool-writing__runbook.md): one entry point, JSON output, exit codes, a dry run.
 4. Run it by hand on ned-box until it passes three times in a row; then install the timer.
 5. Write the first canaries and add them to the daily timer.

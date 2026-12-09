@@ -62,4 +62,4 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Setup Checklist](./setup-checklist.md) | Human-only upfront choices, repo + OAuth/MCP bootstrap flow, and sharp gotchas (links to nedsnodes/nn-gdocs) |
 | [NN Skills List](./skills-list.md) | The /skills NN needs, what each does, and its status |
 | [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) | How to write an NN tool or meta-tool: one entry point, JSON output and exit codes, messages to agents, dry-runs, guards, secrets and tests |
-| [NN Tools List](./tools-list.md) | The programs, hooks and wrappers NN has or needs, with status and owner |
+| [NN Tools List](./tools-list.md) | The programs, hooks and wrappers NN has or needs, with status and owner; the generic meta-tool runner, the meta-tools to build and the pilot that decides: [NN Meta-Tools\_\_hld](./meta-tools__hld.md) |
