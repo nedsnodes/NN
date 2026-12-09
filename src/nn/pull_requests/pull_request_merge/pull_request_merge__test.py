@@ -19,7 +19,9 @@ HEAD = "a" * 40
 def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
     return {
         "state": state,
+        "changed_files": 1,
         "draft": draft,
+        "base": {"ref": "main", "sha": "b" * 40},
         "user": {"login": author},
         "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
     }
@@ -83,6 +85,7 @@ class FakeGh:
         self.responses = {
             f"repos/{REPO}/pulls/7": the_pr,
             f"repos/{REPO}/pulls/7/reviews": [reviews],
+            f"repos/{REPO}/pulls/7/files?per_page=100": [[{"filename": "src/nn/ordinary.py"}]],
             f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
             f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
             f"repos/{REPO}/git/refs/heads/claude/topic": {},
@@ -356,3 +359,56 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
     )
     assert pkg.returncode == 0
     assert "uv run python -m nn.pull_requests.pull_request_merge" in pkg.stdout
+
+
+@pytest.mark.parametrize(
+    ("owner_reviews", "expected"),
+    [
+        ([], "blocked"),
+        ([review("nedlern", "APPROVED", commit="b" * 40)], "blocked"),
+        ([review("nedlern", "APPROVED", association="NONE")], "blocked"),
+        ([review("nedlern", "APPROVED"), review("nedlern", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
+        ([review("nedlern", "APPROVED", association="OWNER")], "merged"),
+    ],
+)
+def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected):
+    files = [".github/workflows/ci.yml", "src/nn/pull_requests/pull_request_merge/__main__.py"]
+    gh = FakeGh({**pr(), "changed_files": 2}, [review("ubuntu-claude", "APPROVED"), *owner_reviews], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "moved.yml", "previous_filename": files[0]}], [{"filename": files[1]}]]
+
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
+
+    assert result.output_state == expected
+    assert any("--paginate" in args and "files?per_page=100" in args[-1] for args, _ in gh.calls)
+    if expected == "blocked":
+        assert not result.changed
+        assert "nedlern must approve head" in result.reasons[0]
+        assert all(path in result.reasons[0] for path in files)
+
+
+@pytest.mark.parametrize("current_pr", [{**pr(), "changed_files": 2}, {**pr(), "head": {"sha": "b" * 40}}])
+def test_unknown_gate_files_prevent_merge(current_pr):
+    fake = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+
+    def gh(args, env):
+        response = fake(args, env)
+        if args[-1].endswith("/pulls/7"):
+            fake.responses[args[-1]] = current_pr
+        return response
+
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+
+    assert result.output_state == "error"
+    assert "gate files" in result.reasons[0] or "incomplete changed-file list" in result.reasons[0]
+    assert not result.changed
+    assert not any("PUT" in args for args, _ in fake.calls)
+
+
+def test_failed_changed_file_lookup_prevents_merge():
+    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/files?")
+
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+
+    assert result.output_state == "error"
+    assert "/files?" in result.reasons[0]
+    assert not any("PUT" in args for args, _ in gh.calls)

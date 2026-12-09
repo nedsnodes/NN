@@ -10,6 +10,7 @@ This tool merges for them, as ned-review-merge, once a PR is ready:
     approval of the current head commit, and no account's latest review asks
     for changes. Only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
+  - changes to merge gate files also have nedlern's approval of the head commit.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
@@ -36,6 +37,7 @@ from typing import NoReturn
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
+GATE_FILE_PREFIXES = (".github/", "src/nn/pull_requests/pull_request_merge/")
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.pull_requests.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
@@ -82,7 +84,7 @@ def run_gh(args: list[str], env: dict[str, str]) -> str:
     return done.stdout
 
 
-def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True) -> list[str]:
+def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True, gate_files: tuple[str, ...] = ()) -> list[str]:
     """Return why a PR can't merge yet; an empty list means it's ready."""
     blockers: list[str] = []
     if pr.get("state") != "open":
@@ -117,6 +119,8 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             blockers.append(f"approval by {', '.join(stale)} is for an older commit; re-review the head {head[:7]}")
         else:
             blockers.append(f"no approval from an account other than the author ({author})")
+    if gate_files and "nedlern" not in approvers:
+        blockers.append(f"nedlern must approve head {head[:7]} for changes to gate files: {', '.join(gate_files)}")
     return blockers
 
 
@@ -137,12 +141,23 @@ def merge_pull_request(
     env = {**os.environ, "GH_TOKEN": token}
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
-        pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+        pr_path = f"repos/{repo}/pulls/{number}"
+        pr = json.loads(gh(["api", pr_path], env))
         head = pr["head"]["sha"]
         reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
         reviews = [r for page in reviews for r in page]
         checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
-        result.reasons = find_merge_blockers(pr, reviews, checks, checks_required=checks_required)
+        file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
+        files = [item for page in file_pages for item in page]
+        current_pr = json.loads(gh(["api", pr_path], env))
+        if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
+            raise GhError(f"PR {number} head or base changed while checking gate files. Run the merge check again.")
+        if len({item["filename"] for item in files}) != current_pr["changed_files"]:
+            raise GhError(f"GitHub returned an incomplete changed-file list for PR {number}. Verify its changed files before merging.")
+        gate_files = tuple(
+            sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
+        )
+        result.reasons = find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
         if result.reasons:
             result.output_state = "blocked"
             return result
