@@ -438,6 +438,23 @@ def park_log_size(live: LiveTestRun) -> int:
         return 0
 
 
+def wait_for_live_test_restart(live: LiveTestRun, old_pid: int, what: str) -> tuple[float, int]:
+    """Wait for the old session to go and a new one to start; return the seconds taken and the hello baseline.
+
+    The baseline is the trial agent's entry count once the old session is gone, so a reply from the old session
+    can't pass for the new session's hello, and a hello posted before the new pane is seen still counts.
+    """
+    name = live.settings.name
+    ended = live.wait_until(
+        f"the old {name} session to end before {what}",
+        lambda: (pane := live.session_pane(name)) is None or pane[0] != old_pid,
+        LIVE_TEST_SESSION_END_TIMEOUT_S,
+    )
+    before = live.hellos()
+    started = live.wait_until(what, lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid, LIVE_TEST_HELLO_TIMEOUT_S)
+    return round(ended + started, 1), before
+
+
 def run_live_test_late_entry(live: LiveTestRun) -> None:
     live.step = "late_entry"
     old_pid = check_live_test_claude_alive(live)
@@ -445,12 +462,7 @@ def run_live_test_late_entry(live: LiveTestRun) -> None:
     request_live_test_park(live, hand_off=False, step="late_entry")
     live.post("Late entry: this arrived after your park request. When you start again, post your hello and wait.", sender=LIVE_TEST_LATE_SENDER)
     name = live.settings.name
-    live.timings["late_entry_restart_s"] = live.wait_until(
-        f"a new {name} session after the late entry",
-        lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid,
-        LIVE_TEST_SESSION_END_TIMEOUT_S + LIVE_TEST_HELLO_TIMEOUT_S,
-    )
-    before = live.hellos()  # only the new session's entries count, not a reply from the parked one
+    live.timings["late_entry_restart_s"], before = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the late entry")
     live.timings["late_entry_hello_s"] = live.wait_until(f"a hello from the restarted {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
@@ -501,12 +513,7 @@ def run_live_test_hand_off(live: LiveTestRun) -> None:
     offset = park_log_size(live)
     request_live_test_park(live, hand_off=True, step="hand_off")
     name = live.settings.name
-    live.timings["hand_off_new_session_s"] = live.wait_until(
-        f"a new {name} session after the hand-off",
-        lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid,
-        LIVE_TEST_SESSION_END_TIMEOUT_S + LIVE_TEST_HELLO_TIMEOUT_S,
-    )
-    before = live.hellos()  # only the new session's entries count, not a reply from the old one
+    live.timings["hand_off_new_session_s"], before = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the hand-off")
     live.timings["hand_off_hello_s"] = live.wait_until(f"a hello from {name} after the hand-off", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
