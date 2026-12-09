@@ -1,0 +1,448 @@
+"""Review one NN pull request with the code_review mini-agent and post its review on GitHub as a comment.
+
+Usage:
+    uv run python -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT
+        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run]
+
+This is the first review every NN PR gets, before a cross-family reviewer (NN Code Review__hld). Steps, all code
+except the review itself:
+  1. Read the PR from GitHub (gh, as the caller's own account). A PR that is closed, or whose head commit already
+     carries this tool's review, ends here: nothing is run or posted.
+  2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
+     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): it needs the full
+     cross-family review.
+  3. Export the head commit into a temporary folder, where the mini-agent runs and reads, and build its context pack
+     from the code_review recipe's files on the base branch, so a PR can't change its own reviewer's rules and the
+     pack stays byte-identical (and cached) across PRs.
+  4. Run the mini-agent (NN Mini-Agent__hld) with the brief in pull_request_mini_agent_review__prompt.md, and check
+     its answer against the answer shape before acting on it.
+  5. Post a GitHub review with event COMMENT on the head commit, built only from the answer's checked fields. A
+     COMMENT review never counts toward the merge gate (pull_request_merge counts only approvals and change
+     requests), so this tool can't approve a PR. Its body ends with a marker naming the commit and verdict, which
+     step 1 reads.
+  6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
+     part (code-review-manager/TASK goes to code-review-manager).
+  7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
+     time and tokens.
+
+Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
+planned: if it would run), 1 if it requests changes or the PR
+was not reviewed (closed or too large), 2 on error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NoReturn
+
+from nn.mini_agents.mini_agent_start.mini_agent_start import (
+    MINI_AGENT_PACK_DIR,
+    NN_GDOCS_DEFAULT_BIN,
+    MiniAgentStartError,
+    build_mini_agent_context_pack,
+    read_mini_agent_recipe,
+    run_mini_agent_job,
+)
+
+PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
+PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run python -m nn.pull_requests.pull_request_mini_agent_review"
+PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
+PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO = "nedsnodes/NN"
+# About 50K tokens of diff: past that a cheap single pass misses too much, and the PR needs the full review.
+PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
+PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
+PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH = "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json"
+PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
+# The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
+PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
+PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
+PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
+HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class PullRequestMiniAgentReviewError(RuntimeError):
+    """A step failed; the message names the command or input, the cause, and what to do."""
+
+
+@dataclass
+class PullRequestMiniAgentReviewResult:
+    output_state: str = "error"
+    repo: str = ""
+    number: int = 0
+    head_sha: str | None = None
+    dry_run: bool = False
+    changed: bool | None = False
+    review_url: str | None = None
+    summary: str | None = None
+    findings: list[dict] = field(default_factory=list)
+    cost_usd: float | None = None
+    wall_s: float | None = None
+    planned_actions: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        data = {k: v for k, v in self.__dict__.items() if v not in (None, [])}
+        data.setdefault("changed", self.changed)
+        if not self.dry_run:
+            data.pop("dry_run", None)
+            data.pop("planned_actions", None)
+        return data
+
+
+def run_command(runner: Runner, cmd: list[str], *, cwd: Path | None = None, binary: bool = False, timeout: int = 300) -> subprocess.CompletedProcess:
+    """Run one command; raise PullRequestMiniAgentReviewError with its stderr if it fails."""
+    try:
+        proc = runner(cmd, capture_output=True, text=not binary, check=False, timeout=timeout, cwd=str(cwd) if cwd else None)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PullRequestMiniAgentReviewError(f"{' '.join(cmd[:4])} could not run: {exc}") from exc
+    if proc.returncode != 0:
+        stderr = proc.stderr.decode("utf-8", "replace") if binary else proc.stderr
+        raise PullRequestMiniAgentReviewError(f"{' '.join(cmd[:4])} exited {proc.returncode}: {stderr.strip()[:300]}")
+    return proc
+
+
+def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str) -> str | None:
+    """The verdict of this tool's latest review of head_sha, from its body marker, or None if it never reviewed it."""
+    verdict = None
+    for review in reviews:
+        for sha, found in PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN.findall(review.get("body") or ""):
+            if sha == head_sha:
+                verdict = found
+    return verdict
+
+
+def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
+    """Return why the mini-agent's answer can't be acted on; empty if it matches the answer shape in the prompt."""
+    problems = []
+    if answer.get("output_state") not in ("approve", "request_changes"):
+        problems.append(f"output_state must be approve or request_changes, got {answer.get('output_state')!r}")
+    if not isinstance(answer.get("summary"), str) or not answer["summary"].strip():
+        problems.append("summary must be a non-empty string")
+    findings = answer.get("findings")
+    if not isinstance(findings, list):
+        return [*problems, "findings must be a list"]
+    for i, finding in enumerate(findings):
+        if not isinstance(finding, dict):
+            problems.append(f"findings[{i}] must be an object")
+            continue
+        if finding.get("severity") not in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES:
+            problems.append(f"findings[{i}].severity must be one of {list(PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES)}")
+        file = finding.get("file")
+        if not isinstance(file, str) or not file or file.startswith("/") or ".." in Path(file).parts:
+            problems.append(f"findings[{i}].file must be a path relative to the repository root, got {file!r}")
+        line = finding.get("line")
+        if line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1):
+            problems.append(f"findings[{i}].line must be a positive integer or null")
+        if not isinstance(finding.get("summary"), str) or not finding["summary"].strip():
+            problems.append(f"findings[{i}].summary must be a non-empty string")
+    return problems
+
+
+def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, model: str, scrub: list[str]) -> str:
+    """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) removed."""
+    scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
+
+    def clean(text: str) -> str:
+        for path in scrub:
+            text = text.replace(path + "/", "").replace(path, ".")
+        return " ".join(text.split())
+
+    verdict = "Approve" if answer["output_state"] == "approve" else "Request changes"
+    lines = [f"**Mini-agent first review: {verdict}.** {clean(answer['summary'])}", ""]
+    for severity in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES:
+        group = [f for f in answer["findings"] if f["severity"] == severity]
+        if not group:
+            continue
+        lines += [f"### {severity.capitalize()}", ""]
+        for n, finding in enumerate(group, 1):
+            where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
+            lines.append(f"{n}. `{clean(where)}`: {clean(finding['summary'])}")
+        lines.append("")
+    lines.append(
+        f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
+        "This comment doesn't count toward the merge gate; a cross-family reviewer still approves._"
+    )
+    lines.append(f"<!-- pull_request_mini_agent_review sha={head_sha} verdict={answer['output_state']} -->")
+    return "\n".join(lines)
+
+
+def find_pull_request_author_agent(branch: str) -> str:
+    """The named agent that owns a branch AGENT/TASK; nn-leader when the branch has no agent prefix."""
+    prefix = branch.split("/", 1)[0]
+    return prefix if "/" in branch and HANDLE_PATTERN.fullmatch(prefix) else "nn-leader"
+
+
+def extract_git_tree(runner: Runner, repo_dir: Path, ref: str, dest: Path, paths: list[str] | None = None) -> None:
+    """Write ref's files (or just paths) into dest, through git archive, refusing links and absolute paths."""
+    proc = run_command(runner, ["git", "-C", str(repo_dir), "archive", "--format=tar", ref, *(["--", *paths] if paths else [])], binary=True)
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+        tar.extractall(dest, filter="data")
+
+
+def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> str | None:
+    """Append one JSON line to the cost log; return a warning instead of failing the review if it can't."""
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError as exc:
+        return f"the review is done, but its cost line wasn't logged to {log_path}: {exc}; make that folder writable"
+    return None
+
+
+def read_pull_request_mini_agent_review_scratchpad_id(config_path: Path) -> str:
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise PullRequestMiniAgentReviewError(f"can't read config {config_path}: {exc}; pass --config with the nn-agents config file") from exc
+    scratchpad_id = raw.get("scratchpad_id") if isinstance(raw, dict) else None
+    if not isinstance(scratchpad_id, str) or not scratchpad_id.strip():
+        raise PullRequestMiniAgentReviewError(f"config {config_path} has no scratchpad_id; add the scratchpad's doc ID under that key")
+    return scratchpad_id
+
+
+def review_pull_request_with_mini_agent(
+    repo: str,
+    number: int,
+    *,
+    repo_dir: Path,
+    gdocs_account: str,
+    scratchpad_id: str,
+    dry_run: bool = False,
+    runner: Runner = subprocess.run,
+    pack_dir: Path = MINI_AGENT_PACK_DIR,
+    log_path: Path = PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH,
+    nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    result: PullRequestMiniAgentReviewResult | None = None,
+) -> PullRequestMiniAgentReviewResult:
+    """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done."""
+    result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
+    pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"]).stdout)
+    head_sha, branch, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
+    result.head_sha = head_sha
+    if pr["state"] != "open":
+        result.output_state = "not_open"
+        result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
+        return result
+    pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"]).stdout)
+    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha)
+    if prior:
+        result.output_state = prior
+        result.reasons.append(f"head {head_sha[:7]} already has this tool's review ({prior}); push a new commit to review again")
+        return result
+
+    base = f"origin/{base_ref}"
+    run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", f"+refs/heads/{base_ref}:refs/remotes/{base}", f"refs/pull/{number}/head"])
+    try:
+        run_command(runner, ["git", "-C", str(repo_dir), "cat-file", "-e", f"{head_sha}^{{commit}}"])
+    except PullRequestMiniAgentReviewError as exc:
+        raise PullRequestMiniAgentReviewError(
+            f"PR {number}'s head {head_sha[:7]} is not in {repo_dir} after fetching; it was force-pushed while this ran, so run this again"
+        ) from exc
+    diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", f"{base}...{head_sha}"]).stdout
+    diff_stat = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--stat=150", f"{base}...{head_sha}"]).stdout
+    if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
+        result.output_state = "too_large"
+        result.reasons.append(
+            f"PR {number}'s diff is {len(diff.encode('utf-8'))} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap for a single "
+            "mini-agent pass; nothing was posted. Give it the full cross-family review (NN Code Review__runbook), or split the PR"
+        )
+        return result
+
+    with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
+        head_dir, base_dir = Path(tmp) / "head", Path(tmp) / "base"
+        head_dir.mkdir()
+        base_dir.mkdir()
+        extract_git_tree(runner, repo_dir, head_sha, head_dir)
+        extract_git_tree(runner, repo_dir, base, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
+        try:
+            recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)
+            extract_git_tree(runner, repo_dir, base, base_dir, list(recipe.files))
+            pack = build_mini_agent_context_pack(recipe, base_dir)
+        except MiniAgentStartError as exc:
+            raise PullRequestMiniAgentReviewError(f"the code_review recipe on {base} is unusable: {exc}") from exc
+        brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
+            number=number,
+            repo=repo,
+            title=pr["title"],
+            branch=branch,
+            head_sha=head_sha,
+            base_ref=base,
+            files_changed=pr.get("changed_files"),
+            additions=pr.get("additions"),
+            deletions=pr.get("deletions"),
+            diff_stat=diff_stat.rstrip(),
+            diff=diff.rstrip(),
+        )
+        author_agent = find_pull_request_author_agent(branch)
+        if dry_run:
+            result.output_state = "planned"
+            result.changed = True
+            result.planned_actions = [
+                f"run the code_review mini-agent ({recipe.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
+                f"post a COMMENT review on PR {number} in {repo} at {head_sha[:7]}",
+                f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
+                f"append a cost line to {log_path}",
+            ]
+            return result
+        record = run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
+        result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
+        log_entry = {
+            "time": now().isoformat(timespec="seconds"),
+            "repo": repo,
+            "number": number,
+            "head_sha": head_sha,
+            "additions": pr.get("additions"),
+            "deletions": pr.get("deletions"),
+            "diff_bytes": len(diff.encode("utf-8")),
+            "model": record.get("model"),
+            "mini_agent_output_state": record["output_state"],
+            **{
+                k: record.get(k)
+                for k in ("cost_usd", "wall_s", "num_turns", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+            },
+        }
+        answer = record.get("answer")
+        problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])
+        if problems:
+            log_entry["verdict"] = None
+            warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
+            result.warnings += [warning] if warning else []
+            raise PullRequestMiniAgentReviewError(
+                f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {'; '.join(problems)[:500]}. "
+                f"Run this again once; if it fails the same way, tell code-review-manager on the scratchpad"
+            )
+        if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
+            answer["output_state"] = "request_changes"  # the prompt's rule; the findings, not the label, decide
+        log_entry["verdict"] = answer["output_state"]
+        log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
+        warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
+        result.warnings += [warning] if warning else []
+        body = build_pull_request_mini_agent_review_body(
+            answer, head_sha, model=recipe.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+        )
+
+    result.changed = None  # from here a failure may come after GitHub saved the review
+    try:
+        posted = json.loads(
+            run_command(
+                runner,
+                ["gh", "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews", "-f", f"commit_id={head_sha}", "-f", "event=COMMENT", "-f", f"body={body}"],
+            ).stdout
+        )
+    except (PullRequestMiniAgentReviewError, json.JSONDecodeError) as exc:
+        raise PullRequestMiniAgentReviewError(
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it does nothing if the review for {head_sha[:7]} is there, "
+            "and posts it if not"
+        ) from exc
+    result.changed = True
+    result.output_state = answer["output_state"]
+    result.summary = answer["summary"]
+    result.findings = answer["findings"]
+    result.review_url = posted.get("html_url")
+    if result.output_state == "request_changes":
+        text = (
+            f"The code_review mini-agent requests changes on NN PR {number} ({pr['title']}) at {head_sha[:7]}: {result.review_url}. "
+            "Fix them in a new commit, then rerun pull_request_mini_agent_review before asking for the cross-family review."
+        )
+        cmd = [
+            str(nn_gdocs_bin),
+            "--account",
+            gdocs_account,
+            "entry-post",
+            scratchpad_id,
+            "--from",
+            PULL_REQUEST_MINI_AGENT_REVIEW_SENDER,
+            "--to",
+            author_agent,
+            text,
+        ]
+        try:
+            run_command(runner, cmd, timeout=120)
+        except PullRequestMiniAgentReviewError as exc:
+            result.warnings.append(f"the review is posted, but the scratchpad entry to {author_agent} failed ({exc}); tell {author_agent} yourself")
+    return result
+
+
+class PullRequestMiniAgentReviewArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: error: {message}\n")
+
+
+def print_pull_request_mini_agent_review_stderr(message: str) -> None:
+    print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
+
+
+def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, runner: Runner = subprocess.run, **kwargs) -> int:
+    parser = PullRequestMiniAgentReviewArgumentParser(
+        prog=PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND,
+        description=(
+            "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
+            "Runs the code_review mini-agent on a PR and posts its review as a GitHub COMMENT, which never counts toward the merge gate."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("number", type=int, help="PR number")
+    parser.add_argument("--repo", default=PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO, help="owner/repo (default nedsnodes/NN)")
+    parser.add_argument(
+        "--repo-dir", type=Path, default=Path.cwd(), help="a clone of the repo to fetch into (default: current folder); its checkout is not changed"
+    )
+    parser.add_argument("--gdocs-account", required=True, help="your own nn-gdocs account (agy, claude or codex), for the scratchpad entry")
+    parser.add_argument("--config", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH, help="nn-agents config holding scratchpad_id")
+    parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
+    args = parser.parse_args(argv)
+    result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
+    try:
+        scratchpad_id = read_pull_request_mini_agent_review_scratchpad_id(args.config)
+        review_pull_request_with_mini_agent(
+            args.repo,
+            args.number,
+            repo_dir=args.repo_dir,
+            gdocs_account=args.gdocs_account,
+            scratchpad_id=scratchpad_id,
+            dry_run=args.dry_run,
+            runner=runner,
+            result=result,
+            **kwargs,
+        )
+    except (PullRequestMiniAgentReviewError, json.JSONDecodeError, KeyError) as exc:
+        result.output_state = "error"
+        result.reasons.append(str(exc))
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        result.output_state = "error"
+        result.changed = None
+        result.reasons.append(
+            f"unexpected {type(exc).__name__}: {exc}. A review may already be posted; check before running this again: "
+            f"gh pr view {args.number} --repo {args.repo} --comments"
+        )
+    if result.output_state == "error":
+        print_pull_request_mini_agent_review_stderr(f"error: {result.reasons[0] if result.reasons else 'unknown'}")
+    for warning in result.warnings:
+        print_pull_request_mini_agent_review_stderr(f"warning: {warning}")
+    json.dump(result.to_json(), sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES[result.output_state]
+
+
+if __name__ == "__main__":
+    print_pull_request_mini_agent_review_stderr(f"run it as: {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND}")
+    sys.exit(2)

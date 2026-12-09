@@ -1,0 +1,266 @@
+import io
+import json
+import subprocess
+import tarfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
+    PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
+    build_pull_request_mini_agent_review_body,
+    find_pull_request_author_agent,
+    find_pull_request_mini_agent_review_verdict,
+    run_pull_request_mini_agent_review_cli,
+    validate_pull_request_mini_agent_review_answer,
+)
+
+HEAD = "a" * 40
+RECIPE = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read"], "timeout_s": 60}
+APPROVE = {"output_state": "approve", "summary": "Adds a flag. Looks right.", "findings": []}
+CHANGES = {
+    "output_state": "request_changes",
+    "summary": "Adds a flag.",
+    "findings": [{"severity": "important", "file": "src/nn/x.py", "line": 3, "summary": "No test for the error path."}],
+}
+
+
+def tar_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class FakeRunner:
+    """Answers each command from canned GitHub, git, claude and nn-gdocs results, and records every call."""
+
+    def __init__(self, *, answer=APPROVE, state="open", reviews=(), diff="+x = 1\n", fail=(), claude_result=None, branch="agent-ops-manager/git-author"):
+        self.answer, self.state, self.reviews, self.diff, self.fail = answer, state, list(reviews), diff, set(fail)
+        self.claude_result, self.branch = claude_result, branch
+        self.calls: list[list[str]] = []
+        self.claude_cwd: str | None = None
+        self.posted_body: str | None = None
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        key = self.key(cmd)
+        if key in self.fail:
+            return self.done(cmd, 1, "", f"{key} failed")
+        if key == "gh-pr":
+            pr = {"state": self.state, "title": "Add a flag", "changed_files": 1, "additions": 1, "deletions": 0}
+            pr |= {"head": {"sha": HEAD, "ref": self.branch}, "base": {"ref": "main"}}
+            return self.done(cmd, 0, json.dumps(pr))
+        if key == "gh-reviews":
+            return self.done(cmd, 0, json.dumps([self.reviews]))
+        if key == "gh-post":
+            self.posted_body = next(a for a in cmd if a.startswith("body="))[5:]
+            return self.done(cmd, 0, json.dumps({"html_url": "https://github.com/nedsnodes/NN/pull/7#pullrequestreview-1"}))
+        if key == "git-archive":
+            files = {PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH: json.dumps(RECIPE), "AGENTS.md": "rules\n", "src/nn/x.py": "x = 1\n"}
+            return subprocess.CompletedProcess(cmd, 0, tar_bytes(files), b"")
+        if key == "git-diff":
+            return self.done(cmd, 0, self.diff)
+        if key == "claude":
+            self.claude_cwd = kwargs["cwd"]
+            result = self.claude_result or {"result": json.dumps(self.answer), "total_cost_usd": 0.18, "num_turns": 4, "usage": {"input_tokens": 10}}
+            return self.done(cmd, 0, json.dumps({"session_id": "s", "is_error": False, **result}))
+        return self.done(cmd, 0, "")
+
+    @staticmethod
+    def key(cmd):
+        if cmd[0] == "gh":
+            if "POST" in cmd:
+                return "gh-post"
+            return "gh-reviews" if cmd[-1].endswith("/reviews") else "gh-pr"
+        if cmd[0] == "git":
+            return f"git-{cmd[3]}"
+        if cmd[0] == "claude":
+            return "claude"
+        return "entry-post" if "entry-post" in cmd else "other"
+
+    @staticmethod
+    def done(cmd, code, out, err=""):
+        return subprocess.CompletedProcess(cmd, code, out, err)
+
+    def call_kinds(self):
+        return [self.key(c) for c in self.calls]
+
+
+@pytest.fixture
+def env(tmp_path):
+    config = tmp_path / "nn-agents.json"
+    config.write_text(json.dumps({"scratchpad_id": "SCRATCH"}))
+    return {"config": config, "log": tmp_path / "log" / "reviews.jsonl", "packs": tmp_path / "packs"}
+
+
+def run(env, runner, *extra, capsys=None):
+    argv = ["7", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", str(env["config"].parent), *extra]
+    code = run_pull_request_mini_agent_review_cli(
+        argv, runner=runner, pack_dir=env["packs"], log_path=env["log"], now=lambda: datetime(2026, 12, 8, tzinfo=UTC)
+    )
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_approve_posts_a_comment_review_with_marker_and_logs_cost(env, capsys):
+    runner = FakeRunner()
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 0 and out["output_state"] == "approve" and out["changed"] is True
+    post = next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
+    assert "event=COMMENT" in post and f"commit_id={HEAD}" in post
+    assert f"<!-- pull_request_mini_agent_review sha={HEAD} verdict=approve -->" in runner.posted_body
+    assert "entry-post" not in runner.call_kinds()
+    assert Path(runner.claude_cwd, "src/nn/x.py").exists() is False  # temp folder is gone after the run
+    log = json.loads(env["log"].read_text())
+    assert log["verdict"] == "approve" and log["cost_usd"] == 0.18 and log["number"] == 7 and log["findings"]["important"] == 0
+
+
+def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):
+    runner = FakeRunner(answer=CHANGES)
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "request_changes"
+    assert "`src/nn/x.py:3`: No test for the error path." in runner.posted_body
+    entry = next(c for c in runner.calls if FakeRunner.key(c) == "entry-post")
+    assert entry[entry.index("--to") + 1] == "agent-ops-manager" and entry[entry.index("--from") + 1] == "code-review-mini-agent"
+    assert "SCRATCH" in entry and "rerun pull_request_mini_agent_review" in entry[-1]
+
+
+def test_approve_label_with_an_important_finding_becomes_request_changes(env, capsys):
+    code, out = run(env, FakeRunner(answer={**CHANGES, "output_state": "approve"}), capsys=capsys)
+    assert code == 1 and out["output_state"] == "request_changes"
+
+
+def test_head_already_reviewed_runs_and_posts_nothing(env, capsys):
+    prior = {"body": f"old\n<!-- pull_request_mini_agent_review sha={HEAD} verdict=request_changes -->"}
+    runner = FakeRunner(reviews=[prior])
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "request_changes" and out["changed"] is False
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_closed_pr_is_not_reviewed(env, capsys):
+    runner = FakeRunner(state="closed")
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "not_open" and runner.call_kinds() == ["gh-pr"]
+
+
+def test_too_large_diff_is_reported_not_truncated(env, capsys):
+    runner = FakeRunner(diff="+" + "x" * PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES)
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "too_large" and "full cross-family review" in out["reasons"][0]
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_invalid_answer_posts_nothing_and_logs_the_spend(env, capsys):
+    runner = FakeRunner(answer={"output_state": "approve", "summary": "", "findings": [{"severity": "huge", "file": "/home/x.py"}]})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and out["output_state"] == "error" and "nothing was posted" in out["reasons"][0]
+    assert "gh-post" not in runner.call_kinds()
+    assert json.loads(env["log"].read_text())["verdict"] is None
+
+
+def test_claude_failure_is_an_error(env, capsys):
+    runner = FakeRunner(claude_result={"is_error": True, "subtype": "error_max_turns", "result": "stopped"})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and "error_max_turns" in out["reasons"][0] and "gh-post" not in runner.call_kinds()
+
+
+def test_head_missing_after_fetch_says_rerun(env, capsys):
+    code, out = run(env, FakeRunner(fail={"git-cat-file"}), capsys=capsys)
+    assert code == 2 and "force-pushed while this ran, so run this again" in out["reasons"][0]
+
+
+def test_dry_run_runs_no_mini_agent_and_posts_nothing(env, capsys):
+    runner = FakeRunner()
+    code, out = run(env, runner, "--dry-run", capsys=capsys)
+    assert code == 0 and out["output_state"] == "planned" and out["dry_run"] is True and out["changed"] is True
+    assert any("COMMENT review on PR 7" in a for a in out["planned_actions"])
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds() and not env["log"].exists()
+
+
+def test_scratchpad_failure_is_a_warning_after_posting(env, capsys):
+    code, out = run(env, FakeRunner(answer=CHANGES, fail={"entry-post"}), capsys=capsys)
+    assert code == 1 and "tell agent-ops-manager yourself" in out["warnings"][0]
+
+
+def test_log_write_failure_is_a_warning(env, capsys):
+    env["log"].parent.mkdir()
+    env["log"].mkdir()  # a folder where the log file should be
+    code, out = run(env, FakeRunner(), capsys=capsys)
+    assert code == 0 and "wasn't logged" in out["warnings"][0]
+
+
+def test_gh_failure_is_an_error(env, capsys):
+    code, out = run(env, FakeRunner(fail={"gh-pr"}), capsys=capsys)
+    assert code == 2 and "exited 1" in out["reasons"][0]
+
+
+def test_config_without_scratchpad_id_is_an_error(env, capsys):
+    env["config"].write_text("{}")
+    runner = FakeRunner()
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and "scratchpad_id" in out["reasons"][0] and runner.calls == []
+
+
+def test_unexpected_exception_is_an_error_with_a_check_command(env, capsys):
+    def boom(cmd, **kwargs):
+        raise ZeroDivisionError("x")
+
+    code, out = run(env, boom, capsys=capsys)
+    assert code == 2 and out["changed"] is None and "gh pr view 7" in out["reasons"][0]
+
+
+def test_body_scrubs_temp_paths_and_round_trips_its_marker():
+    answer = {**CHANGES, "summary": "Read /tmp/nn-pr-review-1/head/src/nn/x.py fully."}
+    body = build_pull_request_mini_agent_review_body(answer, HEAD, model="m", scrub=["/tmp/nn-pr-review-1/head"])
+    assert "/tmp" not in body and "Read src/nn/x.py fully." in body
+    assert find_pull_request_mini_agent_review_verdict([{"body": body}], HEAD) == "request_changes"
+    assert find_pull_request_mini_agent_review_verdict([{"body": body}], "b" * 40) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ({"output_state": "maybe", "summary": "s", "findings": []}, "output_state"),
+        ({"output_state": "approve", "summary": " ", "findings": []}, "summary"),
+        ({"output_state": "approve", "summary": "s", "findings": {}}, "findings must be a list"),
+        ({"output_state": "approve", "summary": "s", "findings": ["x"]}, "must be an object"),
+        ({**CHANGES, "findings": [{**CHANGES["findings"][0], "file": "../x"}]}, "relative"),
+        ({**CHANGES, "findings": [{**CHANGES["findings"][0], "line": 0}]}, "line"),
+        ({**CHANGES, "findings": [{**CHANGES["findings"][0], "severity": "high"}]}, "severity"),
+    ],
+)
+def test_validate_answer_names_each_problem(answer, problem):
+    assert any(problem in p for p in validate_pull_request_mini_agent_review_answer(answer))
+
+
+def test_validate_answer_accepts_null_line():
+    assert validate_pull_request_mini_agent_review_answer({**CHANGES, "findings": [{**CHANGES["findings"][0], "line": None}]}) == []
+
+
+@pytest.mark.parametrize(("branch", "agent"), [("tools-manager/x", "tools-manager"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")])
+def test_author_agent_comes_from_the_branch_prefix(branch, agent):
+    assert find_pull_request_author_agent(branch) == agent
+
+
+def test_body_scrubs_the_head_folder_under_both_var_spellings():
+    text = "See /private/var/t/head/src/nn/x.py and /var/t/head/AGENTS.md in /var/t."
+    scrub = ["/var/t/head", "/private/var/t/head", "/var/t", "/private/var/t"]
+    body = build_pull_request_mini_agent_review_body({**APPROVE, "summary": text}, HEAD, model="m", scrub=scrub)
+    assert "See src/nn/x.py and AGENTS.md in ." in body and "var" not in body
+
+
+def test_error_after_the_run_keeps_head_cost_and_time(env, capsys):
+    code, out = run(env, FakeRunner(answer={"output_state": "approve"}), capsys=capsys)
+    assert code == 2 and out["head_sha"] == HEAD and out["cost_usd"] == 0.18 and "wall_s" in out
+
+
+def test_post_failure_says_it_may_have_posted_and_changed_is_unknown(env, capsys):
+    code, out = run(env, FakeRunner(fail={"gh-post"}), capsys=capsys)
+    assert code == 2 and out["changed"] is None and "GitHub may have saved it" in out["reasons"][0] and out["cost_usd"] == 0.18
