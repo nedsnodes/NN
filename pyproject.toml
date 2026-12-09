@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "nn"
 version = "0.1.0"
-description = "NedsNodes (NN): software development as state machines of code, prompt, code-prompt-code (CPC) and human nodes."
+description = "NedsNodes (NN): software development as state machines of code, mini-agent, meta-tool and human nodes."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
