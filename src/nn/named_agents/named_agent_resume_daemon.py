@@ -665,7 +665,9 @@ def run_named_agent_resume_daemon(
                     msg = (
                         f"reached daily start cap ({len(state.global_wake_timestamps)}/{config.max_starts_per_day_total} "
                         f"starts in last 24h) while waking {agent_name}; halting daemon. "
-                        f"To resume, wait out the 24-hour window or clear global_wake_timestamps in {state_hint}."
+                        f"To resume, wait out the 24-hour window, or stop the daemon before editing the state file "
+                        f"to clear global_wake_timestamps in {state_hint}, then restart it: "
+                        f"uv run --project ~/NN python -m {NAMED_AGENT_RESUME_DAEMON_MODULE}"
                     )
                     _log_err(msg)
                     _emit(
@@ -899,20 +901,17 @@ def run_named_agent_resume_daemon(
         while True:
             sleep(interval)
             now_ts = wall_time()
-            state_mutated = False
             try:
                 text = read_scratchpad()
                 entries = parse_scratchpad_addressed_entries(text)
                 fresh = _extract_new_entries(entries, state.seen_header_counts)
                 new_candidates = _collect_wake_candidates(fresh, managed_by_lower)
+                new_counts = Counter(e.header for e in entries)
+                counts_changed = new_counts != state.seen_header_counts
+                state.seen_header_counts = new_counts
                 prev_pending = dict(state.pending_wakes)
-                if fresh:
-                    state.seen_header_counts = Counter(e.header for e in entries)
-                    state.pending_wakes.update(new_candidates)
-                    state_mutated = True
+                state.pending_wakes.update(new_candidates)
                 emitted_this_tick = _process_pending_wakes(now_ts)
-                if state.pending_wakes != prev_pending:
-                    state_mutated = True
             except _DailyCapHaltedError:
                 if not dry_run:
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
@@ -920,7 +919,7 @@ def run_named_agent_resume_daemon(
             except _StateSaveError:
                 raise
             except (NamedAgentResumeDaemonError, OSError, RuntimeError, ValueError) as exc:
-                if not dry_run and state_mutated:
+                if not dry_run:
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 consecutive_errors += 1
                 err_text = _one_line(exc)
@@ -954,7 +953,7 @@ def run_named_agent_resume_daemon(
                     }
                 )
             consecutive_errors = 0
-            if not dry_run and (fresh or emitted_this_tick or state.pending_wakes != prev_pending):
+            if not dry_run and (fresh or counts_changed or emitted_this_tick or state.pending_wakes != prev_pending):
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
     finally:
         if lock_fh is not None:

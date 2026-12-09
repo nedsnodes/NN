@@ -290,8 +290,11 @@ def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path
     ]
     # Global hourly cap is self-clearing (no alert); daily cap halts and alerts with resume instructions.
     assert len(alerts) == 1 and "daily cap" in alerts[0][0]
-    assert "wait out the 24-hour window or clear global_wake_timestamps" in alerts[0][1]
-    assert "wait out the 24-hour window or clear global_wake_timestamps" in err
+    assert "wait out the 24-hour window" in alerts[0][1]
+    assert "stop the daemon before editing the state file" in alerts[0][1]
+    assert "clear global_wake_timestamps" in alerts[0][1]
+    assert "uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon" in alerts[0][1]
+    assert "stop the daemon before editing the state file" in err
     # Pending wake for agent-c is preserved in saved state when halted.
     saved = json.loads(state_file.read_text(encoding="utf-8"))
     assert "agent-c" in saved["pending_wakes"]
@@ -344,6 +347,91 @@ def test_mid_tick_error_after_start_saves_state_and_prevents_double_wake_on_rest
     assert rc2 == 0
     assert [(e["kind"], e["agent"]) for e in ev2] == [("woke", "agent-b")]
     assert base_tmux.started_order == ["agent-a", "agent-b"]
+
+
+def test_immediate_post_start_save_survives_uncaught_mid_tick_crash_with_no_new_entries(tmp_path: Path) -> None:
+    """When a previously deferred wake starts on a tick with NO new entries and an uncaught crash follows,
+    ONLY the immediate post-start save persists agent-a's wake (proving the post-start save is necessary)."""
+    agents = ["agent-a", "agent-b"]
+    cfg = _make_config(agents, max_live=5, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    state_file = tmp_path / "deferred-crash-state.json"
+
+    # Tick 1: both agent-a and agent-b are parking -> both kept pending in state_file.
+    base_tmux = _FakeTmuxRunner(initial_sessions={"agent-a-park", "agent-b-park"})
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Deferred while parking.\n"
+
+    crash_on_b_park = [False]
+
+    def crashing_tmux(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        if crash_on_b_park[0] and cmd[:3] == ["tmux", "has-session", "-t"] and cmd[3] == "=agent-b-park":
+            # KeyError bypasses the poll loop's caught-error handler, so ONLY the immediate post-start save can persist agent-a!
+            raise KeyError("unexpected mid-tick crash")
+        return base_tmux(cmd, **kw)
+
+    def on_step(step: int, _tmux: Any) -> None:
+        if step == 2:
+            base_tmux.sessions.discard("agent-a-park")
+            base_tmux.sessions.discard("agent-b-park")
+            crash_on_b_park[0] = True
+
+    with pytest.raises(KeyError, match="unexpected mid-tick crash"):
+        _drive_daemon(
+            [t0, t1, t1],
+            config=cfg,
+            paths=paths,
+            tmux=crashing_tmux,  # type: ignore[arg-type]
+            times=[970.0, 1000.0, 1030.0],
+            on_step=on_step,
+            state_file=state_file,
+        )
+
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "agent-a" in saved["wake_timestamps"] and len(saved["global_wake_timestamps"]) == 1
+    assert "agent-a" not in saved["pending_wakes"] and "agent-b" in saved["pending_wakes"]
+
+
+def test_state_save_error_inside_poll_loop_exits_immediately_and_startup_error_saves_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_StateSaveError inside the poll loop propagates immediately (never retried as a transient poll error),
+    and a mid-startup tmux error after waking agent-a still persists agent-a before exiting 2."""
+    agents = ["agent-a", "agent-b"]
+    cfg = _make_config(agents, max_live=5, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Wake both.\n"
+
+    # 1. _StateSaveError inside poll loop must re-raise immediately (not be swallowed into transient errors).
+    state_disk_full = tmp_path / "disk-full.json"
+    real_write = mod._write_json_atomically
+    writes = [0]
+
+    def fail_second_write(path: Path, payload: dict[str, Any]) -> None:
+        writes[0] += 1
+        if writes[0] >= 2:
+            raise OSError("no space left on device")
+        real_write(path, payload)
+
+    monkeypatch.setattr(mod, "_write_json_atomically", fail_second_write)
+    with pytest.raises(mod._StateSaveError, match="no space left on device"):
+        _drive_daemon([t0, t1, t1], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), state_file=state_disk_full)
+    monkeypatch.setattr(mod, "_write_json_atomically", real_write)
+
+    # 2. Startup pass error after waking agent-a saves state before returning exit 2.
+    startup_state = tmp_path / "startup-err.json"
+    _drive_daemon([t0], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), state_file=startup_state, once=True)
+    base_tmux = _FakeTmuxRunner()
+
+    def startup_flaky_tmux(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        if cmd[:3] == ["tmux", "has-session", "-t"] and cmd[3] == "=agent-b-park":
+            raise OSError("tmux died on startup")
+        return base_tmux(cmd, **kw)
+
+    rc_start, ev_start, _ = _drive_daemon([t1], config=cfg, paths=paths, tmux=startup_flaky_tmux, state_file=startup_state, once=True)  # type: ignore[arg-type]
+    assert rc_start == 2
+    assert [e["kind"] for e in ev_start] == ["woke", "error"]
+    saved_start = json.loads(startup_state.read_text(encoding="utf-8"))
+    assert "agent-a" in saved_start["wake_timestamps"] and "agent-a" not in saved_start["pending_wakes"] and "agent-b" in saved_start["pending_wakes"]
 
 
 def test_dry_run_changed_semantics_first_run_output_and_once_exits_when_idle(tmp_path: Path) -> None:
