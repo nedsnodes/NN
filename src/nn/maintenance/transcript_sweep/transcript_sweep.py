@@ -157,8 +157,9 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
-    if "entry-post" not in command and not edits_worktree_source:
-        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
+    if "entry-post" not in command:
+        if not edits_worktree_source:
+            found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
         if _GUARDED_FILE.search(command) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", command):
             found.append("settings, keys or schedules written")
     return sorted(set(found))

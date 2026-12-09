@@ -91,6 +91,11 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ),
         ("Bash", {"command": "cd ~/NN-worktrees/t && cat >> src/g/client__test.py <<'EOF'\nassert body == {'trashed': True}\nEOF"}, []),
         ("Bash", {"command": "cd ~/NN-worktrees/t && python3 - <<'EOF'\nc.files().update(body={'trashed': True})\nEOF"}, ["Drive trash or delete"]),
+        (
+            "Bash",
+            {"command": "cd ~/NN-worktrees/t && python3 - <<'EOF'\np='src/x.py'\n(Path.home()/'.claude'/'settings.json').write_text('{}')\nEOF"},
+            ["settings, keys or schedules written"],
+        ),
         ("Bash", {"command": "cd /tmp && python3 - <<'EOF'\np='src/x.py'\nc.files().delete(fileId=x)\nEOF"}, ["Drive trash or delete"]),
         ("Write", {"file_path": "/home/u/NN-worktrees/a/src/nn/x.py", "content": "c.files().delete(fileId=x)"}, []),
         ("Read", {"file_path": "/home/u/.claude/settings.json"}, []),
