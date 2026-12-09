@@ -1,0 +1,372 @@
+"""What documentation_expert_ask and documentation_expert_refresh share: the expert's config, home folder, state,
+corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
+
+Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, build_fork_environment
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_ask"
+DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh"
+DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-sonnet-5-5"
+# Ned, 2026-12-08: past about 800K tokens, rebuild from scratch rather than keep adding diffs.
+DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 800_000
+GIT_TIMEOUT_S = 120
+WARM_BUILD_TIMEOUT_S = 600
+# List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (claude-api skill, 2026-11-03).
+MODEL_PRICES_PER_MILLION = {
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
+    "claude-opus-5-5": (4.0, 20.0, 0.20, 8.0),
+}
+
+DOCUMENTATION_EXPERT_SYSTEM_PROMPT = (
+    "You are documentation-expert, NN's headless expert on its own documentation. You hold the whole NN documentation "
+    "corpus in context: AGENTS.md, README.md and every docs/*.md file on origin/main. Other agents ask you one question "
+    "at a time. Answer only from the corpus, never from general knowledge. When a later corpus update replaced a file, "
+    "answer only from its newest version. Cite the file path and the section heading each fact comes from, with a short "
+    "exact quote. If the corpus does not answer the question, use kind not-in-docs and say what is missing. If two places "
+    "in the corpus disagree, use kind docs-conflict, answer as best you can, and quote both in conflict. Be brief."
+)
+DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["kind", "answer", "citations"],
+    "properties": {
+        "kind": {"type": "string", "enum": ["answered", "not-in-docs", "docs-conflict"]},
+        "answer": {"type": "string"},
+        "citations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["doc", "section"],
+                "properties": {"doc": {"type": "string"}, "section": {"type": "string"}, "quote": {"type": "string"}},
+            },
+        },
+        "conflict": {"type": "string"},
+    },
+}
+
+
+@dataclass(frozen=True)
+class SystemExpertConfig:
+    """One system expert: its name, the files on origin/main it reads, its brief and its answer schema."""
+
+    name: str
+    corpus_pathspecs: tuple[str, ...]
+    corpus_excluded: tuple[str, ...]
+    system_prompt: str
+    answer_schema: dict
+
+    def is_corpus_file(self, path: str) -> bool:
+        """True for a repo path a pathspec names exactly, its * matching within one folder level only."""
+        if path in self.corpus_excluded:
+            return False
+        parts = PurePosixPath(path).parts
+        return any(len(parts) == len(PurePosixPath(spec).parts) and PurePosixPath(path).match(spec) for spec in self.corpus_pathspecs)
+
+
+DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
+    name="documentation-expert",
+    corpus_pathspecs=("AGENTS.md", "README.md", "docs/*.md"),
+    corpus_excluded=("docs/export-manifest.json",),
+    system_prompt=DOCUMENTATION_EXPERT_SYSTEM_PROMPT,
+    answer_schema=DOCUMENTATION_EXPERT_ANSWER_SCHEMA,
+)
+
+
+@dataclass(frozen=True)
+class DocumentationExpertPaths:
+    """Where the expert lives; tests point these at a temporary folder."""
+
+    home: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "documentation-expert")
+    repo: Path = field(default_factory=lambda: Path.home() / "NN")
+    claude_projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+
+    @property
+    def corpus(self) -> Path:
+        return self.home / "corpus"
+
+    @property
+    def state_file(self) -> Path:
+        return self.home / "state.json"
+
+    @property
+    def lock_file(self) -> Path:
+        return self.home / "refresh.lock"
+
+    @property
+    def conflicts_file(self) -> Path:
+        return self.home / "conflicts.jsonl"
+
+    @property
+    def asks_log(self) -> Path:
+        return self.home / "asks.jsonl"
+
+    @property
+    def refresh_log(self) -> Path:
+        return self.home / "refresh.log"
+
+    def fork_paths(self) -> AgentSessionForkPaths:
+        return AgentSessionForkPaths(repo=self.repo, claude_projects=self.claude_projects)
+
+    def transcript(self, session_id: str) -> Path:
+        return self.fork_paths().project_dir(self.home) / f"{session_id}.jsonl"
+
+
+class DocumentationExpertError(Exception):
+    """An input or a called program was unusable; the message says what to do."""
+
+
+def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
+    """The flags the warm session and every fork of it share; any difference makes forks miss the prompt cache."""
+    return [
+        "--model",
+        model,
+        "--system-prompt",
+        config.system_prompt,
+        "--tools",
+        "",
+        "--setting-sources",
+        "",
+        "--json-schema",
+        json.dumps(config.answer_schema, sort_keys=True),
+    ]
+
+
+def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
+    """Changes whenever the shared flags change, so a warm session built with other flags is rebuilt, not forked."""
+    return hashlib.sha256(json.dumps(build_claude_arguments(config, model)).encode()).hexdigest()[:16]
+
+
+def read_state(paths: DocumentationExpertPaths) -> dict | None:
+    if not paths.state_file.exists():
+        return None
+    try:
+        state = json.loads(paths.state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise DocumentationExpertError(f"{paths.state_file} is unreadable ({error}); rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild") from error
+    missing = [key for key in ("warm_session_id", "corpus_commit", "model", "fingerprint") if not state.get(key)]
+    if missing:
+        raise DocumentationExpertError(f"{paths.state_file} lacks {', '.join(missing)}; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
+    return state
+
+
+def write_file_atomically(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
+        temporary.write(text)
+    os.replace(temporary.name, path)
+
+
+def write_state(paths: DocumentationExpertPaths, state: dict) -> None:
+    write_file_atomically(paths.state_file, json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+def append_json_line(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as lines:
+        lines.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+@contextmanager
+def hold_refresh_lock(paths: DocumentationExpertPaths) -> Iterator[bool]:
+    """Yield True while this process holds the refresh lock, False if another refresh holds it (never waits)."""
+    paths.home.mkdir(parents=True, exist_ok=True)
+    with paths.lock_file.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runner) -> str:
+    command = ["git", "-C", str(paths.repo), *arguments]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise DocumentationExpertError(f"{' '.join(command)} failed to run: {error}") from error
+    if done.returncode != 0:
+        raise DocumentationExpertError(f"{' '.join(command)} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    return done.stdout
+
+
+def find_latest_corpus_commit(paths: DocumentationExpertPaths, config: SystemExpertConfig, run: Runner) -> str:
+    """The newest commit on the local origin/main ref that touched the corpus (no fetch; refresh fetches)."""
+    commit = run_git(paths, ["log", "-1", "--format=%H", "origin/main", "--", *config.corpus_pathspecs], run).strip()
+    if not commit:
+        raise DocumentationExpertError(f"no commit on origin/main in {paths.repo} touches {' '.join(config.corpus_pathspecs)}")
+    return commit
+
+
+def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, commit: str, run: Runner) -> list[str]:
+    # ls-tree takes paths, not globs, so list the whole tree and filter it here.
+    names = run_git(paths, ["ls-tree", "-r", "--name-only", commit], run).splitlines()
+    files = sorted(name for name in names if config.is_corpus_file(name))
+    if not files:
+        raise DocumentationExpertError(f"commit {commit} holds no corpus files ({' '.join(config.corpus_pathspecs)})")
+    return files
+
+
+def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str, run: Runner) -> str:
+    return run_git(paths, ["show", f"{commit}:{path}"], run)
+
+
+def list_changed_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, old: str, new: str, run: Runner) -> list[tuple[str, str]]:
+    """(status letter, path) for each corpus file that differs between two commits; renames come back as a delete and an add."""
+    changes = []
+    for line in run_git(paths, ["diff", "--name-status", "--no-renames", old, new, "--", *config.corpus_pathspecs], run).splitlines():
+        status, _, path = line.partition("\t")
+        if path and config.is_corpus_file(path):
+            changes.append((status[:1], path))
+    return changes
+
+
+def format_corpus_file(path: str, text: str, note: str = "") -> str:
+    return f"\n\n===== FILE: {path}{note} =====\n\n{text}"
+
+
+def build_warm_prompt(commit: str, files: Mapping[str, str]) -> str:
+    header = (
+        f"Below is the whole NN documentation corpus: AGENTS.md, README.md and every docs/*.md file on origin/main at commit {commit[:12]}. "
+        "Read all of it now. Later you will be asked questions about it, one per turn. Reply now with kind answered, "
+        'answer "ready" and no citations.'
+    )
+    return header + "".join(format_corpus_file(path, text) for path, text in files.items())
+
+
+def build_refresh_prompt(commit: str, changed: Mapping[str, str], deleted: Sequence[str]) -> str:
+    header = (
+        f"Corpus update: origin/main is now at commit {commit[:12]}. Each file below replaces, whole, the earlier version "
+        "you read; from now on answer only from the newest version of each file and cite it."
+    )
+    if deleted:
+        header += " These files were deleted, so never cite them again: " + ", ".join(deleted) + "."
+    header += ' Reply with kind answered, answer "refreshed" and no citations.'
+    return header + "".join(format_corpus_file(path, text, " (replaces any earlier version)") for path, text in changed.items())
+
+
+def run_warm_session_build(
+    paths: DocumentationExpertPaths, config: SystemExpertConfig, model: str, prompt: str, run: Runner, environment: Mapping[str, str] = os.environ
+) -> dict:
+    """Start a new session in the expert's home with prompt as its first turn; return claude's JSON result."""
+    command = ["claude", "-p", "--output-format", "json", *build_claude_arguments(config, model)]
+    with tempfile.TemporaryDirectory() as empty_folder:
+        child_environment = build_fork_environment(environment, Path(empty_folder), allow_docs=False)
+        try:
+            done = run(command, input=prompt, capture_output=True, text=True, cwd=paths.home, env=child_environment, timeout=WARM_BUILD_TIMEOUT_S)
+        except subprocess.TimeoutExpired as error:
+            raise DocumentationExpertError(
+                f"building the warm session ran past {WARM_BUILD_TIMEOUT_S}s and was stopped; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild again"
+            ) from error
+        except OSError as error:
+            raise DocumentationExpertError(f"claude failed to run: {error}") from error
+    try:
+        result = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        result = {}
+    if done.returncode != 0 or result.get("is_error") or not result.get("session_id"):
+        raise DocumentationExpertError(f"building the warm session failed: claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+    return result
+
+
+def price_new_model_calls(transcript: Path, source_transcript: Path | None) -> float | None:
+    """Dollars the session's own model calls cost at list prices, leaving out calls it inherited from source_transcript.
+
+    claude -p's total_cost_usd for a resumed fork includes the source session's cost, so it cannot be used.
+    Returns None when the transcript is missing or names a model with no price here.
+    """
+
+    def usage_by_message(path: Path) -> dict[str, tuple[str, dict]]:
+        calls: dict[str, tuple[str, dict]] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = entry.get("message") if isinstance(entry, dict) else None
+            if entry.get("type") == "assistant" and isinstance(message, dict) and isinstance(message.get("usage"), dict) and message.get("id"):
+                calls[message["id"]] = (message.get("model", ""), message["usage"])
+        return calls
+
+    if not transcript.is_file():
+        return None
+    inherited = usage_by_message(source_transcript) if source_transcript and source_transcript.is_file() else {}
+    total = 0.0
+    for message_id, (model, usage) in usage_by_message(transcript).items():
+        if message_id in inherited or model == "<synthetic>":  # Claude Code's placeholder messages make no model call
+            continue
+        if model not in MODEL_PRICES_PER_MILLION:
+            return None
+        input_price, output_price, read_price, write_price = MODEL_PRICES_PER_MILLION[model]
+        total += (
+            int(usage.get("input_tokens") or 0) * input_price
+            + int(usage.get("output_tokens") or 0) * output_price
+            + int(usage.get("cache_read_input_tokens") or 0) * read_price
+            + int(usage.get("cache_creation_input_tokens") or 0) * write_price
+        ) / 1_000_000
+    return round(total, 4)
+
+
+def normalize_for_match(text: str) -> str:
+    """Lowercase, with Markdown escapes, emphasis marks and runs of whitespace removed, so a quote matches its source."""
+    text = text.replace("\\", "").replace("*", "").replace("`", "")
+    text = re.sub(r"[‘’]", "'", re.sub(r"[“”]", '"', text))
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def list_headings(text: str) -> list[str]:
+    return [line.lstrip("#").strip() for line in text.splitlines() if line.startswith("#")]
+
+
+def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
+    """Problems with one citation against the corpus snapshot; an empty list means it checks out.
+
+    A quote found in the doc verifies the citation; without a quote, the section must match one of the doc's headings.
+    (A quote from a page's header has no heading to match.)
+    """
+    doc = str(citation.get("doc", "")).strip().removeprefix("./")
+    path = corpus / doc
+    if not doc or ".." in Path(doc).parts or not path.is_file():
+        return [f"cites {doc or 'no doc'}, which is not in the corpus"]
+    text = path.read_text(encoding="utf-8")
+    quote = normalize_for_match(str(citation.get("quote", ""))).strip(".… ")
+    if quote:
+        return [] if quote in normalize_for_match(text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
+    section = normalize_for_match(str(citation.get("section", "")))
+    headings = [heading for heading in (normalize_for_match(line) for line in list_headings(text)) if heading]
+    if not any(section and (section in heading or heading in section) for heading in headings):
+        return [f"{doc} has no heading matching section {citation.get('section')!r}, and the citation has no quote to check"]
+    return []
+
+
+def refuse_direct_run(module_name: str, command: str) -> None:
+    """The guard every non-tool module in a tool's package ends with."""
+    print(f"{module_name} is not a tool; run {command} instead", file=sys.stderr)
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    refuse_direct_run("documentation_expert_shared", DOCUMENTATION_EXPERT_ASK_COMMAND)

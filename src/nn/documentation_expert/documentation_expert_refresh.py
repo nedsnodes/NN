@@ -1,0 +1,304 @@
+"""Bring documentation-expert's warm session up to the newest corpus on origin/main.
+
+Usage (on ned-box, from any folder):
+    uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh [--rebuild] [--dry-run]
+        [--no-fetch] [--model MODEL] [--home FOLDER]
+
+Steps (design: NN Documentation Expert__hld, section 6):
+  1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
+  2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
+     (AGENTS.md, README.md, docs/*.md);
+  3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt or
+     schema changed, or the warm context passed DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the corpus
+     into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
+  4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed files' new
+     text, and the fork becomes the new warm session;
+  5. records the new warm session in FOLDER/state.json and deletes transcripts in the expert's project folder that
+     are more than an hour old (finished asks' forks and replaced warm sessions).
+
+Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current" (exit 0, nothing to do),
+"busy" (exit 1, another refresh is running) or "error" (exit 2).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NoReturn
+
+from nn.agent_sessions.agent_session_fork import fork_agent_session, measure_transcript_context_tokens
+from nn.documentation_expert.documentation_expert_shared import (
+    DOCUMENTATION_EXPERT_CONFIG,
+    DOCUMENTATION_EXPERT_DEFAULT_MODEL,
+    DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
+    DOCUMENTATION_EXPERT_REFRESH_COMMAND,
+    DocumentationExpertError,
+    DocumentationExpertPaths,
+    Runner,
+    SystemExpertConfig,
+    build_claude_arguments,
+    build_refresh_prompt,
+    build_warm_prompt,
+    find_latest_corpus_commit,
+    fingerprint_expert,
+    hold_refresh_lock,
+    list_changed_corpus_files,
+    list_corpus_files,
+    price_new_model_calls,
+    read_file_at_commit,
+    read_state,
+    run_git,
+    run_warm_session_build,
+    write_file_atomically,
+    write_state,
+)
+
+DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME = "documentation_expert_refresh"
+DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES = {"refreshed": 0, "current": 0, "busy": 1}
+DIFF_REFRESH_TIMEOUT_S = 600
+OLD_TRANSCRIPT_AGE_S = 3600
+
+
+def choose_refresh_action(state: dict | None, target: str, fingerprint: str, rebuild: bool) -> tuple[str, str]:
+    """('rebuild' | 'diff' | 'current', why)."""
+    if rebuild:
+        return "rebuild", "--rebuild was given"
+    if state is None:
+        return "rebuild", "no warm session exists yet"
+    if state["fingerprint"] != fingerprint:
+        return "rebuild", "the model or the expert's prompt or schema changed since the warm session was built"
+    if int(state.get("context_tokens") or 0) > DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS:
+        return "rebuild", f"the warm context ({state['context_tokens']} tokens) passed {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}"
+    if state["corpus_commit"] == target:
+        return "current", f"the warm session already holds the corpus at {target[:12]}"
+    return "diff", f"the corpus changed from {state['corpus_commit'][:12]} to {target[:12]}"
+
+
+def replace_corpus_snapshot(paths: DocumentationExpertPaths, files: Mapping[str, str]) -> None:
+    """Write files as the new corpus snapshot, swapping folders so an ask never sees half of one."""
+    new = paths.home / "corpus.new"
+    old = paths.home / "corpus.old"
+    for folder in (new, old):
+        shutil.rmtree(folder, ignore_errors=True)
+    for path, text in files.items():
+        (new / path).parent.mkdir(parents=True, exist_ok=True)
+        (new / path).write_text(text, encoding="utf-8")
+    if paths.corpus.exists():
+        os.replace(paths.corpus, old)
+    os.replace(new, paths.corpus)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def rebuild_expert(paths: DocumentationExpertPaths, config: SystemExpertConfig, model: str, target: str, run: Runner, environment: Mapping[str, str]) -> dict:
+    files = {path: read_file_at_commit(paths, target, path, run) for path in list_corpus_files(paths, config, target, run)}
+    replace_corpus_snapshot(paths, files)
+    result = run_warm_session_build(paths, config, model, build_warm_prompt(target, files), run, environment)
+    transcript = paths.transcript(result["session_id"])
+    return {
+        "warm_session_id": result["session_id"],
+        "corpus_commit": target,
+        "model": model,
+        "fingerprint": fingerprint_expert(config, model),
+        "context_tokens": measure_transcript_context_tokens(transcript) if transcript.is_file() else None,
+        "corpus_files": len(files),
+        "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "cost_usd": price_new_model_calls(transcript, None),
+    }
+
+
+def diff_refresh_expert(
+    paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict, target: str, run: Runner, environment: Mapping[str, str], output: dict
+) -> dict:
+    changes = list_changed_corpus_files(paths, config, state["corpus_commit"], target, run)
+    output["changed_files"] = [f"{status} {path}" for status, path in changes]
+    deleted = [path for status, path in changes if status == "D"]
+    changed = {path: read_file_at_commit(paths, target, path, run) for status, path in changes if status != "D"}
+    new_state = {**state, "corpus_commit": target, "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"), "cost_usd": 0.0}
+    if not changes:  # only an excluded file such as docs/export-manifest.json moved
+        return new_state
+    source = paths.transcript(state["warm_session_id"])
+    if not source.is_file():
+        raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
+    fork_output: dict = {"warnings": [], "reasons": []}
+    fork_state = fork_agent_session(
+        source,
+        build_refresh_prompt(target, changed, deleted),
+        "documentation-expert-refresh",
+        paths.fork_paths(),
+        fork_output,
+        claude_arguments=build_claude_arguments(config, state["model"]),
+        cwd=paths.home,
+        timeout=DIFF_REFRESH_TIMEOUT_S,
+        run=run,
+        environment=environment,
+    )
+    if fork_state != "forked" or not fork_output.get("structured_output"):
+        reason = "; ".join(fork_output["reasons"]) or "the refresh turn returned no structured answer"
+        raise DocumentationExpertError(
+            f"the diff refresh failed ({reason}); run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} again, or with --rebuild if it fails twice"
+        )
+    snapshot = {path: (paths.corpus / path).read_text(encoding="utf-8") for path in _list_snapshot(paths)}
+    for path in deleted:
+        snapshot.pop(path, None)
+    snapshot.update(changed)
+    replace_corpus_snapshot(paths, snapshot)
+    transcript = paths.transcript(fork_output["fork_session_id"])
+    return {
+        **new_state,
+        "warm_session_id": fork_output["fork_session_id"],
+        "context_tokens": measure_transcript_context_tokens(transcript) if transcript.is_file() else state.get("context_tokens"),
+        "corpus_files": len(snapshot),
+        "cost_usd": price_new_model_calls(transcript, source),
+    }
+
+
+def _list_snapshot(paths: DocumentationExpertPaths) -> list[str]:
+    return sorted(str(path.relative_to(paths.corpus)) for path in paths.corpus.rglob("*") if path.is_file()) if paths.corpus.is_dir() else []
+
+
+def delete_old_transcripts(paths: DocumentationExpertPaths, keep_session_id: str, now: float) -> int:
+    folder = paths.fork_paths().project_dir(paths.home)
+    deleted = 0
+    for transcript in folder.glob("*.jsonl") if folder.is_dir() else []:
+        if transcript.stem != keep_session_id and now - transcript.stat().st_mtime > OLD_TRANSCRIPT_AGE_S:
+            transcript.unlink(missing_ok=True)
+            deleted += 1
+    return deleted
+
+
+def refresh_documentation_expert(
+    paths: DocumentationExpertPaths,
+    config: SystemExpertConfig,
+    model: str,
+    output: dict,
+    *,
+    rebuild: bool,
+    fetch: bool,
+    dry_run: bool,
+    run: Runner,
+    environment: Mapping[str, str],
+    clock: Callable[[], float],
+) -> str:
+    """Fill output and return its output_state; the caller holds the refresh lock."""
+    if fetch:
+        run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
+    target = find_latest_corpus_commit(paths, config, run)
+    try:
+        state = read_state(paths)
+    except DocumentationExpertError:
+        if not rebuild:
+            raise
+        state = None
+    action, why = choose_refresh_action(state, target, fingerprint_expert(config, model), rebuild)
+    output.update(action=action, why=why, corpus_commit=target, model=model)
+    if action == "current":
+        return "current"
+    if dry_run:
+        output["changed"] = True
+        output["planned_actions"] = [f"{action} the warm session to {target[:12]} ({why})", f"write {paths.state_file}"]
+        return "refreshed"
+    new_state = (
+        rebuild_expert(paths, config, model, target, run, environment)
+        if action == "rebuild"
+        else diff_refresh_expert(paths, config, state, target, run, environment, output)
+    )
+    write_state(paths, new_state)
+    write_file_atomically(
+        paths.home / "README.txt", f"documentation-expert's home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n"
+    )
+    output.update(
+        changed=True, warm_session_id=new_state["warm_session_id"], context_tokens=new_state.get("context_tokens"), cost_usd=new_state.get("cost_usd")
+    )
+    output["old_transcripts_deleted"] = delete_old_transcripts(paths, new_state["warm_session_id"], clock())
+    return "refreshed"
+
+
+class DocumentationExpertRefreshArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME}: error: {message}\n")
+
+
+def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
+    parser = DocumentationExpertRefreshArgumentParser(
+        prog=DOCUMENTATION_EXPERT_REFRESH_COMMAND,
+        allow_abbrev=False,
+        description=(
+            "Exit 0 if documentation-expert now holds the newest corpus on origin/main, 1 if another refresh is running, "
+            "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs."
+        ),
+    )
+    parser.add_argument("--rebuild", action="store_true", help="build a fresh warm session from the whole corpus")
+    parser.add_argument("--dry-run", action="store_true", help="report what would run; no model call, no writes")
+    parser.add_argument("--no-fetch", action="store_true", help="use ~/NN's origin/main as it is, without git fetch")
+    parser.add_argument(
+        "--model",
+        default=DOCUMENTATION_EXPERT_DEFAULT_MODEL,
+        help=f"the expert's model (default {DOCUMENTATION_EXPERT_DEFAULT_MODEL}); a change forces a rebuild",
+    )
+    parser.add_argument(
+        "--home",
+        type=Path,
+        help="the expert's home folder (default ~/.local/state/nn-agents/documentation-expert); another folder makes a separate expert, for tests",
+    )
+    return parser
+
+
+def print_refresh_output(output: dict, summary: str | None = None) -> int:
+    if summary is not None:
+        print(f"{DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
+    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES.get(output["output_state"], 2)
+
+
+def main(
+    arguments: Sequence[str],
+    paths: DocumentationExpertPaths | None = None,
+    run: Runner = subprocess.run,
+    environment: Mapping[str, str] = os.environ,
+    clock: Callable[[], float] = time.time,
+) -> int:
+    args = build_documentation_expert_refresh_parser().parse_args(arguments)
+    paths = paths or (DocumentationExpertPaths(home=args.home) if args.home else DocumentationExpertPaths())
+    output: dict = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "reasons": [], "warnings": []}
+    try:
+        with hold_refresh_lock(paths) as held:
+            if not held:
+                output["output_state"] = "busy"
+                output["reasons"].append(f"another refresh holds {paths.lock_file}; nothing to do, it will finish the job")
+                return print_refresh_output(output)
+            try:
+                output["output_state"] = refresh_documentation_expert(
+                    paths,
+                    DOCUMENTATION_EXPERT_CONFIG,
+                    args.model,
+                    output,
+                    rebuild=args.rebuild,
+                    fetch=not args.no_fetch,
+                    dry_run=args.dry_run,
+                    run=run,
+                    environment=environment,
+                    clock=clock,
+                )
+            except DocumentationExpertError as error:
+                output["reasons"].append(str(error))
+                return print_refresh_output(output, f"error: {error}")
+        return print_refresh_output(output)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = f"unexpected {type(error).__name__}: {error}. Run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild once; if it fails the same way, tell documentation-manager."
+        output.update(output_state="error", reasons=[*output["reasons"], reason])
+        return print_refresh_output(output, f"error: {reason}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
