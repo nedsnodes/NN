@@ -345,3 +345,70 @@ def test_helper_restart_finding_agent_already_running_is_not_a_failure(paths) ->
 
     code, lines = _helper(paths, run, hand_off=True)
     assert code == 0 and "already running" in lines[-1] and not any("entry-post" in c for c in world.calls)
+
+
+def _test_config(tmp_path: Path) -> Path:
+    config = tmp_path / "nn-agents__test.json"
+    config.write_text(json.dumps({"folder_id": "TEST-FOLDER", "scratchpad_id": "TEST-SCRATCH"}), encoding="utf-8")
+    return config
+
+
+def _world_on_test_drive(world: FakeWorld):
+    """Serve the test folder and test scratchpad; any call naming the real Drive IDs fails the test."""
+
+    def run(cmd, **kw):
+        cmd = list(cmd)
+        assert "FOLDER" not in cmd and "SCRATCH" not in cmd, f"used the default config's Drive IDs: {cmd}"
+        translated = ["FOLDER" if a == "TEST-FOLDER" else "SCRATCH" if a == "TEST-SCRATCH" else a for a in cmd]
+        world.calls.append(cmd)
+        return world(translated, **kw)
+
+    return run
+
+
+def test_config_option_reaches_the_park_checks_and_the_helper(paths, capsys, tmp_path, monkeypatch) -> None:
+    """--config feeds the checks, is passed on to the detached helper, and the helper reads and alerts on its scratchpad."""
+    test_config = _test_config(tmp_path)
+    world = FakeWorld(start_fails=True)
+    run = _world_on_test_drive(world)
+    code = main(["trial", "mac-claude", "--config", str(test_config)], paths=paths, run=run, python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["output_state"] == "parking"
+    assert any("list-folder" in c and "TEST-FOLDER" in c for c in world.calls)
+    helper_argv = out["helper_command"][out["helper_command"].index("-m") + 2 :]
+    assert helper_argv[helper_argv.index("--config") + 1] == str(test_config)
+
+    real_helper = run_named_agent_park_helper
+    monkeypatch.setattr(
+        "nn.named_agents.named_agent_park.run_named_agent_park_helper",
+        lambda *a, **kw: real_helper(*a, **{**kw, "sleep": lambda s: None}),
+    )
+    world.calls.clear()
+    assert main(helper_argv, paths=paths, run=run) == 2  # the late entry's restart fails, so the helper alerts
+    assert any("read" in c and "TEST-SCRATCH" in c for c in world.calls)
+    post = next(c for c in world.calls if "entry-post" in c)
+    assert post[post.index("entry-post") + 1] == "TEST-SCRATCH"
+
+
+def test_without_config_option_the_helper_gets_the_default_config(paths, capsys) -> None:
+    _, out, _ = _main(paths, FakeWorld(), capsys)
+    helper = out["helper_command"]
+    assert helper[helper.index("--config") + 1] == str(paths.config)
+
+
+def test_config_option_expands_home_and_makes_the_path_absolute(paths, capsys, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _test_config(tmp_path)
+    world = FakeWorld()
+    code = main(["trial", "mac-claude", "--config", "~/nn-agents__test.json"], paths=paths, run=_world_on_test_drive(world), python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0
+    helper = out["helper_command"]
+    assert helper[helper.index("--config") + 1] == str(tmp_path / "nn-agents__test.json")
+
+
+def test_missing_config_option_file_is_an_error_naming_it(paths, capsys, tmp_path) -> None:
+    missing = tmp_path / "nowhere.json"
+    code = main(["trial", "mac-claude", "--config", str(missing)], paths=paths, run=FakeWorld(), python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["output_state"] == "error" and str(missing) in out["reasons"][0]
