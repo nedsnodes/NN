@@ -5,6 +5,9 @@ from pathlib import Path
 import pytest
 
 from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write import (
+    COLD_READ_READERS,
+    COLD_READ_ZERO_CONTEXT_PACK_TEXT,
+    ColdReadChangeListWriteError,
     ColdReadTarget,
     add_sentence_ids,
     build_change_list,
@@ -13,6 +16,7 @@ from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write impo
     locate_anchor,
     run_cold_read_change_list_write_cli,
     visible_text_from_gdocs_read,
+    zero_context_prompt,
 )
 
 DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
@@ -216,3 +220,46 @@ def test_bad_model_is_a_usage_error(tmp_path):
     with pytest.raises(SystemExit) as exc:
         _cli(tmp_path, ["--file", "x", "--model", "-bad"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
+def test_zero_context_brief_names_no_standing_context(reader):
+    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
+    brief = build_cold_read_brief(reader, target, zero_context=True)
+    for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN Naming Rules"):
+        assert word not in brief
+    assert "no standing context" in brief or "no repo, no glossary" in brief
+    assert "Alpha beta gamma." in brief
+
+
+def test_zero_context_swap_that_no_longer_matches_is_an_error():
+    with pytest.raises(ColdReadChangeListWriteError, match="update COLD_READ_ZERO_CONTEXT_SWAPS"):
+        zero_context_prompt("defect-hunt", "a prompt that was rewritten")
+
+
+def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, capsys):
+    packs = []
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Eta theta iota", "problem": "unclear"}])})
+
+    def run(recipe, pack, brief, *, cwd, pack_dir):
+        packs.append(pack.text)
+        return jr(recipe, pack, brief, cwd=cwd, pack_dir=pack_dir)
+
+    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--zero-context"], job_runner=run)
+    assert code == 1
+    assert packs == [COLD_READ_ZERO_CONTEXT_PACK_TEXT]
+    assert json.loads(capsys.readouterr().out)["context"] == "zero"
+    assert json.loads(out.read_text())[0]["text"] == "Cold read (fast-clarify, zero-context): unclear"
+
+
+def test_default_run_sends_the_minimal_context_pack(tmp_path, capsys):
+    packs = []
+
+    def run(recipe, pack, brief, *, cwd, pack_dir):
+        packs.append(pack.text)
+        return _answered([])
+
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=run)
+    assert code == 0
+    assert "===== FILE: AGENTS.md =====" in packs[0]
+    assert json.loads(capsys.readouterr().out)["context"] == "minimal"
