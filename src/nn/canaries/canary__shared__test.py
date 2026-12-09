@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,8 +13,12 @@ from nn.canaries.canary__shared import (
     CanaryNoAnswer,
     canary_github_accounts,
     parse_gh_include_output,
+    read_canary_doc_settings,
     validate_github_token,
     validate_live_suite_stamp_age,
+    validate_mcp_whoami,
+    validate_nn_gdocs_accounts,
+    validate_nn_gdocs_doc_round_trip,
 )
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
@@ -142,3 +147,184 @@ def test_an_unreadable_stamp_fails(tmp_path) -> None:
     (tmp_path / "folder.last-run").mkdir()
     with pytest.raises(CanaryFailed, match="can't read"):
         validate_live_suite_stamp_age("suite", tmp_path / "folder.last-run", NOW)
+
+
+class FakeNnGdocs:
+    """nn-gdocs over a one-doc store; fail_on makes one subcommand answer like nn-gdocs does on an error."""
+
+    def __init__(self, *, fail_on: str | None = None, failure: str = "HTTP 503 backendError", accounts=None, replace_appends: bool = False):
+        self.body, self.fail_on, self.failure, self.replace_appends = "Canary baseline old.", fail_on, failure, replace_appends
+        self.accounts = accounts if accounts is not None else [{"account": "claude", "status": "ok"}]
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[3:]
+        self.calls.append(args)
+        if args[0] == self.fail_on:
+            return subprocess.CompletedProcess(cmd, 2, json.dumps({"output_state": "error"}), f"nn-gdocs: {self.failure}")
+        if args[0] == "auth":
+            return self._ok(cmd, accounts=self.accounts)
+        if args[0] == "read":
+            return self._ok(cmd, revision_id="REV", text=f"Index: x\n\n{self.body}")
+        if args[0] == "edit-replace-all":
+            assert args[args.index("--expected-revision-id") + 1] == "REV"
+            text = args[args.index("--text") + 1]
+            self.body = f"{self.body}\n{text}" if self.replace_appends else text
+        elif args[0] == "edit-append":
+            self.body += args[args.index("--text") + 1]
+        elif args[0] == "entry-post":
+            self.body += f"\n[2026-12-08 07:00 PST — {args[3]} → {args[5]}] {args[6]}"
+        return self._ok(cmd)
+
+    @staticmethod
+    def _ok(cmd, **fields):
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "ok", **fields}), "")
+
+
+def test_the_doc_round_trip_passes_and_replaces_the_body(tmp_path) -> None:
+    fake = FakeNnGdocs()
+    validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
+    assert "old" not in fake.body and [call[0] for call in fake.calls] == ["read", "edit-replace-all", "edit-append", "entry-post", "read"]
+    validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S2", fake)
+    assert "S1" not in fake.body
+
+
+@pytest.mark.parametrize(
+    ("fake", "kind", "needle"),
+    [
+        (FakeNnGdocs(fail_on="edit-append"), CanaryNoAnswer, "HTTP 503"),
+        (FakeNnGdocs(fail_on="read", failure="HTTP 429 rate"), CanaryNoAnswer, "HTTP 429"),
+        (FakeNnGdocs(fail_on="entry-post", failure="Read timed out"), CanaryNoAnswer, "timed out"),
+        (FakeNnGdocs(fail_on="read", failure="HTTP 404 NOT_FOUND"), CanaryFailed, "HTTP 404"),
+        (FakeNnGdocs(fail_on="edit-replace-all", failure="invalid_grant: token revoked"), CanaryFailed, "invalid_grant"),
+        (FakeNnGdocs(replace_appends=True), CanaryFailed, "more than one baseline"),
+    ],
+)
+def test_doc_round_trip_outages_are_no_answer_and_other_errors_fail(tmp_path, fake, kind, needle) -> None:
+    with pytest.raises(kind, match=needle):
+        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
+
+
+def test_a_write_that_doesnt_show_in_the_read_fails(tmp_path) -> None:
+    fake = FakeNnGdocs()
+    original = fake.__call__
+
+    def losing_appends(cmd, **kwargs):
+        answer = original(cmd, **kwargs)
+        if cmd[3] == "edit-append":
+            fake.body = fake.body.replace("Canary append S1.", "")
+        return answer
+
+    with pytest.raises(CanaryFailed, match="doesn't show the append"):
+        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", losing_appends)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        subprocess.CompletedProcess([], 0, "not json", ""),
+        subprocess.CompletedProcess([], 0, json.dumps({"output_state": "ok"}), ""),
+    ],
+)
+def test_a_read_without_a_revision_or_json_fails(tmp_path, answer) -> None:
+    with pytest.raises(CanaryFailed):
+        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", lambda cmd, **kwargs: answer)
+
+
+@pytest.mark.parametrize("error", [OSError("no nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 120)])
+def test_nn_gdocs_that_fails_to_run_is_no_answer(tmp_path, error) -> None:
+    def run(cmd, **kwargs):
+        raise error
+
+    with pytest.raises(CanaryNoAnswer, match="failed to run"):
+        validate_nn_gdocs_accounts(tmp_path / "nn-gdocs", run)
+
+
+def test_accounts_must_all_be_logged_in(tmp_path) -> None:
+    assert validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs()) == ["claude"]
+    with pytest.raises(CanaryFailed, match="codex: expired"):
+        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(accounts=[{"account": "claude", "status": "ok"}, {"account": "codex", "status": "expired"}]))
+    with pytest.raises(CanaryFailed, match="lists no accounts"):
+        validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(accounts=[]))
+
+
+FAKE_MCP_SERVER = """
+import json, os, sys
+mode = os.environ.get("FAKE_MODE", "ok")
+for line in sys.stdin:
+    message = json.loads(line)
+    if mode == "exit":
+        sys.exit(3)
+    if mode == "hang":
+        continue
+    if message.get("method") == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": {"protocolVersion": "2025-06-18"}}), flush=True)
+    elif message.get("method") == "tools/call":
+        if mode == "garbage":
+            print("not json", flush=True)
+            continue
+        if mode == "rpc_error":
+            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "no such tool"}}), flush=True)
+            continue
+        answer = {"output_state": "ok", "account": os.environ["NN_GDOCS_ACCOUNT"]}
+        if mode == "outage":
+            answer = {"output_state": "error", "reasons": ["HTTP 503"]}
+        result = {"content": [{"type": "text", "text": json.dumps(answer)}], "isError": mode == "outage"}
+        if mode != "text_only":
+            result["structuredContent"] = answer
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+
+
+def _mcp(tmp_path: Path, monkeypatch, mode: str) -> list[str]:
+    server = tmp_path / "fake_mcp_server.py"
+    server.write_text(FAKE_MCP_SERVER, encoding="utf-8")
+    monkeypatch.setenv("FAKE_MODE", mode)
+    return [sys.executable, "-I", str(server)]
+
+
+@pytest.mark.parametrize("mode", ["ok", "text_only"])
+def test_the_mcp_server_answering_whoami_passes(tmp_path, monkeypatch, mode) -> None:
+    validate_mcp_whoami(_mcp(tmp_path, monkeypatch, mode), "claude", timeout=20)
+
+
+@pytest.mark.parametrize(
+    ("mode", "kind", "needle"),
+    [
+        ("exit", CanaryFailed, "exited"),
+        ("garbage", CanaryFailed, "isn't JSON"),
+        ("rpc_error", CanaryFailed, "no such tool"),
+        ("outage", CanaryNoAnswer, "HTTP 503"),
+        ("hang", CanaryNoAnswer, "didn't answer initialize"),
+    ],
+)
+def test_mcp_server_problems(tmp_path, monkeypatch, mode, kind, needle) -> None:
+    with pytest.raises(kind, match=needle):
+        validate_mcp_whoami(_mcp(tmp_path, monkeypatch, mode), "claude", timeout=2)
+
+
+def test_an_mcp_answer_for_another_account_fails(tmp_path, monkeypatch) -> None:
+    command = _mcp(tmp_path, monkeypatch, "ok")
+    monkeypatch.setattr("nn.canaries.canary__shared.call_mcp_server_whoami", lambda *a: {"structuredContent": {"output_state": "ok", "account": "agy"}})
+    with pytest.raises(CanaryFailed, match="didn't answer ok"):
+        validate_mcp_whoami(command, "claude")
+
+
+def test_an_mcp_server_that_cant_start_fails(tmp_path) -> None:
+    with pytest.raises(CanaryFailed, match="can't start"):
+        validate_mcp_whoami([str(tmp_path / "absent")], "claude")
+
+
+def test_canary_doc_settings_are_read_from_the_test_config(tmp_path) -> None:
+    config = tmp_path / "nn-agents__test.json"
+    config.write_text(json.dumps({"canary_doc_id": "DOC"}), encoding="utf-8")
+    assert read_canary_doc_settings(config) == ("DOC", "claude")
+
+
+@pytest.mark.parametrize("text", [None, "not json", json.dumps({}), json.dumps([1]), json.dumps({"canary_doc_id": ""}), json.dumps({"canary_doc_id": 7})])
+def test_a_missing_or_bad_canary_doc_setting_fails(tmp_path, text) -> None:
+    config = tmp_path / "nn-agents__test.json"
+    if text is not None:
+        config.write_text(text, encoding="utf-8")
+    with pytest.raises(CanaryFailed):
+        read_canary_doc_settings(config)

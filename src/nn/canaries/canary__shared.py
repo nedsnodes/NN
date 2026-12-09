@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import re
 import subprocess
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -120,3 +124,146 @@ def validate_live_suite_stamp_age(suite: str, stamp: Path, now: datetime) -> Non
             f"live suite {suite} last ran {age_days:.1f} days ago ({text}); check systemctl --user status nn-live-tests.timer and "
             f"~/.local/state/nn-tests/live_test_timer.json on ned-box"
         )
+
+
+CANARY_NN_GDOCS_TIMEOUT_S = 120
+CANARY_MCP_TIMEOUT_S = 60
+CANARY_DOCS_SENDER = "canary-tests-run"
+# An outage, not a verdict: a Google 5xx or 429, or a network failure.
+CANARY_DOCS_OUTAGE_PATTERN = re.compile(
+    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known", re.IGNORECASE
+)
+
+
+def run_nn_gdocs_for_canary(nn_gdocs: Path, account: str, arguments: Sequence[str], run: Runner) -> dict:
+    """Run one nn-gdocs command and return its JSON; an outage raises CanaryNoAnswer, anything else CanaryFailed."""
+    what = f"nn-gdocs {arguments[0]}"
+    try:
+        completed = run([str(nn_gdocs), "--account", account, *arguments], capture_output=True, text=True, timeout=CANARY_NN_GDOCS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CanaryNoAnswer(f"{what} failed to run: {type(error).__name__}: {error}") from None
+    detail = " ".join((completed.stderr or completed.stdout).split())[-300:]
+    try:
+        output = json.loads(completed.stdout)
+    except ValueError:
+        output = None
+    if completed.returncode == 0 and isinstance(output, dict) and output.get("output_state") == "ok":
+        return output
+    kind = CanaryNoAnswer if CANARY_DOCS_OUTAGE_PATTERN.search(detail) else CanaryFailed
+    raise kind(f"{what} exited {completed.returncode}: {detail}")
+
+
+def validate_nn_gdocs_accounts(nn_gdocs: Path, run: Runner) -> list[str]:
+    """Every nn-gdocs account on this machine must have a working login; return their names."""
+    output = run_nn_gdocs_for_canary(nn_gdocs, "claude", ["auth", "status"], run)
+    accounts = output.get("accounts")
+    if not isinstance(accounts, list) or not accounts:
+        raise CanaryFailed(f"nn-gdocs auth status lists no accounts: {json.dumps(output)[:300]}")
+    broken = [f"{entry.get('account')}: {entry.get('status')}" for entry in accounts if not isinstance(entry, dict) or entry.get("status") != "ok"]
+    if broken:
+        raise CanaryFailed(f"nn-gdocs logins not ok: {'; '.join(broken)}. Run nn-gdocs auth login ACCOUNT on ned-box")
+    return [entry["account"] for entry in accounts]
+
+
+def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, stamp: str, run: Runner) -> None:
+    """Rewrite the canary doc's body, append to it and post an entry, then read all three back.
+
+    The body below the doc's horizontal rule is replaced on every run, so the doc doesn't grow.
+    """
+    revision = run_nn_gdocs_for_canary(nn_gdocs, account, ["read", doc_id], run).get("revision_id")
+    if not isinstance(revision, str) or not revision:
+        raise CanaryFailed(f"nn-gdocs read {doc_id} returned no revision_id")
+    texts = {"baseline": f"Canary baseline {stamp}.", "append": f"Canary append {stamp}.", "entry": f"Canary entry {stamp}."}
+    run_nn_gdocs_for_canary(nn_gdocs, account, ["edit-replace-all", doc_id, "--text", texts["baseline"], "--expected-revision-id", revision], run)
+    run_nn_gdocs_for_canary(nn_gdocs, account, ["edit-append", doc_id, "--text", texts["append"]], run)
+    entry_post = ["entry-post", doc_id, "--from", CANARY_DOCS_SENDER, "--to", CANARY_DOCS_SENDER, texts["entry"]]
+    run_nn_gdocs_for_canary(nn_gdocs, account, entry_post, run)
+    text = run_nn_gdocs_for_canary(nn_gdocs, account, ["read", doc_id], run).get("text")
+    if not isinstance(text, str):
+        raise CanaryFailed(f"nn-gdocs read {doc_id} returned no text")
+    missing = [name for name, expected in texts.items() if expected not in text]
+    if missing:
+        raise CanaryFailed(f"after writing the canary doc {doc_id}, a read doesn't show the {', '.join(missing)}: ...{text[-300:]!r}")
+    if text.count("Canary baseline") != 1:
+        raise CanaryFailed(f"the canary doc {doc_id} holds more than one baseline, so edit-replace-all no longer replaces the body below the rule")
+
+
+def call_mcp_server_whoami(command: Sequence[str], environment: dict[str, str], timeout: float = CANARY_MCP_TIMEOUT_S) -> dict:
+    """Start an MCP server over stdio, initialize it, call gdocs_whoami, and return the call's result."""
+    deadline = time.monotonic() + timeout
+    try:
+        server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=environment)
+    except OSError as error:
+        raise CanaryFailed(f"can't start the MCP server {command[0]}: {error}") from None
+    replies: queue.Queue[str | None] = queue.Queue()
+
+    def read_replies() -> None:
+        for line in server.stdout:
+            replies.put(line)
+        replies.put(None)
+
+    threading.Thread(target=read_replies, daemon=True).start()
+
+    def send(message: dict) -> None:
+        server.stdin.write(json.dumps(message) + "\n")
+        server.stdin.flush()
+
+    def reply_to(request_id: int, what: str) -> dict:
+        while True:
+            try:
+                line = replies.get(timeout=max(deadline - time.monotonic(), 0))
+            except queue.Empty:
+                raise CanaryNoAnswer(f"the MCP server didn't answer {what} within {timeout:.0f}s") from None
+            if line is None:
+                raise CanaryFailed(f"the MCP server exited (code {server.poll()}) before answering {what}")
+            try:
+                message = json.loads(line)
+            except ValueError:
+                raise CanaryFailed(f"the MCP server wrote a line that isn't JSON: {line[:200]!r}") from None
+            if isinstance(message, dict) and message.get("id") == request_id:
+                if "error" in message:
+                    raise CanaryFailed(f"the MCP server answered {what} with an error: {json.dumps(message['error'])[:300]}")
+                return message.get("result") or {}
+
+    try:
+        client = {"name": "canary-tests-run", "version": "1"}
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}})
+        reply_to(1, "initialize")
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "gdocs_whoami", "arguments": {}}})
+        return reply_to(2, "tools/call gdocs_whoami")
+    except (BrokenPipeError, OSError) as error:
+        raise CanaryFailed(f"the MCP server closed its input early: {error}") from None
+    finally:
+        server.kill()
+        server.wait(timeout=10)
+
+
+def validate_mcp_whoami(command: Sequence[str], account: str, timeout: float = CANARY_MCP_TIMEOUT_S) -> None:
+    """The nn-gdocs MCP server, started as Claude Code starts it, must answer gdocs_whoami for account."""
+    environment = {**os.environ, "NN_GDOCS_ACCOUNT": account}
+    result = call_mcp_server_whoami(command, environment, timeout)
+    text = json.dumps(result)
+    if result.get("isError"):
+        kind = CanaryNoAnswer if CANARY_DOCS_OUTAGE_PATTERN.search(text) else CanaryFailed
+        raise kind(f"gdocs_whoami over MCP failed for {account}: {text[:300]}")
+    answer = result.get("structuredContent")
+    if not isinstance(answer, dict):
+        try:
+            answer = json.loads(result["content"][0]["text"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            answer = {}
+    if not isinstance(answer, dict) or answer.get("output_state") != "ok" or answer.get("account") != account:
+        raise CanaryFailed(f"gdocs_whoami over MCP didn't answer ok for {account}: {text[:300]}")
+
+
+def read_canary_doc_settings(test_config: Path) -> tuple[str, str]:
+    """The canary doc's ID and the nn-gdocs account that writes it, from the test config."""
+    try:
+        config = json.loads(test_config.read_text(encoding="utf-8"))
+        doc_id, account = config["canary_doc_id"], config.get("nn_gdocs_account", "claude")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise CanaryFailed(f"can't read canary_doc_id from {test_config}: {type(error).__name__}: {error}") from None
+    if not isinstance(doc_id, str) or not doc_id or not isinstance(account, str) or not account:
+        raise CanaryFailed(f"{test_config} needs canary_doc_id (and nn_gdocs_account, if set) as non-empty strings")
+    return doc_id, account
