@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, main, measure_fork_own_usage
-from nn.maintenance.transcript_sweep.transcript_sweep import price_turn
+from nn.claude_api_price__shared import price_turn
 
 SOURCE_ID = "11111111-2222-3333-4444-555555555555"
 TRANSCRIPT_LINES = [
