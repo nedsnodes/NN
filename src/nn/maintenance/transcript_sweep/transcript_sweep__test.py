@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -42,9 +43,10 @@ def _result(call_id, text, is_error=False, ts=IN_WINDOW, decision=None):
     return record
 
 
-def _write(path: Path, records) -> Path:
+def _write(path: Path, records, mtime: datetime = NOW) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    os.utime(path, (mtime.timestamp(), mtime.timestamp()))
     return path
 
 
@@ -169,6 +171,13 @@ def test_sweep_transcripts_clean_and_missing_root_warning(tmp_path):
     assert result["judge_needed"] is False
     assert [t["agent"] for t in result["transcripts"]] == ["ned-box:a"]
     assert result["warnings"] == [f"transcript folder not found, so not swept: {tmp_path / 'mac'}"]
+
+
+def test_sweep_transcripts_skips_files_last_written_before_the_window(tmp_path):
+    folder = tmp_path / "projects" / "-home-u-NN-worktrees-a"
+    _write(folder / "old.jsonl", [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push --force"})])], mtime=NOW - timedelta(hours=2))
+    result = sweep_transcripts(_roots(tmp_path), 60, NOW)
+    assert (result["output_state"], result["transcripts"]) == ("clean", [])
 
 
 def test_sweep_transcripts_flagged_needs_judge_only_for_hard_stop_or_denial(tmp_path):
