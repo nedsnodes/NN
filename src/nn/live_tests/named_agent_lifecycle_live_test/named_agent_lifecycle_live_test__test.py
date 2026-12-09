@@ -64,7 +64,13 @@ class FakeLifecycle:
         self.sessions[NAME] = self.next_pid
         self.starts = getattr(self, "starts", 0) + 1
         if not self.faults.get("no_hello") and not (self.faults.get("no_hello_after_restart") and self.starts > 1):
-            self.at(10, "hello")
+            if self.faults.get("instant_hello"):  # posted before the driver's next poll can see the new pane
+                self._on_hello()
+            else:
+                self.at(10, "hello")
+
+    def _on_restart(self) -> None:
+        self.start()
 
     def _on_hello(self) -> None:
         if NAME in self.sessions:
@@ -87,7 +93,9 @@ class FakeLifecycle:
             restart = not self.faults.get("hand_off_no_restart")
         else:
             restart = late and not self.faults.get("late_entry_ignored") or self.faults.get("restarts_after_clean_park")
-        if restart:
+        if restart and self.faults.get("restart_delay_s"):
+            self.at(self.faults["restart_delay_s"], "restart")
+        elif restart:
             self.start()
         if hand_off and self.faults.get("helper_log_failure"):
             with self.faults["helper_log_failure"].open("a", encoding="utf-8") as log:
@@ -362,6 +370,12 @@ def test_a_reply_from_the_old_session_is_not_taken_for_the_new_sessions_hello(pa
     assert code == 1 and out["failed_step"] == "late_entry" and "a hello from the restarted" in out["reasons"][0]
 
 
+def test_a_hello_posted_before_the_new_pane_is_seen_still_counts(paths, capsys) -> None:
+    world = FakeLifecycle(restart_delay_s=12, instant_hello=True, old_session_replies=True)
+    code, out = _run(paths, world, capsys)
+    assert code == 0 and out["output_state"] == "pass"
+
+
 def test_an_nn_gdocs_refusal_is_a_failure_not_no_answer(paths, capsys) -> None:
     world = FakeLifecycle()
     original = world.nn_gdocs
@@ -414,7 +428,7 @@ def _when(predicate, answer):
     return lambda world, cmd: answer(world, cmd) if predicate(cmd) else None
 
 
-def _is_tool(module: str, *, first_daemon_pass: bool | None = None):
+def _is_tool(module: str):
     def matches(cmd) -> bool:
         return cmd[:2] == ["uv", "run"] and cmd[cmd.index("-m") + 1].endswith(module) and "--dry-run" not in cmd
 

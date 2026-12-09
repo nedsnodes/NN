@@ -100,8 +100,9 @@ def test_a_suite_that_doesnt_pass_is_recorded_as_attempted_and_exits_1(paths, ca
 
 def test_busy_leaves_the_record_so_the_next_tick_tries_again(paths, capsys) -> None:
     _state(paths)
-    code, _ = _run(paths, FakeGitAndSuite(outcome="busy"), capsys)
-    assert code == 1 and json.loads(paths.state.read_text(encoding="utf-8"))[SUITE]["last_attempted_sha"] == "a" * 40
+    code, out = _run(paths, FakeGitAndSuite(outcome="busy"), capsys)
+    assert code == 0 and out["output_state"] == "not_due" and out["changed"] is False and out["suites"][SUITE]["outcome"] == "busy"
+    assert json.loads(paths.state.read_text(encoding="utf-8"))[SUITE]["last_attempted_sha"] == "a" * 40
 
 
 def test_dry_run_reports_and_runs_nothing(paths, capsys) -> None:

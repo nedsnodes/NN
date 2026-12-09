@@ -13,8 +13,9 @@ picks the SHA and keeps its own state in ~/.local/state/nn-tests/live_test_timer
 
 Output is one JSON object on stdout. output_state: "not_due" (nothing to do), "due" (--dry-run only: a suite
 would run), "passed" (the suite ran and passed),
-"not_passed" (it ran and reported fail, no_answer, busy or error; the suite has already alerted where it should)
-or "error" (this job couldn't decide: git, its state file, or the suite's output). Exit 0 for not_due, due and
+"not_passed" (it ran and reported fail, no_answer or error; the suite has already alerted where it should)
+or "error" (this job couldn't decide: git, its state file, or the suite's output). A suite that reports busy (another
+run holds its lock) ran nothing: the job records nothing and the next tick tries again. Exit 0 for not_due, due and
 passed, 1 for not_passed, 2 for error. --dry-run fetches and reports what it would run, and runs nothing.
 """
 
@@ -150,10 +151,9 @@ def run_live_test_timer(paths: LiveTestTimerPaths, run: Runner, clock: Callable[
         result = run_live_test_suite(suite, main_sha, run, python)
         outcome = result["output_state"]
         output["suites"][suite.name] = {"due": True, "reason": reason, "outcome": outcome, "reasons": result.get("reasons", [])}
-        output["changed"] = True
-        if outcome == "busy":  # another run holds the lock: leave the record, so the next tick tries again
-            output["output_state"] = "not_passed"
+        if outcome == "busy":  # another run holds the lock: nothing ran or was recorded, so the next tick tries again
             continue
+        output["changed"] = True
         record = {**record, "last_attempted_sha": main_sha, "last_run_at": started, "last_outcome": outcome}
         if outcome == "pass":
             record["last_passed_sha"] = main_sha
