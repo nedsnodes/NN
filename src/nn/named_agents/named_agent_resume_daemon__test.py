@@ -251,8 +251,8 @@ def test_cooldown_and_hourly_caps_keep_wakes_pending_and_deliver_when_window_cle
         ("blocked", "agent-b", "rate_limited_agent"),
         ("woke", "agent-b", None),
     ]
-    assert any("cooldown" in title for title, _ in alerts)
-    assert any("rate-limited agent-b" in title for title, _ in alerts)
+    # Cooldown and hourly caps are self-clearing deferrals: logged only, never alerted to nn-leader.
+    assert alerts == []
     assert "cooldown active" in err
     assert "reached 2 starts/hour" in err
 
@@ -288,12 +288,62 @@ def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path
         ("woke", "agent-b", None),
         ("halted", "agent-c", "daily_cap_reached"),
     ]
-    assert any("global hourly cap" in title for title, _ in alerts)
-    assert any("daily cap" in title for title, _ in alerts)
-    assert "daily start cap" in err
+    # Global hourly cap is self-clearing (no alert); daily cap halts and alerts with resume instructions.
+    assert len(alerts) == 1 and "daily cap" in alerts[0][0]
+    assert "wait out the 24-hour window or clear global_wake_timestamps" in alerts[0][1]
+    assert "wait out the 24-hour window or clear global_wake_timestamps" in err
     # Pending wake for agent-c is preserved in saved state when halted.
     saved = json.loads(state_file.read_text(encoding="utf-8"))
     assert "agent-c" in saved["pending_wakes"]
+
+
+def test_mid_tick_error_after_start_saves_state_and_prevents_double_wake_on_restart(tmp_path: Path) -> None:
+    """If tmux errors mid-tick right after waking agent-a, state is already saved so a restart never wakes agent-a twice."""
+    agents = ["agent-a", "agent-b"]
+    cfg = _make_config(agents, max_live=5, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    state_file = tmp_path / "mid-tick-state.json"
+
+    base_tmux = _FakeTmuxRunner()
+    fail_on_b_park = [True]
+
+    def flaky_tmux(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        if fail_on_b_park[0] and cmd[:3] == ["tmux", "has-session", "-t"] and cmd[3] == "=agent-b-park":
+            raise OSError("tmux socket hiccup")
+        return base_tmux(cmd, **kw)
+
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Wake both.\n"
+    rc1, ev1, err1 = _drive_daemon(
+        [t0, t1],
+        config=cfg,
+        paths=paths,
+        tmux=flaky_tmux,  # type: ignore[arg-type]
+        times=[970.0, 1000.0],
+        state_file=state_file,
+    )
+    assert rc1 == 0
+    assert [(e["kind"], e["agent"]) for e in ev1] == [("woke", "agent-a")]
+    assert "tmux socket hiccup" in err1
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "agent-a" in saved["wake_timestamps"] and len(saved["global_wake_timestamps"]) == 1
+    assert "agent-a" not in saved["pending_wakes"] and "agent-b" in saved["pending_wakes"]
+
+    # Simulate daemon restart while agent-a already parked again: agent-a MUST NOT double-wake for t1, while agent-b wakes!
+    base_tmux.sessions.discard("agent-a")
+    fail_on_b_park[0] = False
+    rc2, ev2, _ = _drive_daemon(
+        [t1],
+        config=cfg,
+        paths=paths,
+        tmux=flaky_tmux,  # type: ignore[arg-type]
+        times=[1100.0],
+        state_file=state_file,
+        once=True,
+    )
+    assert rc2 == 0
+    assert [(e["kind"], e["agent"]) for e in ev2] == [("woke", "agent-b")]
+    assert base_tmux.started_order == ["agent-a", "agent-b"]
 
 
 def test_dry_run_changed_semantics_first_run_output_and_once_exits_when_idle(tmp_path: Path) -> None:
