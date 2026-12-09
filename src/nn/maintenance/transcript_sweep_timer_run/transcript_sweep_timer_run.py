@@ -3,7 +3,9 @@
 Each run sweeps the last 65 minutes (5 minutes of overlap, so a late timer misses nothing) and appends one line to
 ~/.local/state/nn-agents/maintenance-manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a hard_stop or denial flag is new, it posts one scratchpad entry to maintenance-manager, which
-judges the window with Fable (NN Maintenance__hld §3). A flag whose post failed stays unseen, so the next run retries.
+judges the window with Fable (NN Maintenance__hld §3). It also posts, to agy and nn-leader, any open NN or nn-gdocs PR
+whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
+failed stays unseen, so the next run retries.
 """
 
 from __future__ import annotations
@@ -28,6 +30,11 @@ RECIPIENT = "maintenance-manager"
 WINDOW_MINUTES = 65
 SEEN_KEEP = timedelta(hours=3)  # longer than the window, so overlapping runs never report a flag again
 MAX_FLAGS_POSTED = 10
+# A PR whose latest head has had no review from another account this long after its last commit is stuck
+# (seen-file entries expire after SEEN_KEEP, so a still-stuck review is posted again every few hours).
+STUCK_REVIEW_AFTER = timedelta(minutes=30)
+REVIEW_REPOS = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
+STUCK_REVIEW_RECIPIENTS = "agy,nn-leader"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -88,20 +95,67 @@ def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
     return "\n".join(lines)
 
 
-def post_entry(body: str, paths: TimerPaths, docs_account: str, run: Runner) -> str | None:
-    """Post body to maintenance-manager; return a warning if it couldn't be posted."""
+def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]], list[str]]:
+    """Open, non-draft PRs whose latest head has no review from another account STUCK_REVIEW_AFTER after its last commit."""
+    stuck: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for repo in REVIEW_REPOS:
+        fields = "number,title,url,author,isDraft,headRefOid,commits,reviews"
+        try:
+            listed = run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", fields], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            warnings.append(f"couldn't list open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
+            continue
+        if listed.returncode != 0:
+            warnings.append(
+                f"couldn't list open PRs in {repo} (gh exit {listed.returncode}: {listed.stderr.strip()[:200]}); stuck reviews there weren't checked"
+            )
+            continue
+        for pr in json.loads(listed.stdout):
+            if pr["isDraft"] or not pr["commits"] or "DO NOT MERGE" in pr["title"].upper():
+                continue
+            author = pr["author"]["login"]
+            reviewed = any(r["author"]["login"] != author and (r.get("commit") or {}).get("oid") == pr["headRefOid"] for r in pr["reviews"])
+            waiting = now - datetime.fromisoformat(pr["commits"][-1]["committedDate"])
+            if not reviewed and waiting >= STUCK_REVIEW_AFTER:
+                stuck.append(
+                    {
+                        "repo": repo,
+                        "number": pr["number"],
+                        "title": pr["title"],
+                        "url": pr["url"],
+                        "head": pr["headRefOid"][:7],
+                        "waiting_minutes": int(waiting.total_seconds() // 60),
+                    }
+                )
+    return stuck, warnings
+
+
+def stuck_review_key(pr: dict[str, Any]) -> str:
+    return f"stuck_review|{pr['repo']}#{pr['number']}@{pr['head']}"
+
+
+def build_stuck_review_entry(stuck: list[dict[str, Any]]) -> str:
+    lines = [f"Waiting for review for {STUCK_REVIEW_AFTER.seconds // 60}+ minutes at the latest head, with no review from another account:"]
+    lines += [f'- {pr["repo"]} PR "{pr["title"]}" ({pr["url"]}) at {pr["head"]}, {pr["waiting_minutes"]} min' for pr in stuck]
+    lines.append("agy: please review, or say here why not. nn-leader: if agy is down, nudge it.")
+    return "\n".join(lines)
+
+
+def post_entry(body: str, paths: TimerPaths, docs_account: str, run: Runner, recipients: str = RECIPIENT) -> str | None:
+    """Post body to recipients on the scratchpad; return a warning if it couldn't be posted."""
     try:
         scratchpad = json.loads(paths.config.read_text(encoding="utf-8"))["scratchpad_id"]
         posted = run(
-            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", SENDER, "--to", RECIPIENT, body],
+            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", SENDER, "--to", recipients, body],
             capture_output=True,
             text=True,
             timeout=120,
         )
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        return f"couldn't post the new flags to {RECIPIENT} ({type(error).__name__}: {error}); the next run will retry"
+        return f"couldn't post to {recipients} ({type(error).__name__}: {error}); the next run will retry"
     if posted.returncode != 0:
-        return f"couldn't post the new flags to {RECIPIENT} (nn-gdocs exit {posted.returncode}: {posted.stderr.strip()[:200]}); the next run will retry"
+        return f"couldn't post to {recipients} (nn-gdocs exit {posted.returncode}: {posted.stderr.strip()[:200]}); the next run will retry"
     return None
 
 
@@ -110,19 +164,24 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, docs_account: s
     seen = read_seen(paths.seen_file, now)
     new_flags = [flag for flag in sweep["flags"] if flag_key(flag) not in seen]
     to_judge = [flag for flag in new_flags if flag["kind"] in JUDGE_KINDS]
+    stuck, stuck_warnings = find_stuck_reviews(run, now)
+    new_stuck = [pr for pr in stuck if stuck_review_key(pr) not in seen]
     result: dict[str, Any] = {
-        "output_state": "posted" if to_judge else "nothing_to_judge",
+        "output_state": "posted" if to_judge or new_stuck else "nothing_to_judge",
         "dry_run": dry_run,
         "window": sweep["window"],
         "total_cost_usd": sweep["total_cost_usd"],
         "flag_counts": sweep["flag_counts"],
         "new_flags": new_flags,
-        "warnings": list(sweep["warnings"]),
+        "new_stuck_reviews": new_stuck,
+        "warnings": list(sweep["warnings"]) + stuck_warnings,
     }
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}", f"record {len(new_flags)} new flags in {paths.seen_file}"]
         if to_judge:
             result["planned"].append(f"post {len(to_judge)} new hard-stop or denial flags to {RECIPIENT}")
+        if new_stuck:
+            result["planned"].append(f"post {len(new_stuck)} stuck reviews to {STUCK_REVIEW_RECIPIENTS}")
         return result
     posted_ok = True
     if to_judge:
@@ -130,13 +189,23 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, docs_account: s
         if warning:
             posted_ok = False
             result.update({"output_state": "error", "reasons": [warning]})
+    stuck_posted = True
+    if new_stuck:
+        warning = post_entry(build_stuck_review_entry(new_stuck), paths, docs_account, run, STUCK_REVIEW_RECIPIENTS)
+        if warning:
+            stuck_posted = False
+            result.update({"output_state": "error", "reasons": [*result.get("reasons", []), warning]})
     stamp = now.isoformat(timespec="seconds")
+    if stuck_posted:
+        seen.update({stuck_review_key(pr): stamp for pr in new_stuck})
     for flag in new_flags:
         if posted_ok or flag["kind"] not in JUDGE_KINDS:
             seen[flag_key(flag)] = stamp
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "total_cost_usd", "flag_counts", "new_flags")}}) + "\n")
+        log.write(
+            json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")}}) + "\n"
+        )
     write_atomically(paths.seen_file, json.dumps(seen, indent=1))
     return result
 
@@ -151,7 +220,8 @@ def run_transcript_sweep_timer_cli(
         prog="uv run python -m nn.maintenance.transcript_sweep_timer_run",
         description=(
             "Sweep the last 65 minutes of NN transcripts, log the run, and post any new hard-stop or denial flags to "
-            "maintenance-manager on the scratchpad. Exit 0 if nothing new needs judging, 1 if new flags were posted, "
+            "maintenance-manager, and any PR stuck 30+ minutes without review to agy and nn-leader, on the scratchpad. "
+            "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."
         ),
         allow_abbrev=False,
