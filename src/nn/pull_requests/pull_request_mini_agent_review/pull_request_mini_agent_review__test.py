@@ -41,9 +41,20 @@ def tar_bytes(files: dict[str, str]) -> bytes:
 class FakeRunner:
     """Answers each command from canned GitHub, git, claude and nn-gdocs results, and records every call."""
 
-    def __init__(self, *, answer=APPROVE, state="open", reviews=(), diff="+x = 1\n", fail=(), claude_result=None, branch="agent-ops-manager/git-author"):
+    def __init__(
+        self,
+        *,
+        answer=APPROVE,
+        state="open",
+        reviews=(),
+        diff="+x = 1\n",
+        fail=(),
+        claude_result=None,
+        branch="agent-ops-manager/git-author",
+        checked_out="main",
+    ):
         self.answer, self.state, self.reviews, self.diff, self.fail = answer, state, list(reviews), diff, set(fail)
-        self.claude_result, self.branch = claude_result, branch
+        self.claude_result, self.branch, self.checked_out = claude_result, branch, checked_out
         self.calls: list[list[str]] = []
         self.claude_cwd: str | None = None
         self.posted_body: str | None = None
@@ -65,6 +76,8 @@ class FakeRunner:
         if key == "git-archive":
             files = {PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH: json.dumps(RECIPE), "AGENTS.md": "rules\n", "src/nn/x.py": "x = 1\n"}
             return subprocess.CompletedProcess(cmd, 0, tar_bytes(files), b"")
+        if key == "git-branch":
+            return self.done(cmd, 0, self.checked_out + "\n")
         if key == "git-diff":
             return self.done(cmd, 0, self.diff)
         if key == "claude":
@@ -129,6 +142,33 @@ def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):
     entry = next(c for c in runner.calls if FakeRunner.key(c) == "entry-post")
     assert entry[entry.index("--to") + 1] == "agent-ops-manager" and entry[entry.index("--from") + 1] == "code-review-mini-agent"
     assert "SCRATCH" in entry and "rerun pull_request_mini_agent_review" in entry[-1]
+    assert out["scratchpad_entry"] == "posted to agent-ops-manager"
+
+
+@pytest.mark.parametrize("checked_out", ["", "agent-ops-manager/other-task"])
+def test_detached_or_other_branch_checkout_still_tells_the_owner(env, capsys, checked_out):
+    runner = FakeRunner(answer=CHANGES, checked_out=checked_out)
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and "entry-post" in runner.call_kinds() and out["scratchpad_entry"] == "posted to agent-ops-manager"
+
+
+def test_author_running_from_the_pr_branch_gets_no_entry_to_itself(env, capsys):
+    runner = FakeRunner(answer=CHANGES, checked_out="agent-ops-manager/git-author")
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "request_changes" and "gh-post" in runner.call_kinds()
+    assert "entry-post" not in runner.call_kinds() and out["scratchpad_entry"].startswith("skipped:")
+
+
+def test_author_dry_run_plans_no_entry(env, capsys):
+    code, out = run(env, FakeRunner(checked_out="agent-ops-manager/git-author"), "--dry-run", capsys=capsys)
+    assert code == 0 and any("post no scratchpad entry" in a for a in out["planned_actions"])
+
+
+def test_branch_check_failure_is_an_error_before_the_paid_run(env, capsys):
+    runner = FakeRunner(answer=CHANGES, fail={"git-branch"})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and "git -C" in out["reasons"][0] and "branch" in out["reasons"][0]
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
 
 
 def test_approve_label_with_an_important_finding_becomes_request_changes(env, capsys):
@@ -186,7 +226,7 @@ def test_dry_run_runs_no_mini_agent_and_posts_nothing(env, capsys):
 
 def test_scratchpad_failure_is_a_warning_after_posting(env, capsys):
     code, out = run(env, FakeRunner(answer=CHANGES, fail={"entry-post"}), capsys=capsys)
-    assert code == 1 and "tell agent-ops-manager yourself" in out["warnings"][0]
+    assert code == 1 and "tell agent-ops-manager yourself" in out["warnings"][0] and out["scratchpad_entry"] == "failed"
 
 
 def test_log_write_failure_is_a_warning(env, capsys):

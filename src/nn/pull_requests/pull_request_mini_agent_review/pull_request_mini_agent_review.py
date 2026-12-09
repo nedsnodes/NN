@@ -22,7 +22,9 @@ except the review itself:
      requests), so this tool can't approve a PR. Its body ends with a marker naming the commit and verdict, which
      step 1 reads.
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
-     part (code-review-manager/TASK goes to code-review-manager).
+     part (code-review-manager/TASK goes to code-review-manager). Skip it when --repo-dir has the PR's branch
+     checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
+     tool's exit code, and an entry to itself would only cost it a watcher turn.
   7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
 
@@ -98,6 +100,7 @@ class PullRequestMiniAgentReviewResult:
     planned_actions: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    scratchpad_entry: str | None = None
 
     def to_json(self) -> dict:
         data = {k: v for k, v in self.__dict__.items() if v not in (None, [])}
@@ -189,6 +192,11 @@ def find_pull_request_author_agent(branch: str) -> str:
     """The named agent that owns a branch AGENT/TASK; nn-leader when the branch has no agent prefix."""
     prefix = branch.split("/", 1)[0]
     return prefix if "/" in branch and HANDLE_PATTERN.fullmatch(prefix) else "nn-leader"
+
+
+def is_pull_request_branch_checked_out(runner: Runner, repo_dir: Path, branch: str) -> bool:
+    """True when repo_dir has branch checked out, so the caller is the PR's author; False when detached or on another branch."""
+    return run_command(runner, ["git", "-C", str(repo_dir), "branch", "--show-current"]).stdout.strip() == branch
 
 
 def extract_git_tree(runner: Runner, repo_dir: Path, ref: str, dest: Path, paths: list[str] | None = None) -> None:
@@ -304,13 +312,16 @@ def review_pull_request_with_mini_agent(
             diff=diff.rstrip(),
         )
         author_agent = find_pull_request_author_agent(branch)
+        author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)
         if dry_run:
             result.output_state = "planned"
             result.changed = True
             result.planned_actions = [
                 f"run the code_review mini-agent ({recipe.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post a COMMENT review on PR {number} in {repo} at {head_sha[:7]}",
-                f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
+                f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
+                if author_is_caller
+                else f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
                 f"append a cost line to {log_path}",
             ]
             return result
@@ -369,7 +380,9 @@ def review_pull_request_with_mini_agent(
     result.summary = answer["summary"]
     result.findings = answer["findings"]
     result.review_url = posted.get("html_url")
-    if result.output_state == "request_changes":
+    if result.output_state == "request_changes" and author_is_caller:
+        result.scratchpad_entry = f"skipped: {repo_dir} has {branch} checked out, so you are its author"
+    elif result.output_state == "request_changes":
         text = (
             f"The code_review mini-agent requests changes on NN PR {number} ({pr['title']}) at {head_sha[:7]}: {result.review_url}. "
             "Fix them in a new commit, then rerun pull_request_mini_agent_review before asking for the cross-family review."
@@ -388,7 +401,9 @@ def review_pull_request_with_mini_agent(
         ]
         try:
             run_command(runner, cmd, timeout=120)
+            result.scratchpad_entry = f"posted to {author_agent}"
         except PullRequestMiniAgentReviewError as exc:
+            result.scratchpad_entry = "failed"
             result.warnings.append(f"the review is posted, but the scratchpad entry to {author_agent} failed ({exc}); tell {author_agent} yourself")
     return result
 
