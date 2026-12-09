@@ -419,3 +419,24 @@ def test_privacy_gate_allows_path_placeholders(tmp_path, capsys):
     run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)])
     errors = json.loads(capsys.readouterr().out)["gate"]["errors"]
     assert not [e for e in errors if "PRIVACY" in e]
+
+
+def test_privacy_gate_flags_dash_form_transcript_paths(tmp_path, capsys):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}}), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/a.md").write_text(
+        "# Header\n"
+        "Mac: ~/.claude/projects/-Users-USER-NN-worktrees-NAME/ is fine.\n"
+        "Leak: ~/.claude/projects/-Users-alice-NN-worktrees-nn-leader/x.jsonl\n"
+        "Leak: -home-bob.smith-NN and -Volumes-disk-x\n"
+        "Not a path: agy-print-prompt and re-home-ed.\n",
+        encoding="utf-8",
+    )
+
+    run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)])
+    errors = json.loads(capsys.readouterr().out)["gate"]["errors"]
+    assert [e for e in errors if "PRIVACY" in e] == [
+        "PRIVACY LEAK in docs/a.md:3 (local path)",
+        "PRIVACY LEAK in docs/a.md:4 (local path)",
+    ]
