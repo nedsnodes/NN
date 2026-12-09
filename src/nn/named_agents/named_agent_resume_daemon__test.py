@@ -1,0 +1,557 @@
+"""Unit tests for ``nn.named_agents.named_agent_resume_daemon``."""
+
+from __future__ import annotations
+
+import fcntl
+import io
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.named_agents import named_agent_resume_daemon as mod
+from nn.named_agents.named_agent_resume_daemon import (
+    ManagedAgentSpec,
+    NamedAgentResumeDaemonError,
+    ResumeDaemonConfig,
+    load_named_agent_resume_daemon_config,
+    make_resume_daemon_alerter,
+    make_scratchpad_reader,
+    parse_scratchpad_addressed_entries,
+    resolve_resume_daemon_nn_gdocs_bin,
+    run_named_agent_resume_daemon,
+    run_named_agent_resume_daemon_cli,
+)
+from nn.named_agents.named_agent_start import NamedAgentStartPaths
+
+
+def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-claude") -> NamedAgentStartPaths:
+    paths = NamedAgentStartPaths(
+        worktrees_folder=tmp_path / "worktrees",
+        instructions_folder=tmp_path / "instructions",
+        github_token_folder=tmp_path / "tokens",
+        claude_json=tmp_path / ".claude.json",
+    )
+    paths.claude_json.write_text(json.dumps({"projects": {}}), encoding="utf-8")
+    paths.github_token_folder.mkdir(parents=True, exist_ok=True)
+    paths.github_token(account).write_text("ghp_fake_token\n", encoding="utf-8")
+    paths.instructions_folder.mkdir(parents=True, exist_ok=True)
+    for name in agents:
+        paths.worktree(name).mkdir(parents=True, exist_ok=True)
+        paths.instructions(name).write_text(f"# Instructions for {name}\n", encoding="utf-8")
+    return paths
+
+
+def _make_config(
+    agents: list[str],
+    *,
+    max_live: int = 3,
+    max_per_agent: int = 4,
+    max_total: int = 12,
+    max_daily: int = 40,
+    cooldown: float = 300.0,
+) -> ResumeDaemonConfig:
+    return ResumeDaemonConfig(
+        scratchpad_id="DOC_SCRATCHPAD",
+        nn_gdocs_account="claude",
+        agents={name: ManagedAgentSpec(name=name, github_account="mac-claude", harness="claude") for name in agents},
+        max_live_sessions=max_live,
+        max_starts_per_hour_per_agent=max_per_agent,
+        max_starts_per_hour_total=max_total,
+        max_starts_per_day_total=max_daily,
+        cooldown_seconds=cooldown,
+    )
+
+
+class _FakeTmuxRunner:
+    def __init__(self, initial_sessions: set[str] | None = None, *, fail_start_for: set[str] | None = None) -> None:
+        self.sessions: set[str] = set(initial_sessions or set())
+        self.fail_start_for: set[str] = set(fail_start_for or set())
+        self.started_order: list[str] = []
+
+    def __call__(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        if cmd[:3] == ["tmux", "has-session", "-t"]:
+            target = cmd[3].lstrip("=")
+            return subprocess.CompletedProcess(cmd, 0 if target in self.sessions else 1, "", "")
+        if cmd[:4] == ["tmux", "new-session", "-d", "-s"]:
+            name = cmd[4]
+            if name in self.fail_start_for:
+                return subprocess.CompletedProcess(cmd, 1, "", "tmux failed")
+            self.sessions.add(name)
+            self.started_order.append(name)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+
+def _drive_daemon(
+    texts: list[str | Exception],
+    *,
+    config: ResumeDaemonConfig,
+    paths: NamedAgentStartPaths,
+    tmux: _FakeTmuxRunner,
+    times: list[float] | None = None,
+    on_step: Any | None = None,
+    state_file: Path | None = None,
+    once: bool = False,
+    dry_run: bool = False,
+    alert_after_errors: int = 3,
+    alerts: list[tuple[str, str]] | None = None,
+) -> tuple[int, list[dict[str, Any]], str]:
+    idx = [0]
+    clock_idx = [0]
+    time_seq = list(times or [1000.0 + 30.0 * i for i in range(len(texts) + 5)])
+    recorded_alerts = alerts if alerts is not None else []
+
+    class _Done(BaseException):
+        pass
+
+    def fake_read() -> str:
+        item = texts[idx[0]]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def fake_sleep(_dt: float) -> None:
+        idx[0] += 1
+        clock_idx[0] = min(clock_idx[0] + 1, len(time_seq) - 1)
+        if on_step is not None:
+            on_step(idx[0], tmux)
+        if idx[0] >= len(texts):
+            raise _Done
+
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    try:
+        rc = run_named_agent_resume_daemon(
+            config=config,
+            read_scratchpad=fake_read,
+            paths=paths,
+            run=tmux,
+            alert=lambda title, msg: recorded_alerts.append((title, msg)),
+            interval=1.0,
+            alert_after_errors=alert_after_errors,
+            once=once,
+            dry_run=dry_run,
+            state_file=state_file,
+            out=out_buf,
+            err=err_buf,
+            sleep=fake_sleep,
+            wall_time=lambda: time_seq[clock_idx[0]],
+        )
+    except _Done:
+        rc = 0
+    events = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
+    return rc, events, err_buf.getvalue()
+
+
+def test_parse_scratchpad_addressed_entries_handles_arrows_prefixes_and_ignores_unaddressed() -> None:
+    text = (
+        "[2026-12-08 15:00 PST — agy] Unaddressed note should be ignored.\n"
+        "Per [2026-12-08 15:01 PST — agy → nn-leader], quoted mid-line header ignored.\n"
+        "[2026-12-08 15:02 PST — agy → nn-leader, code-review-manager] Please check.\n"
+        "## [2026-12-08 15:03 PST — nn-leader -> docs-manager] Heading-prefixed entry.\n"
+        "[+SUGGESTED_INS:[2026-12-08 15:04 PST — claude → agy] Suggested entry.\n"
+    )
+    entries = parse_scratchpad_addressed_entries(text)
+    assert [(e.sender, e.recipients) for e in entries] == [
+        ("agy", ("nn-leader", "code-review-manager")),
+        ("nn-leader", ("docs-manager",)),
+        ("claude", ("agy",)),
+    ]
+
+
+def test_park_race_keeps_pending_and_wakes_if_absent_or_pops_if_live(tmp_path: Path) -> None:
+    agents = ["nn-leader", "code-review-manager", "docs-manager", "tools-manager"]
+    cfg = _make_config(agents, max_live=5)
+    paths = _make_start_paths(tmp_path, agents)
+    # docs-manager-park & tools-manager-park are actively parking; nn-leader is live.
+    tmux = _FakeTmuxRunner(initial_sessions={"nn-leader", "docs-manager-park", "tools-manager-park"})
+    state_file = tmp_path / "state.json"
+
+    init = "[2026-12-08 15:00 PST — agy → code-review-manager] Historical entry before daemon started.\n"
+    step1 = (
+        init
+        + "[2026-12-08 16:00 PST — code-review-manager → code-review-manager] Self-addressed must not wake.\n"
+        + "[2026-12-08 16:01 PST — code-review-manager-park → nn-leader] Park alert must not wake.\n"
+        + "[2026-12-08 16:01 PST — named-agent-resume-daemon → code-review-manager] Daemon alert must not wake.\n"
+        + "[2026-12-08 16:02 PST — agy → docs-manager, tools-manager] Late entries during park.\n"
+        + "[2026-12-08 16:03 PST — agy → nn-leader, code-review-manager] Real wake for parked code-review-manager.\n"
+    )
+
+    def on_step(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 2:
+            # Both -park helpers finish:
+            # - docs-manager missed the late entry and is NOT running -> daemon must wake it!
+            # - tools-manager's park helper caught the entry and started tools-manager -> daemon must NOT double-start!
+            fake_tmux.sessions.discard("docs-manager-park")
+            fake_tmux.sessions.discard("tools-manager-park")
+            fake_tmux.sessions.add("tools-manager")
+
+    rc, events, _ = _drive_daemon([init, step1, step1], config=cfg, paths=paths, tmux=tmux, on_step=on_step, state_file=state_file)
+    assert rc == 0
+    assert tmux.started_order == ["code-review-manager", "docs-manager"]
+    kinds = [(e["kind"], e["agent"], e.get("reason")) for e in events]
+    assert kinds == [
+        ("deferred", "docs-manager", "parking_in_progress"),
+        ("deferred", "tools-manager", "parking_in_progress"),
+        ("woke", "code-review-manager", None),
+        ("woke", "docs-manager", None),
+    ]
+    # Persisted state cleared tools-manager pending wake when it came up live.
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert saved["pending_wakes"] == {}
+
+
+def test_cooldown_and_hourly_caps_keep_wakes_pending_and_deliver_when_window_clears(tmp_path: Path) -> None:
+    agents = ["agent-a", "agent-b", "agent-c"]
+    cfg = _make_config(agents, max_live=2, max_per_agent=2, max_total=3, max_daily=10, cooldown=120.0)
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner(initial_sessions={"agent-a"})
+    alerts: list[tuple[str, str]] = []
+
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    # Tick 1 (t=1000): addresses agent-b and agent-c -> wakes agent-b, defers agent-c (max_live=2).
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-b, agent-c] Work for both.\n"
+    # Tick 2 (t=1030): agent-a and agent-b park -> deferred agent-c wakes; new msg for agent-b hits cooldown (kept pending!).
+    t2 = t1 + "[2026-12-08 16:02 PST — agy → agent-b] Too soon after wake.\n"
+    # Tick 3 (t=1060): still in cooldown -> silent (deduped), still pending.
+    # Tick 4 (t=1200): NO new entry, cooldown expired -> pending agent-b wakes automatically! (2nd start for agent-b, 3rd total = max_total!)
+    # Tick 5 (t=1400): agent-b parks, new msg for agent-b -> hits per-agent hourly cap (kept pending!).
+    t5 = t2 + "[2026-12-08 16:09 PST — agy → agent-b] Third wake within 1h deferred.\n"
+    # Tick 6 (t=5000): > 1 hour after t=1000 & t=1200 -> hourly cap clears -> pending agent-b wakes automatically!
+
+    def step_hook(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 2:
+            fake_tmux.sessions.discard("agent-a")
+            fake_tmux.sessions.discard("agent-b")
+        elif step == 4:
+            fake_tmux.sessions.discard("agent-c")
+        elif step == 5:
+            fake_tmux.sessions.discard("agent-b")
+
+    rc, events, err = _drive_daemon(
+        [t0, t1, t2, t2, t2, t5, t5],
+        config=cfg,
+        paths=paths,
+        tmux=tmux,
+        times=[970.0, 1000.0, 1030.0, 1060.0, 1200.0, 1400.0, 5000.0],
+        on_step=step_hook,
+        alerts=alerts,
+    )
+    assert rc == 0
+    summary = [(e["kind"], e["agent"], e.get("reason")) for e in events]
+    assert summary == [
+        ("woke", "agent-b", None),
+        ("deferred", "agent-c", "max_live_sessions"),
+        ("woke", "agent-c", None),
+        ("blocked", "agent-b", "cooldown"),
+        ("woke", "agent-b", None),
+        ("blocked", "agent-b", "rate_limited_agent"),
+        ("woke", "agent-b", None),
+    ]
+    assert any("cooldown" in title for title, _ in alerts)
+    assert any("rate-limited agent-b" in title for title, _ in alerts)
+    assert "cooldown active" in err
+    assert "reached 2 starts/hour" in err
+
+
+def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path: Path) -> None:
+    agents = ["agent-a", "agent-b", "agent-c"]
+    cfg = _make_config(agents, max_live=5, max_per_agent=5, max_total=1, max_daily=2, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner()
+    alerts: list[tuple[str, str]] = []
+    state_file = tmp_path / "cap-state.json"
+
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    # Tick 1 (t=1000): agent-a wakes (1/1 hour, 1/2 day), agent-b hits rate_limited_total (kept pending!).
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Both.\n"
+    # Tick 2 (t=5000, >1h later): global hourly cap clears -> pending agent-b wakes (2/2 day!).
+    # Tick 3 (t=9000, >1h later, still <24h): new msg for agent-c -> hits daily cap (2/2) -> halts with exit 2 and alerts!
+    t3 = t1 + "[2026-12-08 18:30 PST — agy → agent-c] Third wake in 24h.\n"
+
+    rc, events, err = _drive_daemon(
+        [t0, t1, t1, t3],
+        config=cfg,
+        paths=paths,
+        tmux=tmux,
+        times=[970.0, 1000.0, 5000.0, 9000.0],
+        state_file=state_file,
+        alerts=alerts,
+    )
+    assert rc == 2
+    assert [(e["kind"], e["agent"], e.get("reason")) for e in events] == [
+        ("woke", "agent-a", None),
+        ("blocked", "agent-b", "rate_limited_total"),
+        ("woke", "agent-b", None),
+        ("halted", "agent-c", "daily_cap_reached"),
+    ]
+    assert any("global hourly cap" in title for title, _ in alerts)
+    assert any("daily cap" in title for title, _ in alerts)
+    assert "daily start cap" in err
+    # Pending wake for agent-c is preserved in saved state when halted.
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "agent-c" in saved["pending_wakes"]
+
+
+def test_dry_run_changed_semantics_first_run_output_and_once_exits_when_idle(tmp_path: Path) -> None:
+    agents = ["agent-a"]
+    cfg = _make_config(agents, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner()
+    alerts: list[tuple[str, str]] = []
+    state_file = tmp_path / "dry-state.json"
+
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a] Dry wake.\n"
+
+    # First-run --dry-run --once prints seeded event with changed=True (real run would write state_file) and writes nothing.
+    rc_seed, ev_seed, _ = _drive_daemon([t0], config=cfg, paths=paths, tmux=tmux, state_file=state_file, once=True, dry_run=True, alerts=alerts)
+    assert rc_seed == 0
+    assert not state_file.exists()
+    assert ev_seed[0]["kind"] == "seeded" and ev_seed[0]["dry_run"] is True and ev_seed[0]["changed"] is True
+    assert ev_seed[0]["planned_actions"]
+
+    # Dry-run wake reports changed=True (real run would start tmux session), writes nothing, and fires no alerts.
+    rc_dry, ev_dry, _ = _drive_daemon([t0, t1], config=cfg, paths=paths, tmux=tmux, state_file=state_file, dry_run=True, alerts=alerts)
+    assert rc_dry == 0
+    assert tmux.started_order == []
+    assert not state_file.exists()
+    assert ev_dry[1]["kind"] == "woke" and ev_dry[1]["dry_run"] is True and ev_dry[1]["changed"] is True
+    assert ev_dry[1]["planned_actions"]
+    assert alerts == []
+
+    # --once without --dry-run exits 0 immediately even when nothing happens!
+    rc_once_seed, ev_once_seed, _ = _drive_daemon([t0], config=cfg, paths=paths, tmux=tmux, state_file=state_file, once=True)
+    assert rc_once_seed == 0 and state_file.exists() and ev_once_seed[0]["kind"] == "seeded"
+    rc_once_idle, ev_once_idle, _ = _drive_daemon([t0], config=cfg, paths=paths, tmux=tmux, state_file=state_file, once=True)
+    assert rc_once_idle == 0 and ev_once_idle[0]["kind"] == "idle" and ev_once_idle[0]["changed"] is False
+
+
+def test_outage_resilience_alerts_once_and_recovers_plus_wake_failure_alerts(tmp_path: Path) -> None:
+    agents = ["agent-a"]
+    cfg = _make_config(agents, cooldown=0.0)
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner()
+    alerts: list[tuple[str, str]] = []
+
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    t_after = t0 + "[2026-12-08 16:05 PST — agy → agent-a] Work after outage.\n"
+
+    # 3 consecutive poll failures (alert_after_errors=2) must NOT kill the daemon; alerts once, then recovers and wakes agent-a!
+    rc, events, err = _drive_daemon(
+        [t0, RuntimeError("net down 1"), RuntimeError("net down 2"), RuntimeError("net down 3"), t_after],
+        config=cfg,
+        paths=paths,
+        tmux=tmux,
+        alert_after_errors=2,
+        alerts=alerts,
+    )
+    assert rc == 0
+    assert [e["kind"] for e in events] == ["poll_outage", "woke", "poll_recovered"]
+    assert len([t for t, _ in alerts if "poll outage" in t]) == 1
+    assert "poll recovered" in err
+
+    # Wake failure alerts nn-leader without crashing the daemon.
+    alerts_fail: list[tuple[str, str]] = []
+    tmux_fail = _FakeTmuxRunner(fail_start_for={"agent-a"})
+    rc_fail, ev_fail, err_fail = _drive_daemon([t0, t_after], config=cfg, paths=paths, tmux=tmux_fail, alerts=alerts_fail)
+    assert rc_fail == 0
+    assert ev_fail[0]["kind"] == "wake_failed" and ev_fail[0]["output_state"] == "error"
+    assert len(alerts_fail) == 1 and "failed to wake agent-a" in alerts_fail[0][0]
+    assert "failed to wake agent-a" in err_fail
+
+
+def test_errors_state_corruption_single_flight_lock_and_persistence_across_restart(tmp_path: Path) -> None:
+    agents = ["agent-a"]
+    cfg = _make_config(agents)
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner()
+    alerts: list[tuple[str, str]] = []
+
+    # 1. First read fails -> exit 2 immediately with JSON error, stderr, and alert.
+    rc_first, ev_first, err_first = _drive_daemon([RuntimeError("auth expired")], config=cfg, paths=paths, tmux=tmux, alerts=alerts)
+    assert rc_first == 2
+    assert ev_first[0]["kind"] == "error" and "first read failed" in ev_first[0]["reasons"][0]
+    assert err_first.startswith("named_agent_resume_daemon: ")
+    assert len(alerts) == 1 and "startup failed" in alerts[0][0]
+
+    # 2. Corrupt or wrong-scratchpad state file gives actionable recovery instruction ("Move ... aside to reseed").
+    bad_state = tmp_path / "bad-state.json"
+    bad_state.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(NamedAgentResumeDaemonError, match="Move .* aside to reseed"):
+        _drive_daemon(["init\n"], config=cfg, paths=paths, tmux=tmux, state_file=bad_state)
+
+    bad_state.write_text(json.dumps({"scratchpad_id": "OTHER_DOC"}), encoding="utf-8")
+    with pytest.raises(NamedAgentResumeDaemonError, match="Move .* aside to reseed"):
+        _drive_daemon(["init\n"], config=cfg, paths=paths, tmux=tmux, state_file=bad_state)
+
+    bad_state.write_text(json.dumps({"scratchpad_id": "DOC_SCRATCHPAD", "seen_header_counts": []}), encoding="utf-8")
+    with pytest.raises(NamedAgentResumeDaemonError, match="Move .* aside to reseed"):
+        _drive_daemon(["init\n"], config=cfg, paths=paths, tmux=tmux, state_file=bad_state)
+
+    # 3. Single-flight lock refuses a second concurrent daemon instance.
+    locked_state = tmp_path / "locked.json"
+    lock_path = locked_state.with_suffix(".json.lock")
+    with lock_path.open("w", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with pytest.raises(NamedAgentResumeDaemonError, match="already holds"):
+                _drive_daemon(["init\n"], config=cfg, paths=paths, tmux=tmux, state_file=locked_state)
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    # 4. Restart persistence: entry arriving while daemon was stopped wakes agent on startup with --once!
+    persist_state = tmp_path / "persist.json"
+    t0 = "[2026-12-08 15:00 PST — agy] init\n"
+    rc1, ev1, _ = _drive_daemon([t0], config=cfg, paths=paths, tmux=tmux, state_file=persist_state, once=True)
+    assert rc1 == 0 and ev1[0]["kind"] == "seeded"
+    t1 = t0 + "[2026-12-08 16:00 PST — agy → agent-a] Arrived while daemon was restarting.\n"
+    rc2, ev2, _ = _drive_daemon([t1], config=cfg, paths=paths, tmux=tmux, state_file=persist_state, once=True)
+    assert rc2 == 0 and len(ev2) == 1 and ev2[0]["kind"] == "woke" and ev2[0]["agent"] == "agent-a"
+
+
+def test_alerter_posts_to_nn_leader_and_notifies_macos_only_on_darwin() -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    err_buf = io.StringIO()
+    darwin_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="darwin", err=err_buf)
+    darwin_alerter("Resume daemon failed", "tmux crashed")
+    assert calls[0][:8] == ["/bin/nn-gdocs", "--account", "claude", "entry-post", "DOC_1", "--from", "named-agent-resume-daemon", "--to"]
+    assert calls[0][8] == "nn-leader"
+    assert calls[1][0] == "osascript" and "tmux crashed" in calls[1]
+
+    calls.clear()
+    linux_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="linux", err=err_buf)
+    linux_alerter("Resume daemon failed", "tmux crashed")
+    assert len(calls) == 1 and calls[0][0] == "/bin/nn-gdocs"
+
+
+def test_config_validation_reader_errors_top_level_exception_and_cli_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(NamedAgentResumeDaemonError, match="Cannot read config"):
+        load_named_agent_resume_daemon_config(tmp_path / "missing.json")
+
+    cfg_path = tmp_path / "nn-agents.json"
+    cfg_path.write_text("{bad", encoding="utf-8")
+    with pytest.raises(NamedAgentResumeDaemonError, match="not valid JSON"):
+        load_named_agent_resume_daemon_config(cfg_path)
+
+    for payload, match in [
+        (["not", "dict"], "JSON object"),
+        ({"scratchpad_id": ""}, "scratchpad_id"),
+        ({"scratchpad_id": "DOC", "agents": {}}, "non-empty 'agents'"),
+        ({"scratchpad_id": "DOC", "agents": {"bad name!": {"github_account": "mac-claude"}}}, "invalid agent name"),
+        ({"scratchpad_id": "DOC", "agents": {"foo-park": {"github_account": "mac-claude"}}}, "cannot end with '-park'"),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude", "extra": 1}}}, "unknown keys"),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude", "harness": "unknown"}}}, "harness"),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"typo": 1}}, "unknown keys"),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"max_live_sessions": 0}}, "max_live_sessions"),
+        (
+            {"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"max_starts_per_day_total": 0}},
+            "max_starts_per_day_total",
+        ),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"cooldown_seconds": -1}}, "cooldown_seconds"),
+    ]:
+        cfg_path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(NamedAgentResumeDaemonError, match=match):
+            load_named_agent_resume_daemon_config(cfg_path)
+
+    # resolve_resume_daemon_nn_gdocs_bin failure
+    monkeypatch.delenv("NN_GDOCS_BIN", raising=False)
+    monkeypatch.setattr(mod.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
+    with pytest.raises(NamedAgentResumeDaemonError, match="Could not find nn-gdocs"):
+        resolve_resume_daemon_nn_gdocs_bin()
+
+    # make_scratchpad_reader error paths
+    reader_err = make_scratchpad_reader(
+        "/fake/nn-gdocs",
+        "claude",
+        "DOC",
+        run=lambda *_a, **_kw: subprocess.CompletedProcess([], 2, "", "auth fail"),
+    )
+    with pytest.raises(NamedAgentResumeDaemonError, match="exited 2"):
+        reader_err()
+
+    reader_bad_json = make_scratchpad_reader(
+        "/fake/nn-gdocs",
+        "claude",
+        "DOC",
+        run=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, "{bad", ""),
+    )
+    with pytest.raises(NamedAgentResumeDaemonError, match="invalid JSON"):
+        reader_bad_json()
+
+    reader_no_text = make_scratchpad_reader(
+        "/fake/nn-gdocs",
+        "claude",
+        "DOC",
+        run=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, '{"ok": true}', ""),
+    )
+    with pytest.raises(NamedAgentResumeDaemonError, match="missing string 'text'"):
+        reader_no_text()
+
+    # CLI returns exit 2 with single-line JSON + prefixed stderr on bad config, and exit 0 on --dry-run --once!
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    rc_bad = run_named_agent_resume_daemon_cli(["--config", str(tmp_path / "missing.json")], out=out_buf, err=err_buf)
+    assert rc_bad == 2
+    assert json.loads(out_buf.getvalue())["output_state"] == "error"
+    assert err_buf.getvalue().startswith("named_agent_resume_daemon: ")
+
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "folder_id": "FOLDER_1",
+                "scratchpad_id": "DOC_SCRATCHPAD",
+                "agents": {"agent-a": {"github_account": "mac-claude", "harness": "claude"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_ok, err_ok = io.StringIO(), io.StringIO()
+    rc_ok = run_named_agent_resume_daemon_cli(
+        ["--config", str(cfg_path), "--nn-gdocs-bin", "/fake/nn-gdocs", "--no-state-file", "--once", "--dry-run"],
+        run=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, json.dumps({"text": "[2026-12-08 15:00 PST — agy] init\n"}), ""),
+        out=out_ok,
+        err=err_ok,
+    )
+    assert rc_ok == 0
+    assert json.loads(out_ok.getvalue())["kind"] == "seeded"
+    assert err_ok.getvalue() == ""
+
+    # State-save OSError is wrapped as NamedAgentResumeDaemonError (no raw traceback).
+    def _fail_write(_path: Path, _payload: dict[str, Any]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mod, "_write_json_atomically", _fail_write)
+    with pytest.raises(NamedAgentResumeDaemonError, match="Failed to write state file"):
+        mod._save_resume_daemon_state(tmp_path / "s.json", "DOC", mod._ResumeDaemonState())
+
+    # Top-level unexpected exception is caught (no raw traceback), emits JSON error + stderr, and returns 2!
+    def _boom(**_kw: Any) -> int:
+        raise ZeroDivisionError("surprise")
+
+    monkeypatch.setattr(mod, "run_named_agent_resume_daemon", _boom)
+    out_boom, err_boom = io.StringIO(), io.StringIO()
+    rc_boom = run_named_agent_resume_daemon_cli(
+        ["--config", str(cfg_path), "--nn-gdocs-bin", "/fake/nn-gdocs", "--no-state-file", "--once", "--dry-run"],
+        run=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, "", ""),
+        out=out_boom,
+        err=err_boom,
+    )
+    assert rc_boom == 2
+    assert "unexpected error (ZeroDivisionError): surprise" in json.loads(out_boom.getvalue())["reasons"][0]
+    assert err_boom.getvalue().startswith("named_agent_resume_daemon: ")
+
+    # Missing tmux binary surfaces actionable NamedAgentResumeDaemonError when checking sessions.
+    def _no_tmux(*_a: Any, **_kw: Any) -> Any:
+        raise FileNotFoundError("tmux")
+
+    with pytest.raises(NamedAgentResumeDaemonError, match="tmux is not on PATH"):
+        mod._tmux_session_exists("agent-a", run=_no_tmux)
