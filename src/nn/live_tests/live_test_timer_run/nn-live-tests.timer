@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 15 minutes, check whether an NN live-test suite is due
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

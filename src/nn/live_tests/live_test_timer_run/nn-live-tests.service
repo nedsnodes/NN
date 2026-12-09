@@ -1,0 +1,15 @@
+# Install on ned-box: copy this file and nn-live-tests.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-live-tests.timer
+[Unit]
+Description=NN live tests: run each live-test suite that is due (NN Test Systems__hld §6)
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv and claude.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.live_tests.live_test_timer_run
+# If no tmux server is running, a trial start creates one inside this unit; systemd's default KillMode would kill it,
+# and every real agent session in it, when the unit ends. Kill only the main process instead.
+KillMode=process
+TimeoutStartSec=45min
+Nice=10
