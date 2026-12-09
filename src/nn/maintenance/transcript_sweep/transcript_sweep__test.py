@@ -133,6 +133,15 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
     assert "Pass a folder ID/URL" in flags[2].excerpt
 
 
+def test_sweep_transcript_denial_text_in_successful_result_is_not_a_denial(tmp_path):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Read", {"file_path": "x.md"})]),
+        _result("c1", "Permission for this action was denied (quoted in a doc)"),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
 def test_sweep_transcript_denial_from_permission_decision(tmp_path):
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": "ls"})]), _result("c1", "no", decision="reject")])
     _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))

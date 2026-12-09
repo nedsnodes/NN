@@ -1,6 +1,6 @@
 """Sweep the last N minutes of NN Claude Code transcripts for hard-stop actions, denials, masked errors and waste.
 
-Reads ned-box's ~/.claude/projects/-home-nedlern-NN*/ and the Mac copy the Mac pushes to
+Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
 with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
 secret-redacted excerpt. NN Maintenance__hld §3 says which flags send the window to the Fable judge.
@@ -260,7 +260,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             summary.big_results += 1
         decision = (record.get("permissionDecision") or {}).get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
-        if (decision and decision != "accept") or _DENIAL_TEXT.search(text[:500]):
+        if (decision and decision != "accept") or (part.get("is_error") and _DENIAL_TEXT.search(text[:500])):
             flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue
