@@ -143,3 +143,55 @@ def test_unexpected_exception_is_an_error_exit_2(paths, capsys):
 
     code, output = run_main(capsys, paths, run)
     assert code == 2 and output["reasons"][-1].startswith("unexpected RuntimeError: nobody planned this")
+
+
+def test_blank_prompt_is_an_error(paths, capsys):
+    code = main(["--agent", "tools-manager", "--prompt", " "], paths, run=FakeRun())
+    assert code == 2 and "the prompt is blank" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_prompt_dash_reads_stdin(paths, capsys):
+    run = FakeRun()
+    code = main(["--agent", "tools-manager", "--prompt", "-", "--label", "fork-a"], paths, run=run, stdin=lambda: "From stdin.")
+    capsys.readouterr()
+    assert code == 0 and next(c for c in run.commands if c[0] == "claude")[-1] == "From stdin."
+
+
+def test_missing_transcript_file_is_an_error(paths, capsys, tmp_path):
+    code = main(["--transcript", str(tmp_path / "nope.jsonl"), "--prompt", "x"], paths, run=FakeRun())
+    assert code == 2 and "no transcript" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_claude_not_installed_is_an_error_and_the_worktree_is_removed(paths, capsys):
+    code, output = run_main(capsys, paths, FakeRun(claude_error=FileNotFoundError(2, "No such file", "claude")))
+    assert code == 2 and output["reasons"][0].startswith("claude failed to run")
+    assert not (paths.forks_folder / "fork-a").exists()
+
+
+@pytest.mark.parametrize("case", ["no-matching-worktree", "rev-parse-fails"])
+def test_source_commit_falls_back_to_origin_main(paths, capsys, tmp_path, case):
+    run = FakeRun()
+    if case == "no-matching-worktree":
+        other = tmp_path / "elsewhere" / f"{SOURCE_ID}.jsonl"
+        other.parent.mkdir()
+        other.write_text("")
+        arguments = ["--transcript", str(other)]
+    else:
+        arguments = ["--agent", "tools-manager"]
+        original = run.__call__
+        run = lambda command, **options: subprocess.CompletedProcess(command, 128, "", "") if "rev-parse" in command else original(command, **options)
+    code = main([*arguments, "--prompt", "x", "--label", "fork-a", "--dry-run"], paths, run=run)
+    assert code == 0 and json.loads(capsys.readouterr().out)["fork_commit"] == "origin/main"
+
+
+def test_failed_worktree_removal_still_reports_the_fork_result(paths, capsys):
+    fake = FakeRun()
+
+    def run(command, **options):
+        if "remove" in command:
+            return subprocess.CompletedProcess(command, 1, "", "worktree locked")
+        return fake(command, **options)
+
+    code, output = run_main(capsys, paths, run)
+    assert code == 0 and output["fork_session_id"] == "FORK-ID" and output["fork_worktree_removed"] is False
+    assert "worktree locked" in output["warnings"][0] and "worktree remove --force" in output["warnings"][0]

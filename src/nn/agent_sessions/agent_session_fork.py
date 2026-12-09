@@ -179,8 +179,12 @@ def fork_agent_session(
                 raise AgentSessionForkError(f"claude failed to run: {error}") from error
     finally:
         if not keep:
-            run_git(["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run)
-            output["fork_worktree_removed"] = True
+            try:
+                run_git(["git", "-C", str(paths.repo), "worktree", "remove", "--force", str(worktree)], run)
+                output["fork_worktree_removed"] = True
+            except AgentSessionForkError as error:  # a leftover worktree must not hide the fork's result
+                output["fork_worktree_removed"] = False
+                output["warnings"].append(f"{error}; remove the leftover with git -C ~/NN worktree remove --force {worktree}")
     try:
         result = json.loads(done.stdout)
     except json.JSONDecodeError:
