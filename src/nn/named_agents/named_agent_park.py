@@ -11,6 +11,8 @@ It checks, in plain code, and refuses unless every check passes:
   - the first line of NAME's state doc ("NN Agent State — NAME") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
+  - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
+    handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
 Then it starts a helper tmux session, NAME-park, which outlives the agent: it waits 20 seconds for the
 agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
@@ -191,7 +193,29 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     cursor_match = STATE_DOC_CURSOR_PATTERN.search(first_line)
     if not cursor_match:
         reasons.append("the state doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")
+    elif not hand_off:
+        reasons += check_named_agent_park_cursor(name, cursor_match.group(1), config, paths, docs_account, run)
     return NamedAgentParkChecks(status=status_match.group(1) if status_match else "", cursor=cursor_match.group(1) if cursor_match else "", reasons=reasons)
+
+
+def check_named_agent_park_cursor(name: str, cursor: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> list[str]:
+    """Reasons to refuse a park: the cursor header isn't on the scratchpad, or entries addressed to name follow it.
+
+    Without this, a session that read an entry but left its cursor behind parks, and the helper's late-entry check
+    restarts it to reread the same entry: a whole wasted session.
+    """
+    text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
+    if cursor not in {header for header, _, _ in parse_scratchpad_entry_headers(text)}:
+        return [f"the state doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
+    pending = find_scratchpad_entries_for(text, name, cursor)
+    if not pending:
+        return []
+    return [
+        (
+            f"entries addressed to {name} follow your cursor: {', '.join(pending)}. Handle them (an FYI needs no action), then set "
+            f"'Last scratchpad entry handled:' to {pending[-1]} in the state doc's first line"
+        )
+    ]
 
 
 def build_named_agent_park_helper_command(
@@ -204,12 +228,8 @@ def build_named_agent_park_helper_command(
     return ["tmux", "new-session", "-d", "-s", f"{name}-park", "-c", str(Path.home()), *inner]
 
 
-def find_scratchpad_entries_for(text: str, name: str, cursor: str) -> list[str]:
-    """Headers of entries addressed to name after the cursor header (all of them if the cursor is absent).
-
-    Names compare case-insensitively. Skipped: entries name sent itself, and alerts from park helpers (*-park) and
-    from named-agent-resume-daemon, which must not wake an agent.
-    """
+def parse_scratchpad_entry_headers(text: str) -> list[tuple[str, str, list[str]]]:
+    """(header, sender, recipients) for every entry in text, in order; sender and recipients lowercased."""
     headers: list[tuple[str, str, list[str]]] = []
     for line in text.splitlines():
         match = SCRATCHPAD_ENTRY_HEADER_PATTERN.match(line.strip())
@@ -218,6 +238,16 @@ def find_scratchpad_entries_for(text: str, name: str, cursor: str) -> list[str]:
         parts = SCRATCHPAD_ENTRY_ARROW_PATTERN.split(match.group("participants").strip(), maxsplit=1)
         recipients = [r.strip().lower() for r in parts[1].split(",") if r.strip()] if len(parts) == 2 else []
         headers.append((match.group("header"), parts[0].strip().lower(), recipients))
+    return headers
+
+
+def find_scratchpad_entries_for(text: str, name: str, cursor: str) -> list[str]:
+    """Headers of entries addressed to name after the cursor header (all of them if the cursor is absent).
+
+    Names compare case-insensitively. Skipped: entries name sent itself, and alerts from park helpers (*-park) and
+    from named-agent-resume-daemon, which must not wake an agent.
+    """
+    headers = parse_scratchpad_entry_headers(text)
     start = 0
     for index, (header, _, _) in enumerate(headers):
         if header == cursor:

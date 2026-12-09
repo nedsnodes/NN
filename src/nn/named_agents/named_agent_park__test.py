@@ -22,6 +22,7 @@ SCRATCHPAD = f"""Intro
 [2026-12-08 15:53 PST — agy → nn-leader] not for trial
 [2026-12-08 15:54 PST — agy → nn-leader, trial] late one
 """
+SCRATCHPAD_CAUGHT_UP = SCRATCHPAD.replace(", trial]", "]")
 
 # named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
 GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
@@ -30,7 +31,7 @@ GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac
 class FakeWorld:
     """Answers tmux, git and nn-gdocs calls from a small table of state."""
 
-    def __init__(self, *, session=True, helper=False, dirty="", unpushed="", state_line=STATE_LINE, scratchpad=SCRATCHPAD, start_fails=False) -> None:
+    def __init__(self, *, session=True, helper=False, dirty="", unpushed="", state_line=STATE_LINE, scratchpad=SCRATCHPAD_CAUGHT_UP, start_fails=False) -> None:
         self.session, self.helper, self.dirty, self.unpushed = session, helper, dirty, unpushed
         self.state_line, self.scratchpad, self.start_fails = state_line, scratchpad, start_fails
         self.calls: list[list[str]] = []
@@ -176,14 +177,14 @@ def _helper(paths, world, *, hand_off, cursor=CURSOR):
 
 
 def test_helper_park_restarts_on_late_entry(paths) -> None:
-    world = FakeWorld()
+    world = FakeWorld(scratchpad=SCRATCHPAD)
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 0 and "restarted (late entries" in lines[-1]
     assert any(c[:2] == ["tmux", "new-session"] and c[4] == "trial" for c in world.calls)
 
 
 def test_helper_park_without_late_entry_stays_parked(paths) -> None:
-    world = FakeWorld(scratchpad=SCRATCHPAD.replace(", trial]", "]"))
+    world = FakeWorld()
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 0 and lines[-1].endswith("trial parked") and not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
 
@@ -388,7 +389,9 @@ def test_config_option_reaches_the_park_checks_and_the_helper(paths, capsys, tmp
         "nn.named_agents.named_agent_park.run_named_agent_park_helper",
         lambda *a, **kw: real_helper(*a, **{**kw, "sleep": lambda s: None}),
     )
+    assert any("read" in c and "TEST-SCRATCH" in c for c in world.calls)  # the pre-park cursor check
     world.calls.clear()
+    world.scratchpad = SCRATCHPAD  # an entry for trial lands in the 20 s before the helper ends the session
     assert main(helper_argv, paths=paths, run=run) == 2  # the late entry's restart fails, so the helper alerts
     assert any("read" in c and "TEST-SCRATCH" in c for c in world.calls)
     post = next(c for c in world.calls if "entry-post" in c)
@@ -417,3 +420,46 @@ def test_missing_config_option_file_is_an_error_naming_it(paths, capsys, tmp_pat
     code = main(["trial", "mac-claude", "--config", str(missing)], paths=paths, run=FakeWorld(), python="PY")
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and out["output_state"] == "error" and str(missing) in out["reasons"][0]
+
+
+def test_park_refuses_while_an_entry_for_the_agent_follows_the_cursor(paths, capsys) -> None:
+    # The 2026-12-08 22:31 churn: the session read the 22:07 entry, left its cursor on 22:05 and parked, so the helper
+    # restarted it just to reread that entry. Now the live session is told to record it instead.
+    cursor = "[2026-12-08 22:05 PST — nn-leader → trial, agy]"
+    late = "[2026-12-08 22:07 PST — agy → trial, nn-leader]"
+    scratchpad = f"{cursor} merged\n[2026-12-08 22:06 PST — trial → agy] please re-review\n{late} approved, FYI\n"
+    world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, cursor), scratchpad=scratchpad)
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 1 and out["output_state"] == "not_ready_to_park"
+    assert f"follow your cursor: {late}" in out["reasons"][0] and f"to {late} in the state doc" in out["reasons"][0]
+    assert not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
+    world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, late), scratchpad=scratchpad)
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 0 and out["output_state"] == "parking"
+
+
+def test_park_refuses_a_cursor_that_is_not_on_the_scratchpad(paths, capsys) -> None:
+    world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, "[2026-12-08 09:00 PST — agy → trial]"))
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 1 and "isn't an entry header on the scratchpad" in out["reasons"][0]
+
+
+def test_hand_off_does_not_check_the_cursor_against_the_scratchpad(paths, capsys) -> None:
+    world = FakeWorld(state_line=STATE_LINE.replace("parked", "active"), scratchpad=SCRATCHPAD)
+    code, out, _ = _main(paths, world, capsys, "--hand-off")
+    assert code == 0 and out["output_state"] == "handing_off"
+    assert not any("read" in c and c[-1] == "SCRATCH" for c in world.calls)
+
+
+def test_park_scratchpad_read_failure_is_an_error(paths, capsys) -> None:
+    world = FakeWorld()
+    original = world.__call__
+
+    def run(cmd, **kw):
+        if "read" in cmd and cmd[-1] == "SCRATCH":
+            return subprocess.CompletedProcess(cmd, 1, "", "quota exceeded")
+        return original(cmd, **kw)
+
+    code = main(["trial", "mac-claude"], paths=paths, run=run, python="PY")
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["output_state"] == "error" and "quota exceeded" in out["reasons"][0]
