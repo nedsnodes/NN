@@ -1,0 +1,5 @@
+import sys
+
+from nn.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import run_agent_tasks_next_unblocked_find_cli
+
+sys.exit(run_agent_tasks_next_unblocked_find_cli())
