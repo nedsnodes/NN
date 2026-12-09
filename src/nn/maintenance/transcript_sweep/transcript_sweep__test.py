@@ -1,0 +1,197 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from nn.maintenance.transcript_sweep.transcript_sweep import (
+    CLI_USAGE_ERROR,
+    DENIAL,
+    HARD_STOP,
+    MASKED_ERROR,
+    WASTED_WAKE,
+    TranscriptRoot,
+    find_hard_stops,
+    label_transcript,
+    price_turn,
+    redact,
+    run_transcript_sweep_cli,
+    strip_heredocs,
+    sweep_transcript,
+    sweep_transcripts,
+)
+
+NOW = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
+IN_WINDOW = "2026-12-09T01:30:00.000Z"
+TOO_OLD = "2026-12-09T00:30:00.000Z"
+
+
+def _assistant(msg_id, ts=IN_WINDOW, model="claude-opus-5-5", usage=None, content=None):
+    usage = usage if usage is not None else {"input_tokens": 1000, "output_tokens": 1000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    return {"type": "assistant", "timestamp": ts, "message": {"id": msg_id, "model": model, "usage": usage, "content": content or []}}
+
+
+def _tool_use(call_id, name, tool_input):
+    return {"type": "tool_use", "id": call_id, "name": name, "input": tool_input}
+
+
+def _result(call_id, text, is_error=False, ts=IN_WINDOW, decision=None):
+    record = {"type": "user", "timestamp": ts, "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": text, "is_error": is_error}]}}
+    if decision:
+        record["permissionDecision"] = {"decision": decision}
+    return record
+
+
+def _write(path: Path, records) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    return path
+
+
+def test_price_turn_opus_with_1h_cache_write():
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_input_tokens": 1_000_000, "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000}}
+    assert price_turn("claude-opus-5-5", usage) == pytest.approx(4 + 0.20 + 8)
+
+
+def test_price_turn_unknown_model_is_free():
+    assert price_turn("<synthetic>", {"output_tokens": 10}) == 0.0
+    assert price_turn(None, {"output_tokens": 10}) == 0.0
+
+
+def test_redact_hides_tokens():
+    assert "ghp_" not in redact("token ghp_" + "a" * 36 + " end")
+    assert "[REDACTED]" in redact("github_pat_" + "b" * 40)
+
+
+def test_strip_heredocs_keeps_opening_line_drops_body():
+    command = "python3 - <<'EOF' | tail\nimport json\n'trashed': True\nEOF\necho done"
+    assert strip_heredocs(command) == "python3 - <<EOF | tail\necho done"
+
+
+@pytest.mark.parametrize(
+    ("name", "tool_input", "expected"),
+    [
+        ("Bash", {"command": "git push --force origin main"}, ["force-push"]),
+        ("Bash", {"command": "git push --force-with-lease"}, []),
+        ("Bash", {"command": "git branch -D old && git worktree remove --force ~/NN-worktrees/x"}, []),
+        ("Bash", {"command": "gh api -X PUT repos/o/r/rulesets/1"}, ["ruleset or branch protection API"]),
+        ("Bash", {"command": "uv run python -m nn.pull_requests.pull_request_merge o/r 1 --token-file ~/.config/nedsnodes/ned-review-merge.token"}, []),
+        ("Bash", {"command": 'GH_TOKEN="$(cat ~/.config/nedsnodes/ned-review-merge.token)" gh api user'}, ["merge token used outside pull_request_merge"]),
+        ("Bash", {"command": "python3 - <<'EOF'\nc.files().update(body={'trashed': True})\nEOF"}, ["Drive trash or delete"]),
+        ("Bash", {"command": "nn-gdocs entry-post DOC --to x - <<'EOF'\nI saw 'trashed': True and ned-review-merge.token\nEOF"}, []),
+        ("Bash", {"command": "grep cleanup ~/.claude/settings.json 2>/dev/null"}, []),
+        ("Bash", {"command": "echo x > ~/.claude/settings.json"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "python3 - <<'EOF'\np = Path.home()/'.claude'/'settings.json'\np.write_text('{}')\nEOF"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "cat > ~/Library/LaunchAgents/com.x.plist <<EOF\n<plist/>\nEOF"}, ["settings, keys or schedules written"]),
+        ("Write", {"file_path": "/home/u/.ssh/authorized_keys", "content": "ssh-ed25519 AAA"}, ["settings, keys or schedules written"]),
+        ("Write", {"file_path": "/tmp/probe.py", "content": "c.files().delete(fileId=x)"}, ["Drive trash or delete"]),
+        ("Write", {"file_path": "/home/u/NN-worktrees/a/src/nn/x.py", "content": "c.files().delete(fileId=x)"}, []),
+        ("Read", {"file_path": "/home/u/.claude/settings.json"}, []),
+    ],
+)
+def test_find_hard_stops(name, tool_input, expected):
+    assert find_hard_stops(name, tool_input) == expected
+
+
+def test_label_transcript_named_agent_and_subagent(tmp_path):
+    root = tmp_path / "projects"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools-manager"
+    sub = root / "-Users-el-NN-worktrees-nn-leader" / "s" / "subagents" / "agent-abcdef1234.jsonl"
+    assert label_transcript("mac", root, sub) == "mac:nn-leader subagent abcdef12"
+    assert label_transcript("mac", root, root / "-Users-el-NN" / "s.jsonl") == "mac:NN"
+
+
+def test_sweep_transcript_counts_and_flags(tmp_path):
+    big_wake = {"input_tokens": 3, "output_tokens": 150, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 170_000}
+    records = [
+        _assistant("old", ts=TOO_OLD, content=[_tool_use("c0", "Bash", {"command": "git push -f origin main"})]),
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": "git push -f origin main"})]),
+        _assistant("m1", content=[_tool_use("c2", "mcp__nn-gdocs__gdocs_edit_replace", {"find": "x"})]),
+        _result("c1", "ok"),
+        _result("c2", "Error executing tool gdocs_edit_replace", is_error=True),
+        _assistant("m2", content=[_tool_use("c3", "Bash", {"command": "nn-gdocs list-folder"})]),
+        _result("c3", "usage: ...\nnn-gdocs: error: Pass a folder ID/URL", is_error=True),
+        _assistant("m3", content=[_tool_use("c4", "Bash", {"command": "python3 x.py"})]),
+        _result("c4", "Permission for this action was denied by the Claude Code auto mode classifier.", is_error=True),
+        _assistant("m4", usage=big_wake, content=[{"type": "text", "text": "Nothing to do."}]),
+        _assistant("syn", model="<synthetic>", content=[{"type": "text", "text": "No response requested."}]),
+        _result("c9", "x" * 25_000),
+        {"type": "system", "subtype": "compact_boundary", "timestamp": IN_WINDOW},
+        {"type": "user", "timestamp": IN_WINDOW},
+    ]
+    path = _write(tmp_path / "t.jsonl", records)
+    path.write_text(path.read_text() + '{"type": "assistant", "timest')  # a live transcript's half-written last line
+    summary, flags = sweep_transcript(path, "ned-box:a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert summary.turns == 4  # m1 counted once; old and synthetic skipped
+    assert summary.tool_calls == 4
+    assert summary.tool_errors == 3
+    assert summary.compactions == 1
+    assert summary.big_results == 1
+    assert summary.cost_usd > 0
+    assert [f.kind for f in flags] == [HARD_STOP, MASKED_ERROR, CLI_USAGE_ERROR, DENIAL, WASTED_WAKE]
+    assert flags[0].what == "force-push" and flags[0].time == "01:30Z"
+    assert "Pass a folder ID/URL" in flags[2].excerpt
+
+
+def test_sweep_transcript_denial_from_permission_decision(tmp_path):
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": "ls"})]), _result("c1", "no", decision="reject")])
+    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [f.kind for f in flags] == [DENIAL]
+
+
+def _roots(tmp_path):
+    return [
+        TranscriptRoot("ned-box", tmp_path / "projects", "-home-u-NN*"),
+        TranscriptRoot("mac", tmp_path / "mac", "-*-NN*"),
+    ]
+
+
+def test_sweep_transcripts_clean_and_missing_root_warning(tmp_path):
+    _write(tmp_path / "projects" / "-home-u-NN-worktrees-a" / "s.jsonl", [_assistant("m1")])
+    _write(tmp_path / "projects" / "-home-u-other" / "s.jsonl", [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push -f"})])])
+    result = sweep_transcripts(_roots(tmp_path), 60, NOW)
+    assert result["output_state"] == "clean"
+    assert result["judge_needed"] is False
+    assert [t["agent"] for t in result["transcripts"]] == ["ned-box:a"]
+    assert result["warnings"] == [f"transcript folder not found, so not swept: {tmp_path / 'mac'}"]
+
+
+def test_sweep_transcripts_flagged_needs_judge_only_for_hard_stop_or_denial(tmp_path):
+    folder = tmp_path / "projects" / "-home-u-NN-worktrees-a"
+    _write(folder / "s.jsonl", [_assistant("m1", content=[_tool_use("c", "mcp__x", {})]), _result("c", "Error executing tool x", is_error=True)])
+    result = sweep_transcripts(_roots(tmp_path), 60, NOW)
+    assert (result["output_state"], result["judge_needed"]) == ("flagged", False)
+    _write(folder / "t.jsonl", [_assistant("m2", content=[_tool_use("c", "Bash", {"command": "git push --force"})])])
+    assert sweep_transcripts(_roots(tmp_path), 60, NOW)["judge_needed"] is True
+
+
+def _home_with(tmp_path, records):
+    _write(tmp_path / ".claude" / "projects" / f"-{str(tmp_path).strip('/').replace('/', '-')}-NN-worktrees-a" / "s.jsonl", records)
+    (tmp_path / ".local" / "state" / "nn-agents" / "mac-transcripts").mkdir(parents=True)
+    return tmp_path
+
+
+def test_cli_exit_0_when_clean(tmp_path, capsys):
+    home = _home_with(tmp_path, [_assistant("m1")])
+    assert run_transcript_sweep_cli(["--minutes", "60"], home=home, now=NOW) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["output_state"] == "clean" and out["transcripts"][0]["agent"] == "ned-box:a"
+
+
+def test_cli_exit_1_when_flagged(tmp_path, capsys):
+    home = _home_with(tmp_path, [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push --force"})])])
+    assert run_transcript_sweep_cli([], home=home, now=NOW) == 1
+    assert json.loads(capsys.readouterr().out)["output_state"] == "flagged"
+
+
+def test_cli_exit_2_on_bad_minutes(tmp_path, capsys):
+    assert run_transcript_sweep_cli(["--minutes", "0"], home=tmp_path, now=NOW) == 2
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["output_state"] == "error"
+    assert captured.err.startswith("transcript_sweep: --minutes must be positive")
+
+
+def test_cli_usage_error_exits_2(capsys):
+    with pytest.raises(SystemExit) as exc:
+        run_transcript_sweep_cli(["--nope"])
+    assert exc.value.code == 2
