@@ -47,6 +47,9 @@ REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\
 REAL_DRIVE_URL_RE = re.compile(r"docs\.google\.com/document/d/[A-Za-z0-9_-]{10,}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
+# Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
+# Real account names are lowercase; uppercase placeholders such as -Users-USER-NN pass.
+PRIVATE_DASH_PATH_RE = re.compile(r"(?<![\w-])-(?:Users|Volumes|home)-[a-z][a-z0-9_.]*-")
 EMAIL_RE = re.compile(r"[\w.!#$%&'*+_=?^{}|~-]+@(?:[\w-]+\.)+[\w-]{2,}", re.IGNORECASE)
 ALLOWED_EMAILS = frozenset({"noreply@anthropic.com"})
 SUG_MARKER_RE = re.compile(r"\[\+SUGGESTED_INS:|\[-SUGGESTED_DEL:")
@@ -380,7 +383,7 @@ def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str
     errors = []
     for number, line in enumerate(text.splitlines(), start=1):
         location = f"{rel}:{number}"
-        if PRIVATE_PATH_RE.search(line):
+        if PRIVATE_PATH_RE.search(line) or PRIVATE_DASH_PATH_RE.search(line):
             errors.append(f"PRIVACY LEAK in {location} (local path)")
         if any(m.group().casefold() not in ALLOWED_EMAILS for m in EMAIL_RE.finditer(line)):
             errors.append(f"PRIVACY LEAK in {location} (email address)")
