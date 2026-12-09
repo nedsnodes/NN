@@ -255,3 +255,15 @@ def validate_mcp_whoami(command: Sequence[str], account: str, timeout: float = C
             answer = {}
     if not isinstance(answer, dict) or answer.get("output_state") != "ok" or answer.get("account") != account:
         raise CanaryFailed(f"gdocs_whoami over MCP didn't answer ok for {account}: {text[:300]}")
+
+
+def read_canary_doc_settings(test_config: Path) -> tuple[str, str]:
+    """The canary doc's ID and the nn-gdocs account that writes it, from the test config."""
+    try:
+        config = json.loads(test_config.read_text(encoding="utf-8"))
+        doc_id, account = config["canary_doc_id"], config.get("nn_gdocs_account", "claude")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise CanaryFailed(f"can't read canary_doc_id from {test_config}: {type(error).__name__}: {error}") from None
+    if not isinstance(doc_id, str) or not doc_id or not isinstance(account, str) or not account:
+        raise CanaryFailed(f"{test_config} needs canary_doc_id (and nn_gdocs_account, if set) as non-empty strings")
+    return doc_id, account

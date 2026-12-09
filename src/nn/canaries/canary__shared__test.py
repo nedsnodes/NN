@@ -13,6 +13,7 @@ from nn.canaries.canary__shared import (
     CanaryNoAnswer,
     canary_github_accounts,
     parse_gh_include_output,
+    read_canary_doc_settings,
     validate_github_token,
     validate_live_suite_stamp_age,
     validate_mcp_whoami,
@@ -312,3 +313,18 @@ def test_an_mcp_answer_for_another_account_fails(tmp_path, monkeypatch) -> None:
 def test_an_mcp_server_that_cant_start_fails(tmp_path) -> None:
     with pytest.raises(CanaryFailed, match="can't start"):
         validate_mcp_whoami([str(tmp_path / "absent")], "claude")
+
+
+def test_canary_doc_settings_are_read_from_the_test_config(tmp_path) -> None:
+    config = tmp_path / "nn-agents__test.json"
+    config.write_text(json.dumps({"canary_doc_id": "DOC"}), encoding="utf-8")
+    assert read_canary_doc_settings(config) == ("DOC", "claude")
+
+
+@pytest.mark.parametrize("text", [None, "not json", json.dumps({}), json.dumps([1]), json.dumps({"canary_doc_id": ""}), json.dumps({"canary_doc_id": 7})])
+def test_a_missing_or_bad_canary_doc_setting_fails(tmp_path, text) -> None:
+    config = tmp_path / "nn-agents__test.json"
+    if text is not None:
+        config.write_text(text, encoding="utf-8")
+    with pytest.raises(CanaryFailed):
+        read_canary_doc_settings(config)
