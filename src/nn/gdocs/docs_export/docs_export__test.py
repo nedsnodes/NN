@@ -377,3 +377,34 @@ def test_diff_manifests_handles_added_removed_files_and_ids() -> None:
         "added_suggestion_ids": {"docs/a.md": ["s3"], "docs/new.md": ["s4"]},
         "removed_suggestion_ids": {"docs/a.md": ["s1"], "docs/old.md": ["s9"]},
     }
+
+
+def test_privacy_gate_reports_locations_without_repeating_matches(tmp_path, capsys):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": ["marker"]}), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/a.md").write_text(
+        "# Header\n/HOME/sample/file\n/Volumes/sample/file\nContact name+tag@example.test\n`NOREPLY@ANTHROPIC.COM`\nMARKER\nnoreply@example.test\n",
+        encoding="utf-8",
+    )
+    (tmp_path / MANIFEST_REL_PATH).write_text('{\n"files":{"docs/a.md":{}},\n"note":"Marker"\n}\n', encoding="utf-8")
+
+    assert run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["output_state"] == "gate_failed"
+    assert result["reasons"] == [
+        "PRIVACY LEAK in docs/a.md:2 (local path)",
+        "PRIVACY LEAK in docs/a.md:3 (local path)",
+        "PRIVACY LEAK in docs/a.md:4 (email address)",
+        "PRIVACY LEAK in docs/a.md:7 (email address)",
+        "FORBIDDEN SUBSTRING in docs/a.md:6",
+        "FORBIDDEN SUBSTRING in docs/export-manifest.json:3",
+    ]
+
+
+@pytest.mark.parametrize("forbidden", [None, {}, [""], [123]])
+def test_privacy_config_rejects_invalid_substrings(tmp_path, forbidden):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": forbidden}), encoding="utf-8")
+    with pytest.raises(DocsExportError, match="forbidden_substrings"):
+        load_export_config(path)

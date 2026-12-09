@@ -45,7 +45,9 @@ INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
 REAL_DRIVE_URL_RE = re.compile(r"docs\.google\.com/document/d/[A-Za-z0-9_-]{10,}")
-PII_RE = re.compile(r"/Users/[A-Za-z0-9_-]+|/Volumes/[A-Za-z0-9_-]+|@gmail\.com", re.IGNORECASE)
+PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/[^\s/`]+", re.IGNORECASE)
+EMAIL_RE = re.compile(r"[\w.!#$%&'*+_=?^{}|~-]+@(?:[\w-]+\.)+[\w-]{2,}", re.IGNORECASE)
+ALLOWED_EMAILS = frozenset({"noreply@anthropic.com"})
 SUG_MARKER_RE = re.compile(r"\[\+SUGGESTED_INS:|\[-SUGGESTED_DEL:")
 BULLET_HEADING_RE = re.compile(r"^\s*[-*]\s+#{1,6}\s+", re.MULTILINE)
 PLACEHOLDER_LINK_RE = re.compile(r"(?<!`)\[[^\]]+\]\((?:url|https?://\.\.\.)\)(?!`)")
@@ -134,10 +136,10 @@ def load_export_config(path: Path) -> ExportConfig:
     else:
         raise DocsExportError("Export config 'never_overwrite_files' must be a list of paths.")
 
-    raw_forbidden = raw.get("forbidden_substrings") or []
-    if not isinstance(raw_forbidden, list):
-        raise DocsExportError("Export config 'forbidden_substrings' must be a list of strings.")
-    forbidden_substrings = tuple(str(x) for x in raw_forbidden if isinstance(x, str) and x)
+    raw_forbidden = raw.get("forbidden_substrings", [])
+    if not isinstance(raw_forbidden, list) or any(not isinstance(x, str) or not x for x in raw_forbidden):
+        raise DocsExportError("Export config 'forbidden_substrings' must be a list of non-empty strings.")
+    forbidden_substrings = tuple(raw_forbidden)
 
     return ExportConfig(
         account=account,
@@ -373,6 +375,24 @@ def _strip_inline_code(text: str) -> str:
     return INLINE_CODE_RE.sub("", text)
 
 
+def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str]:
+    errors = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        location = f"{rel}:{number}"
+        if PRIVATE_PATH_RE.search(line):
+            errors.append(f"PRIVACY LEAK in {location} (local path)")
+        if any(m.group().casefold() not in ALLOWED_EMAILS for m in EMAIL_RE.finditer(line)):
+            errors.append(f"PRIVACY LEAK in {location} (email address)")
+    if forbidden:
+        folded = text.casefold()
+        for needle in forbidden:
+            offset = folded.find(needle)
+            if offset >= 0:
+                number = folded.count("\n", 0, offset) + 1
+                errors.append(f"FORBIDDEN SUBSTRING in {rel}:{number}")
+    return errors
+
+
 def verify_export_gate(
     *,
     repo_root: Path,
@@ -391,7 +411,7 @@ def verify_export_gate(
 
     errors: list[str] = []
     link_count = 0
-    forbidden = config.forbidden_substrings if config is not None else ()
+    forbidden = tuple(needle.casefold() for needle in config.forbidden_substrings) if config is not None else ()
 
     for path in files:
         rel = path.relative_to(repo_root).as_posix()
@@ -399,11 +419,7 @@ def verify_export_gate(
 
         for m in REAL_DRIVE_URL_RE.finditer(text):
             errors.append(f"REAL DRIVE URL in {rel}: {m.group(0)}")
-        for m in PII_RE.finditer(text):
-            errors.append(f"PRIVACY LEAK in {rel}: {m.group(0)}")
-        for needle in forbidden:
-            if needle in text:
-                errors.append(f"FORBIDDEN SUBSTRING in {rel}: {needle!r}")
+        errors.extend(_privacy_errors(rel, text, forbidden))
         for m in SUG_MARKER_RE.finditer(text):
             errors.append(f"SUGGESTION MARKER in {rel}: {m.group(0)}")
         for m in BULLET_HEADING_RE.finditer(text):
@@ -434,9 +450,7 @@ def verify_export_gate(
         manifest_text = manifest_path.read_text(encoding="utf-8")
         for m in REAL_DRIVE_URL_RE.finditer(manifest_text):
             errors.append(f"REAL DRIVE URL in {MANIFEST_REL_PATH}: {m.group(0)}")
-        for needle in forbidden:
-            if needle in manifest_text:
-                errors.append(f"FORBIDDEN SUBSTRING in {MANIFEST_REL_PATH}: {needle!r}")
+        errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
         try:
             manifest_files = load_manifest(manifest_path)
         except DocsExportError as exc:
