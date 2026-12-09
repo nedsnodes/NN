@@ -276,3 +276,24 @@ def test_pack_comes_from_nn_main_even_for_another_repo(env, tmp_path, capsys):
     assert all(c[2] == "/clone/NN" and c[5] == "origin/main" for c in archives[1:]) and len(archives) == 3
     fetches = [c for c in runner.calls if FakeRunner.key(c) == "git-fetch"]
     assert any(c[2] == "/clone/NN" and c[-1] == "+refs/heads/main:refs/remotes/origin/main" for c in fetches)
+
+
+def test_fetch_failure_is_an_error_that_says_what_to_check(env, capsys):
+    runner = FakeRunner(fail={"git-fetch"})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and out["changed"] is False and "fetch" in out["reasons"][0]
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_nn_fetch_failure_names_the_nn_checkout(env, capsys):
+    class NnFetchFails(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if cmd[:2] == ["git", "-C"] and cmd[2] == "/clone/NN" and cmd[3] == "fetch":
+                self.calls.append(cmd)
+                return self.done(cmd, 128, "", "fatal: 'origin' does not appear to be a git repository")
+            return super().__call__(cmd, **kwargs)
+
+    argv = ["7", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", "/clone/nn-gdocs"]
+    code = run_pull_request_mini_agent_review_cli(argv, runner=NnFetchFails(), pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN"))
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and "could not fetch NN's main into /clone/NN" in out["reasons"][0] and "remote get-url origin" in out["reasons"][0]

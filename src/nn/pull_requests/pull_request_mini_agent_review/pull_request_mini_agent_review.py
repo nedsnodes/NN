@@ -276,7 +276,13 @@ def review_pull_request_with_mini_agent(
         base_dir.mkdir()
         extract_git_tree(runner, repo_dir, head_sha, head_dir)
         pack_ref = PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF
-        run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+        try:
+            run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+        except PullRequestMiniAgentReviewError as exc:
+            raise PullRequestMiniAgentReviewError(
+                f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
+                "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
+            ) from exc
         extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
         try:
             recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)
