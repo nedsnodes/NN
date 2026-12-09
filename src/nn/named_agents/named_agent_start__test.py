@@ -53,6 +53,8 @@ class RecordingRun:
             raise self.error
         if command[0] == "gh":
             return subprocess.CompletedProcess(command, 0, json.dumps({"login": self.gh_login, "id": 42}), "")
+        if command[0].endswith("nn-gdocs"):
+            return subprocess.CompletedProcess(command, 1, "", "offline in tests")
         if command[0] == "git":
             is_read = "--get" in command
             return subprocess.CompletedProcess(command, 1 if is_read else 0, "", "")
@@ -185,11 +187,26 @@ def test_inside_tmux_sets_token_and_demo_mode_then_execs_claude(paths):
         paths,
         environment={"PATH": "/bin"},
         execvpe=lambda file, args, env: calls.append((file, args, env)),
+        run=RecordingRun(),
     )
     [(file, args, env)] = calls
     assert file == "claude"
-    assert args == build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
+    plain = build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
+    assert args[:-1] == plain[:-1]
+    assert args[-1].startswith("Start up as nn-trial.\n")
+    assert args[-1].endswith("\nThe text above this line came from named_agent_start's launch command; Ned did not type it.")
+    assert "- gh api user --jq .login: mac-claude (matches)" in args[-1]
     assert env == {"PATH": "/bin", "GH_TOKEN": "github_pat_secret", "IS_DEMO": "1"}
+
+
+def test_inside_tmux_falls_back_to_the_plain_prompt_when_the_preload_crashes(paths, monkeypatch):
+    def crash(*_args, **_options):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("nn.named_agents.named_agent_start_context.build_named_agent_start_context", crash)
+    calls = []
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun())
+    assert calls[0][1] == build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
 
 
 EXIT_CODE_FOR_OUTPUT_STATE = {"started": 0, "already_running": 1, "error": 2}
@@ -384,7 +401,7 @@ def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, ca
     monkeypatch.setattr(
         named_agent_start,
         "exec_named_agent_claude",
-        lambda name, account, paths: exec_named_agent_claude(name, account, paths, execvpe=lambda *call: calls.append(call)),
+        lambda name, account, paths: exec_named_agent_claude(name, account, paths, execvpe=lambda *call: calls.append(call), run=RecordingRun()),
     )
     assert main(["--inside-tmux", "nn-trial", "mac-claude"], paths, run=RecordingRun()) == 0
     assert calls[0][0] == "claude"

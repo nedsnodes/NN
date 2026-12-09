@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import re
 import subprocess
 import sys
 import time
@@ -45,6 +44,18 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
+    HORIZONTAL_RULE_PATTERN,
+    NAMED_AGENT_PARK_HELPER_SUFFIX,
+    NAMED_AGENT_RESUME_DAEMON_SENDER,
+    SCRATCHPAD_ENTRY_ARROW_PATTERN,
+    SCRATCHPAD_ENTRY_HEADER_PATTERN,
+    STATE_DOC_CURSOR_PATTERN,
+    STATE_DOC_STATUS_PATTERN,
+    STATE_DOC_TITLE_TEMPLATE,
+    find_scratchpad_entries_for,
+    parse_scratchpad_entry_headers,
+)
 from nn.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -64,18 +75,6 @@ NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
-NAMED_AGENT_PARK_HELPER_SUFFIX = "-park"
-NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
-STATE_DOC_TITLE_TEMPLATE = "NN Agent State — {name}"
-STATE_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
-STATE_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
-# The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'
-# dash, a heading's '#' prefix, or inside a pending suggestion ('[+SUGGESTED_INS:[...').
-SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
-    r"^(?:#+\s*)?(?:\[\+SUGGESTED_INS:)?\[?(?P<header>\[\d{4}-\d{2}-\d{2}(?: \d{1,2}:\d{2})?(?: [A-Za-z]{2,5})? [—–-] (?P<participants>[^\]\n]+?)\])"
-)
-SCRATCHPAD_ENTRY_ARROW_PATTERN = re.compile(r"\s*(?:→|->)\s*")
-HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -226,38 +225,6 @@ def build_named_agent_park_helper_command(
     if hand_off:
         inner.append("--hand-off")
     return ["tmux", "new-session", "-d", "-s", f"{name}-park", "-c", str(Path.home()), *inner]
-
-
-def parse_scratchpad_entry_headers(text: str) -> list[tuple[str, str, list[str]]]:
-    """(header, sender, recipients) for every entry in text, in order; sender and recipients lowercased."""
-    headers: list[tuple[str, str, list[str]]] = []
-    for line in text.splitlines():
-        match = SCRATCHPAD_ENTRY_HEADER_PATTERN.match(line.strip())
-        if not match:
-            continue
-        parts = SCRATCHPAD_ENTRY_ARROW_PATTERN.split(match.group("participants").strip(), maxsplit=1)
-        recipients = [r.strip().lower() for r in parts[1].split(",") if r.strip()] if len(parts) == 2 else []
-        headers.append((match.group("header"), parts[0].strip().lower(), recipients))
-    return headers
-
-
-def find_scratchpad_entries_for(text: str, name: str, cursor: str) -> list[str]:
-    """Headers of entries addressed to name after the cursor header (all of them if the cursor is absent).
-
-    Names compare case-insensitively. Skipped: entries name sent itself, and alerts from park helpers (*-park) and
-    from named-agent-resume-daemon, which must not wake an agent.
-    """
-    headers = parse_scratchpad_entry_headers(text)
-    start = 0
-    for index, (header, _, _) in enumerate(headers):
-        if header == cursor:
-            start = index + 1
-    me = name.lower()
-    return [
-        header
-        for header, sender, recipients in headers[start:]
-        if me in recipients and sender != me and not sender.endswith(NAMED_AGENT_PARK_HELPER_SUFFIX) and sender != NAMED_AGENT_RESUME_DAEMON_SENDER
-    ]
 
 
 def run_named_agent_park_helper(
