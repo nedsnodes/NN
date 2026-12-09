@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.claude_api_price__shared import price_turn
 from nn.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -13,7 +14,6 @@ from nn.maintenance.transcript_sweep.transcript_sweep import (
     TranscriptRoot,
     find_hard_stops,
     label_transcript,
-    price_turn,
     redact,
     run_transcript_sweep_cli,
     strip_heredocs,
@@ -46,16 +46,6 @@ def _write(path: Path, records) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
     return path
-
-
-def test_price_turn_opus_with_1h_cache_write():
-    usage = {"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_input_tokens": 1_000_000, "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000}}
-    assert price_turn("claude-opus-5-5", usage) == pytest.approx(4 + 0.20 + 8)
-
-
-def test_price_turn_unknown_model_is_free():
-    assert price_turn("<synthetic>", {"output_tokens": 10}) == 0.0
-    assert price_turn(None, {"output_tokens": 10}) == 0.0
 
 
 def test_redact_hides_tokens():
