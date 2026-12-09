@@ -204,3 +204,14 @@ def test_helper_reports_session_that_wont_die(paths) -> None:
 
     code, lines = _helper(paths, run, hand_off=True)
     assert code == 2 and any("still running" in line for line in lines)
+
+
+def test_helper_entry_point_parses_the_command_park_builds(paths, capsys, monkeypatch) -> None:
+    """Run main() on the exact argv the helper tmux session gets, so the two can't drift apart."""
+    world = FakeWorld()
+    _, out, _ = _main(paths, world, capsys)
+    helper_argv = out["helper_command"][out["helper_command"].index("-m") + 2 :]
+    calls: list[dict] = []
+    monkeypatch.setattr("nn.named_agents.named_agent_park.run_named_agent_park_helper", lambda *a, **kw: calls.append(kw) or 0)
+    assert main(helper_argv, paths=paths, run=world) == 0
+    assert calls[0]["cursor"] == CURSOR and calls[0]["hand_off"] is False and paths.log("trial").parent.is_dir()

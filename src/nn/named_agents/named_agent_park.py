@@ -264,7 +264,6 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
 
 def build_named_agent_park_helper_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=f"{NAMED_AGENT_PARK_COMMAND} {NAMED_AGENT_PARK_HELPER_FLAG}")
-    parser.add_argument("helper_flag")
     parser.add_argument("name")
     parser.add_argument("account")
     parser.add_argument("--cursor", required=True)
@@ -276,7 +275,7 @@ def build_named_agent_park_helper_parser() -> argparse.ArgumentParser:
 def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run: Runner = subprocess.run, python: str = sys.executable) -> int:
     paths = paths or NamedAgentParkPaths()
     if arguments and arguments[0] == NAMED_AGENT_PARK_HELPER_FLAG:
-        helper = build_named_agent_park_helper_parser().parse_args(arguments)
+        helper = build_named_agent_park_helper_parser().parse_args(arguments[1:])
         paths.state_folder.mkdir(parents=True, exist_ok=True)
         with paths.log(helper.name).open("a", encoding="utf-8") as log_file:
 
