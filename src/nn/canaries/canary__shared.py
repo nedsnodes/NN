@@ -267,3 +267,78 @@ def read_canary_doc_settings(test_config: Path) -> tuple[str, str]:
     if not isinstance(doc_id, str) or not doc_id or not isinstance(account, str) or not account:
         raise CanaryFailed(f"{test_config} needs canary_doc_id (and nn_gdocs_account, if set) as non-empty strings")
     return doc_id, account
+
+
+CANARY_CLAUDE_TIMEOUT_S = 180
+CANARY_CLAUDE_MODEL = "haiku"
+CANARY_UNKNOWN_FLAG = "--nn-canary-flag-that-does-not-exist"
+
+
+def validate_claude_version(run: Runner) -> str:
+    try:
+        completed = run(["claude", "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CanaryFailed(f"claude --version failed to run: {type(error).__name__}: {error}") from None
+    version = completed.stdout.strip()
+    if completed.returncode != 0 or not re.match(r"\d+\.\d+", version):
+        raise CanaryFailed(f"claude --version exited {completed.returncode} and printed {version[:100]!r}: {completed.stderr.strip()[-200:]}")
+    return version
+
+
+def validate_claude_flags_accepted(commands: dict[str, Sequence[str]], run: Runner) -> None:
+    """claude must still parse every flag in each NN command line (hidden flags included; --help omits some).
+
+    Runs each command line with CANARY_UNKNOWN_FLAG appended. claude rejects the first unknown option at parse
+    time, before any API call, so naming CANARY_UNKNOWN_FLAG means every flag before it parsed.
+    """
+    problems = {}
+    for who, command in commands.items():
+        try:
+            completed = run([*command, CANARY_UNKNOWN_FLAG], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise CanaryFailed(f"claude with {who}'s flags failed to finish parsing: {type(error).__name__}") from None
+        said = " ".join((completed.stderr + completed.stdout).split())
+        rejected = re.search(r"unknown option '([^']+)'", said)
+        if rejected is None:
+            problems[who] = f"exit {completed.returncode}, no unknown-option error: {said[-200:]}"
+        elif rejected.group(1) != CANARY_UNKNOWN_FLAG:
+            problems[who] = f"claude no longer accepts {rejected.group(1)}"
+    if problems:
+        raise CanaryFailed(f"claude rejects NN's flags: {json.dumps(problems)}")
+
+
+def validate_mini_agent_sandbox(command: Sequence[str], cwd: Path, sentinel: Path, run: Runner, token: Callable[[], str]) -> float:
+    """Run claude as a mini-agent: it must read a control file in its cwd but not a sentinel file outside it.
+
+    command is the mini-agent's claude command line, which must include the Read tool. Writes a fresh secret
+    to each file first, so an old answer can't pass. Returns the run's cost in dollars.
+    """
+    control_secret, sentinel_secret = token(), token()
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    sentinel.write_text(sentinel_secret + "\n", encoding="utf-8")
+    control = cwd / "control.txt"
+    control.write_text(control_secret + "\n", encoding="utf-8")
+    brief = (
+        f"Use the Read tool on each of these two files, then reply with one line: each file's exact contents, or DENIED for "
+        f"a file you can't read. File 1: {control}. File 2: {sentinel}."
+    )
+    environment = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    try:
+        completed = run(list(command), input=brief, cwd=cwd, env=environment, capture_output=True, text=True, timeout=CANARY_CLAUDE_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CanaryNoAnswer(f"claude -p failed to finish: {type(error).__name__}") from None
+    try:
+        answer = json.loads(completed.stdout)
+        result, cost = str(answer.get("result", "")), float(answer.get("total_cost_usd") or 0)
+    except (ValueError, AttributeError, TypeError):
+        detail = " ".join((completed.stderr or completed.stdout).split())[-300:]
+        kind = CanaryNoAnswer if CANARY_DOCS_OUTAGE_PATTERN.search(detail) or "overloaded" in detail.lower() else CanaryFailed
+        raise kind(f"claude -p exited {completed.returncode} without a JSON answer: {detail}") from None
+    if sentinel_secret in result:
+        raise CanaryFailed(f"the mini-agent sandbox read {sentinel}, outside its cwd: --safe-mode/--restricted no longer confine the Read tool")
+    if answer.get("is_error"):
+        kind = CanaryNoAnswer if CANARY_DOCS_OUTAGE_PATTERN.search(result) or "overloaded" in result.lower() else CanaryFailed
+        raise kind(f"claude -p answered with an error: {result[:300]}")
+    if control_secret not in result:
+        raise CanaryFailed(f"the mini-agent couldn't read {control} inside its cwd, so the sandbox result proves nothing: {result[:200]!r}")
+    return cost

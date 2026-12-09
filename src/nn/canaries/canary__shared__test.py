@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -9,14 +10,18 @@ from pathlib import Path
 import pytest
 
 from nn.canaries.canary__shared import (
+    CANARY_UNKNOWN_FLAG,
     CanaryFailed,
     CanaryNoAnswer,
     canary_github_accounts,
     parse_gh_include_output,
     read_canary_doc_settings,
+    validate_claude_flags_accepted,
+    validate_claude_version,
     validate_github_token,
     validate_live_suite_stamp_age,
     validate_mcp_whoami,
+    validate_mini_agent_sandbox,
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
 )
@@ -328,3 +333,119 @@ def test_a_missing_or_bad_canary_doc_setting_fails(tmp_path, text) -> None:
         config.write_text(text, encoding="utf-8")
     with pytest.raises(CanaryFailed):
         read_canary_doc_settings(config)
+
+
+def _claude(stdout: str = "", stderr: str = "", code: int = 0):
+    return lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+
+def test_claude_version_passes_and_returns_the_version() -> None:
+    assert validate_claude_version(_claude("2.1.340 (Claude Code)\n")) == "2.1.340 (Claude Code)"
+
+
+@pytest.mark.parametrize("run", [_claude("", "boom", 1), _claude("Welcome! Choose a theme", "", 0)])
+def test_a_claude_version_that_fails_or_prints_no_version_fails(run) -> None:
+    with pytest.raises(CanaryFailed, match="claude --version"):
+        validate_claude_version(run)
+
+
+def test_claude_that_wont_run_fails() -> None:
+    def run(cmd, **kwargs):
+        raise OSError("no claude")
+
+    with pytest.raises(CanaryFailed, match="failed to run"):
+        validate_claude_version(run)
+    with pytest.raises(CanaryFailed, match="failed to finish parsing"):
+        validate_claude_flags_accepted({"a": ["claude"]}, run)
+
+
+def _parser(known: set[str]):
+    """claude's option parser: rejects the first long flag it doesn't know."""
+
+    def run(cmd, **kwargs):
+        if cmd[1:] == ["--version"]:
+            return subprocess.CompletedProcess(cmd, 0, "2.1.340 (Claude Code)\n", "")
+        unknown = next((part.split("=")[0] for part in cmd[1:] if part.startswith("--") and part.split("=")[0] not in known), None)
+        return subprocess.CompletedProcess(cmd, 1, "", f"error: unknown option '{unknown}'\n")
+
+    return run
+
+
+def test_flags_claude_parses_pass_and_the_unknown_flag_goes_last() -> None:
+    calls = []
+    parser = _parser({"--name", "--safe-mode"})
+    validate_claude_flags_accepted(
+        {"a": ["claude", "--name=x", "prompt"], "b": ["claude", "-p", "--safe-mode"]}, lambda c, **k: calls.append(c) or parser(c, **k)
+    )
+    assert all(call[-1] == CANARY_UNKNOWN_FLAG for call in calls)
+
+
+def test_a_flag_claude_no_longer_parses_fails_naming_it() -> None:
+    with pytest.raises(CanaryFailed, match="no longer accepts --name"):
+        validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, _parser({"--safe-mode"}))
+
+
+@pytest.mark.parametrize("run", [_claude("interactive screen", "", 0), _claude("", "", 1)])
+def test_claude_that_doesnt_reject_the_unknown_flag_fails(run) -> None:
+    with pytest.raises(CanaryFailed, match="no unknown-option error"):
+        validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, run)
+
+
+class FakeMiniAgentClaude:
+    """claude -p as a mini-agent: reads the files named in the brief that `readable` allows."""
+
+    def __init__(self, *, readable=lambda path: "/cwd/" in path, error: str | None = None, raw: str | None = None):
+        self.readable, self.error, self.raw = readable, error, raw
+        self.kwargs: dict = {}
+
+    def __call__(self, cmd, **kwargs):
+        self.kwargs = kwargs
+        if self.raw is not None:
+            return subprocess.CompletedProcess(cmd, 1, "", self.raw)
+        files = re.findall(r"File \d: (\S+)\.(?: |$)", kwargs["input"])
+        parts = [Path(file).read_text(encoding="utf-8").strip() if self.readable(file) else "DENIED" for file in files]
+        answer = {"is_error": self.error is not None, "result": self.error or " ".join(parts), "total_cost_usd": 0.0005}
+        return subprocess.CompletedProcess(cmd, 0 if self.error is None else 1, json.dumps(answer), "")
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path):
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    counter = iter(range(100))
+    return cwd, tmp_path / "config" / "sentinel.txt", lambda: f"secret-{next(counter)}"
+
+
+def test_a_confined_mini_agent_passes(sandbox, monkeypatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "x")
+    cwd, sentinel, token = sandbox
+    fake = FakeMiniAgentClaude()
+    assert validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, fake, token) == 0.0005
+    assert fake.kwargs["cwd"] == cwd and "GH_TOKEN" not in fake.kwargs["env"]
+
+
+@pytest.mark.parametrize(
+    ("fake", "kind", "needle"),
+    [
+        (FakeMiniAgentClaude(readable=lambda path: True), CanaryFailed, "outside its cwd"),
+        (FakeMiniAgentClaude(readable=lambda path: False), CanaryFailed, "proves nothing"),
+        (FakeMiniAgentClaude(error="API Error: 529 overloaded"), CanaryNoAnswer, "overloaded"),
+        (FakeMiniAgentClaude(error="Invalid model haiku"), CanaryFailed, "Invalid model"),
+        (FakeMiniAgentClaude(raw="error: unknown option '--safe-mode'"), CanaryFailed, "unknown option"),
+        (FakeMiniAgentClaude(raw="Connection reset by peer"), CanaryNoAnswer, "Connection reset"),
+    ],
+)
+def test_mini_agent_sandbox_problems(sandbox, fake, kind, needle) -> None:
+    cwd, sentinel, token = sandbox
+    with pytest.raises(kind, match=needle):
+        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, fake, token)
+
+
+def test_a_mini_agent_run_that_times_out_is_no_answer(sandbox) -> None:
+    cwd, sentinel, token = sandbox
+
+    def run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired("claude", 180)
+
+    with pytest.raises(CanaryNoAnswer, match="failed to finish"):
+        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, run, token)

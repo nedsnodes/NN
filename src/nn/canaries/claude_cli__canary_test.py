@@ -1,0 +1,46 @@
+"""Canary: the claude CLI still runs, still takes the flags NN passes, and still confines a mini-agent.
+
+One tiny Haiku run, about $0.001.
+"""
+
+from __future__ import annotations
+
+import secrets
+import subprocess
+from pathlib import Path
+
+from nn.canaries.canary__shared import (
+    CANARY_CLAUDE_MODEL,
+    validate_claude_flags_accepted,
+    validate_claude_version,
+    validate_mini_agent_sandbox,
+)
+from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentRecipe, build_claude_command
+from nn.named_agents.named_agent_start import build_named_agent_claude_command
+
+SENTINEL = Path.home() / ".config" / "nn-tests" / "canary-sentinel.txt"
+
+
+def _mini_agent_command(pack_file: Path) -> list[str]:
+    recipe = MiniAgentRecipe(kind="canary", model=CANARY_CLAUDE_MODEL, files=(), tools=("Read",), timeout_s=180)
+    return build_claude_command(recipe, pack_file)
+
+
+def test_claude_version() -> None:
+    validate_claude_version(subprocess.run)
+
+
+def test_claude_takes_the_flags_nn_passes(tmp_path: Path) -> None:
+    commands = {
+        "named_agent_start": build_named_agent_claude_command("canary-trial", tmp_path / "instructions.md"),
+        "mini_agent_start": _mini_agent_command(tmp_path / "pack.txt"),
+    }
+    validate_claude_flags_accepted(commands, subprocess.run)
+
+
+def test_mini_agent_sandbox_keeps_reads_in_its_cwd(tmp_path: Path) -> None:
+    pack = tmp_path / "pack.txt"
+    pack.write_text("You are a canary. Answer in one line.\n", encoding="utf-8")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    validate_mini_agent_sandbox(_mini_agent_command(pack), cwd, SENTINEL, subprocess.run, lambda: f"canary-{secrets.token_hex(6)}")
