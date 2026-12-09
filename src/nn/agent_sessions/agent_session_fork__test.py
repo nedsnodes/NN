@@ -77,7 +77,8 @@ def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_c
     worktree = paths.forks_folder / "fork-a"
     assert ["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "abc123"] in run.commands
     claude = next(c for c in run.commands if c[0] == "claude")
-    assert claude == ["claude", "-p", "--resume", SOURCE_ID, "--fork-session", "--output-format", "json", "--model", "sonnet", "Do X."]
+    assert claude == ["claude", "-p", "--resume", SOURCE_ID, "--fork-session", "--output-format", "json", "--model", "sonnet"]
+    assert run.claude_options["input"] == "Do X."
     assert run.claude_options["cwd"] == worktree
     environment = run.claude_options["env"]
     assert "GH_TOKEN" not in environment and environment["GH_CONFIG_DIR"] == environment["NN_GDOCS_CONFIG_DIR"]
@@ -154,7 +155,7 @@ def test_prompt_dash_reads_stdin(paths, capsys):
     run = FakeRun()
     code = main(["--agent", "tools-manager", "--prompt", "-", "--label", "fork-a"], paths, run=run, stdin=lambda: "From stdin.")
     capsys.readouterr()
-    assert code == 0 and next(c for c in run.commands if c[0] == "claude")[-1] == "From stdin."
+    assert code == 0 and run.claude_options["input"] == "From stdin."
 
 
 def test_missing_transcript_file_is_an_error(paths, capsys, tmp_path):
@@ -207,3 +208,11 @@ def test_claude_printing_non_json_is_fork_failed_with_its_output(paths, capsys):
 
     code, output = run_main(capsys, paths, run)
     assert code == 1 and output["output_state"] == "fork_failed" and "session not found" in output["reasons"][0]
+
+
+def test_a_prompt_starting_with_a_dash_goes_to_claude_on_stdin_not_as_an_option(paths, capsys):
+    run = FakeRun()
+    code = main(["--agent", "tools-manager", "--prompt=--help me", "--label", "fork-a"], paths, run=run)
+    capsys.readouterr()
+    assert code == 0 and run.claude_options["input"] == "--help me"
+    assert "--help me" not in next(c for c in run.commands if c[0] == "claude")

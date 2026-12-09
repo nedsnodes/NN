@@ -15,8 +15,8 @@ never changed. Steps:
      never touch the source agent's worktree;
   3. copies the transcript into that folder's ~/.claude/projects dir, because
      Claude Code finds sessions by working folder;
-  4. runs claude -p --resume SOURCE-ID --fork-session --output-format json PROMPT
-     there, adding any CLAUDE-ARGS given after --, with GitHub cut off (no
+  4. runs claude -p --resume SOURCE-ID --fork-session --output-format json there,
+     with PROMPT on stdin, adding any CLAUDE-ARGS given after --, with GitHub cut off (no
      GH_TOKEN, an empty GH_CONFIG_DIR, so no push, PR or merge) and, unless
      --allow-docs, Google Docs cut off too (an empty NN_GDOCS_CONFIG_DIR);
   5. removes the throwaway worktree unless --keep. The fork's transcript stays
@@ -113,8 +113,9 @@ def build_fork_environment(environment: Mapping[str, str], empty_folder: Path, *
     return child
 
 
-def build_fork_claude_command(source_session_id: str, prompt: str, claude_arguments: Sequence[str]) -> list[str]:
-    return ["claude", "-p", "--resume", source_session_id, "--fork-session", "--output-format", "json", *claude_arguments, prompt]
+def build_fork_claude_command(source_session_id: str, claude_arguments: Sequence[str]) -> list[str]:
+    """The fork's claude command; the prompt goes on stdin, so one starting with '-' is never read as an option."""
+    return ["claude", "-p", "--resume", source_session_id, "--fork-session", "--output-format", "json", *claude_arguments]
 
 
 def run_git(command: list[str], run: Runner) -> None:
@@ -144,7 +145,7 @@ def fork_agent_session(
     """Fork transcript's session in a throwaway worktree and run prompt there; fill output and return its output_state."""
     source_session_id = transcript.stem
     worktree = paths.forks_folder / label
-    command = build_fork_claude_command(source_session_id, prompt, claude_arguments)
+    command = build_fork_claude_command(source_session_id, claude_arguments)
     commit = find_source_commit(transcript, paths, run)
     output.update(
         source_transcript=str(transcript),
@@ -172,7 +173,7 @@ def fork_agent_session(
         with tempfile.TemporaryDirectory() as empty_folder:
             child_environment = build_fork_environment(environment, Path(empty_folder), allow_docs=allow_docs)
             try:
-                done = run(command, capture_output=True, text=True, cwd=worktree, env=child_environment, timeout=timeout)
+                done = run(command, input=prompt, capture_output=True, text=True, cwd=worktree, env=child_environment, timeout=timeout)
             except subprocess.TimeoutExpired as error:
                 raise AgentSessionForkError(f"the fork ran past --timeout {timeout:g}s and was stopped; give a larger --timeout or a smaller task") from error
             except OSError as error:
