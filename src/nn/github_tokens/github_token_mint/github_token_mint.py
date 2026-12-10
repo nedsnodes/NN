@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.agent_sessions.agent_session_fork import GITHUB_CREDENTIAL_VARIABLES
+from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 
 GITHUB_TOKEN_MINT_TOOL_NAME = "github_token_mint"
 GITHUB_TOKEN_MINT_COMMAND = "uv run --project ~/NN python -m nn.github_tokens.github_token_mint"
@@ -181,7 +181,8 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         if status == 422:
             raise GitHubTokenMintError(
                 f"GitHub refused to narrow {slug}'s token ({what}: HTTP 422: {message}). Ask only for repositories the App is installed on "
-                f"and permissions the App has, at or below its level; run it with no --repos or --permissions to see them."
+                f"and permissions the App has, at or below its level. To see its permissions, run it with only ROLE; to see its repositories, run it with "
+                f"only ROLE and -- gh api installation/repositories --jq '[.repositories[].name]'."
             ) from None
         if status == 429 or status >= 500 or status == 403:
             raise GitHubTokenMintError(
@@ -348,7 +349,7 @@ def parse_permissions(text: str) -> dict[str, str]:
 
 def build_github_token_mint_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=GITHUB_TOKEN_MINT_COMMAND,
+        prog=GITHUB_TOKEN_MINT_TOOL_NAME,
         usage=f"{GITHUB_TOKEN_MINT_COMMAND} ROLE [--repos R,...] [--permissions NAME=LEVEL,...] [--cache-file PATH] [-- COMMAND ...]",
         description=(
             "Mint a one-hour GitHub App installation token for ROLE and run COMMAND (everything after --) with it as GH_TOKEN (any other GitHub token "

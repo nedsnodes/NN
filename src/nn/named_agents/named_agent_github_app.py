@@ -172,7 +172,7 @@ def write_named_agent_worktree_github_app(
 
 def build_named_agent_github_app_environment(name: str, role: str, environment: Mapping[str, str], state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER) -> dict[str, str]:
     """environment for an agent acting as role: no GitHub token variables, the gh shim first on PATH, NN_GITHUB_APP set."""
-    from nn.agent_sessions.agent_session_fork import GITHUB_CREDENTIAL_VARIABLES
+    from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 
     child_environment = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
     child_environment["PATH"] = os.pathsep.join([str(named_agent_github_app_bin_folder(name, state_folder)), *filter(None, [environment.get("PATH")])])
