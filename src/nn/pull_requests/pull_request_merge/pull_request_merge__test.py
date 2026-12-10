@@ -523,3 +523,12 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
     done = subprocess.run([sys.executable, "-P", "-c", code], capture_output=True, text=True, check=True, timeout=60)
     imported = done.stdout.split()
     assert imported and all(path.startswith(node.GATE_FILE_PREFIXES) for path in imported), [p for p in imported if not p.startswith(node.GATE_FILE_PREFIXES)]
+
+
+def test_a_named_agents_app_can_block_but_never_approve_in_nn_review1s_place():
+    # A switched agent reviews as nn-NAME[bot], which GitHub marks NONE: its change request must still block.
+    blocked = find_merge_blockers(pr(), [review(BOT, "APPROVED"), review("nn-tools-manager[bot]", "CHANGES_REQUESTED")], [check()])
+    assert blocked == ["nn-tools-manager[bot] requested changes"]
+    assert "no approval from nn-review1[bot]" in find_merge_blockers(pr(), [review("nn-tools-manager[bot]", "APPROVED")], [check()])[0]
+    # Some other App, or a User named like one, still doesn't count.
+    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), review("other-app[bot]", "CHANGES_REQUESTED")], [check()]) == []
