@@ -1,7 +1,7 @@
 """Claude Code UserPromptSubmit hook: tell a named agent to hand off once its context is large.
 
 Usage (from .claude/settings.json; stdin is the hook's JSON input):
-    ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/named_agents/named_agent_context_handoff_hook.py"
+    ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/named_agents/named_agent_context_handoff_hook.py" 2>/dev/null || true
 
 On each prompt (a user message or a background-task notification) it:
   1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a
@@ -15,7 +15,10 @@ On each prompt (a user message or a background-task notification) it:
 The reminder never forces anything: the agent hands off at its next stopping point. The hook
 fires only when a prompt starts a turn, so a long turn can pass the threshold before the reminder.
 It is stdlib only, so it runs the worktree's own copy with no install step, and it fails open:
-any error is logged to the state folder and it exits 0 with no output.
+any error is logged to the state folder and it exits 0 with no output. The settings command adds
+"|| true", so a missing script or Python can't exit 2, which would block the prompt. It runs the
+file by path rather than with uv run -m, so each worktree's settings and code always match and no
+uv start-up is paid on every prompt.
 """
 
 import json
@@ -39,7 +42,7 @@ REMINDER = (
     "1M window, past the {threshold}% hand-off line. At your next stopping point (no subagent "
     "running and no background task other than your scratchpad watcher), hand off per NN Agent "
     'Reincarnation__runbook: rewrite your checkpoint doc with "0. First Actions on Waking", tell '
-    "the scratchpad, then run named_agent_park {name} mac-claude --hand-off as your last act. "
+    "the scratchpad, then run uv run --project ~/NN python -m nn.named_agents.named_agent_park {name} mac-claude --hand-off as your last act. "
     "Finish or checkpoint the work in hand first; this is a reminder, not a forced stop."
 )
 

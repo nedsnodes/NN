@@ -49,7 +49,7 @@ def test_past_threshold_reminds_once_per_session(home):
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
     assert reminder["hookEventName"] == "UserPromptSubmit"
     assert "36% of the 1M window, past the 33%" in reminder["additionalContext"]
-    assert "named_agent_park trial-manager mac-claude --hand-off" in reminder["additionalContext"]
+    assert "uv run --project ~/NN python -m nn.named_agents.named_agent_park trial-manager mac-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
 
@@ -139,4 +139,20 @@ def test_runs_as_a_stdlib_script_by_path(home):
 def test_settings_json_registers_the_hook():
     settings = json.loads((Path(__file__).parents[3] / ".claude" / "settings.json").read_text())
     commands = [h["command"] for group in settings["hooks"]["UserPromptSubmit"] for h in group["hooks"]]
-    assert any("named_agent_context_handoff_hook.py" in command for command in commands)
+    assert any("named_agent_context_handoff_hook.py" in command and command.endswith("|| true") for command in commands)
+
+
+def test_settings_command_never_exits_2_when_the_script_is_missing(tmp_path):
+    """Exit 2 from a UserPromptSubmit hook blocks the prompt, so a missing script must still exit 0."""
+    settings = json.loads((Path(__file__).parents[3] / ".claude" / "settings.json").read_text())
+    command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    done = subprocess.run(
+        ["bash", "-c", command],
+        input="{}",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        env={"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(tmp_path)},
+    )
+    assert done.returncode == 0
