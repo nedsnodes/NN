@@ -1,6 +1,7 @@
 import io
 import json
 import subprocess
+import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -406,3 +407,44 @@ def test_running_from_code_that_differs_from_main_runs_and_posts_nothing(env, ca
     code, out = run(env, runner, capsys=capsys)
     assert code == 2 and "differs from origin/main" in out["reasons"][0] and "/src/nn)" in out["reasons"][0]
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_source_check_that_cannot_run_or_fails_is_an_error_and_nothing_runs(env, capsys):
+    class DiffCannotRun(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if cmd[0] == "git" and cmd[3] == "diff" and "--quiet" in cmd:
+                self.calls.append(cmd)
+                raise subprocess.TimeoutExpired(cmd, 60)
+            return super().__call__(cmd, **kwargs)
+
+    class DiffFails(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if cmd[0] == "git" and cmd[3] == "diff" and "--quiet" in cmd:
+                self.calls.append(cmd)
+                return self.done(cmd, 128, "", "fatal: bad revision 'origin/main'")
+            return super().__call__(cmd, **kwargs)
+
+    for runner, expected in ((DiffCannotRun(), "timed out"), (DiffFails(), "bad revision")):
+        code, out = run(env, runner, capsys=capsys)
+        assert code == 2 and "could not compare" in out["reasons"][0] and expected in out["reasons"][0]
+        assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_the_rerun_command_names_the_repo_and_pr(env, capsys):
+    runner = FakeRunner()
+    runner.source_differs = True
+    code, out = run(env, runner, "--repo", "nedsnodes/nn-gdocs", capsys=capsys)
+    assert code == 2 and "python -P -m nn.pull_requests.pull_request_mini_agent_review 7 --repo nedsnodes/nn-gdocs --gdocs-account claude" in out["reasons"][0]
+
+
+def test_a_module_loaded_from_the_working_folder_is_found(tmp_path, monkeypatch):
+    import types
+
+    from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import find_modules_loaded_outside
+
+    planted = tmp_path / "worktree" / "tarfile.py"
+    planted.parent.mkdir()
+    planted.write_text("")
+    monkeypatch.setitem(sys.modules, "planted_tarfile", types.SimpleNamespace(__file__=str(planted)))
+    assert find_modules_loaded_outside(tmp_path / "NN", tmp_path / "worktree") == [str(planted.resolve())]
+    assert find_modules_loaded_outside(tmp_path / "worktree", tmp_path / "worktree") == []

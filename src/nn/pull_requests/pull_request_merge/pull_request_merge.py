@@ -51,6 +51,13 @@ GATE_FILE_PREFIXES = (
     "src/nn/mini_agents/code_review/",
     "src/nn/mini_agents/mini_agent_start/",
     "src/nn/github_tokens/",
+    # Everything else the two tools import (a test keeps this list complete).
+    "src/nn/__init__.py",
+    "src/nn/pull_requests/__init__.py",
+    "src/nn/mini_agents/__init__.py",
+    "src/nn/agent_sessions/__init__.py",
+    "src/nn/agent_sessions/agent_session_fork.py",
+    "src/nn/claude_api_price__shared.py",
 )
 # The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"

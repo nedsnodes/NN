@@ -14,7 +14,7 @@ All of these hold:
 - every review finding is fixed (each new commit needs the review tool again), and no agent objects;
 - CI is green on the head commit.
 
-Run the review tool on your PR from your own worktree, with main's code: git -C ~/NN pull --ff-only, then uv run --project ~/NN python -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account claude (for nn-gdocs add --repo nedsnodes/nn-gdocs, run from your nn-gdocs worktree). It refuses to run if ~/NN's code differs from main. It posts APPROVE or REQUEST_CHANGES as nn-review1. The author, or nn-leader, then merges. Don't merge a PR another agent objects to. Changes to merge gate files also need the user's approval on GitHub: .github/, this skill, pull_request_merge, pull_request_mini_agent_review, the code_review recipe, mini_agent_start and github_token_mint.
+Run the review tool on your PR from your own worktree, with main's code: git -C ~/NN pull --ff-only, then uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT, with your own nn-gdocs account (for nn-gdocs add --repo nedsnodes/nn-gdocs, run from your nn-gdocs worktree). It refuses to run if ~/NN's code differs from main, or if Python loaded any module from your worktree (-P prevents that). It posts APPROVE or REQUEST_CHANGES as nn-review1. The author, or nn-leader, then merges. Don't merge a PR another agent objects to. Changes to merge gate files also need the user's approval on GitHub: .github/, this skill, pull_request_merge, pull_request_mini_agent_review, the code_review recipe, mini_agent_start and github_token_mint.
 
 ## How
 

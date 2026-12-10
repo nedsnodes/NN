@@ -487,3 +487,18 @@ def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
     assert result.output_state == "blocked" and "nedlern must approve head" in result.reasons[0] and path in result.reasons[0]
+
+
+def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
+    # A change to anything the merge or review tool runs needs nedlern's approval, so this list must stay complete.
+    code = (
+        "import sys, pathlib\n"
+        "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
+        "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
+        "for m in list(sys.modules.values()):\n"
+        "    f = getattr(m, '__file__', None)\n"
+        "    if f and pathlib.Path(f).resolve().is_relative_to(src): print(pathlib.Path(f).resolve().relative_to(src.parent).as_posix())\n"
+    )
+    done = subprocess.run([sys.executable, "-P", "-c", code], capture_output=True, text=True, check=True, timeout=60)
+    imported = done.stdout.split()
+    assert imported and all(path.startswith(node.GATE_FILE_PREFIXES) for path in imported), [p for p in imported if not p.startswith(node.GATE_FILE_PREFIXES)]
