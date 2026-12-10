@@ -46,7 +46,7 @@ def _files(*names):
     return [{"id": f"id-{name}", "name": f"NN {name}__instructions"} for name in names]
 
 
-def _clean_masters(repo_root, masters_paths, docs_account, run):
+def _clean_masters(repo, repo_root, masters_paths, docs_account, run):
     return {"output_state": "clean", "files": []}
 
 
@@ -231,13 +231,16 @@ def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewrit
     paths = _paths(tmp_path)
     seen = []
 
-    def masters(repo_root, masters_paths, docs_account, run):
-        seen.append((repo_root, masters_paths.home, docs_account))
-        return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"]}
+    def masters(repo, repo_root, masters_paths, docs_account, run):
+        seen.append((repo, repo_root, masters_paths.home, docs_account))
+        return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"] if repo == "NN" else ["src/nn_gdocs/x__instructions.md"]}
 
     code, out = _run(paths, _NnGdocs([], {}), ["--apply"], capsys, masters_check=masters)
-    assert seen == [(tmp_path / "NN", tmp_path, "claude")]
-    assert code == 1 and out["findings"] == [{"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")}]
+    assert seen == [("NN", tmp_path / "NN", tmp_path, "claude"), ("nn-gdocs", tmp_path / "Projects" / "nn-gdocs", tmp_path, "claude")]
+    assert code == 1 and out["findings"] == [
+        {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")},
+        {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "Projects" / "nn-gdocs" / "src/nn_gdocs/x__instructions.md")},
+    ]
     assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
 
 
@@ -248,14 +251,20 @@ def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, 
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
     (paths.mac_folder / "a__instructions.md").write_text("old\n")
 
-    def masters(repo_root, masters_paths, docs_account, run):
+    def masters(repo, repo_root, masters_paths, docs_account, run):
+        if repo == "nn-gdocs":
+            return {"output_state": "differs", "files": ["src/nn_gdocs/x__instructions.md"]}
         raise PlainTextMastersError("NN merge SKILL.md__instructions has pending suggestions")
 
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys, masters_check=masters)
     assert (code, out["output_state"]) == (2, "error")
-    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [("content_drift", "ned-box"), ("content_drift", "mac")]
+    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [
+        ("content_drift", "ned-box"),
+        ("content_drift", "mac"),
+        ("plain_text_master_drift", "ned-box"),
+    ]
     assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and out["checked_agents"] == ["a"]
-    assert "went unchecked: NN merge SKILL.md__instructions has pending suggestions" in out["reasons"][-1]
+    assert "--repo NN failed, so NN's plain-text master files went unchecked: NN merge SKILL.md__instructions has pending suggestions" in out["reasons"][-1]
 
 
 def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
@@ -272,7 +281,7 @@ def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
     paths.config.parent.mkdir(parents=True)
     paths.config.write_text(json.dumps({"folder_id": "F"}))
     with pytest.raises(PlainTextMastersError, match="no doc titled"):
-        check_plain_text_masters(tmp_path / "NN", paths, "claude", run)
+        check_plain_text_masters("NN", tmp_path / "NN", paths, "claude", run)
     assert calls[0][3:] == ["list-folder", "F"]
 
 
@@ -295,6 +304,6 @@ def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path)
     paths = MastersPaths(home=tmp_path)
     paths.config.parent.mkdir(parents=True)
     paths.config.write_text(json.dumps({"folder_id": "F"}))
-    result = check_plain_text_masters(repo, paths, "claude", run)
+    result = check_plain_text_masters("NN", repo, paths, "claude", run)
     assert sorted(result["files"]) == sorted(PLAIN_TEXT_MASTERS.values())
     assert all((repo / relative).read_text() == "file text\n" for relative in PLAIN_TEXT_MASTERS.values())
