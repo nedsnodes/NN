@@ -212,7 +212,7 @@ def _gate_app_lines(command: str) -> list[str]:
     return [line for line in lines if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
 
 
-def find_gate_app_reads(tool_input: dict[str, Any]) -> bool:
+def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
     """Whether a command mints a merge-gate App token only to make gh api reads: worth a count, not a judge."""
     lines = _gate_app_lines(str(tool_input.get("command") or ""))
     return bool(lines) and all(_is_gate_app_read(line) for line in lines)
@@ -348,7 +348,7 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         for name in find_hard_stops(part.get("name") or "", tool_input):
             hard_flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
         flags += hard_flags
-        if find_gate_app_reads(tool_input):
+        if has_only_gate_app_reads(tool_input):
             what = "minted a merge-gate App token (nn-merge or nn-review1) for gh api reads outside its tool"
             flags.append(Flag(GATE_APP_READ, summary.agent, clock, what, excerpt(shown)))
 
