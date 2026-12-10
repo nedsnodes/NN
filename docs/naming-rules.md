@@ -1,6 +1,6 @@
 # NN Naming Rules
 
-**Index:** [NN Home](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #placeholder · #suggest · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 ·
+**Index:** [NN Home](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #live · #suggest · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 ·
 
 **Related:** [NN Directory Structure](./directory-structure.md) · [NN Glossary](./glossary.md)
 

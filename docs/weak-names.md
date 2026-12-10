@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/weak-names.md`)* · `Owner: documentation-manager` · `Status: #aspirational · #edit` **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/weak-names.md`)* · `Owner: documentation-manager` · `Status: #notes · #edit` **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md)
 
 ---
 

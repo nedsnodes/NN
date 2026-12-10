@@ -58,12 +58,12 @@ Other metadata lines (for example a Predecessor reference or Builds: line) also 
 
 ## 6. Document Statuses
 
-Every page's header carries exactly one status, chosen by what the page holds: #live when what it describes runs on main today; #aspirational for a design not yet built; #placeholder for a very brief description of what is intended; #notes for raw notes. The author sets it from the page's content when creating the page, never by copying another page's header, so a new design starts at #aspirational, not #placeholder. The definitions live in [NN Tags\_\_glossary](./tags__glossary.md). Users or agents can promote #notes to #aspirational as they see fit (user's rule in NN Tags\_\_glossary). Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet #aspirational; in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status. #live replaces the older #active.
+Every page's header carries exactly one status, which says how ready the page is. From most to least ready: #live when most of what it describes works on main today; #aspirational when some of it works on main but much of it doesn't yet; #notes when it holds real material worth keeping that isn't ready to build from (about as developed as a useful GitHub issue); #placeholder when it says what the page should become but isn't that yet. A status records only readiness: who may edit a page is set by its #edit or #suggest tag, never by its status (#placeholder used to also mean the user hadn't edited the page; it no longer does). The author sets the status from the page's content when creating the page, never by copying another page's header. The definitions live in [NN Tags\_\_glossary](./tags__glossary.md). Users or agents can promote #notes to #aspirational as they see fit (user's rule in NN Tags\_\_glossary). Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet with its own status (#aspirational, #notes or #placeholder); in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status. #live replaces the older #active.
 
 ## 7. Reviews and How They Are Tracked
 
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Those three stamps are the tracking record: a review whose date is earlier than #last-edit is stale.
-- Docs marked #placeholder do not need review until promoted (pending is expected).
+- Docs marked #notes or #placeholder do not need review until promoted (pending is expected).
 - How to run fast and full cold-reads, and what each requires before its date is stamped, is defined in [NN Prose Review\_\_runbook](./prose-review__runbook.md).
 - Target tool (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 

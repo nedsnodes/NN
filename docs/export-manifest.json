@@ -3,6 +3,7 @@
     "docs/README.md": {
       "applied_suggestion_ids": [
         "suggest.86k3dyhefo6a",
+        "suggest.gnl9rsxsze3n",
         "suggest.hdml2vhpbl8u",
         "suggest.lgr6qnv167i3",
         "suggest.nb9kcxnz1lyo",
@@ -69,6 +70,9 @@
       ]
     },
     "docs/git-and-github-rules.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/github-accounts-and-tokens__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/github-identities-and-permissions.md": {
@@ -140,15 +144,16 @@
     },
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
+        "suggest.2pbbtyjr887",
         "suggest.36bal1gwsh67",
         "suggest.36k5pgblsijz",
+        "suggest.68c6mjzh19jj",
         "suggest.9d85hw86muzx",
         "suggest.c1430m6raxvp",
         "suggest.etmmb62n9ot7",
         "suggest.igcbd0kpzdmn",
         "suggest.nun35epbysov",
-        "suggest.oerq3wcvb7ld",
-        "suggest.swqb3a72c4i"
+        "suggest.oerq3wcvb7ld"
       ]
     },
     "docs/machine-setup.md": {
@@ -222,6 +227,7 @@
         "suggest.pzal02ma4oqy",
         "suggest.qu7rjeliqbe0",
         "suggest.r4sdzvam661d",
+        "suggest.rzj7o3oy2u3v",
         "suggest.u7e5it4k7my0",
         "suggest.v1sbvgjl8fu5",
         "suggest.v8e6f84u9kbo",
@@ -269,9 +275,13 @@
     },
     "docs/tags__glossary.md": {
       "applied_suggestion_ids": [
+        "suggest.4tv9bg6ea529",
+        "suggest.b04uyqqlf7ko",
         "suggest.bfrgqcka0rhu",
         "suggest.m3o1flrpuv02",
-        "suggest.nc0w92qe1dow"
+        "suggest.nc0w92qe1dow",
+        "suggest.yqakqmlp5wol",
+        "suggest.zgn5n8v5iprt"
       ]
     },
     "docs/test-systems__hld.md": {
