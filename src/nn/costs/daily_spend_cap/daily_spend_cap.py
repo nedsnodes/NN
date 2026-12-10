@@ -1,4 +1,9 @@
-"""Reserve a job's estimated run cost against its rolling 24-hour budget."""
+"""Runaway-loop guard: record a job's estimated run cost and refuse a run that would take its rolling 24-hour spend past the cap.
+
+Not a budget (the user, 2026-12-10: cost is irrelevant until NN runs at full scale). The default cap sits well above any
+job's normal daily spend, so only a loop that runs far more often than planned reaches it. On exit 1 the caller skips the
+run and alerts nn-leader on the scratchpad.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ from pathlib import Path
 from typing import NoReturn
 
 _COMMAND = "uv run python -m nn.costs.daily_spend_cap"
-_DEFAULT_CAP = Decimal(20)
+_DEFAULT_CAP = Decimal(100)  # normal jobs spend at most about $11 a day (4 Fable judge runs at $2.77)
 _DAY_SECONDS = 24 * 60 * 60
 
 
@@ -94,10 +99,13 @@ class _SpendArgumentParser(argparse.ArgumentParser):
 
 
 def run_daily_spend_cap_cli(argv: list[str] | None = None, *, ledger_dir: Path | None = None) -> int:
-    parser = _SpendArgumentParser(prog=_COMMAND, description="Exit 0 if the run was recorded, 1 if it would exceed the cap, 2 on error.")
+    parser = _SpendArgumentParser(
+        prog=_COMMAND,
+        description="Runaway-loop guard: record a job's run cost. Exit 0 if recorded, 1 if it would pass the cap (skip the run and alert nn-leader), 2 on error.",
+    )
     parser.add_argument("job", help="job name used to track spending")
     parser.add_argument("cost_usd", help="estimated cost of this run in USD")
-    parser.add_argument("--cap-usd", default=str(_DEFAULT_CAP), help="maximum USD per rolling 24 hours (default: %(default)s)")
+    parser.add_argument("--cap-usd", default=str(_DEFAULT_CAP), help="USD per rolling 24 hours that only a runaway loop should reach (default: %(default)s)")
     args = parser.parse_args(argv)
     try:
         job = _job_name(args.job)

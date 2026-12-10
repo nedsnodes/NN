@@ -9,12 +9,12 @@ from nn.costs.daily_spend_cap import daily_spend_cap as tool
 
 def test_reserves_by_job_for_rolling_24_hours_and_leaves_refusals_out(tmp_path):
     now = 100_000
-    assert tool.reserve_daily_spend("batch", Decimal(20), ledger_dir=tmp_path, now=now - 86_400)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("timer", Decimal(20), ledger_dir=tmp_path, now=now - 1)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("batch", Decimal("19.90"), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("batch", Decimal("0.10"), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
+    assert tool.reserve_daily_spend("batch", Decimal(20), Decimal(20), ledger_dir=tmp_path, now=now - 86_400)["output_state"] == "recorded"
+    assert tool.reserve_daily_spend("timer", Decimal(20), Decimal(20), ledger_dir=tmp_path, now=now - 1)["output_state"] == "recorded"
+    assert tool.reserve_daily_spend("batch", Decimal("19.90"), Decimal(20), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
+    assert tool.reserve_daily_spend("batch", Decimal("0.10"), Decimal(20), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
 
-    result = tool.reserve_daily_spend("batch", Decimal("0.01"), ledger_dir=tmp_path, now=now)
+    result = tool.reserve_daily_spend("batch", Decimal("0.01"), Decimal(20), ledger_dir=tmp_path, now=now)
     assert result["output_state"] == "over_cap"
     assert "USD 20.01" in result["reasons"][0] and "USD 20 cap" in result["reasons"][0]
     assert len((tmp_path / "runs.jsonl").read_text().splitlines()) == 4
@@ -22,10 +22,10 @@ def test_reserves_by_job_for_rolling_24_hours_and_leaves_refusals_out(tmp_path):
 
 def test_concurrent_runs_cannot_both_claim_remaining_budget(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as executor:
-        requests = [executor.submit(tool.reserve_daily_spend, "batch", Decimal(11), ledger_dir=tmp_path) for _ in range(2)]
+        requests = [executor.submit(tool.reserve_daily_spend, "batch", Decimal(51), ledger_dir=tmp_path) for _ in range(2)]
 
     assert sorted(request.result()["output_state"] for request in requests) == ["over_cap", "recorded"]
-    assert json.loads((tmp_path / "runs.jsonl").read_text())["cost_usd"] == "11"
+    assert json.loads((tmp_path / "runs.jsonl").read_text())["cost_usd"] == "51"
 
 
 def test_cli_records_and_reports_over_cap(tmp_path, capsys):
@@ -35,6 +35,10 @@ def test_cli_records_and_reports_over_cap(tmp_path, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["output_state"] == "over_cap"
     assert "USD 6" in captured.err and "USD 5 cap" in captured.err
+
+
+def test_default_cap_is_a_runaway_guard_well_above_normal_spend(tmp_path):
+    assert tool.reserve_daily_spend("judge", Decimal("11.08"), ledger_dir=tmp_path)["cap_usd"] == "100"
 
 
 @pytest.mark.parametrize("argv", [[], [" ", "1"], ["batch", "-1"], ["batch", "nan"], ["batch", "1", "--cap-usd", "Infinity"], ["batch", "bad"]])
