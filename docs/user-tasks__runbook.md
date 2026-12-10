@@ -64,7 +64,7 @@ Why: dense blocks are slow to cold-read; whitespace shows where one item ends.
 
 ## 5. Steps
 
-1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops are defined in [NN AGENTS.md](../AGENTS.md) (pending the user's acceptance there): unrestorable deletes, force-push or history rewrite on a shared branch, secrets or scopes, merge-gate changes, and new spend over $20/day. Everything else: do it, then report it in the digest. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
+1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops, defined here: unrestorable deletes, force-push or history rewrite on a shared branch, secrets or scopes, and merge-gate changes. No spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Everything else: do it, then report it in the digest. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
 
 2\. Write it in the item format, under its topic, at the position its importance earns.
 

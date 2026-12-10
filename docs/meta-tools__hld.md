@@ -6,7 +6,7 @@ Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN
 
 Why (user, 2026-12-08): "The more focused the agent is, the smaller its context. Not only is it faster and cheaper, but it also does a better job because it seems like the extraneous factors or the interruptions is what kind of messes up judgment and makes mistakes more likely ... by moving things from prompts to stronger tools and simpler prompts or no prompts at all, it's just a improvement of everything: speed, efficiency, safety, testability, context size. It's a huge win."
 
-Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (NN Tool Writing\_\_runbook) and how experiments run (NN Experiments\_\_hld).
+Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (NN Tool Writing\_\_runbook) and how experiments run (NN Experiments\_\_hld). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc NN Meta-Tool Plans\_\_hld (Drive only).
 
 ## 1. What a Meta-Tool Is
 

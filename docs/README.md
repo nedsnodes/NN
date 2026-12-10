@@ -8,6 +8,8 @@
 
 **Repositories:** [nedsnodes/NN](https://github.com/nedsnodes/NN) (main repo) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs) (Google Docs CLI/MCP tool) · [nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) (obsolete reference repo)
 
+Imagery ideas for the README, GitHub org and Apps: NN Imagery Ideas (Drive only) (proposal, #notes).
+
 How the doc system works (the doc graph, page titles and headers, statuses, and review tracking): [NN Documentation\_\_hld](./documentation__hld.md). Status and review tags are defined in [NN Tags\_\_glossary](./tags__glossary.md).
 
 ---
