@@ -18,6 +18,7 @@ from nn.canaries.canary__shared import (
     read_canary_doc_settings,
     validate_claude_flags_accepted,
     validate_claude_version,
+    validate_github_app_mint,
     validate_github_token,
     validate_live_suite_stamp_age,
     validate_mcp_whoami,
@@ -25,6 +26,7 @@ from nn.canaries.canary__shared import (
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
 )
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 TOKEN = "github_pat_SECRET123"
@@ -112,10 +114,22 @@ def test_a_missing_or_empty_token_file_fails(tmp_path) -> None:
         validate_github_token("mac-claude", tmp_path / "empty.token", _gh(200), NOW)
 
 
-def test_accounts_are_the_agents_accounts_plus_the_merge_account(tmp_path) -> None:
+def test_accounts_are_the_agents_accounts(tmp_path) -> None:
     config = tmp_path / "nn-agents.json"
     config.write_text(json.dumps({"agents": {"a": {"github_account": "mac-claude"}, "b": {"github_account": "mac-claude"}}}), encoding="utf-8")
-    assert canary_github_accounts(config) == ["mac-claude", "ned-review-merge"]
+    assert canary_github_accounts(config) == ["mac-claude"]
+
+
+def test_a_gate_app_must_mint_a_token_narrowed_to_what_it_needs() -> None:
+    calls = []
+    validate_github_app_mint("nn-review1", lambda *request: calls.append(request))
+    assert calls == [("nn-review1", ["NN"], {"contents": "write", "pull_requests": "write"})]
+
+    def refuse(*_request):
+        raise GitHubTokenMintError("GitHub refused the narrowing (422)")
+
+    with pytest.raises(CanaryFailed, match=r"nn-merge can't mint a token with .*contents.*: GitHub refused the narrowing \(422\)"):
+        validate_github_app_mint("nn-merge", refuse)
 
 
 @pytest.mark.parametrize("text", [None, "not json", json.dumps({"agents": {"a": {}}}), json.dumps([1])])

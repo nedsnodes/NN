@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
+from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
@@ -65,6 +66,8 @@ REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 # nn-review1's reviewer is a Claude model, so a gate change also needs one of these: agents of other model families
 # (Gemini, GPT). The stand-in until code-review-manager's review-and-release design replaces it.
 GATE_FILE_OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
+# The --app token is narrowed to the PR's repository and what merging needs: read checks, merge, delete the branch.
+PULL_REQUEST_MERGE_TOKEN_PERMISSIONS = {"checks": "read", "contents": "write", "pull_requests": "write"}
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.pull_requests.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
@@ -185,7 +188,7 @@ def merge_pull_request(
     With dry_run, run every readiness check and list what a real run would do,
     without merging or deleting anything.
     """
-    env = {**os.environ, "GH_TOKEN": token}
+    env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
         pr_path = f"repos/{repo}/pulls/{number}"
@@ -253,7 +256,7 @@ def print_pull_request_merge_failure(message: str) -> None:
     print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
 
-def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None, mint_token: Callable[[str], GitHubToken] = mint_github_token) -> int:
+def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None, mint_token: Callable[..., GitHubToken] = mint_github_token) -> int:
     parser = PullRequestMergeArgumentParser(
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
@@ -273,7 +276,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
     try:
         if args.app is not None:
             try:
-                token = mint_token(args.app).token
+                token = mint_token(args.app, [args.repo.rpartition("/")[2]], PULL_REQUEST_MERGE_TOKEN_PERMISSIONS).token
             except GitHubTokenMintError as exc:
                 return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
         else:

@@ -19,7 +19,14 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-CANARY_GITHUB_MERGE_ACCOUNT = "ned-review-merge"  # pull_request_merge's account (the merge skill's --token-file)
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError
+
+# The merge gate's GitHub Apps and what each needs on NN: nn-merge merges; nn-review1 posts the only approval that counts,
+# which GitHub's review rule counts only from an App with Contents: write.
+CANARY_GITHUB_APP_PERMISSIONS = {
+    "nn-merge": {"contents": "write", "pull_requests": "write"},
+    "nn-review1": {"contents": "write", "pull_requests": "write"},
+}
 CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 CANARY_GH_TIMEOUT_S = 60
@@ -36,14 +43,14 @@ class CanaryNoAnswer(Exception):
 
 
 def canary_github_accounts(agents_config: Path) -> list[str]:
-    """Every GitHub account ned-box uses: each named agent's github_account, plus the merge account."""
+    """Every GitHub account whose token ned-box uses: each named agent's github_account."""
     try:
         config = json.loads(agents_config.read_text(encoding="utf-8"))
         agents = config["agents"]
         accounts = {agent["github_account"] for agent in agents.values()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise CanaryFailed(f"can't read the agents' GitHub accounts from {agents_config}: {type(error).__name__}: {error}") from error
-    return sorted(accounts | {CANARY_GITHUB_MERGE_ACCOUNT})
+    return sorted(accounts)
 
 
 def parse_gh_include_output(text: str) -> tuple[int | None, dict[str, str], str]:
@@ -59,6 +66,15 @@ def parse_gh_include_output(text: str) -> tuple[int | None, dict[str, str], str]
         name, _, value = line.partition(":")
         headers[name.strip().lower()] = value.strip()
     return status, headers, body
+
+
+def validate_github_app_mint(role: str, mint: Callable[..., object]) -> None:
+    """Mint a token for role's App narrowed to NN and the permissions it needs: GitHub refuses (422) a narrowing the App
+    can't grant, so this checks the key, the installation and the permissions at once. The token is never shown."""
+    try:
+        mint(role, ["NN"], CANARY_GITHUB_APP_PERMISSIONS[role])
+    except GitHubTokenMintError as error:
+        raise CanaryFailed(f"the GitHub App {role} can't mint a token with {CANARY_GITHUB_APP_PERMISSIONS[role]} on NN: {error}") from None
 
 
 def validate_github_token(account: str, token_file: Path, run: Runner, now: datetime) -> None:

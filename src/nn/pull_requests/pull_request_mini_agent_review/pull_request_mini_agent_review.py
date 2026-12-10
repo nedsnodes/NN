@@ -97,6 +97,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX = "<!-- pull_request_mini_agent_rev
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
     re.escape(PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) base=(\S+) verdict=(approve|request_changes) -->"
 )
+# nn-review1's token is narrowed to the PR's repository and what reviewing needs: read the PR, post the review.
+PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
 HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -528,7 +530,7 @@ def run_pull_request_mini_agent_review_cli(
     argv: list[str] | None = None,
     *,
     runner: Runner = subprocess.run,
-    mint_token: Callable[[str], GitHubToken] = mint_github_token,
+    mint_token: Callable[..., GitHubToken] = mint_github_token,
     **kwargs,
 ) -> int:
     parser = PullRequestMiniAgentReviewArgumentParser(
@@ -552,7 +554,7 @@ def run_pull_request_mini_agent_review_cli(
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         scratchpad_id = read_pull_request_mini_agent_review_scratchpad_id(args.config)
-        token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP)
+        token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [args.repo.rpartition("/")[2]], PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS)
         review_pull_request_with_mini_agent(
             args.repo,
             args.number,

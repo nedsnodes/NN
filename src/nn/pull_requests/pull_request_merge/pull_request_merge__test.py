@@ -179,7 +179,7 @@ def test_failed_branch_delete_keeps_the_merge_and_says_so():
 EXIT_CODE_FOR_OUTPUT_STATE = {"merged": 0, "blocked": 1, "error": 2}
 
 
-def refuse_to_mint(role):
+def refuse_to_mint(role, *_narrowing):
     raise AssertionError(f"a test tried to mint a real token for {role}")
 
 
@@ -381,19 +381,21 @@ def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
 def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys):
     minted = []
 
-    def mint(role):
-        minted.append(role)
+    def mint(role, repositories, permissions):
+        minted.append((role, repositories, permissions))
         return node.GitHubToken(role=role, token="token-of-nn-merge", expires_at="", permissions={}, repository_selection="all", repositories=None)
 
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh, mint_token=mint)
-    assert code == 0 and output["output_state"] == "merged" and minted == ["nn-merge"]
+    assert (
+        code == 0 and output["output_state"] == "merged" and minted == [("nn-merge", ["NN"], {"checks": "read", "contents": "write", "pull_requests": "write"})]
+    )
     assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"}
     assert "token-of-nn-merge" not in json.dumps(output)
 
 
 def test_cli_app_mint_failure_is_an_error_and_calls_no_gh(capsys):
-    def mint(role):
+    def mint(role, *_narrowing):
         raise node.GitHubTokenMintError(f"no key for {role}")
 
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
