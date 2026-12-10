@@ -486,10 +486,29 @@ def test_inside_tmux_puts_the_nn_gdocs_bin_folder_first_on_path_when_it_exists(p
     assert calls[-1]["PATH"] == f"{paths.nn_gdocs_bin_folder}:/bin"
 
 
-def give_nn_trial_an_app(paths):
+def give_nn_trial_an_app(paths, switched=True):
     paths.github_app_folder.mkdir()
     for suffix in (".pem", ".json"):
         (paths.github_app_folder / f"nn-trial{suffix}").write_text("x")
+    config = {"folder_id": "F", "scratchpad_id": "S", "agents": {"nn-trial": {"github_account": "mac-claude", "github_app": switched}}}
+    (paths.instructions_folder / "nn-agents.json").write_text(json.dumps(config))
+
+
+def test_an_agent_not_switched_to_its_app_keeps_the_family_git_author(paths, monkeypatch):
+    give_nn_trial_an_app(paths, switched=False)
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", lambda *args, **options: pytest.fail("not switched"))
+    run = RecordingRun()
+    start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert [command for command in run.commands if command[0] == "git"]
+
+
+def test_a_switched_agent_without_its_app_key_starts_nothing(paths):
+    give_nn_trial_an_app(paths)
+    (paths.github_app_folder / "nn-trial.pem").unlink()
+    run = RecordingRun()
+    with pytest.raises(NamedAgentStartError, match="lacks nn-trial.pem or nn-trial.json"):
+        start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert not [command for command in run.commands if "new-session" in command]
 
 
 def test_an_agent_with_an_app_key_gets_the_app_instead_of_the_family_git_author(paths, monkeypatch):

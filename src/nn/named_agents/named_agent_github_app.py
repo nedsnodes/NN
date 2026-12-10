@@ -13,8 +13,9 @@ file until ten minutes before it expires):
     named_agent_git_credential, in every repository the agent touches, not just its home worktree;
   - GIT_AUTHOR_* and GIT_COMMITTER_* name the App's bot user, ROLE[bot], with GitHub's no-reply address for it.
 
-Both the shim and the helper run main's code (python -P, so a working folder of src/ can't put branch code into a
-token minter). An agent whose App has no key on this machine keeps its family account's token, as before.
+An agent switches only once nn-agents.json says so (agents[NAME].github_app: true), so the Apps roll out one agent
+at a time. Both the shim and the helper run main's code (python -P, so a working folder of src/ can't put branch code into a
+token minter). Other agents keep their family account's token, as before.
 """
 
 from __future__ import annotations
@@ -43,12 +44,22 @@ class NamedAgentGitHubAppError(Exception):
     """NAME's App can't be set up; the message says why and what to do."""
 
 
-def named_agent_github_app_role(name: str, app_folder: Path = GITHUB_APP_FOLDER) -> str | None:
-    """NAME's App slug (nn-NAME, or NAME itself when it already starts with nn-) when its key and ID file are here; else None."""
+def named_agent_github_app_role(name: str, agents_config: Path, app_folder: Path = GITHUB_APP_FOLDER) -> str | None:
+    """NAME's App slug (nn-NAME, or NAME itself when it already starts with nn-) when agents_config switches NAME to it
+    (agents[NAME].github_app is true); else None. Raises NamedAgentGitHubAppError when it does but the key isn't here."""
+    try:
+        switched = json.loads(agents_config.read_text(encoding="utf-8"))["agents"][name].get("github_app") is True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        switched = False
+    if not switched:
+        return None
     role = name if name.startswith("nn-") else f"nn-{name}"
-    if (app_folder / f"{role}.pem").is_file() and (app_folder / f"{role}.json").is_file():
-        return role
-    return None
+    if not ((app_folder / f"{role}.pem").is_file() and (app_folder / f"{role}.json").is_file()):
+        raise NamedAgentGitHubAppError(
+            f"{agents_config} switches {name} to the GitHub App {role}, but {app_folder} lacks {role}.pem or {role}.json. "
+            f"Add the App's key, or set agents.{name}.github_app to false."
+        )
+    return role
 
 
 def named_agent_github_app_folder(name: str, state_folder: Path) -> Path:

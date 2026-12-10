@@ -69,13 +69,19 @@ def test_find_real_gh_skips_every_agents_shim(folders):
         find_real_gh({"PATH": str(other_shim.parent)}, folders["state"])
 
 
-def test_role_needs_both_the_key_and_the_id_file(folders):
+def test_role_needs_the_switch_in_nn_agents_json_and_both_key_files(folders, tmp_path):
+    config = tmp_path / "nn-agents.json"
+    assert named_agent_github_app_role("agent", config, folders["apps"]) is None  # no config: not switched
+    agents = {"agent": {"github_account": "a", "github_app": True}, "nn-agent": {"github_account": "a", "github_app": True}, "off": {"github_account": "a"}}
+    config.write_text(json.dumps({"agents": agents}))
+    assert named_agent_github_app_role("off", config, folders["apps"]) is None
     folders["apps"].mkdir()
     (folders["apps"] / "nn-agent.pem").write_text("key")
-    assert named_agent_github_app_role("agent", folders["apps"]) is None
+    with pytest.raises(NamedAgentGitHubAppError, match="lacks nn-agent.pem or nn-agent.json"):
+        named_agent_github_app_role("agent", config, folders["apps"])
     (folders["apps"] / "nn-agent.json").write_text("{}")
-    assert named_agent_github_app_role("agent", folders["apps"]) == "nn-agent"
-    assert named_agent_github_app_role("nn-agent", folders["apps"]) == "nn-agent"
+    assert named_agent_github_app_role("agent", config, folders["apps"]) == "nn-agent"
+    assert named_agent_github_app_role("nn-agent", config, folders["apps"]) == "nn-agent"
 
 
 class BotUserRun:

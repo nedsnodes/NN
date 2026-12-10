@@ -203,8 +203,8 @@ def start_named_agent(
         raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
         raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
-    role = named_agent_github_app_role(name, paths.github_app_folder)
     try:
+        role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
         if role:  # the session's environment sets git's author and credentials (named_agent_github_app.py)
             git_author_written = prepare_named_agent_github_app(
                 name, role, python, paths.github_app_state_folder, paths.github_app_folder, run=run, dry_run=dry_run
@@ -265,7 +265,11 @@ def exec_named_agent_claude(
 ) -> None:
     """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
     start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
-    role = named_agent_github_app_role(name, paths.github_app_folder)
+    try:
+        role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
+    except NamedAgentGitHubAppError as error:
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: {error} This session uses {account}'s token.", file=sys.stderr)
+        role = None
     bot_user_id = read_named_agent_github_app_identity(name, role, paths.github_app_state_folder) if role else None
     if role and bot_user_id is not None:
         child_environment = build_named_agent_github_app_environment(name, role, bot_user_id, sys.executable, environment, paths.github_app_state_folder)
