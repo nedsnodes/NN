@@ -94,7 +94,7 @@ def test_export_rewrites_the_file_atomically_with_a_final_newline_and_its_mode(s
     (repo / PROMPT).chmod(0o640)
     fake = _NnGdocs(_reads({PROMPT: _read("New prompt text.")}))
     code, out = _run(setup, fake, [], capsys)
-    assert (code, out["output_state"], out["changed"], out["files"], out["user_approval_required"]) == (0, "exported", True, [PROMPT], False)
+    assert (code, out["output_state"], out["changed"], out["files"], out["gate_approval_required"]) == (0, "exported", True, [PROMPT], False)
     assert (repo / PROMPT).read_text() == "New prompt text.\n" and (repo / PROMPT).stat().st_mode & 0o777 == 0o640
     assert sorted(p.name for p in (repo / PROMPT).parent.iterdir()) == sorted(
         Path(r).name for r in PLAIN_TEXT_MASTERS.values() if Path(r).parent == Path(PROMPT).parent
@@ -137,8 +137,8 @@ def test_modes_are_exclusive():
 
 def test_a_merge_skill_change_says_the_user_must_approve_the_pr(setup, capsys):
     code, out = _run(setup, _NnGdocs(_reads({MERGE: _read("changed skill")})), ["--check"], capsys)
-    assert code == 1 and out["user_approval_required"] is True
-    assert "needs the user's GitHub approval" in out["reasons"][-1]
+    assert code == 1 and out["gate_approval_required"] is True
+    assert "needs an approval from another model family" in out["reasons"][-1]
 
 
 @pytest.mark.parametrize(
