@@ -209,7 +209,9 @@ def check_instructions_export_drift(
     for repo, root in paths.main_checkouts.items():
         try:
             masters = masters_check(repo, root, MastersPaths(home=paths.home), docs_account, run)
-            findings.extend({"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(root / relative)} for relative in masters["files"])
+            findings.extend(
+                {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": repo, "file": str(root / relative)} for relative in masters["files"]
+            )
         except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
             masters_errors.append(f"plain_text_masters_export --check --repo {repo} failed, so {repo}'s plain-text master files went unchecked: {error}")
     reasons = [_finding_reason(finding, apply) for finding in findings] + masters_errors
@@ -229,7 +231,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            "the master is newer, run 'uv run python -m nn.gdocs.plain_text_masters_export' (with --repo nn-gdocs for an nn-gdocs file) in a worktree of that repo and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {finding['repo']}' from a worktree of {finding['repo']} and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )

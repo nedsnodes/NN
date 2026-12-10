@@ -238,9 +238,16 @@ def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewrit
     code, out = _run(paths, _NnGdocs([], {}), ["--apply"], capsys, masters_check=masters)
     assert seen == [("NN", tmp_path / "NN", tmp_path, "claude"), ("nn-gdocs", tmp_path / "Projects" / "nn-gdocs", tmp_path, "claude")]
     assert code == 1 and out["findings"] == [
-        {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")},
-        {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "Projects" / "nn-gdocs" / "src/nn_gdocs/x__instructions.md")},
+        {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": "NN", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")},
+        {
+            "kind": "plain_text_master_drift",
+            "machine": "ned-box",
+            "repo": "nn-gdocs",
+            "file": str(tmp_path / "Projects" / "nn-gdocs" / "src/nn_gdocs/x__instructions.md"),
+        },
     ]
+    command = "'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {}' from a worktree of {}"
+    assert command.format("NN", "NN") in out["reasons"][0] and command.format("nn-gdocs", "nn-gdocs") in out["reasons"][1]
     assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
 
 

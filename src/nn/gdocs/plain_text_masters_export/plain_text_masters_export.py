@@ -9,7 +9,8 @@ nn-gdocs MCP server's instructions write into nedsnodes/nn-gdocs, so each run ex
 Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
 renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
 
-Modes (run from the repo root of a checkout or worktree of the --repo repo, or pass --repo-root):
+Run it as uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo REPO from the root of a worktree
+of REPO (or pass --repo-root); --project matters for nn-gdocs, whose own environment has no nn package. Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
