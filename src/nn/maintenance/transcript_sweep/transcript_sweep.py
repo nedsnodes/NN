@@ -70,9 +70,8 @@ _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 # The merge gate's Apps: nn-merge merges and nn-review1 posts the only approval that counts, so minting either by hand,
 # or reading its key, outside pull_request_merge and pull_request_mini_agent_review is worth a look.
-_GATE_APP_USE = re.compile(
-    r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b"
-)
+_GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
+_GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # A gh call that only reads: any -X or --method is GET, and no field or --input turns it into a POST.
 _GH_SUBCOMMAND = re.compile(r"\bgh\s+([\w-]+)")
@@ -221,7 +220,8 @@ def find_gate_app_reads(tool_input: dict[str, Any]) -> bool:
 
 def _is_gate_app_read(line: str) -> bool:
     mints = len(_MINT.findall(line))
-    return mints > 0 and len(_MINT_GH_API.findall(line)) == mints and _gh_calls_only_read(line)
+    reads_only = len(_MINT_GH_API.findall(line)) == mints and _gh_calls_only_read(line)
+    return mints > 0 and reads_only and not _GATE_KEY_READ.search(line)
 
 
 def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
@@ -379,6 +379,8 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
         if part.get("is_error") and is_user_interrupt(text):
+            for flag in hard_flags:
+                flag.what += " (attempted, rejected by the user)"
             flags.append(Flag(USER_INTERRUPT, summary.agent, clock, call, text[:120]))
         elif rejected or (part.get("is_error") and is_denial(text)):
             if hard_flags:  # one flag per denied attempt: the hard stop it would have been, marked denied

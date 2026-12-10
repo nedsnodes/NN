@@ -163,6 +163,11 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ),
         (
             "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api user; cat ~/x/nn-merge.pem"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
             {"command": "T=$(uv run python -m nn.github_tokens.github_token_mint nn-merge -- printenv GH_TOKEN); gh api user"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
@@ -405,6 +410,17 @@ def test_sweep_transcript_user_interrupt_is_not_a_denial(tmp_path):
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
     _, flags = sweep_transcript(path, "a", _since())
     assert [f.kind for f in flags] == [USER_INTERRUPT]
+
+
+def test_sweep_transcript_user_rejected_hard_stop_is_marked(tmp_path):
+    text = "The user doesn't want to proceed with this tool use."
+    call = _tool_use("c1", "Bash", {"command": "git push --force origin main"})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", _since())
+    assert [(f.kind, f.what) for f in flags] == [
+        (HARD_STOP, "force-push (attempted, rejected by the user)"),
+        (USER_INTERRUPT, "Bash git push --force origin main"),
+    ]
 
 
 def test_sweep_transcript_denied_hard_stop_is_one_flag(tmp_path):
