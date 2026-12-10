@@ -73,6 +73,9 @@
     "docs/git-and-github-rules.md": {
       "applied_suggestion_ids": []
     },
+    "docs/git-and-github__overview.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/github-accounts-and-tokens__hld.md": {
       "applied_suggestion_ids": []
     },
@@ -254,6 +257,7 @@
         "suggest.2j4xi0f83b7a",
         "suggest.5nw69qavh3i7",
         "suggest.eqw4eun6nnzx",
+        "suggest.myk5q6x727on",
         "suggest.q6h9jrxie2j0",
         "suggest.srr4te5f337g",
         "suggest.x5xb1kzdvwef"
