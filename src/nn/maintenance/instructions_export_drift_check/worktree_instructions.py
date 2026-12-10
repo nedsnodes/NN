@@ -43,15 +43,21 @@ def worktree_owner(worktree: Path, branch: str) -> str:
     return branch.split("/")[0] if "/" in branch else worktree.name
 
 
-def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) -> tuple[list[dict[str, Any]], list[str]]:
-    """Findings for worktrees whose instruction files are behind origin/main, and the worktrees that couldn't be checked."""
+def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Findings for worktrees whose instruction files are behind origin/main, folders that aren't git worktrees, and
+    worktrees where git failed (each "PATH (why)")."""
     findings: list[dict[str, Any]] = []
     unchecked: list[str] = []
+    errors: list[str] = []
     fetched: set[str] = set()
     folders = sorted(path for path in worktrees_folder.iterdir() if path.is_dir()) if worktrees_folder.is_dir() else []
     for worktree in folders:
         try:
             common_dir = _git(run, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        except _GitError as error:
+            unchecked.append(f"{worktree} (not a git worktree: {error})")
+            continue
+        try:
             if common_dir not in fetched:
                 _git(run, worktree, "fetch", "--quiet", "origin", "main")
                 fetched.add(common_dir)
@@ -60,7 +66,7 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
             changed_on_main = set(_git(run, worktree, "diff", "--name-only", base, "origin/main", "--", *INSTRUCTION_PATHS).split())
             differs_from_main = set(_git(run, worktree, "diff", "--name-only", "origin/main", "--", *INSTRUCTION_PATHS).split())
         except _GitError as error:
-            unchecked.append(f"{worktree} ({error})")
+            errors.append(f"{worktree} ({error})")
             continue
         grace = 0 if branch == "HEAD" else BEHIND_GRACE.total_seconds()
         try:
@@ -70,9 +76,9 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
                 if now.timestamp() - int(_git(run, worktree, "log", "--reverse", "--format=%ct", f"{base}..origin/main", "--", path).split()[0]) >= grace
             ]
         except (_GitError, IndexError, ValueError) as error:
-            unchecked.append(f"{worktree} ({type(error).__name__}: {error})")
+            errors.append(f"{worktree} ({type(error).__name__}: {error})")
             continue
         if behind:
             owner = worktree_owner(worktree, branch)
             findings.append({"kind": "worktree_behind_main", "agent": owner, "machine": "ned-box", "file": str(worktree), "branch": branch, "paths": behind})
-    return findings, unchecked
+    return findings, unchecked, errors

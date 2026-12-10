@@ -8,9 +8,13 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
 - content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
 - duplicate_title: two docs in the NN folder share a title, so a lookup by title picks one at random.
+- duplicate_agent: two __instructions docs with different titles map to one agent (say "NN x__instructions" and
+  "NN Old — x__instructions"), so neither is compared and --apply leaves that agent's copies alone.
 - orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NN …NAME__instructions doc, so nobody can review it.
 - worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
-  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here.
+  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. A folder that
+  isn't a git worktree is listed under "unchecked"; a git failure in a real worktree ends the run in error (exit 2),
+  keeping every finding.
 
 A title may carry a label before the agent's name, as in "NN Test — nn-lifecycle-trial__instructions": the agent is
 the part after the last " — ". An __instructions doc with no copy on either machine, and no plain-text master entry,
@@ -125,8 +129,8 @@ class DriftPaths:
 
 def agent_name_from_title(title: str) -> str:
     """The agent (or tool-level file) a "NN [LABEL — ]NAME__instructions" doc is for."""
-    core = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)]
-    return core.rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
+    name = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)].rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
+    return name.removeprefix(INSTRUCTIONS_TITLE_PREFIX)  # named_agent_create --trial titles it "NN Test — NN NAME__instructions"
 
 
 def is_instructions_title(title: str) -> bool:
@@ -207,7 +211,15 @@ def check_instructions_export_drift(
     findings = find_duplicate_titles(files)
     duplicated = {finding["title"] for finding in findings}
     checked, fixed, unchecked, unmapped = [], [], [], []
-    agents = {agent_name_from_title(file["name"]) for file in files if is_instructions_title(file["name"])}
+    titles_by_agent: dict[str, set[str]] = {}
+    for file in files:
+        if is_instructions_title(file["name"]):
+            titles_by_agent.setdefault(agent_name_from_title(file["name"]), set()).add(file["name"])
+    agents = set(titles_by_agent)
+    for agent, titles in sorted(titles_by_agent.items()):
+        if len(titles) > 1:
+            findings.append({"kind": "duplicate_agent", "agent": agent, "titles": sorted(titles)})
+            duplicated |= titles
     for file in sorted(files, key=lambda f: f["name"]):
         title = file["name"]
         if not is_instructions_title(title) or title in duplicated:
@@ -247,9 +259,10 @@ def check_instructions_export_drift(
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
     findings.extend(find_orphan_copies(paths, agents))
-    worktree_findings, worktrees_unchecked = find_behind_worktrees(paths.worktrees_folder, run, now or datetime.now(UTC))
+    worktree_findings, worktrees_unchecked, worktree_errors = find_behind_worktrees(paths.worktrees_folder, run, now or datetime.now(UTC))
     findings.extend(worktree_findings)
     unchecked.extend(worktrees_unchecked)
+    errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
     masters_error = None
     try:
         masters = masters_check(paths.nn_main_checkout, MastersPaths(home=paths.home), docs_account, run)
@@ -258,9 +271,10 @@ def check_instructions_export_drift(
         )
     except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
         masters_error = f"plain_text_masters_export --check failed, so the prompt and skill files went unchecked: {error}"
-    reasons = [_finding_reason(finding, apply) for finding in findings] + ([masters_error] if masters_error else [])
+    errors += [masters_error] if masters_error else []
+    reasons = [_finding_reason(finding, apply) for finding in findings] + errors
     return {
-        "output_state": "error" if masters_error else "drift" if findings else "clean",
+        "output_state": "error" if errors else "drift" if findings else "clean",
         "dry_run": not apply,
         "changed": bool(fixed),
         "checked_agents": checked,
@@ -292,6 +306,8 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
             f"{finding['file']} ({where}) has no NN …{finding['agent']}__instructions doc, so nobody can review it; give it a doc "
             "in the NN folder or delete the copy (on the Mac, nn-leader deletes ~/.config/nn-agents/ copies)"
         )
+    if finding["kind"] == "duplicate_agent":
+        return f"{' and '.join(repr(title) for title in finding['titles'])} both map to {finding['agent']}, so its copies were left alone; ask nn-leader to have the stale doc trashed or renamed"
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
@@ -308,8 +324,8 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
 
 
 def finding_key(finding: dict[str, Any]) -> str:
-    detail = finding.get("doc_digest") or ",".join(finding.get("paths") or finding.get("doc_ids") or [])
-    return "|".join((finding["kind"], finding.get("file") or finding.get("title", ""), detail))
+    detail = finding.get("doc_digest") or ",".join(finding.get("paths") or finding.get("doc_ids") or finding.get("titles") or [])
+    return "|".join((finding["kind"], finding.get("file") or finding.get("title") or finding.get("agent", ""), detail))
 
 
 def read_seen(path: Path, now: datetime) -> dict[str, str]:
@@ -372,12 +388,18 @@ def run_instructions_export_drift_check_cli(
     try:
         started = now()
         result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
-        if args.post_new:
-            result["posted"] = post_new_findings(result, paths, args.docs_account, run, started)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
         return 2
+    if args.post_new:
+        result["dry_run"] = False
+        try:
+            result["posted"] = post_new_findings(result, paths, args.docs_account, run, started)
+            result["changed"] = result["changed"] or bool(result["posted"])
+        except Exception as exc:  # noqa: BLE001 -- keep what the check did (fixed copies) in the output
+            result["output_state"] = "error"
+            result["reasons"].append(f"couldn't post new findings ({type(exc).__name__}: {exc}); the next run retries")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if result["output_state"] == "error":
         sys.stderr.write(f"{_TOOL_NAME}: {result['reasons'][-1]}\n")
