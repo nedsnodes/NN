@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 from nn.pull_requests.pull_request_merge.pull_request_merge import PULL_REQUEST_MERGE_TOKEN_PERMISSIONS
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
 
@@ -75,6 +75,8 @@ def validate_github_app_mint(role: str, mint: Callable[..., object]) -> None:
     can't grant, so this checks the key, the installation and the permissions at once. The token is never shown."""
     try:
         mint(role, ["NN"], CANARY_GITHUB_APP_PERMISSIONS[role])
+    except GitHubUnavailableError as error:
+        raise CanaryNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {error}") from None
     except GitHubTokenMintError as error:
         raise CanaryFailed(f"the GitHub App {role} can't mint a token with {CANARY_GITHUB_APP_PERMISSIONS[role]} on NN: {error}") from None
 

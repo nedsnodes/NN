@@ -26,7 +26,7 @@ from nn.canaries.canary__shared import (
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
 )
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 TOKEN = "github_pat_SECRET123"
@@ -132,6 +132,12 @@ def test_a_gate_app_must_mint_a_token_narrowed_to_what_it_needs() -> None:
 
     with pytest.raises(CanaryFailed, match=r"nn-merge can't mint a token with .*contents.*: GitHub refused the narrowing \(422\)"):
         validate_github_app_mint("nn-merge", refuse)
+
+    def outage(*_request):
+        raise GitHubUnavailableError("GitHub answered HTTP 503")
+
+    with pytest.raises(CanaryNoAnswer, match="couldn't check whether the GitHub App nn-merge can mint: GitHub answered HTTP 503"):
+        validate_github_app_mint("nn-merge", outage)
 
 
 @pytest.mark.parametrize("text", [None, "not json", json.dumps({"agents": {"a": {}}}), json.dumps([1])])
