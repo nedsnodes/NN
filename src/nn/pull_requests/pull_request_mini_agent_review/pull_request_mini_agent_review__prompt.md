@@ -7,6 +7,7 @@ What to look for, per your standing context (AGENTS.md, NN Code Review__runbook,
 - missing tests: an error path or output_state with no test, or a test that would still pass if the fix it guards were removed;
 - security and privacy: secrets on a command line or in logs, personal email addresses, local home paths or private Drive IDs added to this public repo;
 - broken NN rules a merge would make permanent: tool output and exit codes, names, Python run without uv run.
+- Git & GitHub docs out of date: the PR changes how NN uses Git or GitHub (branches, worktrees, merging, the review or merge tools, CI, GitHub accounts, Apps, tokens or rulesets), but its description doesn't name the Git & GitHub doc it updated (NN Git & GitHub Rules, NN Merge__hld or NN GitHub Accounts and Tokens__hld, all in Google Drive) and the diff doesn't update the merge skill. This is always blocking.
 
 Don't report style, wording or speculative guards. Judge every suggested check, retry or fallback by the 2-condition guard rule, and leave it out if it fails. A short, accurate review beats a long one; report nothing you are not confident is real.
 
