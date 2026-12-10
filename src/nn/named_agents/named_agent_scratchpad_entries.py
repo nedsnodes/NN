@@ -20,9 +20,23 @@ SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
 )
 SCRATCHPAD_ENTRY_ARROW_PATTERN = re.compile(r"\s*(?:→|->)\s*")
 HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
+# nn-gdocs read shows a Docs bullet as "- item", so a checkpoint doc's header lines may carry that marker.
+BULLET_MARKER_PATTERN = re.compile(r"^\s*- ")
 # Alert senders whose entries must not wake an agent: park helpers (NAME-park) and the resume daemon.
 NAMED_AGENT_PARK_HELPER_SUFFIX = "-park"
 NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
+
+
+def checkpoint_doc_first_body_line(checkpoint_doc_text: str) -> str:
+    """The checkpoint doc's first body line, without a bullet marker: blank lines, horizontal rules, headings and the
+    Index line are skipped. "" when there is none."""
+    for line in checkpoint_doc_text.splitlines():
+        if HORIZONTAL_RULE_PATTERN.match(line):
+            continue
+        line = BULLET_MARKER_PATTERN.sub("", line, count=1)
+        if line.strip() and not line.startswith(("Index:", "#")):
+            return line
+    return ""
 
 
 @dataclass(frozen=True)

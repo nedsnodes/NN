@@ -53,6 +53,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-
     NAMED_AGENT_RESUME_DAEMON_SENDER,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
+    checkpoint_doc_first_body_line,
     find_scratchpad_entries_for,
     parse_scratchpad_entry_headers,
 )
@@ -152,8 +153,7 @@ def read_named_agent_checkpoint_doc_first_line(name: str, config: dict[str, str]
     if len(ids) != 1:
         raise NamedAgentParkError(f"found {len(ids)} docs titled {title!r} in folder {config['folder_id']} (from {paths.config}); expected exactly one")
     text = run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run).get("text", "")
-    lines = [line for line in text.splitlines() if line.strip() and not line.startswith(("Index:", "#")) and not HORIZONTAL_RULE_PATTERN.match(line)]
-    return lines[0] if lines else ""
+    return checkpoint_doc_first_body_line(text)
 
 
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
