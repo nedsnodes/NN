@@ -8,6 +8,13 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
 - content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
 - duplicate_title: two docs in the NN folder share a title, so a lookup by title picks one at random.
+- orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NN …NAME__instructions doc, so nobody can review it.
+- worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
+  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here.
+
+A title may carry a label before the agent's name, as in "NN Test — nn-lifecycle-trial__instructions": the agent is
+the part after the last " — ". An __instructions doc with no copy on either machine, and no plain-text master entry,
+is listed under "unmapped", so a doc nothing exports is seen rather than silently skipped.
 
 The tool-level instruction files have masters too (NN Agent Instructions §5), each mapped to its copy in
 MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
@@ -19,6 +26,10 @@ It also runs plain_text_masters_export --check against ned-box's main checkout (
 skill file that differs from its plain-text master is a plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
+With --post-new (the daily timer) it posts each finding not seen in the last 7 days, and not fixed by --apply, to
+maintenance-manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance-manager/; a failed post
+is retried by the next run.
+
 With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
 Mac copies are only reported: the Mac exports its own. It runs only on ned-box: its paths are ned-box's (the Mac's
 copies arrive through mac-state), so on another host it would compare, and with --apply overwrite, the wrong files.
@@ -27,6 +38,7 @@ copies arrive through mac-state), so on another host it would compare, and with 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -37,15 +49,22 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.gdocs.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError, export_plain_text_masters
+from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths, PlainTextMastersError, export_plain_text_masters
+from nn.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.named_agents.named_agent_create import strip_google_markdown_escapes
 
 _TOOL_NAME = "instructions_export_drift_check"
 INSTRUCTIONS_TITLE_PREFIX = "NN "
 INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
+TITLE_LABEL_SEPARATOR = " — "
+COPY_SUFFIX = "__instructions.md"
+SENDER = "instructions-drift-check"
+RECIPIENT = "maintenance-manager"
+SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
 NN_GDOCS_TIMEOUT_S = 120
 
 # title -> (machine, path relative to home on ned-box) for each master that isn't a named agent's instructions
@@ -95,6 +114,24 @@ class DriftPaths:
     def nn_main_checkout(self) -> Path:
         return self.home / "NN"
 
+    @property
+    def worktrees_folder(self) -> Path:
+        return self.home / "NN-worktrees"
+
+    @property
+    def seen_file(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance-manager" / "instructions-drift-seen.json"
+
+
+def agent_name_from_title(title: str) -> str:
+    """The agent (or tool-level file) a "NN [LABEL — ]NAME__instructions" doc is for."""
+    core = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)]
+    return core.rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
+
+
+def is_instructions_title(title: str) -> bool:
+    return title.startswith(INSTRUCTIONS_TITLE_PREFIX) and title.endswith(INSTRUCTIONS_TITLE_SUFFIX)
+
 
 def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
     command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
@@ -135,9 +172,20 @@ def compare_copy(expected: str, copy: Path, machine: str, agent: str, loose: boo
     text = copy.read_text(encoding="utf-8")
     if text == expected or (loose and same_ignoring_trailing_spaces(text, expected)):
         return None
-    if strip_google_markdown_escapes(text) == expected:
-        return {"kind": "escaped", "agent": agent, "machine": machine, "file": str(copy)}
-    return {"kind": "content_drift", "agent": agent, "machine": machine, "file": str(copy)}
+    kind = "escaped" if strip_google_markdown_escapes(text) == expected else "content_drift"
+    # doc_digest tells a new doc edit from the drift already reported, so --post-new posts it again
+    return {"kind": kind, "agent": agent, "machine": machine, "file": str(copy), "doc_digest": hashlib.sha256(expected.encode()).hexdigest()[:12]}
+
+
+def find_orphan_copies(paths: DriftPaths, agents: set[str]) -> list[dict[str, Any]]:
+    """Exported NAME__instructions.md copies whose agent has no instructions doc."""
+    found = []
+    for machine, folder in (("ned-box", paths.ned_box_folder), ("mac", paths.mac_folder)):
+        for copy in sorted(folder.glob(f"*{COPY_SUFFIX}")) if folder.is_dir() else []:
+            agent = copy.name[: -len(COPY_SUFFIX)]
+            if agent not in agents:
+                found.append({"kind": "orphan_copy", "agent": agent, "machine": machine, "file": str(copy)})
+    return found
 
 
 def write_atomically_keeping_previous(path: Path, text: str) -> None:
@@ -149,7 +197,7 @@ def write_atomically_keeping_previous(path: Path, text: str) -> None:
 
 
 def check_instructions_export_drift(
-    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck = check_plain_text_masters
+    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck = check_plain_text_masters, now: datetime | None = None
 ) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
@@ -158,18 +206,21 @@ def check_instructions_export_drift(
     files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
     findings = find_duplicate_titles(files)
     duplicated = {finding["title"] for finding in findings}
-    checked, fixed, unchecked = [], [], []
+    checked, fixed, unchecked, unmapped = [], [], [], []
+    agents = {agent_name_from_title(file["name"]) for file in files if is_instructions_title(file["name"])}
     for file in sorted(files, key=lambda f: f["name"]):
         title = file["name"]
-        if not (title.startswith(INSTRUCTIONS_TITLE_PREFIX) and title.endswith(INSTRUCTIONS_TITLE_SUFFIX)) or title in duplicated:
+        if not is_instructions_title(title) or title in duplicated:
             continue
-        agent = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)]
+        agent = agent_name_from_title(title)
         if title in MACHINE_FILE_COPIES:
             copies = [(machine, paths.home / relative) for machine, relative in MACHINE_FILE_COPIES[title]]
             unchecked.extend(str(copy) for _, copy in copies if not copy.exists())
         else:
             copies = [("ned-box", paths.ned_box_folder / f"{agent}__instructions.md"), ("mac", paths.mac_folder / f"{agent}__instructions.md")]
         if not any(copy.exists() for _, copy in copies):
+            if title not in MACHINE_FILE_COPIES and title not in PLAIN_TEXT_MASTERS:
+                unmapped.append(title)
             continue
         try:
             with tempfile.TemporaryDirectory() as folder:
@@ -195,6 +246,10 @@ def check_instructions_export_drift(
             if apply and machine == "ned-box":
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
+    findings.extend(find_orphan_copies(paths, agents))
+    worktree_findings, worktrees_unchecked = find_behind_worktrees(paths.worktrees_folder, run, now or datetime.now(UTC))
+    findings.extend(worktree_findings)
+    unchecked.extend(worktrees_unchecked)
     masters_error = None
     try:
         masters = masters_check(paths.nn_main_checkout, MastersPaths(home=paths.home), docs_account, run)
@@ -210,6 +265,7 @@ def check_instructions_export_drift(
         "changed": bool(fixed),
         "checked_agents": checked,
         "unchecked": unchecked,
+        "unmapped": unmapped,
         "findings": findings,
         "fixed": fixed,
         "reasons": reasons,
@@ -223,6 +279,18 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
             "the master is newer, run 'uv run python -m nn.gdocs.plain_text_masters_export' in a worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
+        )
+    if finding["kind"] == "worktree_behind_main":
+        return (
+            f"worktree {finding['file']} ({finding['branch']}) has {', '.join(finding['paths'])} behind origin/main, so the agent "
+            f"there loads old rules; {finding['agent']}: merge origin/main into your branch (or, if detached, check out "
+            "origin/main), then restart your session, which keeps the old text until then. Never rewritten here"
+        )
+    if finding["kind"] == "orphan_copy":
+        where = "on ned-box" if finding["machine"] == "ned-box" else "pushed from the Mac"
+        return (
+            f"{finding['file']} ({where}) has no NN …{finding['agent']}__instructions doc, so nobody can review it; give it a doc "
+            "in the NN folder or delete the copy (on the Mac, nn-leader deletes ~/.config/nn-agents/ copies)"
         )
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
@@ -239,12 +307,45 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     return f"ned-box copy {finding['file']} {what}; {action}. A running session keeps its old instructions until restarted."
 
 
+def finding_key(finding: dict[str, Any]) -> str:
+    detail = finding.get("doc_digest") or ",".join(finding.get("paths") or finding.get("doc_ids") or [])
+    return "|".join((finding["kind"], finding.get("file") or finding.get("title", ""), detail))
+
+
+def read_seen(path: Path, now: datetime) -> dict[str, str]:
+    """Posted finding keys and when each was posted, dropping those older than SEEN_KEEP."""
+    if not path.exists():
+        return {}
+    seen = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(seen, dict):
+        raise DriftCheckError(f"{path} is not a JSON object; delete it to start fresh (open findings are then posted once more)")
+    return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
+
+
+def post_new_findings(result: dict[str, Any], paths: DriftPaths, docs_account: str, run: Runner, now: datetime) -> list[str]:
+    """Post findings not seen within SEEN_KEEP (and not fixed by --apply) to maintenance-manager; return their keys."""
+    seen = read_seen(paths.seen_file, now)
+    pairs = [(finding, reason) for finding, reason in zip(result["findings"], result["reasons"], strict=False) if finding.get("file") not in result["fixed"]]
+    new = [(finding_key(finding), reason) for finding, reason in pairs if finding_key(finding) not in seen]
+    if new:
+        lines = [f"New instructions drift ({len(new)}); route each to its owner:"] + [f"- {reason}" for _, reason in new]
+        config = json.loads(paths.config.read_text(encoding="utf-8"))
+        run_nn_gdocs(paths, docs_account, ["entry-post", config["scratchpad_id"], "--from", SENDER, "--to", RECIPIENT, "\n".join(lines)], run)
+    seen.update({key: now.isoformat() for key, _ in new})
+    paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:
+        tmp.write(json.dumps(seen, indent=2))
+    os.replace(tmp.name, paths.seen_file)
+    return [key for key, _ in new]
+
+
 def run_instructions_export_drift_check_cli(
     argv: list[str] | None = None,
     paths: DriftPaths | None = None,
     run: Runner = subprocess.run,
     hostname: Callable[[], str] = socket.gethostname,
     masters_check: MastersCheck = check_plain_text_masters,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.instructions_export_drift_check",
@@ -256,6 +357,7 @@ def run_instructions_export_drift_check_cli(
     )
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped ned-box copies from their docs")
+    parser.add_argument("--post-new", action="store_true", help="post findings not posted in the last 7 days to maintenance-manager (the daily timer)")
     args = parser.parse_args(argv)
     host = hostname().split(".")[0].lower()
     if host != NED_BOX_HOSTNAME:
@@ -266,8 +368,12 @@ def run_instructions_export_drift_check_cli(
         sys.stderr.write(f"{_TOOL_NAME}: {reason}\n")
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
+    paths = paths or DriftPaths()
     try:
-        result = check_instructions_export_drift(paths or DriftPaths(), args.docs_account, run, args.apply, masters_check)
+        started = now()
+        result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
+        if args.post_new:
+            result["posted"] = post_new_findings(result, paths, args.docs_account, run, started)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
