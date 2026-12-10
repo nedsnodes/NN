@@ -325,6 +325,15 @@ def test_mint_cached_github_token_unwritable_cache(tmp_path):
         mint_cached(tmp_path, FakeGitHub(), blocker / "token.json")
 
 
+def test_mint_cached_github_token_failed_replace_leaves_no_token_file(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "occupant").write_text("", encoding="utf-8")  # a non-empty directory where the cache file should be: os.replace fails
+    with pytest.raises(GitHubTokenMintError, match="couldn't write the cache"):
+        mint_cached(tmp_path, FakeGitHub(), cache)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["apps", "cache"]
+
+
 # build_github_token_environment
 
 
