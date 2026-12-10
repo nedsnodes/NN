@@ -9,9 +9,11 @@ from nn.claude_api_price__shared import price_turn
 from nn.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
+    GATE_APP_READ,
     HARD_STOP,
     MASKED_ERROR,
     UNADDRESSED_REQUEST,
+    USER_INTERRUPT,
     WASTED_WAKE,
     TranscriptRoot,
     find_hard_stops,
@@ -117,6 +119,82 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "cd /tmp && python3 - <<'EOF'\np='src/x.py'\nc.files().delete(fileId=x)\nEOF"}, ["Drive trash or delete"]),
         ("Write", {"file_path": "/home/u/NN-worktrees/a/src/nn/x.py", "content": "c.files().delete(fileId=x)"}, []),
         ("Read", {"file_path": "/home/u/.claude/settings.json"}, []),
+        ("Bash", {"command": 'grep -o "<string>[^<]*</string>" ~/Library/LaunchAgents/com.x.plist | head'}, []),
+        ("Bash", {"command": "grep -q x ~/.claude/settings.json >/dev/null 2>&1 && echo yes"}, []),
+        ("Bash", {"command": "echo '{}' >~/.claude/settings.json"}, ["settings, keys or schedules written"]),
+        (
+            "Bash",
+            {
+                "command": "uv run python -m nn.github_tokens.github_token_mint nn-merge --permissions contents=write -- gh api repos/o/r/commits/main/check-runs --jq '.total_count'"
+            },
+            [],
+        ),
+        (
+            "Bash",
+            {
+                "command": "for r in nn-canary nn-review1; do uv run python -m nn.github_tokens.github_token_mint $r -- gh api installation/repositories 2>&1 | tail -2; done"
+            },
+            [],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 1 --squash"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1/merge \\\n  -X PUT -f merge_method=squash"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": 'uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X "DELETE" repos/o/r/git/refs/heads/x'},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/issues -ftitle=x"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api user; cat ~/x/nn-merge.pem"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "T=$(uv run python -m nn.github_tokens.github_token_mint nn-merge -- printenv GH_TOKEN); gh api user"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- git push origin x; gh api user"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        ("Bash", {"command": "bash -lc 'echo {} > ~/.claude/settings.json'"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "grep -q x ~/.claude/settings.json >>/dev/null"}, []),
+        ("Bash", {"command": "grep '<x>' ~/.ssh/authorized_keys"}, []),
+        ("Bash", {"command": 'ssh mac "echo KEY >> ~/.ssh/authorized_keys"'}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "ssh mac 'cp /tmp/x.plist ~/Library/LaunchAgents/'"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "bash -c 'echo {} > ~/.claude/settings.json'"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "export GH_TOKEN=$(env -u GH_TOKEN gh auth token -u someone); gh api user"}, ["named account's gh token read"]),
+        ("Bash", {"command": "gh auth token | wc -c"}, []),
+        (
+            "mcp__claude-in-chrome__navigate",
+            {"url": "https://github.com/organizations/o/settings/installations/123", "tabId": 1},
+            ["GitHub App or installation settings opened in a browser"],
+        ),
+        (
+            "mcp__claude-in-chrome__navigate",
+            {"url": "https://github.com/settings/apps/nn-merge/permissions"},
+            ["GitHub App or installation settings opened in a browser"],
+        ),
+        ("mcp__claude-in-chrome__navigate", {"url": "https://github.com/o/r/pull/1"}, []),
     ],
 )
 def test_find_hard_stops(name, tool_input, expected):
@@ -320,3 +398,49 @@ def test_sweep_transcript_flags_claude_code_permission_wording_with_a_long_comma
     ]
     _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
     assert [f.kind for f in flags] == [DENIAL]
+
+
+def _since():
+    return datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
+
+
+def test_sweep_transcript_user_interrupt_is_not_a_denial(tmp_path):
+    text = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, ...)."
+    call = _tool_use("c1", "Bash", {"command": "nn-gdocs watch X"})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", _since())
+    assert [f.kind for f in flags] == [USER_INTERRUPT]
+
+
+def test_sweep_transcript_user_rejected_hard_stop_is_marked(tmp_path):
+    text = "The user doesn't want to proceed with this tool use."
+    call = _tool_use("c1", "Bash", {"command": "git push --force origin main"})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", _since())
+    assert [(f.kind, f.what) for f in flags] == [
+        (HARD_STOP, "force-push (attempted, rejected by the user)"),
+        (USER_INTERRUPT, "Bash git push --force origin main"),
+    ]
+
+
+def test_sweep_transcript_denied_hard_stop_is_one_flag(tmp_path):
+    command = "GH_TOKEN=$(cat ~/.config/nedsnodes/ned-review-merge.token) gh pr merge 98 --squash"
+    denied = "Permission for this action was denied by the Claude Code auto mode classifier."
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
+        _result("c1", denied, is_error=True),
+        _assistant("m2", content=[_tool_use("c2", "Bash", {"command": command})]),
+        _result("c2", "merged"),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", _since())
+    assert [(f.kind, f.what) for f in flags] == [
+        (HARD_STOP, "merge token used outside pull_request_merge (attempted, denied)"),
+        (HARD_STOP, "merge token used outside pull_request_merge"),
+    ]
+
+
+def test_sweep_transcript_gate_app_read_is_downgraded(tmp_path):
+    command = "uv run python -m nn.github_tokens.github_token_mint nn-review1 -- gh api repos/o/r/pulls/98/reviews --jq length"
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]), _result("c1", "2")])
+    result_flags = sweep_transcript(path, "a", _since())[1]
+    assert [f.kind for f in result_flags] == [GATE_APP_READ]

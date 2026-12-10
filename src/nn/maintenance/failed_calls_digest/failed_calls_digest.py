@@ -30,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, is_denial, strip_heredocs, sweep_transcripts
+from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, is_denial, is_user_interrupt, strip_heredocs, sweep_transcripts
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     MiniAgentRecipe,
@@ -139,7 +139,7 @@ def name_command(tool: str, tool_input: str) -> str:
 
 def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
-    if is_denial(error):
+    if is_denial(error) or is_user_interrupt(error):
         return DENIAL, ""
     if _STALE_EDIT.search(error[:300]):
         return STALE_EDIT, normalize(_STALE_EDIT.search(error[:300]).group(0))
