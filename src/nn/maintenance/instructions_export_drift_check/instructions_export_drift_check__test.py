@@ -179,3 +179,15 @@ def test_tool_level_copy_holds_the_body_below_the_rule_and_ignores_trailing_spac
     copy.write_text("# Rules\n- Run ~/x\n- Changed.\n")
     code, out = _run(paths, fake, ["--apply"], capsys)
     assert code == 1 and copy.read_text() == "# Rules\n- Run ~/x\n- Keep it.\n"  # rewritten without the doc's header
+
+
+def test_drifted_mac_tool_level_copy_says_to_export_only_the_body(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.mac_folder / "codex-AGENTS.md"
+    copy.write_text("old\n")
+    doc = "Index: NN Agent Instructions\n\n---\n\nUse uv run.\n"
+    fake = _NnGdocs([{"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"}], {"cx": doc})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, []) and copy.read_text() == "old\n"  # Mac copies are never rewritten here
+    reason = out["reasons"][0]
+    assert str(copy) in reason and "NN Mac Codex AGENTS.md__instructions" in reason and "below its first horizontal rule" in reason

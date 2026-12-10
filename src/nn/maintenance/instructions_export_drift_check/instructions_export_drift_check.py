@@ -187,6 +187,12 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
+    title = f"{INSTRUCTIONS_TITLE_PREFIX}{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
+    if finding["machine"] == "mac" and title in MACHINE_FILE_COPIES:
+        return (
+            f"Mac copy {finding['file']} of {title} {what}; nn-leader re-exports the doc's body (below its first horizontal "
+            "rule, escapes stripped) to the real file on the Mac, which the Mac then pushes here"
+        )
     if finding["machine"] == "mac":
         return f"Mac copy of {finding['agent']}'s instructions {what}; nn-leader re-exports it on the Mac with escapes stripped"
     action = "rewritten from the doc (old copy kept as .previous)" if apply else "rerun with --apply to rewrite it from the doc"

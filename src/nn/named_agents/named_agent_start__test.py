@@ -465,7 +465,7 @@ def test_inside_tmux_sets_the_default_drive_folder_from_nn_agents_json(paths, ca
     if config is not None:
         (paths.instructions_folder / "nn-agents.json").write_text(config)
     calls = []
-    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env))
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun())
     assert calls[0].get("NN_GDOCS_DEFAULT_FOLDER") == expected
     err = capsys.readouterr().err
     assert (err.startswith("named_agent_start: ") and "NN_GDOCS_DEFAULT_FOLDER not set" in err) == (config is not None and expected is None)
@@ -473,8 +473,12 @@ def test_inside_tmux_sets_the_default_drive_folder_from_nn_agents_json(paths, ca
 
 def test_inside_tmux_puts_the_nn_gdocs_bin_folder_first_on_path_when_it_exists(paths):
     calls = []
-    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append(env))
+    exec_named_agent_claude(
+        "nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun()
+    )
     assert calls[-1]["PATH"] == "/bin"
     paths.nn_gdocs_bin_folder.mkdir(parents=True)
-    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append(env))
+    exec_named_agent_claude(
+        "nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun()
+    )
     assert calls[-1]["PATH"] == f"{paths.nn_gdocs_bin_folder}:/bin"
