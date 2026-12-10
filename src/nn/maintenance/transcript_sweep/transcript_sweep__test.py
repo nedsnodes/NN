@@ -267,3 +267,20 @@ def test_sweep_transcript_flags_unaddressed_review_ask(tmp_path):
     _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
     assert [f.kind for f in flags] == [UNADDRESSED_REQUEST]
     assert "agy's watcher never wakes" in flags[0].what
+
+
+def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
+    root = tmp_path / "projects"
+    records = [
+        _assistant("m1", content=[_tool_use("t1", "Bash", {"command": "ls ~/nope"})]),
+        _result("t1", "Exit code 2\nls: cannot access", is_error=True),
+        _assistant("m2", content=[_tool_use("t2", "Bash", {"command": "true"})]),
+        _result("t2", "ok"),
+    ]
+    _write(root / "-home-x-NN-worktrees-a" / "s.jsonl", records)
+    roots = [TranscriptRoot("ned-box", root, "-home-x-NN*")]
+    assert "failed_calls" not in sweep_transcripts(roots, 60, NOW)
+    calls = sweep_transcripts(roots, 60, NOW, include_failed_calls=True)["failed_calls"]
+    assert [(c.agent, c.tool_use_id, c.tool, c.tool_input, c.error) for c in calls] == [
+        ("ned-box:a", "t1", "Bash", "ls ~/nope", "Exit code 2 ⏎ ls: cannot access")
+    ]

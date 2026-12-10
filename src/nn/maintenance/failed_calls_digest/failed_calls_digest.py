@@ -1,0 +1,479 @@
+"""Digest a day of failed NN tool calls: group them, find the repeats, and post new ones to maintenance-manager and efficiency-manager.
+
+Reads every tool call whose result came back with is_error in the last --hours (default 24) of ned-box and Mac NN
+transcripts, through transcript_sweep's parser. Code gives each failure a kind and a signature (the tool or command,
+the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or more times or from 2
+or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop) and permission denials
+(transcript_sweep already flags those). A cheap model (the failed-calls-digest mini-agent, NN Mini-Agent__hld) then
+merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
+agent's instructions. Its answer is checked against the signatures it was given, and code recounts every repeat.
+
+A known-repeats file (~/.local/state/nn-agents/maintenance-manager/failed-calls-known.json) keeps a repeat from being
+posted again for KNOWN_KEEP; a repeat with a signature not in it is new. One scratchpad entry lists the new repeats,
+and none is posted on a day without any. maintenance-manager forwards each repeat to its owner. Each run appends one
+line to failed-calls-digest.jsonl in the same folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, strip_heredocs, sweep_transcripts
+from nn.mini_agents.mini_agent_start.mini_agent_start import (
+    MiniAgentContextPack,
+    MiniAgentRecipe,
+    build_mini_agent_context_pack,
+    read_mini_agent_recipe,
+    run_mini_agent_job,
+)
+
+_TOOL_NAME = "failed_calls_digest"
+SENDER = "failed-calls-digest"
+RECIPIENTS = "maintenance-manager,efficiency-manager"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+RECIPE_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_recipe.json"
+KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
+MAX_REPEATS_POSTED = 12
+MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
+
+# Kinds. ROUTINE_KINDS are counted, never sent to the model or posted.
+LINT, TEST, DENIAL = "lint", "test", "denial"
+ROUTINE_KINDS = frozenset({LINT, TEST, DENIAL})
+CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTHER = (
+    "cli_usage",
+    "tool_input",
+    "stale_edit",
+    "traceback",
+    "timeout",
+    "blocked",
+    "exit_status",
+    "other",
+)
+
+_NEWLINE = " ⏎ "
+_DENIAL = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed|Permission to use \w+ has been denied")
+_LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would reformat|ruff\b.*\berror")
+_TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
+_CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,60}): error: ([^⏎]{0,160})")
+_TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been modified)|No such tool available|Unknown tool")
+_STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
+_TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
+_TIMEOUT = re.compile(r"timed out|TimeoutExpired|Command timed out")
+_BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
+_EXIT_CODE = re.compile(r"^Exit code (\d+)")
+# Variable parts removed from an error before it joins a signature.
+_VARIABLE = [
+    (re.compile(r"(/[\w.@~+-]+)+/?"), "PATH"),
+    (re.compile(r"\b[0-9a-f]{7,}\b|\b[\w-]{25,}\b"), "ID"),
+    (re.compile(r"'[^']{0,80}'|\"[^\"]{0,80}\""), "'X'"),
+    (re.compile(r"\d+"), "N"),
+    (re.compile(r"\s+"), " "),
+]
+_WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "then", "do", "else", "!"})
+_SHELL_SYNTAX = frozenset({"cd", "echo", "true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep", "printf", "test", "["})
+_READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs"})
+_VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
+_QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
+
+
+@dataclass
+class Failure:
+    agent: str
+    time: str
+    tool: str
+    command: str  # the tool name, or for Bash the program and subcommand that failed
+    kind: str
+    signature: str
+    tool_input: str
+    error: str  # head and tail of the result, so a compound command's failing end and a traceback's last line survive
+
+    def brief_json(self) -> dict[str, str]:
+        return {"agent": self.agent, "time": self.time, "input": self.tool_input, "error": self.error}
+
+
+def normalize(text: str) -> str:
+    for pattern, replacement in _VARIABLE:
+        text = pattern.sub(replacement, text)
+    return text.strip()[:120]
+
+
+def name_command(tool: str, tool_input: str) -> str:
+    """The tool name, or for Bash the program (and NN module or subcommand) the last && / ; / | step ran."""
+    if tool != "Bash":
+        return tool
+    script = _QUOTED.sub("''", strip_heredocs(tool_input))
+    if match := re.search(r"python3?\s+-m\s+([\w.]+)", script):
+        return f"python -m {match.group(1)}"
+    steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
+    if not steps:
+        return "Bash"
+    for words in reversed(steps):
+        words = [w for w in words if w not in _WRAPPERS and not re.fullmatch(r"\w+=\S*|\d+|[(){}]", w)]
+        while words and words[0].startswith("-"):
+            words = words[1:]
+        if words and words[0] not in _SHELL_SYNTAX and words[0] not in _READERS and re.fullmatch(r"[\w./~-]+", words[0]):
+            program = words[0].rsplit("/", 1)[-1]
+            args = [w for i, w in enumerate(words[1:]) if not w.startswith("-") and not (i and words[i] in _VALUE_FLAGS)]
+            subs = [w for w in args if re.fullmatch(r"[a-z][a-z-]+", w)]
+            if program in ("nn-gdocs", "gh", "git", "systemctl", "tmux") and subs:
+                return f"{program} {subs[0]}"
+            if program == "uv" and len(subs) >= 2:
+                return f"uv {subs[0]} {subs[1]}"
+            if program.startswith("python") and "-c" in words:
+                return "python -c"
+            return program
+    return "shell"
+
+
+def classify(tool: str, error: str) -> tuple[str, str]:
+    """(kind, the error's stable part) for one failed call's result text."""
+    if _DENIAL.search(error[:500]):
+        return DENIAL, ""
+    if _STALE_EDIT.search(error[:300]):
+        return STALE_EDIT, normalize(_STALE_EDIT.search(error[:300]).group(0))
+    if _TOOL_INPUT.search(error[:300]):
+        return TOOL_INPUT, normalize(error[:160])
+    if _BLOCKED.search(error[:200]):
+        return BLOCKED, normalize(error[:120])
+    if _LINT.search(error):
+        return LINT, ""
+    if _TEST.search(error):
+        return TEST, ""
+    if match := _CLI_USAGE.search(error):
+        return CLI_USAGE, normalize(f"{match.group(1).strip()}: error: {match.group(2)}")
+    lasts = list(_TRACEBACK_LAST.finditer(error)) if "Traceback" in error or "Error:" in error else []
+    if lasts:
+        last = lasts[-1]
+        return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
+    if _TIMEOUT.search(error):
+        return TIMEOUT, "timed out"
+    if code := _EXIT_CODE.match(error):
+        body = error[code.end() :].strip(" ⏎")
+        lines = [line for line in body.split("⏎") if line.strip()]
+        return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
+    return OTHER, normalize(error[:120])
+
+
+def head_and_tail(text: str, each: int = 400) -> str:
+    return text if len(text) <= 2 * each + 5 else f"{text[:each]} … {text[-each:]}"
+
+
+def build_failures(calls: list[FailedCall]) -> list[Failure]:
+    """One Failure per distinct tool_use_id (a forked or resumed session repeats its source's records), oldest first."""
+    seen: set[str] = set()
+    failures: list[Failure] = []
+    for call in sorted(calls, key=lambda c: c.time):
+        key = call.tool_use_id or f"{call.agent}|{call.time}|{call.tool_input[:80]}"
+        if key in seen:
+            continue
+        seen.add(key)
+        command = name_command(call.tool, call.tool_input)
+        kind, stable = classify(call.tool, call.error)
+        failures.append(
+            Failure(
+                agent=call.agent.split(" subagent ")[0],
+                time=call.time,
+                tool=call.tool,
+                command=command,
+                kind=kind,
+                signature=f"{command} | {kind} | {stable}".rstrip(" |"),
+                tool_input=head_and_tail(call.tool_input.replace("\n", _NEWLINE), 200),
+                error=head_and_tail(call.error),
+            )
+        )
+    return failures
+
+
+@dataclass
+class SignatureGroup:
+    signature: str
+    kind: str
+    failures: list[Failure] = field(default_factory=list)
+
+    @property
+    def agents(self) -> list[str]:
+        return sorted({f.agent for f in self.failures})
+
+    @property
+    def is_repeat(self) -> bool:
+        return len(self.failures) >= 2 or len(self.agents) >= 2
+
+
+def group_failures(failures: list[Failure]) -> dict[str, SignatureGroup]:
+    groups: dict[str, SignatureGroup] = {}
+    for failure in failures:
+        groups.setdefault(failure.signature, SignatureGroup(failure.signature, failure.kind)).failures.append(failure)
+    return groups
+
+
+def build_brief(groups: dict[str, SignatureGroup], hours: int) -> str:
+    listed = [
+        {
+            "signature": g.signature,
+            "count": len(g.failures),
+            "agents": g.agents,
+            "examples": [f.brief_json() for f in g.failures[:MAX_CALLS_PER_SIGNATURE]],
+        }
+        for g in sorted(groups.values(), key=lambda g: (-len(g.failures), g.signature))
+    ]
+    return (
+        f"Failed tool calls by NN agents in the last {hours} hours, grouped by signature (routine lint, test and permission "
+        "failures are left out). Follow your prompt file, and answer with the JSON object it describes.\n\n" + json.dumps(listed, indent=1, ensure_ascii=False)
+    )
+
+
+@dataclass
+class Repeat:
+    name: str
+    signatures: list[str]
+    count: int
+    agents: list[str]
+    cause: str
+    fix_kind: str
+    fix: str
+    owner: str
+    new: bool = True
+
+
+def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
+    """Repeats from the model's answer, recounted by code; and warnings for parts of the answer that were dropped."""
+    warnings: list[str] = []
+    raw = answer.get("repeats")
+    if not isinstance(raw, list):
+        return [], ["the mini-agent's answer has no repeats list; no repeats were named this run"]
+    repeats: list[Repeat] = []
+    claimed: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            warnings.append(f"dropped a repeat that is not an object: {str(item)[:80]}")
+            continue
+        signatures = [s for s in item.get("signatures") or [] if isinstance(s, str) and s in groups and s not in claimed]
+        unknown = [s for s in item.get("signatures") or [] if s not in groups]
+        if unknown:
+            warnings.append(f"dropped signatures the mini-agent invented or misspelled: {unknown[:3]}")
+        failures = [f for s in signatures for f in groups[s].failures]
+        agents = sorted({f.agent for f in failures})
+        if len(failures) < 2 and len(agents) < 2:
+            continue
+        claimed.update(signatures)
+        fix_kind = item.get("fix_kind") if item.get("fix_kind") in ("tool", "instructions") else "unsure"
+        repeats.append(
+            Repeat(
+                name=str(item.get("name") or signatures[0])[:120],
+                signatures=signatures,
+                count=len(failures),
+                agents=agents,
+                cause=str(item.get("cause") or "")[:300],
+                fix_kind=fix_kind,
+                fix=str(item.get("fix") or "")[:400],
+                owner=str(item.get("owner") or "unsure")[:60],
+            )
+        )
+    for group in groups.values():  # a repeat the model missed still counts
+        if group.is_repeat and group.signature not in claimed:
+            repeats.append(Repeat(group.signature, [group.signature], len(group.failures), group.agents, "", "unsure", "", "unsure"))
+    repeats.sort(key=lambda r: (-r.count, r.name))
+    return repeats, warnings
+
+
+def summarize_counts(failures: list[Failure]) -> dict[str, Any]:
+    by_agent: dict[str, Counter[str]] = defaultdict(Counter)
+    for f in failures:
+        by_agent[f.agent][f.kind] += 1
+    return {
+        "failed_calls": len(failures),
+        "by_kind": dict(Counter(f.kind for f in failures).most_common()),
+        "by_agent": {agent: dict(kinds.most_common()) for agent, kinds in sorted(by_agent.items(), key=lambda kv: -kv[1].total())},
+    }
+
+
+def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path) -> str:
+    new = [r for r in repeats if r.new]
+    by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
+    lines = [
+        f"Failed-calls digest, last {hours} hours: {counts['failed_calls']} failed calls of {total_calls}. By kind: {by_kind}. "
+        + f"{len(new)} new repeats (the same mistake 2+ times or by 2+ agents):"
+    ]
+    for r in new[:MAX_REPEATS_POSTED]:
+        fix = f" Fix ({r.fix_kind}, owner {r.owner}): {r.fix}" if r.fix else ""
+        cause = f" Cause: {r.cause}" if r.cause else ""
+        lines.append(f"- {r.name}: {r.count} calls by {', '.join(r.agents)}.{cause}{fix} [{'; '.join(r.signatures)[:200]}]")
+    if len(new) > MAX_REPEATS_POSTED:
+        lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
+    lines.append(f"maintenance-manager: forward each to its owner. efficiency-manager: for your waste tally. Full run: {runs_log} (last line).")
+    return "\n".join(lines)
+
+
+Runner = Callable[..., subprocess.CompletedProcess]
+JobRunner = Callable[..., dict]
+
+
+@dataclass
+class DigestPaths:
+    home: Path = field(default_factory=Path.home)
+
+    @property
+    def state_folder(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance-manager"
+
+    @property
+    def runs_log(self) -> Path:
+        return self.state_folder / "failed-calls-digest.jsonl"
+
+    @property
+    def known_file(self) -> Path:
+        return self.state_folder / "failed-calls-known.json"
+
+    @property
+    def pack_dir(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
+
+    @property
+    def config(self) -> Path:
+        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+
+    @property
+    def nn_gdocs(self) -> Path:
+        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+
+
+def read_known(path: Path, now: datetime) -> dict[str, str]:
+    """Signatures already posted and when, without those older than KNOWN_KEEP."""
+    if not path.exists():
+        return {}
+    known = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(known, dict):
+        raise TypeError(f"{path} is not a JSON object; delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)")
+    return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
+
+
+def write_atomically(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+        tmp.write(text)
+    Path(tmp.name).replace(path)
+
+
+def post_entry(body: str, paths: DigestPaths, docs_account: str, run: Runner) -> str | None:
+    """Post body to RECIPIENTS on the scratchpad; return a warning if it couldn't be posted."""
+    try:
+        scratchpad = json.loads(paths.config.read_text(encoding="utf-8"))["scratchpad_id"]
+        posted = run(
+            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", SENDER, "--to", RECIPIENTS, body],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        return f"couldn't post the digest ({type(error).__name__}: {error}); its repeats stay unposted, so the next run posts them"
+    if posted.returncode != 0:
+        return f"couldn't post the digest (nn-gdocs exit {posted.returncode}: {posted.stderr.strip()[:200]}); the next run posts its repeats"
+    return None
+
+
+def load_recipe() -> tuple[MiniAgentRecipe, MiniAgentContextPack]:
+    recipe = read_mini_agent_recipe(RECIPE_FILE)
+    return recipe, build_mini_agent_context_pack(recipe, REPO_ROOT)
+
+
+def run_failed_calls_digest(
+    paths: DigestPaths, now: datetime, hours: int, docs_account: str, run: Runner, job_runner: JobRunner, dry_run: bool
+) -> dict[str, Any]:
+    sweep = sweep_transcripts(default_roots(paths.home), hours * 60, now, include_failed_calls=True)
+    total_calls = sum(t["tool_calls"] for t in sweep["transcripts"])
+    failures = build_failures(sweep["failed_calls"])
+    counts = summarize_counts(failures)
+    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS])
+    known = read_known(paths.known_file, now)
+    result: dict[str, Any] = {"dry_run": dry_run, "window": sweep["window"], "tool_calls": total_calls, **counts, "warnings": list(sweep["warnings"])}
+    repeats: list[Repeat] = []
+    if any(g.is_repeat for g in groups.values()):
+        recipe, pack = load_recipe()
+        with tempfile.TemporaryDirectory() as empty:
+            job = job_runner(recipe, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
+        result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
+        if job.get("output_state") == "answered":
+            repeats, warnings = check_answer(job["answer"], groups)
+            result["warnings"] += warnings
+        else:
+            repeats, _ = check_answer({"repeats": []}, groups)
+            result["warnings"].append(
+                f"the mini-agent didn't answer ({job.get('output_state')}: {'; '.join(job.get('reasons', []))[:300]}); repeats are listed by signature only"
+            )
+    for repeat in repeats:
+        repeat.new = any(sig not in known for sig in repeat.signatures)
+    new = [r for r in repeats if r.new]
+    result.update({"output_state": "posted" if new else "nothing_new", "repeats": [asdict(r) for r in repeats]})
+    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log) if new else None
+    if dry_run:
+        result["planned"] = [f"append a run line to {paths.runs_log}"]
+        if entry:
+            result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
+            result["entry"] = entry
+        return result
+    if entry:
+        warning = post_entry(entry, paths, docs_account, run)
+        if warning:
+            result.update({"output_state": "error", "reasons": [warning]})
+        else:
+            stamp = now.isoformat(timespec="seconds")
+            known.update({sig: stamp for r in new for sig in r.signatures})
+            write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
+    paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
+    with paths.runs_log.open("a", encoding="utf-8") as log:
+        logged = {k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats")}
+        log.write(json.dumps({"time": now.isoformat(timespec="seconds"), **logged}, ensure_ascii=False) + "\n")
+    return result
+
+
+_EXIT_CODES = {"nothing_new": 0, "posted": 1, "error": 2}
+
+
+def run_failed_calls_digest_cli(
+    argv: list[str] | None = None,
+    paths: DigestPaths | None = None,
+    now: datetime | None = None,
+    run: Runner = subprocess.run,
+    job_runner: JobRunner = run_mini_agent_job,
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.maintenance.failed_calls_digest",
+        description=(
+            "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
+            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance-manager and efficiency-manager. "
+            "Exit 0 if there were no new repeats, 1 if new repeats were posted (or, with --dry-run, would be), 2 if it could not digest or post."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
+    parser.add_argument("--docs-account", default="claude", help="the Google Docs account that posts (default claude)")
+    parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
+    args = parser.parse_args(argv)
+    try:
+        if args.hours <= 0:
+            raise ValueError(f"--hours must be positive, got {args.hours}")
+        result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, args.docs_account, run, job_runner, args.dry_run)
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
+        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
+        return 2
+    if result["output_state"] == "error":
+        sys.stderr.write(f"{_TOOL_NAME}: {'; '.join(result['reasons'])}\n")
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return _EXIT_CODES[result["output_state"]]
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.maintenance.failed_calls_digest\n")
+    sys.exit(2)
