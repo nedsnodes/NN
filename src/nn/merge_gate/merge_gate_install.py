@@ -208,7 +208,7 @@ class MergeGateInstaller:
     def remove_original_keys(self) -> None:
         source = find_merge_gate_key_folder(self.caller_home)
         strays = (
-            sorted(path.name for path in source.glob("nn-*") if path.name.startswith(("nn-merge.", "nn-review1.")) and path.name not in MERGE_GATE_KEY_FILES)
+            sorted(path.name for path in source.iterdir() if ("nn-merge" in path.name or "nn-review1" in path.name) and path.name not in MERGE_GATE_KEY_FILES)
             if source.is_dir()
             else []
         )

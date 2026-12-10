@@ -324,3 +324,6 @@ def test_remove_original_keys_refuses_while_set_aside_copies_remain(tmp_path):
     with pytest.raises(install.MergeGateInstallError, match="still holds nn-merge.pem.aside: give the set-aside keys their names back"):
         installer.remove_original_keys()
     assert (originals / "nn-merge.pem.aside").exists() and (originals / "nn-review1.pem").exists()
+    (originals / "nn-merge.pem.aside").rename(originals / "aside-nn-merge-key.pem")
+    with pytest.raises(install.MergeGateInstallError, match="still holds aside-nn-merge-key.pem"):
+        installer.remove_original_keys()
