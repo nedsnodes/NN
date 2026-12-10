@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)
 
@@ -8,7 +8,7 @@ Scope: what a mini-agent is, how its context is built, how it's started on each 
 
 ## 1. What a Mini-Agent Is
 
-A mini-agent is a short-lived agent started by a tool or a larger agent to do one job, with only the context that job needs. It's rung 3 of the cost ladder in NN Token and Context Efficiency\_\_hld (Calls: Why Fewer Is Cheaper): used when a step needs judgment that plain code or a single prompt can't give. Its calls re-read only its own small context, and only its short answer reaches the agent that started it. Ned named it on 2026-12-08; it replaces the Glossary's earlier term "fresh-agent".
+A mini-agent is a minimal-context agent: it has the context it needs to do its job, and as little other context as possible. A tool or a larger agent starts one for a single job. It's rung 3 of the cost ladder in NN Token and Context Efficiency\_\_hld (Calls: Why Fewer Is Cheaper): used when a step needs judgment that plain code or a single prompt can't give. Its calls re-read only its own small context, and only its short answer reaches the agent that started it. The user named it on 2026-12-08; it replaces the Glossary's earlier term "fresh-agent".
 
 ## 2. Context Built for the Job, Not Forked
 

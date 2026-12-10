@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Goals](./goals.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Peer Agents\_\_hld](./peer-agents__hld.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md)
 
@@ -8,7 +8,7 @@ Scope: how NN runs experiments on its own methods, including unattended, and the
 
 ## 1. Why an Autonomous Mode
 
-Ned, 2026-12-08: "I'm starting to see some strong reasons to make this have a fully autonomous mode so that we can easily experiment and A/B test various changes to various components." Today every experiment needs an agent session and the human's attention to start it. In autonomous mode, NN runs queued experiments by itself and brings the human only the conclusions.
+The user, 2026-12-08: "I'm starting to see some strong reasons to make this have a fully autonomous mode so that we can easily experiment and A/B test various changes to various components." Today every experiment needs an agent session and the human's attention to start it. In autonomous mode, NN runs queued experiments by itself and brings the human only the conclusions.
 
 ## 2. Ground Rules for Unattended Runs
 
@@ -16,24 +16,26 @@ Ned, 2026-12-08: "I'm starting to see some strong reasons to make this have a fu
 2. Pre-register: every experiment's plan, scorer and seed are committed before it runs (as experiments/ab\_always\_on\_glossary\_naming/ was).
 3. Budget: every experiment has a cap on tokens, dollars and wall time, and stops cleanly when it hits one.
 4. Report, don't act: results go into the experiment's HLD section and a one-line entry in NN User Tasks. Adopting a result is a normal PR or doc suggestion, approved as usual.
-5. Ned accepted autonomous experiment mode and these ground rules on 2026-12-08: "yes to the comment sweep and experiment mode".
+5. The user accepted autonomous experiment mode and these ground rules on 2026-12-08: "yes to the comment sweep and experiment mode".
 
 ## 3. Running Unattended
 
-A scheduler (a cron job on ned-box or the Mac) takes the next experiment from the list in section 4, checks its budget, runs it with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py) under the ranked agent choices (NN Peer Agents\_\_hld §5), writes runs.jsonl and the report, and posts the summary. Ground truth comes from things NN already has: past doc revisions and what Ned later accepted, existing test suites, and seeded defects.
+A scheduler (a cron job on ned-box or the Mac) takes the next experiment from the list in section 4, checks its budget, runs it with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py) under the ranked agent choices (NN Peer Agents\_\_hld §5), writes runs.jsonl and the report, and posts the summary. Ground truth comes from things NN already has: past doc revisions and what the user later accepted, existing test suites, and seeded defects.
 
-Realistic conditions: a test proves something only if it runs where the change will live. Ned, 2026-12-08: "typically the proof isn't in these little tiny test cases. They're in messy things with, 200,000 tokens already in the context and stuff." So test on a fork of a warm agent that already carries a large, real context (claude --resume ID --fork-session, or codex exec fork ID), not on a toy case in a fresh session; the fork is a sandbox, so it may do anything that stays off main and out of the master Google Docs. Where these tests sit in a task's cost-benefit gate: [NN Agent Tasks\_\_hld](./agent-tasks__hld.md).
+Realistic conditions: a test proves something only if it runs where the change will live. The user, 2026-12-08: "typically the proof isn't in these little tiny test cases. They're in messy things with, 200,000 tokens already in the context and stuff." So test on a fork of a warm agent that already carries a large, real context (claude --resume ID --fork-session, or codex exec fork ID), not on a toy case in a fresh session; the fork is a sandbox, so it may do anything that stays off main and out of the master Google Docs. Where these tests sit in a task's cost-benefit gate: [NN Agent Tasks\_\_hld](./agent-tasks__hld.md).
+
+How to fork (Claude, owner agent-ops-manager): uv run --project \~/NN python -m nn.agent\_sessions.agent\_session\_fork --agent NAME --prompt TEXT \[--allow-docs\] \[-- CLAUDE-ARGS\]. It forks NAME's newest session, or the one in --transcript PATH. The fork runs in a throwaway worktree of \~/NN at the source worktree's HEAD, so the source agent's worktree is never touched. Claude Code finds sessions by working folder, so the tool copies the transcript into that folder's \~/.claude/projects dir and runs claude -p --resume ID --fork-session there. The fork has no GitHub login, so it can't push or merge. Unless --allow-docs, it has no Google Docs login either; with --allow-docs, point the prompt at test copies of docs. It prints the fork's session ID, result, cost and usage, plus the source's context size. Measured 2026-12-08 on ned-box: a fork of a 57K-token session cost $0.001 to $0.012 a turn, because its prefix hits the source's prompt cache, and it kept the source's identity and context.
 
 ## 4. Experiments to Try
 
 | **Experiment** | **Compares** | **Status** |
 | --- | --- | --- |
 | Always-on core docs | AGENTS.md alone vs. with NN Glossary + NN Naming Rules | Done 2026-12-08 (Token and Context Efficiency HLD §8) |
-| Agent-state restore | Fresh agent with vs. without its agent-state doc | Done 2026-12-08, recall only (Project and Agent State HLD §5.1) |
+| Agent-state restore | New agent session with vs. without its checkpoint doc | Done 2026-12-08, recall only (Project and Agent State HLD §5.1) |
 | Trimmed gdocs\_read | Full vs. trimmed MCP reads | Done 2026-12-08 (§8.5) |
-| Live handoff | A fresh agent finishing a real multi-step task from the state doc alone | Done 2026-12-08 (live nn-leader handoff): started cleanly via nn-agent-start from NN Agent State — nn-leader; Step 7 wake+reply latency \~32 s (10:32:13 -\> 10:32:45 PST), identities and open PR #13 verified on turn 1. Real operational issues caught: (1) nn-gdocs watch dropped multi-line entry bodies starting on the line after the header (cost two entries; fixed in nn-gdocs PR #17); (2) two guessed clock-ahead timestamps (10:40 and 10:41 posted at \~10:35–10:37; rule: always run date); (3) NN Agent State — nn-leader initially omitted the unversioned local launcher scripts (\~/.config/nn-agents/nn-agent-start + folder-trust helper) and the 30-min Monitor watcher expiry until the outgoing session's closing note. |
+| Live handoff | A new agent session finishing a real multi-step task from the checkpoint doc alone | Done 2026-12-08 (live nn-leader handoff): started cleanly via nn-agent-start from NN Agent State — nn-leader; Step 7 wake+reply latency \~32 s (10:32:13 -\> 10:32:45 PST), identities and open PR #13 verified on turn 1. Real operational issues caught: (1) nn-gdocs watch dropped multi-line entry bodies starting on the line after the header (cost two entries; fixed in nn-gdocs PR #17); (2) two guessed clock-ahead timestamps (10:40 and 10:41 posted at \~10:35–10:37; rule: always run date); (3) NN Agent State — nn-leader initially omitted the unversioned local launcher scripts (\~/.config/nn-agents/nn-agent-start + folder-trust helper) and the 30-min Monitor watcher expiry until the outgoing session's closing note. |
 | Meta tool vs. single calls | One tool call doing N doc edits vs. N MCP calls | Queued |
-| Codex as peer vs. subagent | Replay past review rounds both ways, scored by what Ned accepted | Queued (Peer Agents HLD §4) |
+| Codex as peer vs. subagent | Replay past review rounds both ways, scored by what the user accepted | Queued (Peer Agents HLD §4) |
 | Mini-agent cold read | The big agent cold-reading vs. a mini-agent with a context pack | Queued |
 | Content bridge vs. MCP tools | Editing a doc through the bridge vs. today's tools | Done 2026-12-08 (fails promotion bar overall; see §4.1) |
 | Advisor consult | Sol alone vs. Sol consulting Astra (and Gemini neon vs. carbon) | Queued |

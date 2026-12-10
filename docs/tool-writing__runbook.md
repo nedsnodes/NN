@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Naming Rules](./naming-rules.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Enforcement Ladder](./enforcement-ladder.md)
 
@@ -8,7 +8,7 @@ Scope: how to write an NN tool, a program that an agent, another program or a pe
 
 ## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. A mini-agent step does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool in [NN Glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
+Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools, CPC steps and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. In a CPC or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool and CPC in [NN Glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
 
 ## 2. One Entry Point
 
@@ -42,7 +42,7 @@ An error, a refusal or a warning is usually the agent's only account of what hap
 4. When there is more than one instruction, the condition for each, one per line.
 5. When the agent could make the same mistake again, one line on what to do from now on.
 
-Who acts: the agent, with a limit ("run it again once; if it fails the same way, ..."), and before retrying a write, how to check whether the first try already happened; another named agent, by name and channel; nobody, saying so; or Ned, only for a decision only he can make or a fact he must know, with the agent's recommendation.
+Who acts: the agent, with a limit ("run it again once; if it fails the same way, ..."), and before retrying a write, how to check whether the first try already happened; another named agent, by name and channel; nobody, saying so; or the user, only for a decision only they can make or a fact they must know, with the agent's recommendation.
 
 Every claim must hold in every situation the message fires in. After a partial failure, say what may already have happened and how to resume. Pass on the underlying cause when a called program fails. Leave out history (who decided what, and when), apology, and words a fresh reader would have to guess.
 

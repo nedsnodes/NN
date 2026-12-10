@@ -3,8 +3,11 @@
     "docs/README.md": {
       "applied_suggestion_ids": [
         "suggest.5zug2ce4u3zg",
+        "suggest.8g2wkzkoy1ga",
+        "suggest.cjr4ud3nhtxl",
         "suggest.nb9kcxnz1lyo",
         "suggest.pmcyhm7lajw4",
+        "suggest.rixaovrx5ww8",
         "suggest.uoswaknf758d"
       ]
     },
@@ -18,7 +21,11 @@
       "applied_suggestion_ids": []
     },
     "docs/agent-tasks__hld.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.2k0z5aeyflth",
+        "suggest.6a2vgm6oxjc2",
+        "suggest.9l7nie8k54tz"
+      ]
     },
     "docs/citations.md": {
       "applied_suggestion_ids": []
@@ -35,9 +42,13 @@
         "suggest.9rpoath0wu9j",
         "suggest.cv9p1y27cz71",
         "suggest.jol5bzxrf2uk",
+        "suggest.nulval6wg2x8",
         "suggest.uf6wt9o26nlo",
         "suggest.z1xzo43wbbmh"
       ]
+    },
+    "docs/documentation-expert__hld.md": {
+      "applied_suggestion_ids": []
     },
     "docs/documentation__hld.md": {
       "applied_suggestion_ids": [
@@ -83,17 +94,41 @@
     },
     "docs/glossary.md": {
       "applied_suggestion_ids": [
-        "suggest.2qex5r511gxw",
+        "suggest.18rgg1ms429f",
+        "suggest.1yowf39cof10",
+        "suggest.2wdjs6wgynla",
         "suggest.4qymnhgh0jt9",
-        "suggest.8hfs48wmt3nf",
-        "suggest.h6keh7yl08w7",
-        "suggest.hv0eycw35igj",
-        "suggest.ihlrtmrj6w95",
+        "suggest.5vvld39emamk",
+        "suggest.9bjxcbjltwdo",
+        "suggest.9j0pzlhvduke",
+        "suggest.a8ngfkgvq0ot",
+        "suggest.apuja9h0o54d",
+        "suggest.ay06mf833znb",
+        "suggest.bietg49hwqhe",
+        "suggest.bn8t9u6jgz4n",
+        "suggest.bx4h2xz2okd6",
+        "suggest.cdfam6x15pl9",
+        "suggest.ejz66lytwd3e",
+        "suggest.fn3yjqlovip0",
+        "suggest.grppp716tk7",
+        "suggest.hrlmozgnmwe8",
+        "suggest.ibg9lomuh7mm",
         "suggest.jdgxfl63mey2",
-        "suggest.jhv1k72q4g0d",
-        "suggest.k8w8iinxxqqo",
+        "suggest.kq46rwq8k4ho",
+        "suggest.lmm789tv2ot9",
+        "suggest.lxu4o7czi6di",
+        "suggest.mcd0k0q105ls",
+        "suggest.mjnn8bmjsejn",
         "suggest.ottnerl6g23",
-        "suggest.z5oiivfbuiy4"
+        "suggest.q72vp414eex4",
+        "suggest.r01siuzhxy5g",
+        "suggest.rqleawavfsm6",
+        "suggest.u3h5z3b4lii6",
+        "suggest.uxeisg1kraq4",
+        "suggest.veikcz4xmwra",
+        "suggest.vfu6np8iztoy",
+        "suggest.x9k9x73pzdcc",
+        "suggest.z4ielbaueikn"
       ]
     },
     "docs/glossary__hld.md": {
@@ -103,18 +138,8 @@
       "applied_suggestion_ids": [
         "suggest.54massyko2o1",
         "suggest.6akhylok3rpa",
-        "suggest.8ovw2mt5mjrv",
-        "suggest.941axb7kcem4",
-        "suggest.9vsq72trujau",
-        "suggest.aatvpue4vy00",
-        "suggest.faxgxeqzoo7u",
-        "suggest.fiw9fregmq46",
-        "suggest.h48nhsbq2fvf",
-        "suggest.hsgayej8qs4c",
         "suggest.ji1dt17op839",
-        "suggest.lxju3mh7rhwy",
-        "suggest.vhyth65ha5m4",
-        "suggest.x6q80nv03xyo"
+        "suggest.mbuw85lkk48"
       ]
     },
     "docs/google-docs-content-bridge__hld.md": {
@@ -122,8 +147,10 @@
     },
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
-        "suggest.as27an7sp5pk",
-        "suggest.qfglf4ij1jqd"
+        "suggest.36k5pgblsijz",
+        "suggest.c1430m6raxvp",
+        "suggest.etmmb62n9ot7",
+        "suggest.oerq3wcvb7ld"
       ]
     },
     "docs/machine-setup.md": {
@@ -149,6 +176,9 @@
     },
     "docs/named-agent-lifecycle__hld.md": {
       "applied_suggestion_ids": [
+        "suggest.7imtaqq0sb51",
+        "suggest.c3o6zutnwfei",
+        "suggest.ckc599uh63c5",
         "suggest.dl8x6bwjgh2x",
         "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
@@ -158,17 +188,45 @@
     },
     "docs/named-agents-roster.md": {
       "applied_suggestion_ids": [
-        "suggest.n3vrhpewzvz"
+        "suggest.39qdp43698gq",
+        "suggest.6oozt4ksnn75",
+        "suggest.7g5pdmhck7hn",
+        "suggest.bfux5lgj9xdm",
+        "suggest.c7sj80dwhgb4",
+        "suggest.hh6zfyh80jnl",
+        "suggest.m6kdnutl071v",
+        "suggest.maei1ce22lfe",
+        "suggest.n3vrhpewzvz",
+        "suggest.o9irnsmi4wy8",
+        "suggest.yiu6l2m0ppei"
       ]
     },
     "docs/naming-rules.md": {
       "applied_suggestion_ids": [
+        "suggest.4k6a7je79791",
+        "suggest.6ahotzmy4h0d",
         "suggest.81vz8u2op6hh",
+        "suggest.8u8x23by1bx8",
+        "suggest.a8qx5ostd88y",
         "suggest.aoy5f8uir1mr",
+        "suggest.b8zmv4m9obaz",
         "suggest.ghauh0xkqj2l",
+        "suggest.gseybrdrvoxw",
+        "suggest.hamv6swycaxe",
+        "suggest.iwrc0rekjvq0",
+        "suggest.jp0vf8x7zosr",
+        "suggest.lgpg6jq5abs3",
+        "suggest.migk7o1vx8kl",
+        "suggest.nn0jbhz4lbfr",
+        "suggest.ogy2eud9r3l8",
         "suggest.pha6w4ef3ods",
+        "suggest.pzal02ma4oqy",
+        "suggest.qu7rjeliqbe0",
         "suggest.r4sdzvam661d",
-        "suggest.v8e6f84u9kbo"
+        "suggest.u7e5it4k7my0",
+        "suggest.v1sbvgjl8fu5",
+        "suggest.v8e6f84u9kbo",
+        "suggest.z7qgc7qukarg"
       ]
     },
     "docs/peer-agents__hld.md": {
@@ -186,7 +244,9 @@
       "applied_suggestion_ids": []
     },
     "docs/python-tooling-and-pre-tool-hooks.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.eqw4eun6nnzx"
+      ]
     },
     "docs/root-cause.md": {
       "applied_suggestion_ids": [
@@ -207,9 +267,35 @@
       "applied_suggestion_ids": [
         "suggest.12gc1i6jh37a",
         "suggest.1oquajhnlx7s",
+        "suggest.2qfnka74b6sc",
+        "suggest.341291pncv1r",
+        "suggest.5h0axp3jatrh",
+        "suggest.6m2l81iujols",
+        "suggest.72fh83gvi69b",
         "suggest.8d7lv3hamkff",
         "suggest.8edrqqxuf15j",
-        "suggest.nc0w92qe1dow"
+        "suggest.8x7nfdrwystc",
+        "suggest.a633r9dt3l49",
+        "suggest.bfrgqcka0rhu",
+        "suggest.e3fh37c0gteu",
+        "suggest.g8ppzen6iny4",
+        "suggest.gp30h2ow7sn8",
+        "suggest.hiaubkyn2z64",
+        "suggest.hkz74zff7hb",
+        "suggest.lh2v6i92vkz7",
+        "suggest.mewhstt6ixqr",
+        "suggest.nc0w92qe1dow",
+        "suggest.p0gzfnc1fzpd",
+        "suggest.pfgi3f6y83nt",
+        "suggest.priblbhedflx",
+        "suggest.s3f8jupuwmey",
+        "suggest.tym1lwetp4lz",
+        "suggest.ucmshsqjzlfc",
+        "suggest.v1yytoitzupq",
+        "suggest.w5xghwq9t50n",
+        "suggest.weuvwcx5xl9",
+        "suggest.ywlg8e5v28b9",
+        "suggest.z4575s86qc88"
       ]
     },
     "docs/test-systems__hld.md": {

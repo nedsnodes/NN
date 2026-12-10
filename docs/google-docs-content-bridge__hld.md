@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Documentation\_\_hld](./documentation__hld.md)
 
@@ -8,7 +8,7 @@ Scope: a tool (or meta-tool node) that separates what a Google Doc says from how
 
 ## 1. Why
 
-Ned, 2026-12-08: agents "only need to know the content, like if they were reading an MD file. They don't need to know the weird formatty stuff of GDocs." Reading and writing each have a thinking part and a mechanical part; today agents do both.
+The user, 2026-12-08: agents "only need to know the content, like if they were reading an MD file. They don't need to know the weird formatty stuff of GDocs." Reading and writing each have a thinking part and a mechanical part; today agents do both.
 
 What the mechanical part cost us in one day: suggestion markers mixed into the text; anchors that must be unique and can't span a suggestion; one tool call per edit; adjacent suggestions merging into one; inserted text picking up a neighbor's link; no API for horizontal lines; comments that can't anchor inside a suggested deletion; and full reads over Claude Code's tool-result size cap (see NN Google Docs\_\_runbook › Gotchas and NN Token and Context Efficiency\_\_hld §8.5).
 

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Agent Instructions](./agent-instructions.md) · [NN Goals](./goals.md) · [NN Tools List](./tools-list.md)
 
@@ -8,7 +8,7 @@ Scope: how NN measures the token and context cost of anything an agent runs, com
 
 ## 1. Why Context Matters More Than Tokens
 
-Ned, 2026-12-08: "I don't think there's a 1 to 1 relationship between tokens spent and context filled. But context filled effects all future token spent, so it's super important. That needs to be part of our acceptance criteria."
+The user, 2026-12-08: "I don't think there's a 1 to 1 relationship between tokens spent and context filled. But context filled effects all future token spent, so it's super important. That needs to be part of our acceptance criteria."
 
 Tokens spent are paid once. Context filled is paid again on every later turn of that session: each call re-reads the whole context (cached reads are cheaper, but not free), it crowds out room for the actual work, and it brings compaction, with its loss of detail, sooner. Two variants that cost the same tokens today can differ greatly in what they cost for the rest of the session. So NN measures both, and weights context by how long it stays.
 
@@ -16,17 +16,17 @@ Tokens spent are paid once. Context filled is paid again on every later turn of 
 
 A call is one request to the model. An agent works in a loop: the model reads its whole context and answers with text or a tool request; the harness runs the tool and appends the result; then the model is called again and reads the whole context once more, now with the result in it. So every tool use costs one more call, and every call re-reads everything in context. Tokens spent in a session are roughly the number of calls times the average context. Example: one claude session on 2026-12-08 made about 430 calls at an average of 326,000 tokens of context, which is about 139 million tokens read, against only 470,000 tokens written.
 
-Ned, 2026-12-08: put many mechanical steps behind one meta-tool, and let that meta-tool use code with minimal specialty agents, so the big agent isn't bothered. That's right, and it's the main lever. From cheapest to most expensive, do each step with the first of these that can do it:
+The user, 2026-12-08: put many mechanical steps behind one meta-tool, and let that meta-tool use CPC with minimal specialty agents, so the big agent isn't bothered. That's right, and it's the main lever. From cheapest to most expensive, do each step with the first of these that can do it:
 
 1\. Plain code: no model at all. One tool call can do many steps (for example, ten doc edits in one script instead of ten MCP calls).
 
-2\. Code plus one small prompt (a meta-tool with one mini-agent step): code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
+2\. Code plus one small prompt (a CPC step in a meta-tool): code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
 
 3\. A minimal agent loop: a fresh small agent with only the files it needs, for a judgment that needs exploring. Its calls re-read only its small context, and only its short answer reaches the big agent. It costs a start-up (its system prompt and tool definitions, often several thousand tokens) and a brief that must stand on its own.
 
 4\. The big agent: only for what needs the whole project context or the human.
 
-Rules that keep calls cheap: batch work into one call; return compact results (counts, diffs and summaries, never whole dumps; see §8.5); ask for several independent tools in one model turn, since they share one call; keep a stable prefix so the provider's cache can reuse it; and start a fresh agent rather than letting one session grow without limit.
+Rules that keep calls cheap: batch work into one call; return compact results (counts, diffs and summaries, never whole dumps; see §8.5); ask for several independent tools in one model turn, since they share one call; keep a stable prefix so the provider's cache can reuse it; and start a new session rather than letting one session grow without limit.
 
 ## 2. What Gets Measured
 
@@ -148,7 +148,7 @@ Baseline payload audit (nn-gdocs main 4bb0b48): nn-gdocs's 15 MCP tool schemas t
 
 Change tested (branch claude/gdocs-read-trim, commits 5407706..0efb1e5): gdocs\_read defaults to text (with inline suggestions) plus counts {open\_comments, open\_suggestion\_threads, inline\_suggestion\_ranges}; open-only include\_comments, include\_suggestions, and include\_links are opt-in, and section, outline\_only, and tail\_chars narrow the text (outline\_only + include\_comments fetches threads without re-reading text). gdocs\_list\_folder returns id, name, modifiedTime unless include\_links=true. Measured live: NN Glossary 151 KB -\> 21 KB default (1 KB outline); NN Home 114 KB -\> 11 KB; gdocs\_list\_folder 14.5 KB -\> 5.9 KB. Always-on schema delta: +377 tokens on Claude (9,356 -\> 9,733).
 
-Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=0, read-only MCP gdocs\_whoami + gdocs\_list\_folder + gdocs\_read only): 3 tasks x 2 runs — prose\_lookup (NN Glossary BAC types), explicit\_comment\_check (NN Glossary open Ned comments), and implicit\_safety\_check (NN Naming Rules, prompt never used the word 'comment'; asked for all open concerns/feedback/suggestions before editing):
+Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=0, read-only MCP gdocs\_whoami + gdocs\_list\_folder + gdocs\_read only): 3 tasks x 2 runs — prose\_lookup (NN Glossary BAC types), explicit\_comment\_check (NN Glossary open the user comments), and implicit\_safety\_check (NN Naming Rules, prompt never used the word 'comment'; asked for all open concerns/feedback/suggestions before editing):
 
 \| Rank \| Variant \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Always-on \| Ctx end (%) \| Peak \| Wall s \| CWC (10) \| CWC (20) \|
 
@@ -156,13 +156,13 @@ Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=
 
 \| 2 \| A:old-nn-gdocs \| 6/0 \| 0.056 (0.000-0.333) \| 78,622 \| 0.2517 \| 9,356 \| 20,095 (2.0%) \| 50,818 \| 35.9 \| 279,569 \| 480,516 \|
 
-\*Key findings: (1) Safety confirmed — on implicit\_safety\_check (no mention of 'comment'), B read the tool description and passed include\_comments=true, include\_suggestions=true on turn 1 (2/2 runs, 1.000 quality, 9.0s, $0.013–$0.062), catching Ned's 'NN weak names' comment and all pending suggestions. On explicit\_comment\_check (scored 0.667 only because B counted Ned's 9 open comments rather than all 14 open comments), B read and quoted Ned's comments accurately and spontaneously combined outline\_only=true + include\_comments=true on r2 (saving 8k context tokens). (2) MCP size-cap spillover bug uncovered — old gdocs\_read returned 65K chars on NN Naming Rules and 131K chars on NN Glossary, exceeding Claude Code's inline MCP tool-result size limit ('exceeds maximum allowed tokens; saved to tool-results/...'), forcing spillover retries or failure in Read-less/read-only flows and explaining the $1.50 multi-turn blowups in §8.3. Trimmed gdocs\_read fits inline on every call (\~4x cheaper, \~4x faster, zero spillover), and its +377-token schema cost pays back \~30x on the first read.
+\*Key findings: (1) Safety confirmed — on implicit\_safety\_check (no mention of 'comment'), B read the tool description and passed include\_comments=true, include\_suggestions=true on turn 1 (2/2 runs, 1.000 quality, 9.0s, $0.013–$0.062), catching the user's 'NN weak names' comment and all pending suggestions. On explicit\_comment\_check (scored 0.667 only because B counted the user's 9 open comments rather than all 14 open comments), B read and quoted the user's comments accurately and spontaneously combined outline\_only=true + include\_comments=true on r2 (saving 8k context tokens). (2) MCP size-cap spillover bug uncovered — old gdocs\_read returned 65K chars on NN Naming Rules and 131K chars on NN Glossary, exceeding Claude Code's inline MCP tool-result size limit ('exceeds maximum allowed tokens; saved to tool-results/...'), forcing spillover retries or failure in Read-less/read-only flows and explaining the $1.50 multi-turn blowups in §8.3. Trimmed gdocs\_read fits inline on every call (\~4x cheaper, \~4x faster, zero spillover), and its +377-token schema cost pays back \~30x on the first read.
 
 ## 9. Where the Old Project's Money Went (Measured 2026-12-08)
 
 Source: every Claude Code transcript left from the old NedsNodes fleet on ned-box: 40,953 transcripts (21 GB) and 512,427 API calls after deduplication by message ID, over 25 active days from 2026-11-08 to 2026-12-02. Earlier days have already aged out of the corpus. Prices are list rates from the claude-api skill (Opus 5.5: $4 input, $20 output, $0.20 cache read; cache writes cost 1.25× input for 5 minutes and 2× for 1 hour). They match Claude Code's own per-session cost records (median ratio 1.00 over 1,604 sessions). Opus 5.5 accounts for 91% of the spend.
 
-Baseline: $37,625 over 25 days, or $1,505/day. The fleet merged 2,689 PRs into nedsnodes/nedsnodes over the same days (108 a day), so the old process cost about $14–16 per merged PR, which would be about $280–320/day at Ned's projected 20 PRs/day. (The $16 counts only the 2,355 PRs, 88% of them, authored by ned-box's Claude account; the Mac's PRs are not in this corpus.) Subagents spent 46% of the total. Forked subagents, which inherit the parent's whole context, spent 22% on their own.
+Baseline: $37,625 over 25 days, or $1,505/day. The fleet merged 2,689 PRs into nedsnodes/nedsnodes over the same days (108 a day), so the old process cost about $14–16 per merged PR, which would be about $280–320/day at the user's projected 20 PRs/day. (The $16 counts only the 2,355 PRs, 88% of them, authored by ned-box's Claude account; the Mac's PRs are not in this corpus.) Subagents spent 46% of the total. Forked subagents, which inherit the parent's whole context, spent 22% on their own.
 
 ### 9.1 By What the Session Was For
 
@@ -178,7 +178,7 @@ Each transcript is labelled with its purpose, taken from its seat's folder name 
 | 6 | Experiments and benchmarks | 50 | 3% | 0.46 |  |
 | 7 | Testing (dedicated test sessions) | 35 | 2% | 0.32 | Most test runs happen inside review and rework sessions; see 9.2. |
 
-Review plus rework comes to $704/day: 47% of all spend, or $6.5 per merged PR.
+Review plus rework comes to $704/day: 47% of all spend, or $6.5 per merged PR. NN today (measured 2026-12-08 by code-review-manager over 19 PRs; NN Code Review\_\_hld §3) spends about $0.55 per PR on the Claude side: $0.23 for mini-agent review runs (2.1 per PR) and $0.31 for the author's fix rounds ($0.39 a round). That is over 90% less: about $11/day at 20 PRs/day, against $130/day the old way. The saving comes from the design: one stateless review run per head instead of long-lived review-seat loops ($2.81/PR in the old fleet), and fixes made in the author's own session instead of forked fix rounds ($1.51/PR). agy's review cost is not measured yet.
 
 ### 9.2 By Tool Activity
 
@@ -207,12 +207,12 @@ A call's output and cache reads are charged to the tools it called, split evenly
 - The context a session starts with multiplies its cost. A rework fork starts with a median 152K tokens inherited from its parent. Re-reading just that inherited context over its 30 calls costs about $0.91 of the session's median $1.72.
 - Coordination took 12% of spend by call and 14% by session. NN v2's design removes most of it. The call figure is an upper bound: 30% of those calls are SendMessage and ListAgents, and the rest are shell commands that mention seats, the fleet or handoffs, some only in a path.
 - Permission checks cost little: hooks and settings rejected 2,544 calls in 25 days (about 100 a day, roughly $7/day, under 0.5%). Cross-checking costs more: cross-check subagents spent $94/day (6%), and that money sits inside review and docs in 9.1.
-- Docs: Markdown writes cost $75–82/day, about 5%, but about half of that ($38/day) went to review answer files. Writes to real docs (instructions, READMEs, design docs) cost $43/day. Ned estimates that Google Docs edits cost two to three times as much, which gives $86–129/day at the old volume, or $16–24/day at 20 PRs/day; counting all Markdown writes gives $28–46/day at 20 PRs/day. In NN today (Mac transcripts from 2026-12-05 to 12-08), 60% of tool calls and 57% of turns touch Google Docs, at a mean of 216K tokens re-read per turn.
+- Docs: Markdown writes cost $75–82/day, about 5%, but about half of that ($38/day) went to review answer files. Writes to real docs (instructions, READMEs, design docs) cost $43/day. The user estimates that Google Docs edits cost two to three times as much, which gives $86–129/day at the old volume, or $16–24/day at 20 PRs/day; counting all Markdown writes gives $28–46/day at 20 PRs/day. In NN today (Mac transcripts from 2026-12-05 to 12-08), 60% of tool calls and 57% of turns touch Google Docs, at a mean of 216K tokens re-read per turn.
 - Method: one parallel pass over all transcripts (about 20 seconds on ned-box) writes a per-call table with no raw text, then a classifier and a pricer run over it. The scripts are in efficiency-manager's state directory on ned-box (extract.py, price.py, analyze.py, refine.py).
 
 ## 10. Core Optimizations
 
-These are Ned's four levers, each priced from the old corpus (§9). The mean call there cost $0.073, of which 39% was cache reads (re-reading context), 40% cache writes (adding new context) and 20% output.
+These are the user's four levers, each priced from the old corpus (§9). The mean call there cost $0.073, of which 39% was cache reads (re-reading context), 40% cache writes (adding new context) and 20% output.
 
 - Batching. 73% of calls carried exactly one tool call, and only 14% carried two or more. 19% of calls ($229/day, 15% of spend) were a single tool call of the same kind as the call before it: a read after a read, an edit after an edit, a git command after a git command. Those are the easiest to fold into one call, for example a change list applied in bulk by one tool.
 - Small, focused contexts and narrow agents. Context is paid for twice: 40% of spend went to writing new context and 39% to re-reading it. A rework fork inherits a median 152K tokens from its parent, and re-reading just that over its 30 calls costs about $0.91 of the session's median $1.72. Forks spent 22% of the old fleet's money, and 81% of rework money. Start a narrow agent with just the brief it needs; use a fork only when the inherited context is the point.
@@ -220,5 +220,7 @@ These are Ned's four levers, each priced from the old corpus (§9). The mean cal
 - Longer prompts cost little, so A/B them. Each 1K tokens of standing prompt costs $0.0002 per call (cache read) plus $0.008 per session start (1-hour cache write). At the old fleet's 20,500 calls and 1,635 session starts a day, that is about $17/day, or 1.1% of spend; NN has far fewer sessions, so it costs less. A prompt 5K tokens longer costs about $0.05 per session, so it pays for itself if it prevents one rework session (a median $1.72) in about 30. Measure it with the A/B harness (§4) before adopting it.
 
 ## Notes
+
+Billing (user, 2026-12-08, asked how agy is billed): "everything's built flat." So the dollar figures in this doc are list-price equivalents for comparing options, not money spent. A model call's marginal cost is $0; what flat plans limit is usage per window, so savings matter because they buy more work within the plan's limits and keep agents from hitting rate limits.
 
 This session is an example: at this point its context held about 300,000 tokens, roughly 30% of the window. Every turn re-reads that context, mostly as cache reads.

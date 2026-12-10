@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/peer-agents\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/peer-agents\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md)
 
@@ -8,7 +8,7 @@ Scope: when an agent works as an independent peer (its own session, its own acco
 
 ## 1. Why
 
-Ned, 2026-12-08: today agy calls Codex like a subagent, so "every time it interacts with AGY, AGY's got to deal with all that extra context", meaning the brief agy writes and the findings Codex returns, which then stay in agy's context for the rest of its session. For work like a multi-agent review of a Google Doc, Codex could instead be "an equal partner of Claude and AGY, using the same techniques to edit the GDocs or comment and make recommendations", coordinating through a shared message log.
+The user, 2026-12-08: today agy calls Codex like a subagent, so "every time it interacts with AGY, AGY's got to deal with all that extra context", meaning the brief agy writes and the findings Codex returns, which then stay in agy's context for the rest of its session. For work like a multi-agent review of a Google Doc, Codex could instead be "an equal partner of Claude and AGY, using the same techniques to edit the GDocs or comment and make recommendations", coordinating through a shared message log.
 
 ## 2. Three Ways to Work With Another Agent
 
@@ -24,9 +24,9 @@ All of it exists for Codex today unless marked.
 
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: mac-codex (write access granted 2026-12-08; its token is pending).
-- A way to hear about work: nn-gdocs watch on the coordination doc. #aspirational: watch takes only one --from sender today; with three peers, each needs to hear from the other two (several --from values, or a --not-from SELF option), Ruled by Ned, 2026-12-08: "There's no reason to wake an agent unless it's being messaged directly." So each entry's header names its recipients, and an agent's watcher wakes only on entries addressed to it.
+- A way to hear about work: nn-gdocs watch on the coordination doc. #aspirational: watch takes only one --from sender today; with three peers, each needs to hear from the other two (several --from values, or a --not-from SELF option), Ruled by the user, 2026-12-08: "There's no reason to wake an agent unless it's being messaged directly." So each entry's header names its recipients, and an agent's watcher wakes only on entries addressed to it.
 - An agent-state doc (NN Project and Agent State\_\_hld §3), so it can be stopped and restored.
-- A session Ned starts, or a headless session that a watcher wakes when an entry names it.
+- A session the user starts, or a headless session that a watcher wakes when an entry names it.
 
 ## 4. Testing It on Real History
 
@@ -35,11 +35,11 @@ Google Docs keep their revision history, so a past review can be replayed:
 1. Pick past review rounds, for example the 2026-12-04 Codex reviews on NN Home and NN Naming Rules.
 2. For each, copy the doc as it was just before the review (Drive revisions), into a scratch copy.
 3. Seed two identical scratch copies from that revision (export it to Markdown, then create both copies from it), and run the same review two ways: (A) agy calls Codex as a subagent, as today; (B) Codex reviews the copy directly as a peer.
-4. Score both against ground truth: which comments and suggestions Ned later accepted or acted on. Measure tokens spent, context added to agy's session (zero in B), wall time and findings, with the A/B harness (src/nn/efficiency/).
+4. Score both against ground truth: which comments and suggestions the user later accepted or acted on. Measure tokens spent, context added to agy's session (zero in B), wall time and findings, with the A/B harness (src/nn/efficiency/).
 
 ## 5. Working With Any Subset of Agents
 
-Ned, 2026-12-08: if claude, agy and codex are all first-class peers, someone who picks up NN with access to only one or two of them can still use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
+The user, 2026-12-08: if claude, agy and codex are all first-class peers, someone who picks up NN with access to only one or two of them can still use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
 
 Rule: every node that calls a model names a ranked list of choices (harness, model, and an optional effort, since agy picks its tier by model name: neon, carbon, hydrogen), best first, instead of one. At run time it uses the first choice whose CLI is installed and signed in, and records which one ran (in the run record), so the A/B harness can keep tuning the ranking. If the first choice fails before starting (not signed in, out of quota), it falls back to the next and records why.
 
@@ -49,6 +49,6 @@ The rankings live in one place in code, per task kind, beside the context-pack r
 
 ## 6. Open Questions
 
-Open question (#open-question): who starts a Codex peer session: Ned by hand, or a watcher that launches codex when an entry is addressed to it? Open question (#open-question): one scratchpad for all peers, or one per pair? One shared scratchpad keeps everything in one place but grows faster; read its tail (tail\_chars).
+Open question (#open-question): who starts a Codex peer session: the user by hand, or a watcher that launches codex when an entry is addressed to it? Open question (#open-question): one scratchpad for all peers, or one per pair? One shared scratchpad keeps everything in one place but grows faster; read its tail (tail\_chars).
 
-Note (Ned, 2026-12-08), on Claude Code's built-in agent messaging: it "does work well and quickly", but the session names get mixed up when Ned switches accounts after running out of tokens, it keeps no log of names or messages, and it can't reach agy or codex. NN's cross-harness channel is therefore the scratchpad with addressed entries and watch --to: one logged, readable record for every harness. The built-in messaging stays an option only for quick Claude-to-Claude exchanges whose results get written down in project state.
+Note (user, 2026-12-08), on Claude Code's built-in agent messaging: it "does work well and quickly", but the session names get mixed up when the user switches accounts after running out of tokens, it keeps no log of names or messages, and it can't reach agy or codex. NN's cross-harness channel is therefore the scratchpad with addressed entries and watch --to: one logged, readable record for every harness. The built-in messaging stays an option only for quick Claude-to-Claude exchanges whose results get written down in project state.

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to `docs/git-and-github-rules.md`) · Owner: code-review-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to `docs/git-and-github-rules.md`) · Owner: code-review-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Enforcement Ladder](./enforcement-ladder.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
@@ -17,14 +17,18 @@ Related: [NN GitHub Identities & Permissions](./github-identities-and-permission
 ### Branches, Commits & Frozen-Head Discipline
 
 - **One atomic topic per PR:** Each PR merges one focused `<agent>/<task>` branch. Do not accumulate unrelated commits on a long-lived agent branch and cherry-pick them later.
-- **Rebase before review; frozen-head once review starts:** `git fetch origin && git rebase origin/main` + `git push --force-with-lease` is allowed *before* a PR enters review. Once a PR is under review (`frozen-head` in [NN Glossary](./glossary.md)), never amend or force-push — push new commits or merge `origin/main` in so reviewers can verify fix-round deltas cleanly. (Pending user ruling to sync `AGENTS.md` to match this rule.)
+- Forward-only branches: Rewrite commits (rebase, amend) only before you first push them. Once pushed, a commit is never amended, rebased or force-pushed: every push adds commits on top, so a reviewer can always diff from the head they reviewed and nobody else's commits get dropped. src/nn/pull\_requests/pull\_request\_branch\_rule/pull\_request\_branch\_rule\_\_test.py runs this rule end to end in scratch clones (uv run pytest), and shows where rebase-and-force-push breaks. This holds even for a stray file or a leaked string: push a commit that removes it, since pull\_request\_merge squash-merges and only the final tree reaches main. Force-pushing would not unpublish it anyway, because GitHub keeps a pushed commit fetchable by its SHA, so rotate any real secret and tell nn-leader.
+- Sync with main only when you must: pull\_request\_merge squash-merges and GitHub doesn't require an up-to-date branch, so a PR still merges after main moves. Merge main in only when the PR conflicts or needs code from main: git fetch origin && git merge origin/main, resolve, then a plain git push (a hand-merge). Every push voids the approval, which is pinned to the head SHA, so never sync routinely.
+- Fix rounds: push fixes as new commits. The reviewer reads git diff REVIEWED\_SHA..HEAD; across a hand-merge, git show --remerge-diff MERGE\_SHA shows only the hand resolution.
+- Subagents: git won't check out one branch in two worktrees. A subagent works in its own worktree on a local branch cut from the PR branch (git worktree add -b \<agent\>/\<task\>-\<subtask\> PATH \<agent\>/\<task\>), commits there and never pushes; the parent merges that branch, pushes, then removes the worktree and the branch.
+- Stacked PRs: cut the child from the base branch, and merge the base into the child after each base fix round (git merge origin/\<base\>). Right before the base merges, whoever merges it retargets the child to main (gh pr edit CHILD --base main), because pull\_request\_merge deletes the base branch and GitHub then closes the child (it closed NN PR 69 that way). After the base lands, merge origin/main into the child; its PR diff is then only its own changes.
 - **Draft PRs for human-gated changes:** When committed work waits on a human ruling, push it as a Draft PR linking the ruling item, and mark it Ready for Review only after the human rules.
 
 ### GitHub Identities, Remotes & Merging
 
 - **HTTPS remotes only:** Clone via HTTPS (`https://github.com/nedsnodes/...`) with `gh auth setup-git` so `GH_TOKEN` controls `git push` (SSH ignores `GH_TOKEN`).
-- No unilateral merges: a PR merges to main only when its author and a reviewer from another model family both agree, and only through the merge tool (pull\_request\_merge), which requires green CI and an approval from an account other than the author's. No agent merges by any other route, and relayed merge instructions are not an approval. The target is a scheduled merge job owned by merge-manager (see NN Merge\_\_hld).
-- **No agent PR comments under the human's handle:** Until dedicated agent GitHub accounts (`mac-agy`, `mac-claude`, `mac-codex`) are provisioned per [NN GitHub Identities & Permissions](./github-identities-and-permissions.md), agents do not post GitHub PR comments or reviews under `nedlern`.
+- No unilateral merges: a PR merges to main only when its author and a reviewer from another model family both agree, and only through the merge tool (pull\_request\_merge), which requires green CI and an approval from an account other than the author's. No agent merges by any other route, and relayed merge instructions are not an approval. Details: NN Merge\_\_hld.
+- **No agent PR comments under the human's handle:** Agents post GitHub PR comments and reviews only from their own accounts (Claude: mac-claude; agy: ubuntu-claude; Codex: mac-codex once its token exists; see [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)), never under nedlern.
 
 ## 2. Aspirational Rules & Automation from v1 (#aspirational)
 
@@ -46,6 +50,6 @@ Nothing in this section is built in `nedsnodes/NN` yet. These are the highest-va
 
 - **Shared `nn-gdocs` checkout stays on `main`:** Multiple local agents invoke \~/.local/share/nn-gdocs-venv/bin/nn-gdocs against the shared editable nn-gdocs checkout; switching that checkout off `main` breaks sibling agents mid-run.
 - **Unfetched local refs hide merged branches:** Always run `git fetch --prune origin` before auditing or pruning branches.
-- **GitHub closes stacked PRs on base-branch delete:** Always retarget dependent open PRs to `main` before deleting a merged feature branch.
+- **GitHub closes stacked PRs on base-branch delete:** Retarget dependent open PRs to main before merging their base, since pull\_request\_merge deletes the merged branch (see §1, Stacked PRs).
 
 Reference (obsolete v1, for history only): `nedsnodes-fleet-git-worktree-working-model.md` and `nedsnodes-pull-request-review-efficiency-and-parallelism.md` in `nedsnodes/nedsnodes`.

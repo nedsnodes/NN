@@ -60,9 +60,49 @@ def test_rewrite_links_rewrites_drive_urls_unwraps_redirects_and_strips_drive_on
     )
     assert "[NN Goals](./goals.md)" in out
     assert "[Old Link](./goals.md)" in out
-    assert "and Scratchpad and" in out
-    assert "and RefOnly." in out
+    assert "and Scratchpad (Drive only) and" in out
+    assert "and RefOnly (Drive only)." in out
     assert "docs.google.com" not in out
+
+
+def test_rewrite_links_marks_unexported_docs_drive_only_and_keeps_exported_links() -> None:
+    cfg = _sample_config()
+    raw = (
+        "Masters: [NN Goals](https://docs.google.com/document/d/DOC_GOALS_123456789/edit), "
+        "[NN AGENTS.md](https://docs.google.com/document/d/DOC_AGENTS_12345678/edit), "
+        "[NN tools-manager__instructions](https://docs.google.com/document/d/DOC_UNLISTED_1234567/edit) "
+        "and [Ref Master][m1].\n\n"
+        "[m1]: https://www.google.com/url?q=https://docs.google.com/document/d/DOC_UNLISTED_7654321/edit\n"
+    )
+    out = rewrite_links(
+        raw,
+        from_repo_rel="docs/agent-instructions.md",
+        doc_export_map=cfg.doc_export_map,
+        redirect_map=cfg.redirect_map,
+        drive_only_ids=cfg.drive_only_ids,
+    )
+    assert "[NN Goals](./goals.md)" in out
+    assert "[NN AGENTS.md](../AGENTS.md)" in out
+    assert "NN tools-manager__instructions (Drive only) and" in out
+    assert "and Ref Master (Drive only)." in out
+    assert "DOC_UNLISTED" not in out
+    assert "[m1]" not in out
+
+
+def test_rewrite_links_drive_only_ids_win_over_export_map_and_bare_unexported_urls_stay_for_the_gate() -> None:
+    raw = (
+        "[Listed Both](https://docs.google.com/document/d/DOC_BOTH_123456789/edit) and "
+        "https://docs.google.com/document/d/DOC_BOTH_123456789/edit and "
+        "https://docs.google.com/document/d/DOC_UNLISTED_1234567/edit\n"
+    )
+    out = rewrite_links(
+        raw,
+        from_repo_rel="docs/README.md",
+        doc_export_map={"DOC_BOTH_123456789": "docs/both.md"},
+        drive_only_ids=frozenset({"DOC_BOTH_123456789"}),
+    )
+    assert out.startswith("Listed Both (Drive only) and https://docs.google.com/document/d/DOC_BOTH_123456789/edit and ")
+    assert "docs.google.com/document/d/DOC_UNLISTED_1234567/edit" in out
 
 
 def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(tmp_path: Path) -> None:

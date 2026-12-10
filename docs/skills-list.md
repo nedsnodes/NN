@@ -1,15 +1,15 @@
-Index: [NN Home](./README.md) (this doc exports to docs/skills-list.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/skills-list.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Agent Instructions](./agent-instructions.md)
 
 ---
 
-The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a meta-tool based skill puts its mechanical steps in code and leaves only judgment to mini-agents. None of these is built yet in NN 2.0.
+The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a meta-tool based skill puts its mechanical steps in code and leaves only judgment to CPC steps or mini-agents. None of these is built yet in NN 2.0.
 
 | **Skill** | **What it does** | **Status** |
 | --- | --- | --- |
 | **/advisor-consult** | **Lets agy and codex do what Claude Code's advisor tool does: before committing to an approach and again before declaring done, send the task, plan and evidence to the strongest model in the agent's own family (for codex, gpt-6.2-astra; for agy, the top Gemini tier) and act on its advice. The skill builds the context bundle, because unlike Claude's advisor no transcript is forwarded automatically. Worth measuring like NN Warm-Start Cold Readers: with and without the consult, scored on review findings and cost** | **#aspirational** |
-| /cold-read | Meta-tool based skill that improves the clarity and precision of prose, regenerating sloppy prose into high-quality technical writing (see [NN Prose Review\_\_runbook](./prose-review__runbook.md)) | #aspirational |
+| /cold-read | Cold-reads a doc with fresh reader mini-agents (cold\_read\_change\_list\_write), then triages their findings and applies them as one change list with nn-gdocs change-list-apply. File: .agents/skills/cold-read/SKILL.md (see [NN Prose Review\_\_runbook](./prose-review__runbook.md)) | #live |
 | /explain | Re-explains a message the reader couldn't follow | #aspirational |
 | /find-info | Meta-tool based skill that finds a file or information in a backup, file, log, transcript or document | #aspirational |
 | /find-missing-file | Meta-tool based skill an agent runs before it reports that it cannot find a file; searches Git, backups, and so on | #aspirational |

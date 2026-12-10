@@ -44,7 +44,7 @@ See [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) and [NN A
 
 ## Software Development as a State Machine
 
-NN's goal is to formalize a software development state machine. Nodes are built from tools, custom code, AI prompts, MD files, logs, meta-tools (which chain code, other tools and mini-agents in one call), and human user interactions. Nodes in NN should be designed to fit into the relevant NN state machines that formalize SDLC.
+NN's goal is to formalize a software development state machine. Nodes are built from tools, custom code, AI prompts, MD files, logs, meta-tools (which chain code, other tools, CPC steps and mini-agents in one call; CPC is a tight blend of code and prompts), and human user interactions. Nodes in NN should be designed to fit into the relevant NN state machines that formalize SDLC.
 
 In NN's state machines, a node does one (simple or complex) job and reports a named result through a typed JSON interface. The machine's JSON definition says where each result leads.
 
