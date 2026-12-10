@@ -91,7 +91,9 @@ NED_BOX_HOSTNAME = "ned-box"
 
 
 class DriftCheckError(RuntimeError):
-    pass
+    def __init__(self, message: str, fixed: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.fixed = fixed or []  # copies --apply rewrote before the check stopped
 
 
 @dataclass
@@ -248,7 +250,7 @@ def check_instructions_export_drift(
                 raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
         except DriftCheckError as error:
             done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
-            raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
+            raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.", fixed) from error
         checked.append(agent)
         for machine, copy in copies:
             finding = compare_copy(expected, copy, machine, agent, loose=title in MACHINE_FILE_COPIES)
@@ -392,12 +394,13 @@ def run_instructions_export_drift_check_cli(
         started = now()
         result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
     except Exception as exc:  # noqa: BLE001 -- an aborted check is still posted under --post-new, so the timer is heard
+        fixed = exc.fixed if isinstance(exc, DriftCheckError) else []
         result = {
             "output_state": "error",
             "dry_run": not args.apply,
-            "changed": False,
+            "changed": bool(fixed),
             "findings": [],
-            "fixed": [],
+            "fixed": fixed,
             "reasons": [f"{type(exc).__name__}: {exc}"],
         }
     if args.post_new:

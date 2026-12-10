@@ -66,8 +66,8 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
                 fetched.add(common_dir)
             branch = _git(run, worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
             base = _git(run, worktree, "merge-base", "HEAD", "origin/main").strip()
-            changed_on_main = set(_git(run, worktree, "diff", "--name-only", base, "origin/main", "--", *INSTRUCTION_PATHS).split())
-            differs_from_main = set(_git(run, worktree, "diff", "--name-only", "origin/main", "--", *INSTRUCTION_PATHS).split())
+            changed_on_main = set(_git(run, worktree, "diff", "--name-only", "--no-renames", base, "origin/main", "--", *INSTRUCTION_PATHS).split())
+            differs_from_main = set(_git(run, worktree, "diff", "--name-only", "--no-renames", "origin/main", "--", *INSTRUCTION_PATHS).split())
         except _GitError as error:
             errors.append(f"{worktree} ({error})")
             continue

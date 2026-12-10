@@ -119,6 +119,7 @@ def test_export_failure_exits_2_and_says_what_was_rewritten(tmp_path, capsys):
     code, out = _run(paths, fake, ["--apply"], capsys)
     assert (code, out["output_state"]) == (2, "error")
     assert "API error 503" in out["reasons"][0] and "already rewritten" in out["reasons"][0] and "a__instructions.md" in out["reasons"][0]
+    assert (out["changed"], out["fixed"]) == (True, [str(paths.ned_box_folder / "a__instructions.md")])
 
 
 def test_empty_export_exits_2_without_rewriting(tmp_path, capsys):
@@ -553,3 +554,22 @@ def test_a_new_change_on_main_reposts_a_worktree_finding(tmp_path):
     _git(seed, "push", "--quiet", "origin", "HEAD:main")
     (after,), _, _ = find_behind_worktrees(folder, subprocess.run, now)
     assert before["main_change"] != after["main_change"] and finding_key(before) != finding_key(after)
+
+
+def test_a_skill_renamed_on_main_flags_the_worktree_that_still_has_the_old_name(tmp_path):
+    folder = _worktrees(tmp_path)
+    seed = tmp_path / "seed"
+    (seed / ".agents" / "skills" / "a").mkdir(parents=True)
+    (seed / ".agents" / "skills" / "a" / "SKILL.md").write_text("skill\n")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "--quiet", "-m", "add a")
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    worktree = folder / "synced"
+    _git(worktree, "pull", "--quiet", "origin", "main")
+    _git(worktree, "checkout", "--quiet", "--detach")
+    _git(seed, "mv", ".agents/skills/a", ".agents/skills/b")
+    _git(seed, "commit", "--quiet", "-m", "rename a to b", when=MAIN_CHANGED)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    findings, _, errors = find_behind_worktrees(folder, subprocess.run, MAIN_CHANGED + timedelta(hours=1))
+    synced = [f for f in findings if Path(f["file"]).name == "synced"]
+    assert errors == [] and synced[0]["paths"] == [".agents/skills/a/SKILL.md", ".agents/skills/b/SKILL.md"]
