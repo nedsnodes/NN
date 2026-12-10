@@ -11,7 +11,8 @@ Policy (tiers, when a Full cross-family read is required, review stamps) is in N
    `uv run python -m nn.mini_agents.cold_read_change_list_write --doc DOC-ID --change-list-file CHANGES.json`
    For a local file, pass `--file PATH` instead of `--doc`. The default reader is fast-clarify. For a core spec or a doc going to the user, add `--reader fast-clarify --reader defect-hunt`. A second reader on the same model is not a cross-family pass, so a Full read still needs one, as the runbook says.
    For a doc every agent applies (NN Naming Rules, NN Glossary, AGENTS.md, NN Goals) or a newcomer doc, also run it with `--zero-context`: the readers then get only the doc's text, with no AGENTS.md, glossary or naming rules. Expect many more findings, because a zero-context reader flags every term the doc leaves undefined.
-   - Exit 0 means the doc read clean. Go to step 4.
+   - Whatever the exit code, each reader's whole report is in CHANGES__READER__report.md next to CHANGES.json (the output's readers list gives each report_file). fast-clarify's report opens with the doc's sentences, numbered, and its restatement of each one. Read the restatement: where it differs from what the doc means to say, the doc is unclear there, so fix it or add a comment, even when no finding flagged it.
+   - Exit 0 means the doc read clean. Check the restatement, then go to step 4.
    - Exit 1 means the findings are in CHANGES.json. The output's unplaced list holds findings whose anchors could not be placed; read them too.
    - Exit 2 means an error. Follow the instruction in the output's reasons.
 2. Triage CHANGES.json. It is raw: about half of a reader's findings are minor, and about 1 in 10 is wrong.
