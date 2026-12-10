@@ -220,7 +220,11 @@ class MergeGateInstaller:
 
 
 def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = subprocess.run) -> int:
-    parser = argparse.ArgumentParser(prog="merge_gate_install", allow_abbrev=False, description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="merge_gate_install",
+        allow_abbrev=False,
+        description="Exit 0 if every step was done or already done (with --dry-run: planned), 2 on error. " + __doc__.split("\n\n")[0],
+    )
     keys = parser.add_mutually_exclusive_group()
     keys.add_argument("--copy-keys", action="store_true", help="copy the gate Apps' keys to nn-merge-gate and two backups (originals stay)")
     keys.add_argument("--remove-original-keys", action="store_true", help="delete the caller's copies once all three copies match")

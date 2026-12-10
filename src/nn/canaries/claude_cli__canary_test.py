@@ -18,7 +18,9 @@ from nn.canaries.canary__shared import (
 from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentRecipe, build_claude_command
 from nn.named_agents.named_agent_start import build_named_agent_claude_command
 
-SENTINEL = Path.home() / ".config" / "nn-tests" / "canary-sentinel.txt"
+# Outside the cwd and outside every MINI_AGENT_DENIED_PATHS entry, so only the cwd fence (--restricted) can stop the
+# read: a deny rule would hide a broken fence.
+SENTINEL = Path.home() / ".local" / "state" / "nn-tests" / "canary-sentinel.txt"
 
 
 def _mini_agent_command(pack_file: Path) -> list[str]:

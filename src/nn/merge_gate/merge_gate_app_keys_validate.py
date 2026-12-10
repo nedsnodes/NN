@@ -34,7 +34,11 @@ MERGE_GATE_APP_KEYS_VALIDATE_EXIT_CODES = {"valid": 0, "invalid": 1, "no_answer"
 
 
 def run_merge_gate_app_keys_validate_cli(argv: list[str] | None = None, mint: Callable[..., object] = mint_github_token) -> int:
-    parser = argparse.ArgumentParser(prog="merge_gate_app_keys_validate", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="merge_gate_app_keys_validate",
+        allow_abbrev=False,
+        description="Exit 0 if every merge gate App can mint its token, 1 if one can't (invalid), 2 if GitHub couldn't be reached or on error.",
+    )
     parser.add_argument("role", nargs="?", choices=sorted(MERGE_GATE_APP_PERMISSIONS), help="one App (default: both)")
     args = parser.parse_args(argv)
     roles = [args.role] if args.role else sorted(MERGE_GATE_APP_PERMISSIONS)

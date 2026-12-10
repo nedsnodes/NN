@@ -76,7 +76,12 @@ def print_merge_gate_error(reason: str) -> None:
 
 
 def build_merge_gate_parser() -> MergeGateArgumentParser:
-    parser = MergeGateArgumentParser(prog=MERGE_GATE_COMMAND, allow_abbrev=False, description=__doc__.split("\n\n")[0])
+    parser = MergeGateArgumentParser(
+        prog=MERGE_GATE_COMMAND,
+        allow_abbrev=False,
+        description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
+        "validate-app-keys: 0 valid, 1 invalid), or 2 on error. " + __doc__.split("\n\n")[0],
+    )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
     for name, what in (("review", "review a PR as nn-review1"), ("merge", "merge a PR as nn-merge")):
         p = sub.add_parser(name, help=what, allow_abbrev=False)
