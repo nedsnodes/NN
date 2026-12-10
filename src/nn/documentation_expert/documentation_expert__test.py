@@ -11,6 +11,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     DocumentationExpertError,
     DocumentationExpertPaths,
     fingerprint_expert,
+    has_compact_boundary,
     hold_refresh_lock,
     price_new_model_calls,
     read_state,
@@ -73,12 +74,16 @@ DEFAULT_ANSWER = {
 }
 
 
+COMPACT_BOUNDARY_LINE = json.dumps({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}})
+
+
 class FakeClaude:
     """Runs git for real and stands in for claude: a warm build or a fork writes a transcript where Claude Code would."""
 
-    def __init__(self, paths, answer=DEFAULT_ANSWER, returncode=0):
+    def __init__(self, paths, answer=DEFAULT_ANSWER, returncode=0, compact_forks=False):
         self.paths, self.returncode, self.calls, self.prompts = paths, returncode, [], []
         self.answer = answer
+        self.compact_forks = compact_forks
         self.count = 0
 
     def __call__(self, command, **options):
@@ -95,6 +100,8 @@ class FakeClaude:
         if "--resume" in command:
             source = folder / f"{command[command.index('--resume') + 1]}.jsonl"
             lines = source.read_text().splitlines()
+            if self.compact_forks:
+                lines.append(COMPACT_BOUNDARY_LINE)
             lines.append(json.dumps({"type": "assistant", "message": {"id": f"synthetic-{self.count}", "model": "<synthetic>", "usage": {}}}))
             lines.append(assistant_line(f"msg-{self.count}", read=200_000, output=100))
         else:
@@ -245,6 +252,53 @@ def test_refresh_rebuilds_when_the_model_changes(paths, capsys):
     capsys.readouterr()
     assert refresh(paths, run, "--model", "claude-sonnet-5-5") == 0
     assert last_json(capsys)["action"] == "rebuild" and read_state(paths)["model"] == "claude-sonnet-5-5"
+
+
+def test_refresh_rebuilds_when_the_changed_files_would_pass_the_context_line(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    target = commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "a 250,000-byte doc, about 100,000 tokens")
+    capsys.readouterr()
+    assert refresh(paths, run) == 0
+    output = last_json(capsys)
+    assert output["action"] == "rebuild" and "past 300000" in output["why"]
+    assert len(run.calls) == 2 and "--resume" not in run.calls[-1]
+    state = read_state(paths)
+    assert state["warm_session_id"] == "session-2" and state["corpus_commit"] == target and (paths.corpus / "docs/big.md").exists()
+
+
+def test_refresh_rebuilds_when_claude_code_compacts_the_diff_fork(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    run.compact_forks = True
+    target = commit_corpus(paths.repo, {"docs/tool-writing__runbook.md": RUNBOOK + "\nMore.\n"}, "second")
+    capsys.readouterr()
+    assert refresh(paths, run) == 0
+    output = last_json(capsys)
+    assert output["action"] == "rebuild" and "compacted the diff refresh's fork" in output["why"]
+    assert "--resume" in run.calls[1] and "--resume" not in run.calls[2]
+    state = read_state(paths)
+    assert state["warm_session_id"] == "session-3" and state["corpus_commit"] == target
+
+
+def test_refresh_rebuilds_a_compacted_warm_session_even_when_current(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    with paths.transcript("session-1").open("a") as transcript:
+        transcript.write(COMPACT_BOUNDARY_LINE + "\n")
+    capsys.readouterr()
+    assert refresh(paths, run) == 0
+    output = last_json(capsys)
+    assert output["action"] == "rebuild" and "compacted the warm session" in output["why"]
+    assert read_state(paths)["warm_session_id"] == "session-2"
+
+
+def test_has_compact_boundary_skips_a_torn_line(tmp_path):
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text('{"subtype": "compact_boundary"\n' + assistant_line("m") + "\n")
+    assert not has_compact_boundary(transcript)
+    transcript.write_text(transcript.read_text() + COMPACT_BOUNDARY_LINE + "\n")
+    assert has_compact_boundary(transcript)
 
 
 def test_refresh_dry_run_writes_nothing(paths, capsys):

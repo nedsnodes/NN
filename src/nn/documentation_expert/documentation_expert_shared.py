@@ -27,8 +27,12 @@ DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.documenta
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh"
 # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
 DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-5"
-# User, 2026-12-08: past about 800K tokens, rebuild from scratch rather than keep adding diffs.
-DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 800_000
+# Rebuild from scratch rather than add a diff that would take the warm context past this line (the user, 2026-12-08:
+# rebuild rather than pile up diffs). It stays well under the point where Claude Code auto-compacts the session
+# (it compacted at 369,437 tokens on 2026-12-10), since a compacted session keeps only a summary of the corpus.
+DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 300_000
+# Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
+CORPUS_BYTES_PER_TOKEN = 2.5
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (claude-api skill, 2026-11-03).
@@ -130,6 +134,25 @@ class DocumentationExpertPaths:
 
     def transcript(self, session_id: str) -> Path:
         return self.fork_paths().project_dir(self.home) / f"{session_id}.jsonl"
+
+
+def has_compact_boundary(transcript: Path) -> bool:
+    """True if Claude Code compacted the session: its context then holds a summary, not the corpus."""
+    with transcript.open(encoding="utf-8") as lines:
+        for line in lines:
+            if '"compact_boundary"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and record.get("subtype") == "compact_boundary":
+                return True
+    return False
+
+
+def estimate_corpus_tokens(files: Mapping[str, str]) -> int:
+    return int(sum(len(text.encode("utf-8")) for text in files.values()) / CORPUS_BYTES_PER_TOKEN)
 
 
 class DocumentationExpertError(Exception):

@@ -9,10 +9,11 @@ Steps (design: NN Documentation Expert__hld, section 6):
   2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
      (AGENTS.md, README.md, docs/*.md);
   3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt or
-     schema changed, or the warm context passed DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the corpus
-     into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
+     schema changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus), or
+     the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the
+     corpus into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
   4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed files' new
-     text, and the fork becomes the new warm session;
+     text, and the fork becomes the new warm session, unless Claude Code compacted the fork, which forces a rebuild;
   5. records the new warm session in FOLDER/state.json and deletes transcripts in the expert's project folder that
      are more than an hour old (finished asks' forks and replaced warm sessions).
 
@@ -47,8 +48,10 @@ from nn.documentation_expert.documentation_expert_shared import (
     build_claude_arguments,
     build_refresh_prompt,
     build_warm_prompt,
+    estimate_corpus_tokens,
     find_latest_corpus_commit,
     fingerprint_expert,
+    has_compact_boundary,
     hold_refresh_lock,
     list_changed_corpus_files,
     list_corpus_files,
@@ -80,6 +83,11 @@ def choose_refresh_action(state: dict | None, target: str, fingerprint: str, reb
     if state["corpus_commit"] == target:
         return "current", f"the warm session already holds the corpus at {target[:12]}"
     return "diff", f"the corpus changed from {state['corpus_commit'][:12]} to {target[:12]}"
+
+
+def has_compact_boundary_if_present(transcript: Path) -> bool:
+    """A missing transcript is not compacted; the diff refresh reports it missing."""
+    return transcript.is_file() and has_compact_boundary(transcript)
 
 
 def replace_corpus_snapshot(paths: DocumentationExpertPaths, files: Mapping[str, str]) -> None:
@@ -117,7 +125,8 @@ def rebuild_expert(paths: DocumentationExpertPaths, config: SystemExpertConfig, 
 
 def diff_refresh_expert(
     paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict, target: str, run: Runner, environment: Mapping[str, str], output: dict
-) -> dict:
+) -> dict | None:
+    """The new state, or None when the expert must be rebuilt instead (output["why"] says why)."""
     changes = list_changed_corpus_files(paths, config, state["corpus_commit"], target, run)
     output["changed_files"] = [f"{status} {path}" for status, path in changes]
     deleted = [path for status, path in changes if status == "D"]
@@ -125,6 +134,10 @@ def diff_refresh_expert(
     new_state = {**state, "corpus_commit": target, "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"), "cost_usd": 0.0}
     if not changes:  # the commit touched only files outside the corpus, such as a file in a docs subfolder
         return new_state
+    estimate = int(state.get("context_tokens") or 0) + estimate_corpus_tokens(changed)
+    if estimate > DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS:
+        output["why"] = f"the changed files would take the warm context to about {estimate} tokens, past {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}"
+        return None
     source = paths.transcript(state["warm_session_id"])
     if not source.is_file():
         raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
@@ -149,12 +162,15 @@ def diff_refresh_expert(
         raise DocumentationExpertError(
             f"the diff refresh failed ({reason}); run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} again, or with --rebuild if it fails twice"
         )
+    transcript = paths.transcript(fork_output["fork_session_id"])
+    if transcript.is_file() and has_compact_boundary(transcript):  # checked before the snapshot and state change
+        output["why"] = "Claude Code compacted the diff refresh's fork, so it holds only a summary of the corpus"
+        return None
     snapshot = {path: (paths.corpus / path).read_text(encoding="utf-8") for path in _list_snapshot(paths)}
     for path in deleted:
         snapshot.pop(path, None)
     snapshot.update(changed)
     replace_corpus_snapshot(paths, snapshot)
-    transcript = paths.transcript(fork_output["fork_session_id"])
     return {
         **new_state,
         "warm_session_id": fork_output["fork_session_id"],
@@ -202,6 +218,8 @@ def refresh_documentation_expert(
             raise
         state = None
     action, why = choose_refresh_action(state, target, fingerprint_expert(config, model), rebuild)
+    if action != "rebuild" and has_compact_boundary_if_present(paths.transcript(state["warm_session_id"])):
+        action, why = "rebuild", "Claude Code compacted the warm session, so it holds only a summary of the corpus"
     output.update(action=action, why=why, corpus_commit=target, model=model)
     if action == "current":
         return "current"
@@ -209,11 +227,10 @@ def refresh_documentation_expert(
         output["changed"] = True
         output["planned_actions"] = [f"{action} the warm session to {target[:12]} ({why})", f"write {paths.state_file}"]
         return "refreshed"
-    new_state = (
-        rebuild_expert(paths, config, model, target, run, environment)
-        if action == "rebuild"
-        else diff_refresh_expert(paths, config, state, target, run, environment, output)
-    )
+    new_state = diff_refresh_expert(paths, config, state, target, run, environment, output) if action == "diff" else None
+    if new_state is None:
+        output["action"] = "rebuild"
+        new_state = rebuild_expert(paths, config, model, target, run, environment)
     write_state(paths, new_state)
     write_file_atomically(
         paths.home / "README.txt", f"documentation-expert's home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n"
