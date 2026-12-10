@@ -101,12 +101,15 @@ def test_rewrite_links_drive_only_ids_win_over_export_map_and_bare_unexported_ur
         "https://docs.google.com/document/d/DOC_BOTH_123456789/edit and "
         "https://docs.google.com/document/d/DOC_UNLISTED_1234567/edit\n"
     )
+    unlisted: set[str] = set()
     out = rewrite_links(
         raw,
         from_repo_rel="docs/README.md",
         doc_export_map={"DOC_BOTH_123456789": "docs/both.md"},
         drive_only_ids=frozenset({"DOC_BOTH_123456789"}),
+        unlisted_ids_out=unlisted,
     )
+    assert unlisted == set()  # a bare unlisted URL is left for the gate, not warned about
     assert out.startswith("Listed Both (Drive only) and https://docs.google.com/document/d/DOC_BOTH_123456789/edit and ")
     assert "docs.google.com/document/d/DOC_UNLISTED_1234567/edit" in out
 
@@ -407,7 +410,8 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
     assert out_exp["export"]["exported_count"] == 1
     assert out_exp["gate"]["ok"] is True
     assert out_exp["export"]["unlisted_drive_only_links"] == {"DOC_NEW_HLD_12345678": ["docs/README.md"]}
-    assert "warning: linked doc DOC_NEW_HLD_12345678 (from docs/README.md) is in neither doc_export_map" in cap_exp.err
+    assert out_exp["warnings"][0].startswith("Linked doc DOC_NEW_HLD_12345678 (from docs/README.md) is in neither")
+    assert "docs_export: warning: 1 linked doc(s)" in cap_exp.err
     assert "New HLD (Drive only)" in (tmp_path / "docs" / "README.md").read_text(encoding="utf-8")
 
     # 5. Corrupt manifest on --export -> caught cleanly as DocsExportError (exit 2, no traceback!)

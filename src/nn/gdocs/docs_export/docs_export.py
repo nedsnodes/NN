@@ -219,11 +219,11 @@ def rewrite_links(
     redir = redirect_map or {}
     md = GOOGLE_REDIRECT_RE.sub(lambda m: _unwrap_google_redirect(m.group(0)), markdown)
 
-    def _export_target(did: str) -> str | None:
+    def _export_target(did: str, *, record_unlisted: bool = True) -> str | None:
         if did in drive_only_ids:
             return None
         target = doc_export_map.get(did) or redir.get(did)
-        if target is None and unlisted_ids_out is not None:
+        if target is None and record_unlisted and unlisted_ids_out is not None:
             unlisted_ids_out.add(did)
         return target
 
@@ -254,7 +254,7 @@ def rewrite_links(
     md = INLINE_LINK_RE.sub(_strip_or_rewrite_inline, md)
 
     def _rewrite_bare_url(m: re.Match[str]) -> str:
-        target = _export_target(m.group(1))
+        target = _export_target(m.group(1), record_unlisted=False)
         if target:
             return _rel_path(from_repo_rel, target)
         return m.group(0)
@@ -582,10 +582,17 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         if args.export:
             assert config is not None and runner is not None
             result["export"] = export_docs(repo_root=repo_root, config=config, runner=runner)
-            for did, rels in result["export"]["unlisted_drive_only_links"].items():
+            unlisted = result["export"]["unlisted_drive_only_links"]
+            if unlisted:
+                result["warnings"] = [
+                    f"Linked doc {did} (from {', '.join(rels)}) is in neither doc_export_map nor drive_only_ids, "
+                    "so its links were written as '(Drive only)' text. If it should be public, add it to "
+                    "doc_export_map and export again; if it's private, add it to drive_only_ids."
+                    for did, rels in unlisted.items()
+                ]
                 print(
-                    f"{_TOOL_NAME}: warning: linked doc {did} (from {', '.join(rels)}) is in neither doc_export_map "
-                    "nor drive_only_ids, so its links read '(Drive only)'. Add it to one of them.",
+                    f"{_TOOL_NAME}: warning: {len(unlisted)} linked doc(s) are in neither doc_export_map nor "
+                    "drive_only_ids; see 'warnings' in the JSON output.",
                     file=sys.stderr,
                 )
 
