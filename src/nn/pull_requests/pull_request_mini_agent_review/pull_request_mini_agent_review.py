@@ -1,7 +1,7 @@
 """Review one NN pull request with the code_review mini-agent and post its review on GitHub as a comment.
 
 Usage:
-    uv run python -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT
+    uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT
         [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
@@ -68,7 +68,8 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
 )
 
 PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
-PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run python -m nn.pull_requests.pull_request_mini_agent_review"
+# Main's code (--project ~/NN) with the working folder off the import path (-P), from the author's own worktree.
+PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review"
 PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
 PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO = "nedsnodes/NN"
 # The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge counts only its approvals.
@@ -244,8 +245,8 @@ def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: 
     if shadowing:
         raise PullRequestMiniAgentReviewError(
             f"Python loaded {', '.join(shadowing[:3])} from the working folder instead of NN's main code, and this tool's verdict gates "
-            "merging; nothing was run or posted. Run the same command again with python -P (uv run --project ~/NN python -P -m "
-            "nn.pull_requests.pull_request_mini_agent_review ...), so the working folder isn't on the import path"
+            f"merging; nothing was run or posted. Run {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT instead, keeping "
+            "your --repo and --repo-dir: -P keeps the working folder off the import path"
         )
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
@@ -257,7 +258,8 @@ def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: 
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            "posted. Update it with git -C ~/NN pull --ff-only (or run the tool from a checkout of main), then run the same command again"
+            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER "
+            "--gdocs-account ACCOUNT, keeping your --repo and --repo-dir"
         )
 
 

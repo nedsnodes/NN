@@ -406,6 +406,7 @@ def test_running_from_code_that_differs_from_main_runs_and_posts_nothing(env, ca
     runner.source_differs, runner.untracked_source = differs, untracked
     code, out = run(env, runner, capsys=capsys)
     assert code == 2 and "differs from origin/main" in out["reasons"][0] and "/src/nn)" in out["reasons"][0]
+    assert "git -C ~/NN pull --ff-only, then uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER" in out["reasons"][0]
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
 
 
