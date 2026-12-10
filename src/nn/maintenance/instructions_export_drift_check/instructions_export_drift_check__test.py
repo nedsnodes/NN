@@ -573,3 +573,12 @@ def test_a_skill_renamed_on_main_flags_the_worktree_that_still_has_the_old_name(
     findings, _, errors = find_behind_worktrees(folder, subprocess.run, MAIN_CHANGED + timedelta(hours=1))
     synced = [f for f in findings if Path(f["file"]).name == "synced"]
     assert errors == [] and synced[0]["paths"] == [".agents/skills/a/SKILL.md", ".agents/skills/b/SKILL.md"]
+
+
+def test_any_abort_after_a_rewrite_still_reports_the_rewrite(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    (paths.ned_box_folder / "b__instructions.md").write_bytes(b"\xff\xfe not utf-8")
+    code, out = _run(paths, _NnGdocs(_files("a", "b"), {"id-a": DOC_TEXT, "id-b": DOC_TEXT}), ["--apply"], capsys)
+    assert (code, out["output_state"], out["changed"]) == (2, "error", True)
+    assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and "UnicodeDecodeError" in out["reasons"][0]

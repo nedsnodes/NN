@@ -205,6 +205,20 @@ def write_atomically_keeping_previous(path: Path, text: str) -> None:
 def check_instructions_export_drift(
     paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck = check_plain_text_masters, now: datetime | None = None
 ) -> dict[str, Any]:
+    """The check's result; any abort is a DriftCheckError carrying the copies --apply already rewrote."""
+    fixed: list[str] = []
+    try:
+        return _check_instructions_export_drift(paths, docs_account, run, apply, masters_check, now, fixed)
+    except DriftCheckError as error:
+        error.fixed = fixed
+        raise
+    except Exception as error:
+        raise DriftCheckError(f"{type(error).__name__}: {error}", fixed) from error
+
+
+def _check_instructions_export_drift(
+    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck, now: datetime | None, fixed: list[str]
+) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -212,7 +226,7 @@ def check_instructions_export_drift(
     files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
     findings = find_duplicate_titles(files)
     duplicated = {finding["title"] for finding in findings}
-    checked, fixed, unchecked, unmapped = [], [], [], []
+    checked, unchecked, unmapped = [], [], []
     titles_by_agent: dict[str, set[str]] = {}
     for file in files:
         if is_instructions_title(file["name"]):
@@ -250,7 +264,7 @@ def check_instructions_export_drift(
                 raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
         except DriftCheckError as error:
             done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
-            raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.", fixed) from error
+            raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
         checked.append(agent)
         for machine, copy in copies:
             finding = compare_copy(expected, copy, machine, agent, loose=title in MACHINE_FILE_COPIES)
@@ -394,7 +408,7 @@ def run_instructions_export_drift_check_cli(
         started = now()
         result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
     except Exception as exc:  # noqa: BLE001 -- an aborted check is still posted under --post-new, so the timer is heard
-        fixed = exc.fixed if isinstance(exc, DriftCheckError) else []
+        fixed = exc.fixed if isinstance(exc, DriftCheckError) else []  # check_instructions_export_drift raises only DriftCheckError
         result = {
             "output_state": "error",
             "dry_run": not args.apply,
