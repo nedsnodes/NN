@@ -289,7 +289,7 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
     )
     plain_word = build_argparse_type(check_named_agent_start_argument)
     parser.add_argument("name", metavar="NAME", type=plain_word, help="the agent's name, for example nn-leader")
-    parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example mac-claude")
+    parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example nn-claude")
     parser.add_argument("--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing")
     return parser
 

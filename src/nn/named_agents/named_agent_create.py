@@ -379,7 +379,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("name", metavar="NAME", help="the agent's name, for example docs-manager")
-    parser.add_argument("account", metavar="GITHUB_ACCOUNT", help="the agent's GitHub account, for example mac-claude")
+    parser.add_argument("account", metavar="GITHUB_ACCOUNT", help="the agent's GitHub account, for example nn-claude")
     parser.add_argument(
         "--instructions-md",
         type=Path,

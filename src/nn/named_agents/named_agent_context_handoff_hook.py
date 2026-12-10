@@ -42,7 +42,7 @@ REMINDER = (
     "1M window, past the {threshold}% hand-off line. At your next stopping point (no subagent "
     "running and no background task other than your scratchpad watcher), hand off per NN Agent "
     'Reincarnation__runbook: rewrite your checkpoint doc with "0. First Actions on Waking", tell '
-    "the scratchpad, then run uv run --project ~/NN python -m nn.named_agents.named_agent_park {name} mac-claude --hand-off as your last act. "
+    "the scratchpad, then run uv run --project ~/NN python -m nn.named_agents.named_agent_park {name} nn-claude --hand-off as your last act. "
     "Finish or checkpoint the work in hand first; this is a reminder, not a forced stop."
 )
 

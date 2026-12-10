@@ -49,7 +49,7 @@ def test_past_threshold_reminds_once_per_session(home):
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
     assert reminder["hookEventName"] == "UserPromptSubmit"
     assert "36% of the 1M window, past the 33%" in reminder["additionalContext"]
-    assert "uv run --project ~/NN python -m nn.named_agents.named_agent_park trial-manager mac-claude --hand-off" in reminder["additionalContext"]
+    assert "uv run --project ~/NN python -m nn.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
 

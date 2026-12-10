@@ -409,7 +409,7 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
         command = body.rsplit("Command: `", 1)[1][:-1]
         argv = command.split()
         args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.named_agents.named_agent_park") + 1 :])
-        assert args.name == NAME and args.account == "mac-claude" and args.config == paths.checkout.parent / "test.json"
+        assert args.name == NAME and args.account == "nn-claude" and args.config == paths.checkout.parent / "test.json"
         assert args.hand_off == body.startswith("Hand off")
 
 
