@@ -160,7 +160,11 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
         run_merge_gate_setup_step(
             runner, ["git", "-C", str(clone), "worktree", "add", "--quiet", "--detach", str(worktree), "origin/main"], env, "add a worktree at main"
         )
-    run_merge_gate_setup_step(runner, ["uv", "sync", "--frozen", "--quiet", "--project", str(worktree)], env, f"uv sync {worktree}")
+    try:
+        run_merge_gate_setup_step(runner, ["uv", "sync", "--frozen", "--quiet", "--project", str(worktree)], env, f"uv sync {worktree}")
+    except MergeGateError:
+        remove_merge_gate_worktree(runner, home, worktree, env)
+        raise
     return worktree
 
 

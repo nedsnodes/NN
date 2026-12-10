@@ -46,6 +46,8 @@ def run_merge_gate_app_keys_validate_cli(argv: list[str] | None = None, mint: Ca
             reasons.append(f"unexpected {type(exc).__name__} while minting {role}'s token: {exc}")
             break
     result["reasons"] = reasons
+    if reasons:
+        print(f"merge_gate_app_keys_validate: {result['output_state']}: {reasons[0]}", file=sys.stderr)
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return MERGE_GATE_APP_KEYS_VALIDATE_EXIT_CODES[str(result["output_state"])]

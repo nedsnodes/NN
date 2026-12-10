@@ -190,3 +190,12 @@ def test_dry_run_passes_through_to_both_tools(tmp_path):
         runner = FakeRunner()
         run(tmp_path, [sub, "4", "--dry-run"], runner)
         assert find_tool_call(runner)[0][-1] == "--dry-run"
+
+
+def test_failed_uv_sync_removes_the_worktree_it_added(tmp_path, capsys):
+    runner = FakeRunner(fail_on="sync")
+    assert run(tmp_path, ["merge", "5"], runner) == 2
+    assert not any("-m" in c for c, _ in runner.calls)
+    removes = [c for c, _ in runner.calls if c[3:5] == ["worktree", "remove"]]
+    assert len(removes) == 1
+    assert "couldn't uv sync" in json.loads(capsys.readouterr().out)["reasons"][0]

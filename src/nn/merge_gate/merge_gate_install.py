@@ -195,6 +195,9 @@ class MergeGateInstaller:
             raise MergeGateInstallError(f"{', '.join(str(source / name) for name in missing)} missing; nothing was copied")
         for target, owner in self.find_key_copies():
             if not target.is_dir():
+                if owner == MERGE_GATE_USER:
+                    # As the gate user, so the parents it creates (~/.config, ~/.local/share) are the gate's, not root's.
+                    self.run(["mkdir", "-p", str(target)], f"make {target} as {MERGE_GATE_USER}", as_gate=True)
                 self.run(["install", "-d", "-o", owner, "-g", owner, "-m", "700", str(target)], f"make {target} (700)")
             for name in MERGE_GATE_KEY_FILES:
                 self.copy_file(source / name, target / name, owner, "600")
@@ -246,6 +249,8 @@ def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = s
     if installer is not None:
         result["steps"] = installer.done
         result["changed"] = bool(installer.done)
+    if result["output_state"] == "error":
+        print(f"merge_gate_install: error: {result['reasons'][0]}", file=sys.stderr)
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0 if result["output_state"] != "error" else 2

@@ -121,6 +121,15 @@ def test_copy_keys_makes_three_private_copies_and_keeps_the_originals(tmp_path):
     assert len(file_copies) == 3 * len(KEYS) and all(c[c.index("-m") + 1] == "600" for c in file_copies)
     assert {c[c.index("-o") + 1] for c in file_copies} == {"nn-merge-gate", "root"}
     assert all((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
+    # The gate's folders are made by the gate user first, so their missing parents aren't root's.
+    gate_folders = [str(folder) for folder in copies[:2]]
+    made_as_gate = [c[-1] for c in system.calls if c[:5] == ["runuser", "-u", "nn-merge-gate", "--", "mkdir"]]
+    assert made_as_gate == gate_folders
+    root_made = [c[-1] for c in system.calls if c[0] == "install" and "-d" in c]
+    assert root_made == [*gate_folders, str(tmp_path / "root-backup")]
+    assert system.calls.index(next(c for c in system.calls if c[-1] == gate_folders[0])) < system.calls.index(
+        next(c for c in system.calls if c[0] == "install" and c[-1] == gate_folders[0])
+    )
     rerun = build_installer_again(tmp_path, FakeSystem())
     rerun.copy_keys()
     assert rerun.done == []
@@ -153,7 +162,7 @@ def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
     installer = build_installer(tmp_path, system, dry_run=True)
     installer.install()
     installer.copy_keys()
-    assert system.calls == [] and len(installer.done) == 10 + 3 + 3 * len(KEYS)
+    assert system.calls == [] and len(installer.done) == 10 + 2 + 3 + 3 * len(KEYS)
     assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
 
 
