@@ -1,21 +1,23 @@
-"""Merge a pull request as the merge account, only when it is ready. Plain code, no model.
+"""Merge a pull request as the merge identity, only when it is ready. Plain code, no model.
 
-NN agents' own GitHub accounts can push branches, open PRs and approve each
-other's PRs, but not merge (NN GitHub Identities & Permissions, section 4).
-This tool merges for them, as ned-review-merge, once a PR is ready:
+Agents push branches and open PRs but never merge (NN GitHub Accounts and
+Tokens__hld). This tool merges for them, as the GitHub App nn-merge (--app
+nn-merge, with a token minted for this run) or as the account whose token is in
+--token-file, once a PR is ready:
   - it is open and not a draft;
   - every status check on its head commit has passed (at least one must exist,
     unless --no-checks-required is given for a repo with no CI);
-  - the latest review of at least one account other than the PR's author is an
-    approval of the current head commit, and no account's latest review asks
-    for changes. Only reviews by the repo's owner, org members and
+  - the review tool's App, nn-review1[bot], has approved the current head
+    commit (its latest review); no other approval counts (the user,
+    2026-12-10). No reviewer's latest review asks for changes. Besides
+    nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
   - changes to merge gate files also have nedlern's approval of the head commit.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
-The merge account's token is read from the file named by --token-file and
-passed to gh as GH_TOKEN for this process only. Output is one JSON object on
+The token (minted for --app, or read from --token-file) is passed to gh as
+GH_TOKEN for this process only and never printed. Output is one JSON object on
 stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
 "error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
 for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
@@ -35,9 +37,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
 
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
+from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
+
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
-GATE_FILE_PREFIXES = (".github/", "src/nn/pull_requests/pull_request_merge/")
+# Changes here need nedlern's approval too: the merge tool, CI, the merge skill, and the review tool whose approval is
+# the only one that counts, with the mini-agent runner, recipe and token minter it depends on.
+GATE_FILE_PREFIXES = (
+    ".github/",
+    ".agents/skills/merge/",
+    "src/nn/pull_requests/pull_request_merge/",
+    "src/nn/pull_requests/pull_request_mini_agent_review/",
+    "src/nn/mini_agents/code_review/",
+    "src/nn/mini_agents/mini_agent_start/",
+    "src/nn/github_tokens/",
+    # Everything else the two tools import (a test keeps this list complete).
+    "src/nn/__init__.py",
+    "src/nn/pull_requests/__init__.py",
+    "src/nn/mini_agents/__init__.py",
+    "src/nn/claude_api_price__shared.py",
+)
+# The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
+REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.pull_requests.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
@@ -104,8 +126,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
 
     latest: dict[str, dict] = {}
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        # On a public repo anyone can leave a review; only people with access count.
-        if review.get("author_association") not in TRUSTED_REVIEWERS:
+        # On a public repo anyone can leave a review; only people with access count, and the review tool's App
+        # (a bot's login ends in [bot], which no user account can have).
+        is_review_app = review["user"]["login"] == REVIEW_APPROVER_LOGIN and review["user"].get("type") == "Bot"
+        if not is_review_app and review.get("author_association") not in TRUSTED_REVIEWERS:
             continue
         if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[review["user"]["login"]] = review
@@ -113,12 +137,27 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
     approvers = [login for login, review in latest.items() if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head]
-    if not approvers:
-        stale = [login for login, r in latest.items() if login != author and r["state"] == "APPROVED"]
-        if stale:
-            blockers.append(f"approval by {', '.join(stale)} is for an older commit; re-review the head {head[:7]}")
-        else:
-            blockers.append(f"no approval from an account other than the author ({author})")
+    if REVIEW_APPROVER_LOGIN in approvers:
+        # The approval covers the diff against the base it names; a retargeted PR (a stacked PR moved onto main)
+        # brings in commits it never saw, though its head is unchanged.
+        marker = parse_pull_request_mini_agent_review_marker(latest[REVIEW_APPROVER_LOGIN].get("body"))
+        base = pr["base"]["ref"]
+        if marker is None:
+            problem = "has no readable marker on its last line"
+        elif marker[1] != base:
+            problem = f"was made against {marker[1]}, not the current base {base}"
+        elif marker != (head, base, "approve"):
+            problem = "has a marker naming another commit or verdict"
+        if marker != (head, base, "approve"):
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval {problem}: run pull_request_mini_agent_review on the head {head[:7]}")
+    else:
+        review = latest.get(REVIEW_APPROVER_LOGIN)
+        if review is not None and review["state"] == "APPROVED":
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}")
+        elif review is None:
+            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
+        elif review["state"] == "DISMISSED":
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
     if gate_files and "nedlern" not in approvers:
         blockers.append(f"nedlern must approve head {head[:7]} for changes to gate files: {', '.join(gate_files)}")
     return blockers
@@ -206,28 +245,36 @@ def print_pull_request_merge_failure(message: str) -> None:
     print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
 
-def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None) -> int:
+def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None, mint_token: Callable[[str], GitHubToken] = mint_github_token) -> int:
     parser = PullRequestMergeArgumentParser(
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
             "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
-            "Squash-merges a PR as the merge account once it is approved by another account and its checks pass."
+            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} has approved its head commit and its checks pass."
         ),
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
     parser.add_argument("number", type=int, help="PR number")
-    parser.add_argument("--token-file", type=Path, required=True, help="file holding the merge account's token")
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--app", metavar="ROLE", help="merge as this GitHub App (nn-merge), with a token minted for this run")
+    identity.add_argument("--token-file", type=Path, help="merge as the account whose token is in this file")
     parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI)")
     parser.add_argument("--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing")
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = parser.parse_args(argv)
     try:
-        try:
-            token = args.token_file.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            return print_pull_request_merge_error(f"can't read token file {args.token_file}: {exc}", args)
-        if not token:
-            return print_pull_request_merge_error(f"token file {args.token_file} is empty", args)
+        if args.app is not None:
+            try:
+                token = mint_token(args.app).token
+            except GitHubTokenMintError as exc:
+                return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
+        else:
+            try:
+                token = args.token_file.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError) as exc:
+                return print_pull_request_merge_error(f"can't read token file {args.token_file}: {exc}", args)
+            if not token:
+                return print_pull_request_merge_error(f"token file {args.token_file} is empty", args)
         result = merge_pull_request(
             args.repo,
             args.number,
