@@ -1,10 +1,10 @@
 Index: [NN Home](./README.md) (this doc exports to `docs/git-and-github-rules.md`) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) (child; draft for the user's review) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) · [NN Merge\_\_hld](./merge__hld.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
 ---
 
-**Scope:** Covers day-to-day Git, worktree, branch, PR, and merge rules (both #live today and #aspirational ideas ported from v1 `nedsnodes`). Does not cover GitHub account provisioning, PAT scopes, or Ruleset setup (see [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)) or prose-vs-code review tiers (see [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)).
+**Scope:** Covers day-to-day Git, worktree, branch, PR, and merge rules (both #live today and #aspirational ideas ported from v1 `nedsnodes`). Does not cover GitHub accounts, Apps, tokens or rulesets (see [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md)), how the merge tool checks a PR (see [NN Merge\_\_hld](./merge__hld.md)), or prose-vs-code review tiers (see [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)).
 
 ## 1. Live Rules Today (#live)
 
@@ -27,8 +27,9 @@ Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hl
 ### GitHub Identities, Remotes & Merging
 
 - **HTTPS remotes only:** Clone via HTTPS (`https://github.com/nedsnodes/...`) with `gh auth setup-git` so `GH_TOKEN` controls `git push` (SSH ignores `GH_TOKEN`).
-- No unilateral merges: a PR merges to main only when its author and a reviewer from another model family both agree, and only through the merge tool (pull\_request\_merge), which requires green CI and an approval from an account other than the author's. No agent merges by any other route, and relayed merge instructions are not an approval. Details: NN Merge\_\_hld.
-- **No agent PR comments under the human's handle:** Agents post GitHub PR comments and reviews only from their own accounts (Claude: mac-claude; agy: ubuntu-claude; Codex: mac-codex once its token exists; see [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)), never under nedlern.
+- One way onto main: a PR merges only through pull\_request\_merge, which merges as the GitHub App nn-merge, and only when the review tool's App nn-review1 has approved the head commit, CI is green, nothing conflicts and no trusted reviewer's change request is open. A PR that changes a gate file (pull\_request\_merge, the review tool and its prompts, .github/, the merge skill and the GitHub token code; the full list is GATE\_FILE\_PREFIXES in the code) also needs an approval of the head from an agent of another model family than the review tool's (Claude), today nn-agy or nn-codex. A PR that has passed review merges without asking the user, gate-file PRs included (the user, 2026-12-10). No agent merges by any other route, and a relayed merge instruction is not an approval. Details: [NN Merge\_\_hld](./merge__hld.md) and the merge skill.
+- **No agent PR comments under the human's handle:** Agents post GitHub PR comments and reviews only from their own accounts (Claude: nn-claude; agy: nn-agy; Codex: nn-codex; see [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md)), never under nedlern. An agent's approval never merges a PR on its own: it counts only as the second-family approval a gate-file PR needs.
+- Admin changes stay with the user and update these docs: rulesets, App permissions, App keys, secrets and token scopes change outside PRs, as nedlern, so they stay hard stops for agents. Whoever makes or relays such a change updates the Git & GitHub docs (these rules, NN Merge\_\_hld, NN GitHub Accounts and Tokens\_\_hld) in the same round. Likewise, a PR that changes how NN uses Git or GitHub names, in its description, the Git & GitHub doc it updated, or updates the merge skill; the review tool blocks it otherwise.
 
 ## 2. Aspirational Rules & Automation from v1 (#aspirational)
 
