@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nn.merge_gate import merge_gate_launch as launch
+
+
+class FakeRunner:
+    """Records each command; fails the first one that contains fail_on."""
+
+    def __init__(self, fail_on: str | None = None, tool_exit: int = 0) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+        self.fail_on = fail_on
+        self.tool_exit = tool_exit
+
+    def __call__(self, cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+        self.calls.append((cmd, kwargs))
+        if self.fail_on and self.fail_on in cmd:
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal: boom\n")
+        if "-m" in cmd:
+            return subprocess.CompletedProcess(cmd, self.tool_exit)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def run(tmp_path: Path, argv: list[str], runner: FakeRunner, user: str = "nn-merge-gate", claude_login: bool = True) -> int:
+    (tmp_path / "NN").mkdir(exist_ok=True)
+    if claude_login:
+        token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+        token.parent.mkdir(parents=True, exist_ok=True)
+        token.write_text("oauth-token-of-the-gate\n")
+    return launch.run_merge_gate_launch(argv, runner=runner, user=user, home=tmp_path)
+
+
+def find_tool_call(runner: FakeRunner) -> tuple[list[str], dict]:
+    return next(call for call in runner.calls if "-m" in call[0])
+
+
+def test_review_runs_main_review_tool_in_fresh_worktree_without_scratchpad_entry(tmp_path):
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "12"], runner) == 0
+    cmd, kwargs = find_tool_call(runner)
+    worktree = kwargs["cwd"]
+    assert worktree.parent == tmp_path / "runs"
+    assert cmd[cmd.index("-m") + 1 :] == [
+        "nn.pull_requests.pull_request_mini_agent_review",
+        "12",
+        "--repo",
+        "nedsnodes/NN",
+        "--repo-dir",
+        str(worktree),
+        "--no-scratchpad-entry",
+    ]
+    assert cmd[:6] == ["uv", "run", "--frozen", "--project", str(worktree), "python"] and "-P" in cmd
+    git_steps = [c for c, _ in runner.calls if c[0] == "git"]
+    assert ["git", "-C", str(tmp_path / "NN"), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"] in git_steps
+    assert ["git", "-C", str(tmp_path / "NN"), "worktree", "add", "--quiet", "--detach", str(worktree), "origin/main"] in git_steps
+    assert git_steps[-1] == ["git", "-C", str(tmp_path / "NN"), "worktree", "remove", "--force", str(worktree)]
+
+
+def test_review_of_nn_gdocs_fetches_into_its_own_clone(tmp_path):
+    runner = FakeRunner()
+    run(tmp_path, ["review", "3", "--repo", "nedsnodes/nn-gdocs"], runner)
+    cmd, _ = find_tool_call(runner)
+    assert cmd[cmd.index("--repo-dir") + 1] == str(tmp_path / "nn-gdocs")
+
+
+def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
+    runner = FakeRunner(tool_exit=1)
+    assert run(tmp_path, ["merge", "7"], runner) == 1
+    cmd, kwargs = find_tool_call(runner)
+    assert cmd[cmd.index("-m") + 1 :] == ["nn.pull_requests.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
+    assert kwargs["timeout"] == launch.MERGE_GATE_TIMEOUT_S["merge"]
+
+
+def test_environment_is_clean(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "caller-token")
+    runner = FakeRunner()
+    run(tmp_path, ["validate-app-keys", "nn-review1"], runner)
+    cmd, kwargs = find_tool_call(runner)
+    assert cmd[-2:] == ["nn.merge_gate.merge_gate_app_keys_validate", "nn-review1"]
+    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT", "CLAUDE_CODE_OAUTH_TOKEN"}
+    assert kwargs["env"]["HOME"] == str(tmp_path) and kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
+
+
+def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys):
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
+    assert runner.calls == []
+    assert "the gate has no claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "5"], runner, claude_login=False) == 0
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in find_tool_call(runner)[1]["env"]
+
+
+def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
+    def runner(cmd, **kwargs):
+        if "-m" in cmd:
+            raise ValueError("surprise")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    (tmp_path / "NN").mkdir()
+    assert launch.run_merge_gate_launch(["merge", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
+    assert "unexpected ValueError: surprise" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["merge", "abc"],
+        ["merge", "5", "--repo", "evil/NN"],
+        ["merge", "5", "--app", "nn-review1"],
+        ["merge", "5", "--repo", "nedsnodes/nn-gdocs", "--no-checks-required"],
+        ["review", "5", "--repo-dir", "/tmp"],
+        ["review", "5", "--rep", "nedsnodes/NN"],
+        ["validate-app-keys", "nn-tools"],
+        ["shell"],
+        [],
+    ],
+)
+def test_refuses_anything_outside_the_allowed_commands(tmp_path, capsys, argv):
+    runner = FakeRunner()
+    with pytest.raises(SystemExit) as exit_info:
+        run(tmp_path, argv, runner)
+    assert exit_info.value.code == 2
+    assert runner.calls == []
+    captured = capsys.readouterr()
+    assert captured.out == "" and "usage: sudo -n -u nn-merge-gate" in captured.err and "merge_gate_launch: error:" in captured.err
+
+
+def test_refuses_non_positive_pr_number(tmp_path, capsys):
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "0"], runner) == 2
+    assert not any("-m" in c for c, _ in runner.calls)
+    assert "not a positive number" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_refuses_other_users(tmp_path, capsys):
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "5"], runner, user="nedlern") == 2
+    assert runner.calls == []
+    assert "sudo -n -u nn-merge-gate" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_failed_fetch_runs_no_tool_and_reports(tmp_path, capsys):
+    runner = FakeRunner(fail_on="fetch")
+    assert run(tmp_path, ["merge", "5"], runner) == 2
+    assert not any("-m" in c for c, _ in runner.calls)
+    assert "couldn't fetch NN's main (exit 128: fatal: boom)" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_tool_timeout_reports_and_removes_worktree(tmp_path, capsys):
+    def runner(cmd, **kwargs):
+        calls.append(cmd)
+        if "-m" in cmd:
+            raise subprocess.TimeoutExpired(cmd, 1)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    calls: list[list[str]] = []
+    (tmp_path / "NN").mkdir()
+    assert launch.run_merge_gate_launch(["merge", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
+    assert "merge failed to finish: TimeoutExpired" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert calls[-1][3:5] == ["worktree", "remove"]
+
+
+def test_second_run_on_the_same_pr_is_refused_while_the_first_holds_its_lock(tmp_path, capsys):
+    import fcntl
+
+    lock_dir = tmp_path / ".local" / "state" / "nn-merge-gate"
+    lock_dir.mkdir(parents=True)
+    with (lock_dir / "merge-nedsnodes-NN-5.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        runner = FakeRunner()
+        assert run(tmp_path, ["merge", "5"], runner) == 2
+        assert runner.calls == []
+        assert "another merge run for this PR" in json.loads(capsys.readouterr().out)["reasons"][0]
+        assert run(tmp_path, ["merge", "6"], FakeRunner()) == 0
+
+
+def test_launcher_imports_only_the_standard_library():
+    source = Path(launch.__file__).read_text(encoding="utf-8")
+    assert "from nn" not in source and "import nn" not in source
+    assert source.startswith("#!/usr/bin/python3 -I\n")
+
+
+def test_dry_run_passes_through_to_both_tools(tmp_path):
+    for sub in ("review", "merge"):
+        runner = FakeRunner()
+        run(tmp_path, [sub, "4", "--dry-run"], runner)
+        assert find_tool_call(runner)[0][-1] == "--dry-run"
+
+
+def test_failed_uv_sync_removes_the_worktree_it_added(tmp_path, capsys):
+    runner = FakeRunner(fail_on="sync")
+    assert run(tmp_path, ["merge", "5"], runner) == 2
+    assert not any("-m" in c for c, _ in runner.calls)
+    removes = [c for c, _ in runner.calls if c[3:5] == ["worktree", "remove"]]
+    assert len(removes) == 1
+    assert "couldn't uv sync" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_unreadable_claude_login_is_an_error(tmp_path, capsys):
+    token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+    token.parent.mkdir(parents=True)
+    token.write_text("oauth")
+    token.chmod(0)  # unreadable
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
+    assert runner.calls == []
+    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_failed_worktree_removal_warns_but_keeps_the_tools_exit_code(tmp_path, capsys):
+    runner = FakeRunner(fail_on="remove")
+    assert run(tmp_path, ["merge", "5"], runner) == 0
+    assert "merge_gate_launch: warning: couldn't remove" in capsys.readouterr().err
+
+
+def test_claude_login_that_is_not_text_is_an_error(tmp_path, capsys):
+    token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+    token.parent.mkdir(parents=True)
+    token.write_bytes(b"\xff\xfe bad paste")
+    assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 2
+    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]

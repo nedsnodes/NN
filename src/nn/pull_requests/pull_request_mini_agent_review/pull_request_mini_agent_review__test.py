@@ -176,6 +176,25 @@ def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):
     assert out["scratchpad_entry"] == "posted to agent-ops-manager"
 
 
+def test_no_scratchpad_entry_skips_the_entry_and_reads_no_config(env, capsys):
+    runner = FakeRunner(answer=CHANGES)
+    argv = ["7", "--no-scratchpad-entry", "--config", str(env["config"].parent / "missing.json"), "--repo-dir", str(env["config"].parent)]
+    code = run_pull_request_mini_agent_review_cli(
+        argv, runner=runner, mint_token=fake_mint, pack_dir=env["packs"], log_path=env["log"], now=lambda: datetime(2026, 12, 8, tzinfo=UTC)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and out["output_state"] == "request_changes" and "gh-post" in runner.call_kinds()
+    assert "entry-post" not in runner.call_kinds()
+    assert out["scratchpad_entry"] == "skipped (--no-scratchpad-entry): tell agent-ops-manager yourself"
+
+
+@pytest.mark.parametrize("entry_args", [[], ["--gdocs-account", "claude", "--no-scratchpad-entry"]])
+def test_needs_exactly_one_of_gdocs_account_and_no_scratchpad_entry(env, entry_args):
+    with pytest.raises(SystemExit) as exit_info:
+        run_pull_request_mini_agent_review_cli(["7", *entry_args], runner=FakeRunner(), mint_token=fake_mint)
+    assert exit_info.value.code == 2
+
+
 @pytest.mark.parametrize("checked_out", ["", "agent-ops-manager/other-task"])
 def test_detached_or_other_branch_checkout_still_tells_the_owner(env, capsys, checked_out):
     runner = FakeRunner(answer=CHANGES, checked_out=checked_out)
