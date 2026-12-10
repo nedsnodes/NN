@@ -6,7 +6,7 @@ or machine-specific paths live in Git.
 
 Modes:
   - ``--export``: export every configured ``docs/*.md`` doc via ``nn-gdocs export --pending-suggestions apply``,
-    rewrite Drive links to relative ``.md`` paths, strip Drive-only links to plain text, write
+    rewrite links to exported docs as relative ``.md`` paths, turn links to Drive-only docs into plain text, write
     ``docs/export-manifest.json``, diff it against the previous committed manifest (reporting added and
     removed suggestion IDs so any rejected suggestion is explicitly caught and reverted), and run the gate.
   - ``--verify-gate``: run the export gate against the working tree (offline checks plus optional
@@ -196,6 +196,9 @@ def _rel_path(from_repo_rel: str, to_repo_rel: str) -> str:
     return rel
 
 
+DRIVE_ONLY_SUFFIX = " (Drive only)"
+
+
 def rewrite_links(
     markdown: str,
     *,
@@ -204,9 +207,19 @@ def rewrite_links(
     redirect_map: dict[str, str] | None = None,
     drive_only_ids: frozenset[str] = frozenset(),
 ) -> str:
-    """Rewrite known Drive links to relative ``.md`` paths and strip Drive-only links to plain text."""
+    """Rewrite links to exported Google Docs as relative ``.md`` paths; turn links to any other Google Doc into plain text.
+
+    A Google Doc is Drive-only when it is listed in ``drive_only_ids`` or has no path in ``doc_export_map`` or
+    ``redirect_map``. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
+    A bare Drive URL with no link text is left as is for the export gate to reject.
+    """
     redir = redirect_map or {}
     md = GOOGLE_REDIRECT_RE.sub(lambda m: _unwrap_google_redirect(m.group(0)), markdown)
+
+    def _export_target(did: str) -> str | None:
+        if did in drive_only_ids:
+            return None
+        return doc_export_map.get(did) or redir.get(did)
 
     ref_defs: dict[str, str] = {}
     for m in REF_DEF_RE.finditer(md):
@@ -215,11 +228,11 @@ def rewrite_links(
     drive_only_refs: set[str] = set()
     for ref_id, url in ref_defs.items():
         dm = DOC_URL_RE.search(url)
-        if dm and dm.group(1) in drive_only_ids:
+        if dm and _export_target(dm.group(1)) is None:
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
-        md = re.sub(rf"\[([^\]]+)\]\[{re.escape(ref_id)}\]", r"\1", md)
+        md = re.sub(rf"\[([^\]]+)\]\[{re.escape(ref_id)}\]", lambda m: m.group(1) + DRIVE_ONLY_SUFFIX, md)
         md = re.sub(rf"^\[{re.escape(ref_id)}\]:.*(?:\n|$)", "", md, flags=re.MULTILINE)
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
@@ -227,19 +240,15 @@ def rewrite_links(
         dm = DOC_URL_RE.search(raw_url)
         if not dm:
             return f"[{label}]({raw_url})"
-        did = dm.group(1)
-        if did in drive_only_ids:
-            return label
-        target = doc_export_map.get(did) or redir.get(did)
-        if target:
-            return f"[{label}]({_rel_path(from_repo_rel, target)})"
-        return f"[{label}]({raw_url})"
+        target = _export_target(dm.group(1))
+        if target is None:
+            return label + DRIVE_ONLY_SUFFIX
+        return f"[{label}]({_rel_path(from_repo_rel, target)})"
 
     md = INLINE_LINK_RE.sub(_strip_or_rewrite_inline, md)
 
     def _rewrite_bare_url(m: re.Match[str]) -> str:
-        did = m.group(1)
-        target = doc_export_map.get(did) or redir.get(did)
+        target = _export_target(m.group(1))
         if target:
             return _rel_path(from_repo_rel, target)
         return m.group(0)
