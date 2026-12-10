@@ -8,8 +8,8 @@ Usage (stdlib only, run as root from a checkout of main, so the launcher install
 
 Without a key flag it does each step that isn't done yet (a rerun with everything in place changes nothing):
   1. Creates nn-merge-gate (own group, home 700, locked password, no sudo).
-  2. Copies the caller's uv and claude binaries into its ~/.local/bin (/home/nedlern is 750, so it can't run them
-     in place).
+  2. Copies the caller's uv and claude binaries into its ~/.local/bin (the caller's home is 750, so it can't run
+     them in place).
   3. Clones nedsnodes/NN and nedsnodes/nn-gdocs (both public) into its home.
   4. Installs merge_gate_launch.py, root-owned, as /usr/local/bin/nn-merge-gate.
   5. Writes /etc/sudoers.d/nn-merge-gate (0440, checked with visudo -cf first; a rejected rule installs nothing):

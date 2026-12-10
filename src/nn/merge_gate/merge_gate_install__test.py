@@ -183,3 +183,92 @@ def test_cli_unexpected_error_prints_json_and_exits_2(capsys, monkeypatch):
     monkeypatch.setattr(install, "MergeGateInstaller", broken)
     assert install.run_merge_gate_install_cli([]) == 2
     assert "unexpected ValueError: surprise" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_failing_step_stops_and_reports_it(tmp_path):
+    def runner(cmd, **kwargs):
+        if cmd[0] == "passwd":
+            return subprocess.CompletedProcess(cmd, 1, "", "passwd: user is busy\n")
+        return FakeSystem()(cmd, **kwargs)
+
+    installer = build_installer(tmp_path, FakeSystem())
+    installer.runner = runner
+    with pytest.raises(install.MergeGateInstallError, match="couldn't lock nn-merge-gate's password \\(exit 1: passwd: user is busy\\)"):
+        installer.install()
+    assert installer.done == ["create the user nn-merge-gate", "lock nn-merge-gate's password"]
+
+
+@pytest.mark.parametrize("error", [OSError("no such file"), subprocess.TimeoutExpired("useradd", 600)])
+def test_step_that_cannot_run_is_an_error(tmp_path, error):
+    def runner(cmd, **kwargs):
+        raise error
+
+    installer = build_installer(tmp_path, FakeSystem())
+    installer.runner = runner
+    with pytest.raises(install.MergeGateInstallError, match=f"couldn't create the user nn-merge-gate: {type(error).__name__}"):
+        installer.install()
+
+
+class RecordingInstaller:
+    """Stands in for MergeGateInstaller in CLI tests: records which action ran; fail_in names one that raises."""
+
+    def __init__(self, fail_in: str | None = None) -> None:
+        self.fail_in = fail_in
+        self.ran: list[str] = []
+
+    def __call__(self, caller, dry_run, runner):
+        self.caller, self.dry_run, self.done = caller, dry_run, []
+        return self
+
+    def act(self, name):
+        self.ran.append(name)
+        self.done.append(f"step of {name}")
+        if name == self.fail_in:
+            raise install.MergeGateInstallError(f"{name} failed partway")
+
+    def install(self):
+        self.act("install")
+
+    def copy_keys(self):
+        self.act("copy_keys")
+
+    def remove_original_keys(self):
+        self.act("remove_original_keys")
+
+
+@pytest.mark.parametrize(
+    ("argv", "action", "state"),
+    [
+        ([], "install", "done"),
+        (["--copy-keys"], "copy_keys", "done"),
+        (["--remove-original-keys"], "remove_original_keys", "done"),
+        (["--copy-keys", "--dry-run"], "copy_keys", "planned"),
+    ],
+)
+def test_cli_runs_the_chosen_action(capsys, monkeypatch, argv, action, state):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_USER", "agentuser")
+    fake = RecordingInstaller()
+    monkeypatch.setattr(install, "MergeGateInstaller", fake)
+    assert install.run_merge_gate_install_cli(argv) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert fake.ran == [action] and fake.caller == "agentuser" and fake.dry_run == ("--dry-run" in argv)
+    assert out["output_state"] == state and out["changed"] is True and out["steps"] == [f"step of {action}"]
+
+
+def test_cli_reports_steps_done_before_a_failure(capsys, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_USER", "agentuser")
+    monkeypatch.setattr(install, "MergeGateInstaller", RecordingInstaller(fail_in="copy_keys"))
+    assert install.run_merge_gate_install_cli(["--copy-keys"]) == 2
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert out["output_state"] == "error" and out["changed"] is True and out["steps"] == ["step of copy_keys"]
+    assert captured.err.startswith("merge_gate_install: error: copy_keys failed partway")
+
+
+def test_cli_refuses_a_root_caller(capsys, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_USER", "root")
+    assert install.run_merge_gate_install_cli([]) == 2
+    assert "SUDO_USER" in json.loads(capsys.readouterr().out)["reasons"][0]

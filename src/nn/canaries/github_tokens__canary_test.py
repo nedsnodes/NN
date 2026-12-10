@@ -20,8 +20,9 @@ from nn.github_tokens.github_token_mint.github_token_mint import mint_github_tok
 
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
-# Once merge_gate_install has run, only the Unix user nn-merge-gate can read the gate Apps' keys.
-MERGE_GATE_LAUNCHER = Path("/usr/local/bin/nn-merge-gate")
+# Once merge_gate_install --remove-original-keys has run, only the Unix user nn-merge-gate can read the gate Apps'
+# keys, so the canary asks its launcher; until then it mints with this user's own copy.
+APP_KEY_FOLDER = Path.home() / ".config" / "nedsnodes" / "github-apps"
 
 
 @pytest.mark.parametrize("account", canary_github_accounts(AGENTS_CONFIG))
@@ -31,7 +32,7 @@ def test_github_token(account: str) -> None:
 
 @pytest.mark.parametrize("role", sorted(CANARY_GITHUB_APP_PERMISSIONS))
 def test_github_app_mints(role: str) -> None:
-    if MERGE_GATE_LAUNCHER.exists():
-        validate_merge_gate_app_mint(role, subprocess.run)
-    else:
+    if (APP_KEY_FOLDER / f"{role}.pem").exists():
         validate_github_app_mint(role, mint_github_token)
+    else:
+        validate_merge_gate_app_mint(role, subprocess.run)
