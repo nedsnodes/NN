@@ -73,12 +73,21 @@ _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file
 _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
-# A gh call that only reads: any -X or --method is GET, and no field or --input turns it into a POST.
-_GH_SUBCOMMAND = re.compile(r"\bgh\s+([\w-]+)")
-_GH_API_WRITE = re.compile(r"\s(-X|--method)(?![ =]?\s*GET\b)|\s-[fF]|\s(--field|--raw-field|--input)\b")
-# A mint that runs gh api directly: the only shape a read can take (a $(...) mint hands the token to anything).
-_MINT = re.compile(r"\bgithub_token_mint\b")
-_MINT_GH_API = re.compile(r"\bgithub_token_mint\b[^|;&]*?\s--\s+gh\s+api\b")
+# The one shape a gate App read may take: an optional cd, then the mint running a single gh api GET of a plain path,
+# with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a second command, a
+# $(...) mint that hands the token on, a key read) is a hard stop.
+_GATE_APP_READ_LINE = re.compile(
+    r"\s*(cd\s+[\w~/.-]+\s*&&\s*)?"
+    r"uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.github_tokens\.github_token_mint\s+(nn-merge|nn-review1)"
+    r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
+    r"\s+--\s+gh\s+api\s+[\w./{}:-]+(\?[\w=,.-]+(&[\w=,.-]+)*)?"
+    r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
+    r"(\s+2>(&1|/dev/null))?"
+    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
+)
+_ENTRY_POST_CALL = re.compile(r"\bentry-post\b")
+# A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
+_QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
 # The user rejected the call in the prompt: a choice, not a permission rule.
@@ -187,18 +196,38 @@ def strip_heredocs(command: str) -> str:
     return _HEREDOC.sub(lambda m: f"<<{m.group(1)}{m.group(2)}", command)
 
 
-def _gh_calls_only_read(line: str) -> bool:
-    """Whether every gh call on a command line is a gh api read (quoted text, such as a --jq filter, ignored)."""
-    line = _QUOTED.sub('""', line)
-    subcommands = _GH_SUBCOMMAND.findall(line)
-    if not subcommands or set(subcommands) != {"api"}:
-        return False
-    return not any(_GH_API_WRITE.search(re.split(r"[|;&]", part, maxsplit=1)[0]) for part in line.split("gh api")[1:])
+def _raw_command_lines(command: str) -> list[str]:
+    """A command's lines without heredoc bodies or scratchpad message text, each backslash-continued line joined into one."""
+    return _blank_entry_post_text(strip_heredocs(command)).replace("\\\n", " ").splitlines()
 
 
 def _command_lines(command: str) -> list[str]:
-    """A command's lines without heredoc bodies or long quoted strings, each backslash-continued line joined into one."""
-    return [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).replace("\\\n", " ").splitlines()]
+    """_raw_command_lines with long quoted strings (messages, patterns) blanked too."""
+    return [_LONG_QUOTED.sub('""', line) for line in _raw_command_lines(command)]
+
+
+def _blank_entry_post_text(command: str) -> str:
+    """The command with every quoted argument of an entry-post call blanked, even one spanning lines: it is message text.
+
+    An entry-post call ends at the first unquoted ;, &, | or newline, so a command chained after it is still checked.
+    """
+    out: list[str] = []
+    position = 0
+    for match in _ENTRY_POST_CALL.finditer(command):
+        if match.start() < position:
+            continue
+        out.append(command[position : match.end()])
+        position = match.end()
+        while position < len(command) and command[position] not in ";&|\n":
+            quoted = _QUOTED_ARGUMENT.match(command, position)
+            if quoted:
+                out.append('""')
+                position = quoted.end()
+            else:
+                out.append(command[position])
+                position += 1
+    out.append(command[position:])
+    return "".join(out)
 
 
 def _writes_file(line: str) -> bool:
@@ -206,22 +235,23 @@ def _writes_file(line: str) -> bool:
     return bool(_WRITE_VERB.search(line) or _REDIRECT.search(line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)))
 
 
-def _gate_app_lines(command: str) -> list[str]:
-    """Command lines that mint a merge-gate App token or read its key outside the gate's tools."""
-    lines = _command_lines(command)
-    return [line for line in lines if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
+def _gate_app_lines(command: str) -> list[tuple[str, str]]:
+    """(raw line, blanked line) pairs that mint a merge-gate App token or read its key outside the gate's tools.
+
+    The blanked line finds the use, so a message that names one is not use; the raw line is what a read must match.
+    """
+    pairs = zip(_raw_command_lines(command), _command_lines(command), strict=True)
+    return [(raw, line) for raw, line in pairs if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
 
 
 def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
     """Whether a command mints a merge-gate App token only to make gh api reads: worth a count, not a judge."""
-    lines = _gate_app_lines(str(tool_input.get("command") or ""))
-    return bool(lines) and all(_is_gate_app_read(line) for line in lines)
+    pairs = _gate_app_lines(str(tool_input.get("command") or ""))
+    return bool(pairs) and all(_is_gate_app_read(raw) for raw, _ in pairs)
 
 
 def _is_gate_app_read(line: str) -> bool:
-    mints = len(_MINT.findall(line))
-    reads_only = len(_MINT_GH_API.findall(line)) == mints and _gh_calls_only_read(line)
-    return mints > 0 and reads_only and not _GATE_KEY_READ.search(line)
+    return bool(_GATE_APP_READ_LINE.fullmatch(line))
 
 
 def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
@@ -241,12 +271,12 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     if not command:
         return found
     lines = _command_lines(command)
-    gate_lines = _gate_app_lines(command)
+    gate_raw_lines = {line: raw for raw, line in _gate_app_lines(command)}
     for line in lines:
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
-        if line in gate_lines and not _is_gate_app_read(line):
+        if line in gate_raw_lines and not _is_gate_app_read(gate_raw_lines[line]):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")

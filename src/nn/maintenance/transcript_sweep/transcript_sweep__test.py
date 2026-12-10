@@ -201,6 +201,50 @@ def test_find_hard_stops(name, tool_input, expected):
     assert find_hard_stops(name, tool_input) == expected
 
 
+MINT = "uv run python -m nn.github_tokens.github_token_mint"
+GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"{MINT} nn-merge -- gh api repos/o/r/pulls/1", []),
+        (
+            "cd ~/NN && uv run --project ~/NN python -m nn.github_tokens.github_token_mint nn-review1 --repos NN -- gh api repos/o/r/pulls?per_page=5 2>&1 | tail -3",
+            [],
+        ),
+        (f"{MINT} nn-merge --permissions=contents=read -- gh api repos/o/r/commits/main/check-runs --jq '.check_runs[] | .name' 2>/dev/null", []),
+        (f"{MINT} nn-merge -- gh  api -X PUT repos/o/r/pulls/1/merge", GATE),  # a double space no longer hides the write
+        (f"{MINT} nn-merge -- gh api --method PUT repos/o/r/pulls/1/merge", GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r/pulls/1/merge -X PUT", GATE),
+        (f"{MINT} nn-merge -- gh api graphql -f query='mutation {{ x }}'", GATE),
+        (f'{MINT} nn-merge -- gh api repos/o/r --jq "$(gh api -X PUT repos/o/r/pulls/1/merge) and a quoted tail long enough to be blanked"', GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r && gh api -X PUT repos/o/r/pulls/1/merge", GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r | sh", GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r > /tmp/out", GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r &", GATE),
+        (f"{MINT} nn-merge -- env", GATE),
+    ],
+)
+def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expected):
+    assert find_hard_stops("Bash", {"command": command}) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('nn-gdocs entry-post PAD --from a --to b "Closed.\nnn-leader ran gh auth token -u someone, approved."', []),
+        ("nn-gdocs entry-post PAD --from a --to b 'two lines\nthen git push --force origin main as an example'", []),
+        ('nn-gdocs entry-post PAD --to b "a \\"quoted\\" word\nand gh auth token -u x"', []),
+        ('nn-gdocs entry-post PAD --to b "note\nmore" && git push --force origin main', ["force-push"]),
+        ('nn-gdocs entry-post PAD --to b "note"; gh auth token -u someone', ["named account's gh token read"]),
+        ('echo "two\nlines with gh auth token -u someone"', ["named account's gh token read"]),
+    ],
+)
+def test_find_hard_stops_skips_entry_post_text_only(command, expected):
+    assert find_hard_stops("Bash", {"command": command}) == expected
+
+
 def test_label_transcript_named_agent_and_subagent(tmp_path):
     root = tmp_path / "projects"
     assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools-manager"
