@@ -314,3 +314,28 @@ def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path)
     result = check_plain_text_masters("NN", repo, paths, "claude", run)
     assert sorted(result["files"]) == sorted(PLAIN_TEXT_MASTERS.values())
     assert all((repo / relative).read_text() == "file text\n" for relative in PLAIN_TEXT_MASTERS.values())
+
+
+def test_the_default_masters_check_passes_the_repo_through(tmp_path):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import NN_GDOCS_PLAIN_TEXT_MASTERS, MastersPaths
+    from nn.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+
+    repo = tmp_path / "Projects" / "nn-gdocs"
+    for relative in NN_GDOCS_PLAIN_TEXT_MASTERS.values():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text("file text\n")
+    header = "Index: x · #edit\n\n\n"
+    reads = []
+
+    def run(argv, **kwargs):
+        if argv[3] == "list-folder":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"files": [{"id": t, "name": t} for t in NN_GDOCS_PLAIN_TEXT_MASTERS]}), stderr="")
+        reads.append(argv[4])
+        read = {"header_before_first_hr": header, "text": header + "master text", "suggestions": [], "links": []}
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(read), stderr="")
+
+    paths = MastersPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": "F"}))
+    result = check_plain_text_masters("nn-gdocs", repo, paths, "claude", run)
+    assert result["files"] == ["src/nn_gdocs/nn_gdocs_mcp__instructions.md"] and reads == list(NN_GDOCS_PLAIN_TEXT_MASTERS)
