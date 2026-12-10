@@ -129,7 +129,11 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         target = repo_root / relative
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout")
-        expected = master_file_text(title, run_nn_gdocs(paths, docs_account, ["read", ids[title]], run))
+        try:
+            read = run_nn_gdocs(paths, docs_account, ["read", ids[title]], run)
+        except PlainTextMastersError as error:
+            raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
+        expected = master_file_text(title, read)
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
     differing = sorted(staged)

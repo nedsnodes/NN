@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -88,11 +89,50 @@ def test_check_reports_a_differing_file_and_writes_nothing(setup, capsys):
     assert (repo / PROMPT).read_text() == _source(PROMPT)
 
 
-def test_export_rewrites_the_file_with_a_final_newline(setup, capsys):
+def test_export_rewrites_the_file_atomically_with_a_final_newline_and_its_mode(setup, capsys):
     _paths, repo = setup
-    code, out = _run(setup, _NnGdocs(_reads({PROMPT: _read("New prompt text.")})), [], capsys)
-    assert (code, out["changed"], out["files"], out["user_approval_required"]) == (0, True, [PROMPT], False)
-    assert (repo / PROMPT).read_text() == "New prompt text.\n"
+    (repo / PROMPT).chmod(0o640)
+    fake = _NnGdocs(_reads({PROMPT: _read("New prompt text.")}))
+    code, out = _run(setup, fake, [], capsys)
+    assert (code, out["output_state"], out["changed"], out["files"], out["user_approval_required"]) == (0, "exported", True, [PROMPT], False)
+    assert (repo / PROMPT).read_text() == "New prompt text.\n" and (repo / PROMPT).stat().st_mode & 0o777 == 0o640
+    assert sorted(p.name for p in (repo / PROMPT).parent.iterdir()) == sorted(
+        Path(r).name for r in PLAIN_TEXT_MASTERS.values() if Path(r).parent == Path(PROMPT).parent
+    )
+    code, out = _run(setup, fake, [], capsys)  # nothing left to change: same success state
+    assert (code, out["output_state"], out["changed"], out["files"]) == (0, "exported", False, [])
+
+
+def test_dry_run_exits_as_the_real_run_and_writes_nothing(setup, capsys):
+    _paths, repo = setup
+    code, out = _run(setup, _NnGdocs(_reads({PROMPT: _read("New prompt text.")})), ["--dry-run"], capsys)
+    assert (code, out["output_state"], out["dry_run"], out["changed"], out["files"]) == (0, "exported", True, True, [PROMPT])
+    assert "would be rewritten" in out["reasons"][0] and (repo / PROMPT).read_text() == _source(PROMPT)
+
+
+def test_a_failed_write_names_what_was_and_wasnt_rewritten_and_leaves_no_temp_file(setup, capsys, monkeypatch):
+    _paths, repo = setup
+    real_replace = os.replace
+
+    def replace_failing_on_the_prompt(source, target):
+        if str(target).endswith(PROMPT):
+            raise OSError(28, "No space left on device")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace_failing_on_the_prompt)
+    code, out = _run(setup, _NnGdocs(_reads({MERGE: _read("skill v2"), PROMPT: _read("prompt v2")})), [], capsys)
+    assert code == 2 and "No space left" in out["reasons"][0]
+    assert f"already rewritten: ['{MERGE}']" in out["reasons"][0] and f"not rewritten: ['{PROMPT}']" in out["reasons"][0]
+    assert (repo / MERGE).read_text() == "skill v2\n" and (repo / PROMPT).read_text() == _source(PROMPT)
+    assert sorted(p.name for p in (repo / PROMPT).parent.iterdir()) == sorted(
+        Path(r).name for r in PLAIN_TEXT_MASTERS.values() if Path(r).parent == Path(PROMPT).parent
+    )
+
+
+def test_modes_are_exclusive():
+    with pytest.raises(SystemExit) as exc:
+        run_plain_text_masters_export_cli(["--check", "--dry-run"])
+    assert exc.value.code == 2
 
 
 def test_a_merge_skill_change_says_the_user_must_approve_the_pr(setup, capsys):
@@ -156,6 +196,7 @@ def test_nn_gdocs_failure_exits_2(setup, capsys, command):
 def test_nn_gdocs_timeout_exits_2(setup, capsys):
     code, out = _run(setup, _NnGdocs(_reads(), raise_on="read"), [], capsys)
     assert code == 2 and "nn-gdocs read failed: TimeoutExpired" in out["reasons"][0]
+    assert "reading the master NN cold-read SKILL.md__instructions" in out["reasons"][0]
 
 
 def test_nn_gdocs_non_json_output_exits_2(setup, capsys):
