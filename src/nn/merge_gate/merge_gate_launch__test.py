@@ -281,4 +281,4 @@ def test_merge_stops_when_workflow_check_fails(tmp_path, capsys):
     assert run(tmp_path, ["merge", "51", "--repo", "nedsnodes/nn-gdocs"], runner) == 2
     assert not any("-m" in c for c, _ in runner.calls)
     assert "couldn't list nedsnodes/nn-gdocs's workflows" in json.loads(capsys.readouterr().out)["reasons"][0]
-    assert any(c[-2:] == ["worktree", "remove"] or "remove" in c for c, _ in runner.calls)
+    assert next(c for c, _ in runner.calls if "remove" in c)[3:5] == ["worktree", "remove"]
