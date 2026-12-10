@@ -51,13 +51,16 @@ def test_rewrite_links_rewrites_drive_urls_unwraps_redirects_and_strips_drive_on
         "and [RefOnly][r1].\n\n"
         "[r1]: https://docs.google.com/document/d/DOC_SCRATCHPAD_12345/edit\n"
     )
+    unlisted: set[str] = set()
     out = rewrite_links(
         raw,
         from_repo_rel="docs/README.md",
         doc_export_map=cfg.doc_export_map,
         redirect_map=cfg.redirect_map,
         drive_only_ids=cfg.drive_only_ids,
+        unlisted_ids_out=unlisted,
     )
+    assert unlisted == set()
     assert "[NN Goals](./goals.md)" in out
     assert "[Old Link](./goals.md)" in out
     assert "and Scratchpad (Drive only) and" in out
@@ -74,13 +77,16 @@ def test_rewrite_links_marks_unexported_docs_drive_only_and_keeps_exported_links
         "and [Ref Master][m1].\n\n"
         "[m1]: https://www.google.com/url?q=https://docs.google.com/document/d/DOC_UNLISTED_7654321/edit\n"
     )
+    unlisted: set[str] = set()
     out = rewrite_links(
         raw,
         from_repo_rel="docs/agent-instructions.md",
         doc_export_map=cfg.doc_export_map,
         redirect_map=cfg.redirect_map,
         drive_only_ids=cfg.drive_only_ids,
+        unlisted_ids_out=unlisted,
     )
+    assert unlisted == {"DOC_UNLISTED_1234567", "DOC_UNLISTED_7654321"}
     assert "[NN Goals](./goals.md)" in out
     assert "[NN AGENTS.md](../AGENTS.md)" in out
     assert "NN tools-manager__instructions (Drive only) and" in out
@@ -95,12 +101,15 @@ def test_rewrite_links_drive_only_ids_win_over_export_map_and_bare_unexported_ur
         "https://docs.google.com/document/d/DOC_BOTH_123456789/edit and "
         "https://docs.google.com/document/d/DOC_UNLISTED_1234567/edit\n"
     )
+    unlisted: set[str] = set()
     out = rewrite_links(
         raw,
         from_repo_rel="docs/README.md",
         doc_export_map={"DOC_BOTH_123456789": "docs/both.md"},
         drive_only_ids=frozenset({"DOC_BOTH_123456789"}),
+        unlisted_ids_out=unlisted,
     )
+    assert unlisted == set()  # a bare unlisted URL is left for the gate, not warned about
     assert out.startswith("Listed Both (Drive only) and https://docs.google.com/document/d/DOC_BOTH_123456789/edit and ")
     assert "docs.google.com/document/d/DOC_UNLISTED_1234567/edit" in out
 
@@ -383,7 +392,11 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
 
     def _fake_runner(args: list[str]) -> dict[str, Any]:
         if args[0] == "export":
-            return {"export_mode": "docs_suggestions_applied", "applied_suggestion_ids": ["suggest.a1"], "markdown": "# Home\n"}
+            return {
+                "export_mode": "docs_suggestions_applied",
+                "applied_suggestion_ids": ["suggest.a1"],
+                "markdown": "# Home\n\nSee [New HLD](https://docs.google.com/document/d/DOC_NEW_HLD_12345678/edit).\n",
+            }
         if args[0] == "read":
             return {"suggestions": []}
         raise AssertionError(args)
@@ -396,6 +409,10 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
     assert out_exp["output_state"] == "ok"
     assert out_exp["export"]["exported_count"] == 1
     assert out_exp["gate"]["ok"] is True
+    assert out_exp["export"]["unlisted_drive_only_links"] == {"DOC_NEW_HLD_12345678": ["docs/README.md"]}
+    assert out_exp["warnings"][0].startswith("Linked doc DOC_NEW_HLD_12345678 (from docs/README.md) is in neither")
+    assert "docs_export: warning: 1 linked doc(s)" in cap_exp.err
+    assert "New HLD (Drive only)" in (tmp_path / "docs" / "README.md").read_text(encoding="utf-8")
 
     # 5. Corrupt manifest on --export -> caught cleanly as DocsExportError (exit 2, no traceback!)
     (tmp_path / MANIFEST_REL_PATH).write_text("{corrupt", encoding="utf-8")
