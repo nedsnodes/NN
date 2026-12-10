@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
@@ -56,11 +57,13 @@ class FakeRunner:
         self.answer, self.state, self.reviews, self.diff, self.fail = answer, state, list(reviews), diff, set(fail)
         self.claude_result, self.branch, self.checked_out = claude_result, branch, checked_out
         self.calls: list[list[str]] = []
+        self.envs: list[dict | None] = []
         self.claude_cwd: str | None = None
         self.posted_body: str | None = None
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(cmd)
+        self.envs.append(kwargs.get("env"))
         key = self.key(cmd)
         if key in self.fail:
             return self.done(cmd, 1, "", f"{key} failed")
@@ -113,20 +116,31 @@ def env(tmp_path):
     return {"config": config, "log": tmp_path / "log" / "reviews.jsonl", "packs": tmp_path / "packs"}
 
 
-def run(env, runner, *extra, capsys=None):
+def fake_mint(role):
+    # Never the real minter: it would sign with this machine's App keys and call GitHub.
+    return GitHubToken(role=role, token=f"token-of-{role}", expires_at="2026-12-08T01:00:00Z", permissions={}, repository_selection="all", repositories=None)
+
+
+def run(env, runner, *extra, capsys=None, mint_token=fake_mint):
     argv = ["7", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", str(env["config"].parent), *extra]
     code = run_pull_request_mini_agent_review_cli(
-        argv, runner=runner, pack_dir=env["packs"], log_path=env["log"], now=lambda: datetime(2026, 12, 8, tzinfo=UTC)
+        argv, runner=runner, mint_token=mint_token, pack_dir=env["packs"], log_path=env["log"], now=lambda: datetime(2026, 12, 8, tzinfo=UTC)
     )
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_approve_posts_a_comment_review_with_marker_and_logs_cost(env, capsys):
+def test_approve_posts_an_approval_as_nn_review1_with_marker_and_logs_cost(env, capsys):
     runner = FakeRunner()
     code, out = run(env, runner, capsys=capsys)
     assert code == 0 and out["output_state"] == "approve" and out["changed"] is True
     post = next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
-    assert "event=COMMENT" in post and f"commit_id={HEAD}" in post
+    assert "event=APPROVE" in post and f"commit_id={HEAD}" in post
+    # Every gh call runs as nn-review1, and nothing else gets a GitHub token.
+    for cmd, call_env in zip(runner.calls, runner.envs, strict=True):
+        if cmd[0] == "gh":
+            assert call_env["GH_TOKEN"] == "token-of-nn-review1" and "GITHUB_TOKEN" not in call_env
+        else:
+            assert "token-of-nn-review1" not in (call_env or {}).values()
     assert f"<!-- pull_request_mini_agent_review sha={HEAD} verdict=approve -->" in runner.posted_body
     assert "entry-post" not in runner.call_kinds()
     assert Path(runner.claude_cwd, "src/nn/x.py").exists() is False  # temp folder is gone after the run
@@ -139,6 +153,7 @@ def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):
     code, out = run(env, runner, capsys=capsys)
     assert code == 1 and out["output_state"] == "request_changes"
     assert "`src/nn/x.py:3`: No test for the error path." in runner.posted_body
+    assert "event=REQUEST_CHANGES" in next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
     entry = next(c for c in runner.calls if FakeRunner.key(c) == "entry-post")
     assert entry[entry.index("--to") + 1] == "agent-ops-manager" and entry[entry.index("--from") + 1] == "code-review-mini-agent"
     assert "SCRATCH" in entry and "rerun pull_request_mini_agent_review" in entry[-1]
@@ -309,7 +324,9 @@ def test_post_failure_says_it_may_have_posted_and_changed_is_unknown(env, capsys
 def test_pack_comes_from_nn_main_even_for_another_repo(env, tmp_path, capsys):
     runner = FakeRunner()
     argv = ["7", "--repo", "nedsnodes/nn-gdocs", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", "/clone/nn-gdocs"]
-    code = run_pull_request_mini_agent_review_cli(argv, runner=runner, pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN"))
+    code = run_pull_request_mini_agent_review_cli(
+        argv, runner=runner, mint_token=fake_mint, pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN")
+    )
     assert code == 0, capsys.readouterr().out
     archives = [c for c in runner.calls if FakeRunner.key(c) == "git-archive"]
     assert archives[0][2] == "/clone/nn-gdocs" and archives[0][5] == HEAD
@@ -334,6 +351,18 @@ def test_nn_fetch_failure_names_the_nn_checkout(env, capsys):
             return super().__call__(cmd, **kwargs)
 
     argv = ["7", "--gdocs-account", "claude", "--config", str(env["config"]), "--repo-dir", "/clone/nn-gdocs"]
-    code = run_pull_request_mini_agent_review_cli(argv, runner=NnFetchFails(), pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN"))
+    code = run_pull_request_mini_agent_review_cli(
+        argv, runner=NnFetchFails(), mint_token=fake_mint, pack_dir=env["packs"], log_path=env["log"], nn_dir=Path("/clone/NN")
+    )
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and "could not fetch NN's main into /clone/NN" in out["reasons"][0] and "remote get-url origin" in out["reasons"][0]
+
+
+def test_a_failed_mint_is_an_error_and_nothing_runs(env, capsys):
+    def mint_fails(role):
+        raise GitHubTokenMintError(f"no key for {role}")
+
+    runner = FakeRunner()
+    code, out = run(env, runner, capsys=capsys, mint_token=mint_fails)
+    assert code == 2 and out["output_state"] == "error" and "no key for nn-review1" in out["reasons"][0]
+    assert runner.calls == []

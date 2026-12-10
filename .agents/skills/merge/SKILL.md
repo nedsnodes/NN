@@ -10,18 +10,18 @@ The user approves at the design-doc level, not per PR (user, 2026-12-08: "You do
 ## When a PR may merge
 
 All of these hold:
-- the author and a reviewer from another model family (Claude, Gemini, Codex) both agree it is ready;
-- every review finding is fixed, or declined with a reason the reviewer accepted;
+- the review tool, pull_request_mini_agent_review, has approved the head commit as the GitHub App nn-review1 (the only approval that counts; the user, 2026-12-10);
+- every review finding is fixed (each new commit needs the review tool again), and no agent objects;
 - CI is green on the head commit.
 
-The reviewer approves on GitHub under its own account. The author, or nn-leader, then merges. Don't merge a PR the other agent objects to, and never merge unreviewed work.
+Run the review tool on your PR: cd ~/NN && uv run python -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account claude (add --repo nedsnodes/nn-gdocs --repo-dir ~/Projects/nn-gdocs for nn-gdocs). It posts APPROVE or REQUEST_CHANGES as nn-review1. The author, or nn-leader, then merges. Don't merge a PR another agent objects to. Changes to merge gate files (.github/, pull_request_merge) also need the user's approval on GitHub.
 
 ## How
 
-Only through pull_request_merge, which checks the approval and CI itself and merges as ned-review-merge:
+Only through pull_request_merge, which checks the approval and CI itself and merges as the GitHub App nn-merge, with a token minted for the run:
 
 ```
-cd ~/NN && uv run python -m nn.pull_requests.pull_request_merge OWNER/REPO NUMBER --token-file ~/.config/nedsnodes/ned-review-merge.token
+cd ~/NN && uv run python -m nn.pull_requests.pull_request_merge OWNER/REPO NUMBER --app nn-merge
 ```
 
 Add `--dry-run` to check without merging. nedsnodes/nn-gdocs has no CI yet, so add `--no-checks-required` there until it does. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.

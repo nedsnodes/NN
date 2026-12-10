@@ -4,9 +4,10 @@ Usage:
     uv run python -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT
         [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run]
 
-This is the first review every NN PR gets, before a cross-family reviewer (NN Code Review__hld). Steps, all code
+Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
+GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
-  1. Read the PR from GitHub (gh, as the caller's own account). A PR that is closed, or whose head commit already
+  1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
      carries this tool's review, ends here: nothing is run or posted.
   2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): it needs the full
@@ -17,10 +18,10 @@ except the review itself:
      and the pack stays byte-identical (and cached) across PRs.
   4. Run the mini-agent (NN Mini-Agent__hld) with the brief in pull_request_mini_agent_review__prompt.md, and check
      its answer against the answer shape before acting on it.
-  5. Post a GitHub review with event COMMENT on the head commit, built only from the answer's checked fields. A
-     COMMENT review never counts toward the merge gate (pull_request_merge counts only approvals and change
-     requests), so this tool can't approve a PR. Its body ends with a marker naming the commit and verdict, which
-     step 1 reads.
+  5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
+     or REQUEST_CHANGES. pull_request_merge counts only nn-review1[bot]'s approval of the head commit (the user,
+     2026-12-10), so this verdict is the one that lets a PR merge. Its body ends with a marker naming the commit and
+     verdict, which step 1 reads.
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
      part (code-review-manager/TASK goes to code-review-manager). Skip it when --repo-dir has the PR's branch
      checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
@@ -38,6 +39,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -49,6 +51,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
+from nn.github_tokens.github_token_mint.github_token_mint import (
+    GitHubToken,
+    GitHubTokenMintError,
+    build_github_token_environment,
+    mint_github_token,
+)
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     NN_GDOCS_DEFAULT_BIN,
@@ -62,6 +70,10 @@ PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
 PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run python -m nn.pull_requests.pull_request_mini_agent_review"
 PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
 PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO = "nedsnodes/NN"
+# The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge counts only its approvals.
+PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP = "nn-review1"
+# The GitHub review event for each verdict.
+PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes": "REQUEST_CHANGES"}
 # About 50K tokens of diff: past that a cheap single pass misses too much, and the PR needs the full review.
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
@@ -111,10 +123,13 @@ class PullRequestMiniAgentReviewResult:
         return data
 
 
-def run_command(runner: Runner, cmd: list[str], *, cwd: Path | None = None, binary: bool = False, timeout: int = 300) -> subprocess.CompletedProcess:
+def run_command(
+    runner: Runner, cmd: list[str], *, cwd: Path | None = None, binary: bool = False, timeout: int = 300, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     """Run one command; raise PullRequestMiniAgentReviewError with its stderr if it fails."""
     try:
-        proc = runner(cmd, capture_output=True, text=not binary, check=False, timeout=timeout, cwd=str(cwd) if cwd else None)
+        extra = {"env": env} if env is not None else {}
+        proc = runner(cmd, capture_output=True, text=not binary, check=False, timeout=timeout, cwd=str(cwd) if cwd else None, **extra)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PullRequestMiniAgentReviewError(f"{' '.join(cmd[:4])} could not run: {exc}") from exc
     if proc.returncode != 0:
@@ -243,17 +258,18 @@ def review_pull_request_with_mini_agent(
     nn_dir: Path = PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     result: PullRequestMiniAgentReviewResult | None = None,
+    github_env: dict[str, str] | None = None,
 ) -> PullRequestMiniAgentReviewResult:
     """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done."""
     result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
-    pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"]).stdout)
+    pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"], env=github_env).stdout)
     head_sha, branch, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
     result.head_sha = head_sha
     if pr["state"] != "open":
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
-    pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"]).stdout)
+    pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
     prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha)
     if prior:
         result.output_state = prior
@@ -367,7 +383,20 @@ def review_pull_request_with_mini_agent(
         posted = json.loads(
             run_command(
                 runner,
-                ["gh", "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews", "-f", f"commit_id={head_sha}", "-f", "event=COMMENT", "-f", f"body={body}"],
+                [
+                    "gh",
+                    "api",
+                    "-X",
+                    "POST",
+                    f"repos/{repo}/pulls/{number}/reviews",
+                    "-f",
+                    f"commit_id={head_sha}",
+                    "-f",
+                    f"event={PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS[answer['output_state']]}",
+                    "-f",
+                    f"body={body}",
+                ],
+                env=github_env,
             ).stdout
         )
     except (PullRequestMiniAgentReviewError, json.JSONDecodeError) as exc:
@@ -420,12 +449,19 @@ def print_pull_request_mini_agent_review_stderr(message: str) -> None:
     print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
 
-def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, runner: Runner = subprocess.run, **kwargs) -> int:
+def run_pull_request_mini_agent_review_cli(
+    argv: list[str] | None = None,
+    *,
+    runner: Runner = subprocess.run,
+    mint_token: Callable[[str], GitHubToken] = mint_github_token,
+    **kwargs,
+) -> int:
     parser = PullRequestMiniAgentReviewArgumentParser(
         prog=PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND,
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
-            "Runs the code_review mini-agent on a PR and posts its review as a GitHub COMMENT, which never counts toward the merge gate."
+            f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
+            "an approval (the only one pull_request_merge counts) or a change request."
         ),
         allow_abbrev=False,
     )
@@ -441,6 +477,7 @@ def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, run
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         scratchpad_id = read_pull_request_mini_agent_review_scratchpad_id(args.config)
+        token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP)
         review_pull_request_with_mini_agent(
             args.repo,
             args.number,
@@ -450,9 +487,10 @@ def run_pull_request_mini_agent_review_cli(argv: list[str] | None = None, *, run
             dry_run=args.dry_run,
             runner=runner,
             result=result,
+            github_env=build_github_token_environment(token, dict(os.environ)),
             **kwargs,
         )
-    except (PullRequestMiniAgentReviewError, json.JSONDecodeError, KeyError) as exc:
+    except (PullRequestMiniAgentReviewError, GitHubTokenMintError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
