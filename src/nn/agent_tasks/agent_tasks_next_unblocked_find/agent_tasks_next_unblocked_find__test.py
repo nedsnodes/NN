@@ -131,7 +131,7 @@ def test_parse_allows_blank_price_only_while_proposed():
         ("| a | A | agy | $agent_task_priced | none | 1 | 0 | x |\n", "Cost \\$/day is 0"),
         ("| a | A | agy | $agent_task_priced | a | 1 | 1 | x |\n", "lists itself"),
         ("| a | A | agy | $agent_task_priced | missing | 1 | 1 | x |\n", '"missing", which is not a task ID'),
-        ("| ned | A | agy | $agent_task_priced | none | 1 | 1 | x |\n", '"ned" is reserved for #blocked-by'),
+        ("| user | A | agy | $agent_task_priced | none | 1 | 1 | x |\n", '"user" is reserved for #blocked-by'),
         ("| a | A | agy | $agent_task_priced | none | 1 | 1 | x |\n| a | A2 | agy | $agent_task_priced | none | 1 | 1 | x |\n", "a appear more than once"),
     ],
 )
@@ -205,12 +205,12 @@ def test_find_none_says_what_blocks_the_owner():
 
 
 def test_find_user_blocker_always_blocks_and_is_reported():
-    text = HEADER + "| a | A | agy | $agent_task_done | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a, ned | 9 | 1 | ask the user |\n"
+    text = HEADER + "| a | A | agy | $agent_task_done | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a, user | 9 | 1 | ask the user |\n"
     tasks = parse_agent_tasks_table(text)
-    assert tasks[1].blocked_by == ("a", "ned")
+    assert tasks[1].blocked_by == ("a", "user")
     result = find_agent_tasks_next_unblocked(tasks, pickable_by="codex")
     assert result.output_state == "none"
-    assert "Blocked: b waits on ned." in result.reasons[0]
+    assert "Blocked: b waits on user." in result.reasons[0]
     assert find_agent_tasks_next_unblocked(tasks).tasks == []
 
 

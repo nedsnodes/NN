@@ -3,7 +3,7 @@
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
 $agent_task_dropped) and unblocked (every #blocked-by task is done or dropped; the reserved blocker
-ID ned, meaning "waits on the user's answer", always blocks), optionally only those of
+ID user, meaning "waits on the user's answer", always blocks), optionally only those of
 one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
@@ -47,7 +47,7 @@ AGENT_TASK_STATES = (
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
 # Reserved #blocked-by ID for "waits on the user's answer" (NN Agent Tasks__hld §2): always blocks, never a task ID.
-AGENT_TASK_BLOCKER_USER = "ned"
+AGENT_TASK_BLOCKER_USER = "user"
 # "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$state", "#blocked-by", "benefit $/day", "cost $/day", "next step")
