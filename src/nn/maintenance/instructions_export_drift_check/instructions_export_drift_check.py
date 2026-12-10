@@ -221,7 +221,7 @@ def run_instructions_export_drift_check_cli(
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped ned-box copies from their docs")
     args = parser.parse_args(argv)
-    host = hostname().split(".")[0]
+    host = hostname().split(".")[0].lower()
     if host != NED_BOX_HOSTNAME:
         reason = (
             f"this runs only on {NED_BOX_HOSTNAME}, not {host!r}: its paths are ned-box's (the Mac's copies arrive through "

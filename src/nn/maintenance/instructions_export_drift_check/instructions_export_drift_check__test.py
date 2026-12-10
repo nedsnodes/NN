@@ -117,7 +117,7 @@ def test_empty_export_exits_2_without_rewriting(tmp_path, capsys):
     assert (paths.ned_box_folder / "a__instructions.md").read_text() == "old\n"
 
 
-@pytest.mark.parametrize("host", ["Mac", "Mac.local", "els-mac.lan"])
+@pytest.mark.parametrize("host", ["Mac", "Mac.local", "laptop.lan"])
 def test_another_host_is_refused_before_reading_or_writing_anything(tmp_path, capsys, host):
     paths = _paths(tmp_path)
     (tmp_path / ".claude").mkdir()
@@ -129,8 +129,9 @@ def test_another_host_is_refused_before_reading_or_writing_anything(tmp_path, ca
     assert fake.calls == [] and claude.read_text() == "the Mac's own CLAUDE.md\n"
 
 
-def test_ned_box_fqdn_counts_as_ned_box(tmp_path, capsys):
-    code, out = _run(_paths(tmp_path), _NnGdocs([], {}), [], capsys, hostname=lambda: "ned-box.lan")
+@pytest.mark.parametrize("host", ["ned-box.lan", "NED-BOX"])
+def test_ned_box_fqdn_or_any_case_counts_as_ned_box(tmp_path, capsys, host):
+    code, out = _run(_paths(tmp_path), _NnGdocs([], {}), [], capsys, hostname=lambda: host)
     assert (code, out["output_state"]) == (0, "clean")
 
 
