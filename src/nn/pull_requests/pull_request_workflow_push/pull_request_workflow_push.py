@@ -47,6 +47,8 @@ PULL_REQUEST_WORKFLOW_PUSH_COMMAND = "uv run python -m nn.pull_requests.pull_req
 WORKFLOW_STAGING_FOLDER = ".github/workflows-staged/"
 WORKFLOW_FOLDER = ".github/workflows/"
 WORKFLOW_PUSH_APP = "nn-tools"
+# No checks: read. The nn-tools App doesn't hold it, so asking for it fails the mint, and the readiness check doesn't need it:
+# NN and nn-gdocs are public, so any token reads their check runs.
 WORKFLOW_PUSH_TOKEN_PERMISSIONS = {"contents": "write", "workflows": "write", "pull_requests": "read"}
 WORKFLOW_PUSH_LOG = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_workflow_push.jsonl"
 GIT_TIMEOUT_S = 120
