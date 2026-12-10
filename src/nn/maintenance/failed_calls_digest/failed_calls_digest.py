@@ -254,6 +254,8 @@ class Repeat:
     fix_kind: str
     fix: str
     owner: str
+    first_seen: str = ""
+    last_seen: str = ""
     new: bool = True
 
 
@@ -278,6 +280,7 @@ def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> t
         if len(failures) < 2 and len(agents) < 2:
             continue
         claimed.update(signatures)
+        times = sorted(f.time for f in failures)
         fix_kind = item.get("fix_kind") if item.get("fix_kind") in ("tool", "instructions") else "unsure"
         repeats.append(
             Repeat(
@@ -289,11 +292,14 @@ def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> t
                 fix_kind=fix_kind,
                 fix=str(item.get("fix") or "")[:400],
                 owner=str(item.get("owner") or "unsure")[:60],
+                first_seen=times[0],
+                last_seen=times[-1],
             )
         )
     for group in groups.values():  # a repeat the model missed still counts
         if group.is_repeat and group.signature not in claimed:
-            repeats.append(Repeat(group.signature, [group.signature], len(group.failures), group.agents, "", "unsure", "", "unsure"))
+            times = sorted(f.time for f in group.failures)
+            repeats.append(Repeat(group.signature, [group.signature], len(group.failures), group.agents, "", "unsure", "", "unsure", times[0], times[-1]))
     repeats.sort(key=lambda r: (-r.count, r.name))
     return repeats, warnings
 
@@ -309,6 +315,11 @@ def summarize_counts(failures: list[Failure]) -> dict[str, Any]:
     }
 
 
+def _short_time(stamp: str) -> str:
+    """2026-12-09T23:08:48.589Z as 12-09 23:08Z."""
+    return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
+
+
 def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path) -> str:
     new = [r for r in repeats if r.new]
     by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
@@ -319,9 +330,11 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     for r in new[:MAX_REPEATS_POSTED]:
         fix = f" Fix ({r.fix_kind}, owner {r.owner}): {r.fix}" if r.fix else ""
         cause = f" Cause: {r.cause}" if r.cause else ""
-        lines.append(f"- {r.name}: {r.count} calls by {', '.join(r.agents)}.{cause}{fix} [{'; '.join(r.signatures)[:200]}]")
+        seen = f"{_short_time(r.first_seen)} to {_short_time(r.last_seen)}"
+        lines.append(f"- {r.name}: {r.count} calls by {', '.join(r.agents)}, {seen}.{cause}{fix} [{'; '.join(r.signatures)[:200]}]")
     if len(new) > MAX_REPEATS_POSTED:
         lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
+    lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
     lines.append(f"maintenance-manager: forward each to its owner. efficiency-manager: for your waste tally. Full run: {runs_log} (last line).")
     return "\n".join(lines)
 

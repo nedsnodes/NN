@@ -247,7 +247,8 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     argv = runner.calls[0]
     assert argv[argv.index("--from") + 1] == SENDER
     assert argv[argv.index("--to") + 1] == RECIPIENTS
-    assert "guessed paths: 2 calls by ned-box:a" in argv[-1]
+    assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]
+    assert "check whether a fix merged after its last call" in argv[-1]
     assert "maintenance-manager: forward each to its owner" in argv[-1]
     assert "ls | exit 2" in json.loads(paths.known_file.read_text())
 
