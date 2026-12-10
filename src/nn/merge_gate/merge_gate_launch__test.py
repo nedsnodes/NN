@@ -127,7 +127,8 @@ def test_refuses_anything_outside_the_allowed_commands(tmp_path, capsys, argv):
         run(tmp_path, argv, runner)
     assert exit_info.value.code == 2
     assert runner.calls == []
-    assert json.loads(capsys.readouterr().out)["output_state"] == "error"
+    captured = capsys.readouterr()
+    assert captured.out == "" and "usage: sudo -n -u nn-merge-gate" in captured.err and "merge_gate_launch: error:" in captured.err
 
 
 def test_refuses_non_positive_pr_number(tmp_path, capsys):
@@ -216,3 +217,11 @@ def test_failed_worktree_removal_warns_but_keeps_the_tools_exit_code(tmp_path, c
     runner = FakeRunner(fail_on="remove")
     assert run(tmp_path, ["merge", "5"], runner) == 0
     assert "merge_gate_launch: warning: couldn't remove" in capsys.readouterr().err
+
+
+def test_claude_login_that_is_not_text_is_an_error(tmp_path, capsys):
+    token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+    token.parent.mkdir(parents=True)
+    token.write_bytes(b"\xff\xfe bad paste")
+    assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 2
+    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]

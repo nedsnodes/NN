@@ -304,3 +304,13 @@ def test_copy_that_does_not_match_stops_and_keeps_the_original(tmp_path):
     with pytest.raises(install.MergeGateInstallError, match="doesn't match .* after copying; the original is untouched"):
         installer.copy_keys()
     assert (install.find_merge_gate_key_folder(tmp_path / "caller") / "nn-merge.pem").read_text() == "secret nn-merge.pem"
+
+
+def test_dry_run_remove_original_keys_lists_removals_and_keeps_the_originals(tmp_path):
+    build_installer(tmp_path, FakeSystem()).copy_keys()
+    dry = build_installer_again(tmp_path, FakeSystem())
+    dry.dry_run = True
+    dry.remove_original_keys()
+    originals = install.find_merge_gate_key_folder(tmp_path / "caller")
+    assert all((originals / name).exists() for name in KEYS)
+    assert dry.done == [f"remove {originals / name} (all three copies match)" for name in KEYS] and dry.runner.calls == []

@@ -62,11 +62,11 @@ class MergeGateError(Exception):
 
 
 class MergeGateArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line naming the launcher and exiting 2 with one JSON object."""
+    """argparse, with its usage and error lines on stderr naming the launcher, exiting 2."""
 
     def error(self, message: str) -> NoReturn:
-        print_merge_gate_error(f"{message}. Usage: {MERGE_GATE_COMMAND} review|merge NUMBER [--repo OWNER/REPO], or validate-app-keys [ROLE]")
-        sys.exit(2)
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{MERGE_GATE_TOOL_NAME}: error: {message}\n")
 
 
 def print_merge_gate_error(reason: str) -> None:
@@ -192,7 +192,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
     try:
         env = build_merge_gate_environment(home)
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print_merge_gate_error(f"couldn't read the gate's claude login {home / MERGE_GATE_CLAUDE_TOKEN_FILE}: {exc}")
         return 2
     if args.subcommand == "review" and "CLAUDE_CODE_OAUTH_TOKEN" not in env:
