@@ -158,8 +158,9 @@ def build_named_agent_start_context_prompt(
             f"named_agent_start already ran your start-up reads at {snapshot}, before this session began: the identity checks, "
             "your checkpoint doc and the scratchpad entries addressed to you after its cursor. The results are below, so don't run "
             "those reads again. Still to do: set Status: active in your checkpoint doc, arm your watcher (it also delivers any entry "
-            "that arrived after this snapshot), post your hello, then handle the entries below. Each part that couldn't be "
-            "preloaded says so; do that part yourself."
+            "that arrived after this snapshot), post your hello, then handle the entries below. If those entries need nothing "
+            "from you, skip the hello: save your cursor and park without posting. Each part that couldn't be preloaded says so; "
+            "do that part yourself."
         ),
         "",
         "## Identities",

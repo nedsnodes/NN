@@ -210,3 +210,8 @@ def test_cursor_is_read_from_the_first_body_line_only():
 def test_find_named_agent_checkpoint_doc_cursor_reads_bulleted_header_lines():
     # nn-gdocs read shows Docs bullets as "- item"; the Index line and the first body line may both be bullets.
     assert find_named_agent_checkpoint_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
+
+
+def test_prompt_says_to_park_without_a_hello_when_nothing_needs_doing(folder):
+    # A no-action hello wakes nn-leader for nothing.
+    assert "skip the hello: save your cursor and park without posting" in build(folder, FakeRun())
