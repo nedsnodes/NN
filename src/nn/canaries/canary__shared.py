@@ -20,12 +20,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError
+from nn.pull_requests.pull_request_merge.pull_request_merge import PULL_REQUEST_MERGE_TOKEN_PERMISSIONS
+from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
 
-# The merge gate's GitHub Apps and what each needs on NN: nn-merge merges; nn-review1 posts the only approval that counts,
-# which GitHub's review rule counts only from an App with Contents: write.
+# The merge gate's GitHub Apps and what each needs on NN: what its tool's token asks for, and for nn-review1 also
+# Contents: write, without which GitHub's review rule ignores its approval (whatever its narrowed token holds).
 CANARY_GITHUB_APP_PERMISSIONS = {
-    "nn-merge": {"contents": "write", "pull_requests": "write"},
-    "nn-review1": {"contents": "write", "pull_requests": "write"},
+    "nn-merge": PULL_REQUEST_MERGE_TOKEN_PERMISSIONS,
+    "nn-review1": {**PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS, "contents": "write"},
 }
 CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)

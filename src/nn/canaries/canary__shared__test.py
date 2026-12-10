@@ -124,6 +124,8 @@ def test_a_gate_app_must_mint_a_token_narrowed_to_what_it_needs() -> None:
     calls = []
     validate_github_app_mint("nn-review1", lambda *request: calls.append(request))
     assert calls == [("nn-review1", ["NN"], {"contents": "write", "pull_requests": "write"})]
+    validate_github_app_mint("nn-merge", lambda *request: calls.append(request))
+    assert calls[-1] == ("nn-merge", ["NN"], {"checks": "read", "contents": "write", "pull_requests": "write"})
 
     def refuse(*_request):
         raise GitHubTokenMintError("GitHub refused the narrowing (422)")

@@ -378,7 +378,9 @@ def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
-def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys):
+def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys, monkeypatch):
+    for variable in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+        monkeypatch.setenv(variable, f"inherited-{variable}")  # an agent's own token must never reach the merge's gh
     minted = []
 
     def mint(role, repositories, permissions):
@@ -391,6 +393,7 @@ def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys):
         code == 0 and output["output_state"] == "merged" and minted == [("nn-merge", ["NN"], {"checks": "read", "contents": "write", "pull_requests": "write"})]
     )
     assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"}
+    assert not [call_env for call_env in gh.envs if {"GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"} & set(call_env)]
     assert "token-of-nn-merge" not in json.dumps(output)
 
 
