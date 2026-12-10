@@ -101,7 +101,7 @@ def body_below_first_rule(text: str) -> str:
     """The doc text below its header's horizontal rule (the part a tool-level file like CLAUDE.md holds)."""
     lines = text.split("\n")
     if "---" not in lines:
-        return text
+        raise DriftCheckError("it has no horizontal rule under its header, so its body can't be told from the header; add the rule to the doc")
     return "\n".join(lines[lines.index("---") + 1 :]).lstrip("\n")
 
 
@@ -156,7 +156,10 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
                 run_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
                 expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
                 if title in MACHINE_FILE_COPIES:
-                    expected = body_below_first_rule(expected)
+                    try:
+                        expected = body_below_first_rule(expected)
+                    except DriftCheckError as error:
+                        raise DriftCheckError(f"{title} ({file['id']}): {error}; its copies were left as they were") from error
             if not expected.strip():
                 raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
         except DriftCheckError as error:
