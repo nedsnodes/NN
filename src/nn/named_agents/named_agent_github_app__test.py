@@ -75,6 +75,7 @@ def test_role_needs_the_switch_in_nn_agents_json_and_both_key_files(folders, tmp
     agents = {"agent": {"github_account": "a", "github_app": True}, "nn-agent": {"github_account": "a", "github_app": True}, "off": {"github_account": "a"}}
     config.write_text(json.dumps({"agents": agents}))
     assert named_agent_github_app_role("off", config, folders["apps"]) is None
+    assert named_agent_github_app_role("unlisted", config, folders["apps"]) is None
     folders["apps"].mkdir()
     (folders["apps"] / "nn-agent.pem").write_text("key")
     with pytest.raises(NamedAgentGitHubAppError, match="lacks nn-agent.pem or nn-agent.json"):
@@ -111,7 +112,8 @@ def test_prepare_writes_the_shim_and_records_the_bot_user_once(folders, monkeypa
 
 
 def test_prepare_dry_run_writes_nothing(folders, monkeypatch):
-    monkeypatch.setattr(named_agent_github_app, "mint_cached_github_token", lambda role, cache, **_: TOKEN)
+    monkeypatch.setattr(named_agent_github_app, "mint_cached_github_token", lambda *_, **__: pytest.fail("a dry run must not write the token cache"))
+    monkeypatch.setattr(named_agent_github_app, "mint_github_token", lambda role, **_: TOKEN)
     environment = {"PATH": str(folders["real_gh"].parent)}
     assert prepare_named_agent_github_app("agent", ROLE, "py", folders["state"], folders["apps"], run=BotUserRun(), environment=environment, dry_run=True)
     assert not folders["state"].exists()
@@ -210,3 +212,18 @@ def test_credential_cli_exits_1_on_a_failed_mint_and_2_on_bad_arguments(monkeypa
     stderr = io.StringIO()
     assert named_agent_git_credential.main([ROLE, "get"], io.StringIO(""), io.StringIO(), stderr) == 2
     assert stderr.getvalue().startswith("named_agent_git_credential: usage:")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("not json", "can't read whether agent acts as its GitHub App"),
+        (json.dumps({"agents": {"agent": {"github_app": "yes"}}}), "agents.agent.github_app must be true or false, got 'yes'"),
+        (json.dumps({"agents": ["agent"]}), "can't read whether agent acts as its GitHub App"),
+    ],
+)
+def test_a_broken_switch_is_an_error_not_a_silent_family_identity(folders, tmp_path, text, message):
+    config = tmp_path / "nn-agents.json"
+    config.write_text(text)
+    with pytest.raises(NamedAgentGitHubAppError, match=re.escape(message)):
+        named_agent_github_app_role("agent", config, folders["apps"])

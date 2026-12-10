@@ -28,7 +28,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from nn.github_tokens.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token
+from nn.github_tokens.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
 from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 from nn.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
 
@@ -47,10 +47,15 @@ class NamedAgentGitHubAppError(Exception):
 def named_agent_github_app_role(name: str, agents_config: Path, app_folder: Path = GITHUB_APP_FOLDER) -> str | None:
     """NAME's App slug (nn-NAME, or NAME itself when it already starts with nn-) when agents_config switches NAME to it
     (agents[NAME].github_app is true); else None. Raises NamedAgentGitHubAppError when it does but the key isn't here."""
+    if not agents_config.exists():
+        return None
     try:
-        switched = json.loads(agents_config.read_text(encoding="utf-8"))["agents"][name].get("github_app") is True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        switched = False
+        agent = json.loads(agents_config.read_text(encoding="utf-8")).get("agents", {}).get(name, {})
+        switched = agent.get("github_app", False)
+    except (OSError, ValueError, AttributeError) as error:
+        raise NamedAgentGitHubAppError(f"can't read whether {name} acts as its GitHub App from {agents_config} ({error}); fix the file.") from error
+    if not isinstance(switched, bool):
+        raise NamedAgentGitHubAppError(f"{agents_config}: agents.{name}.github_app must be true or false, got {switched!r}; fix the file.")
     if not switched:
         return None
     role = name if name.startswith("nn-") else f"nn-{name}"
@@ -160,8 +165,11 @@ def prepare_named_agent_github_app(
     """Write NAME's gh shim and record role's bot user, minting a token to check the key works. Return whether
     anything was (or, with dry_run, would be) written."""
     written = write_named_agent_gh_shim(name, role, python, environment, state_folder, dry_run=dry_run)
-    try:
-        token = mint_cached_github_token(role, named_agent_github_app_token_cache(name, state_folder), app_folder=app_folder, run=run)
+    try:  # a dry run mints without the cache, so it writes nothing
+        if dry_run:
+            token = mint_github_token(role, app_folder=app_folder, run=run)
+        else:
+            token = mint_cached_github_token(role, named_agent_github_app_token_cache(name, state_folder), app_folder=app_folder, run=run)
     except GitHubTokenMintError as error:
         raise NamedAgentGitHubAppError(f"couldn't mint a token for the GitHub App {role}: {error}") from error
     if read_named_agent_github_app_identity(name, role, state_folder) is not None:

@@ -555,3 +555,20 @@ def test_inside_tmux_an_app_without_a_recorded_bot_user_falls_back_to_the_token(
     exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun())
     assert calls[0]["GH_TOKEN"] == "github_pat_secret" and "NN_GITHUB_APP" not in calls[0]
     assert "nn-trial's App nn-trial has no recorded bot user, so this session uses mac-claude's token" in capsys.readouterr().err
+
+
+def test_inside_tmux_a_switch_that_broke_after_start_falls_back_to_the_token(paths, capsys):
+    give_nn_trial_an_app(paths)
+    (paths.github_app_folder / "nn-trial.pem").unlink()  # removed between the outer start and the run inside tmux
+    calls = []
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun())
+    assert calls[0]["GH_TOKEN"] == "github_pat_secret" and "NN_GITHUB_APP" not in calls[0]
+    assert "lacks nn-trial.pem or nn-trial.json" in capsys.readouterr().err
+
+
+def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, capsys):
+    give_nn_trial_an_app(paths)
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", lambda *args, **options: True)
+    main(["nn-trial", "mac-claude", "--dry-run"], paths=paths, run=RecordingRun())
+    out = json.loads(capsys.readouterr().out)
+    assert out["planned_actions"][0] == "write nn-trial's gh shim and record nn-trial's bot user"

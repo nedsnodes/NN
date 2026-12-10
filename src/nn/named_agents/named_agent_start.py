@@ -121,6 +121,7 @@ class NamedAgentStartResult:
     presets_written: bool
     tmux_command: list[str]
     git_author_written: bool = False
+    github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
 
 
 def build_named_agent_first_prompt(name: str) -> str:
@@ -237,7 +238,7 @@ def start_named_agent(
                 presets_written=presets_written,
                 git_author_written=git_author_written,
             )
-    return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command, git_author_written=git_author_written)
+    return NamedAgentStartResult(presets_written=presets_written, tmux_command=tmux_command, git_author_written=git_author_written, github_app_role=role)
 
 
 def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
@@ -393,7 +394,15 @@ def main(
                 git_author_needed=result.git_author_written,
             )
             output["planned_actions"] = (
-                ([f"set the git author of {paths.worktree(args.name)} to {args.account}"] if result.git_author_written else [])
+                (
+                    [
+                        f"write {args.name}'s gh shim and record {result.github_app_role}'s bot user"
+                        if result.github_app_role
+                        else f"set the git author of {paths.worktree(args.name)} to {args.account}"
+                    ]
+                    if result.git_author_written
+                    else []
+                )
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
                 + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
             )
