@@ -84,6 +84,7 @@ class FakeClaude:
         self.paths, self.returncode, self.calls, self.prompts = paths, returncode, [], []
         self.answer = answer
         self.compact_forks, self.compact_builds, self.build_tokens = compact_forks, False, build_tokens
+        self.environments: list[dict] = []
         self.count = 0
 
     def __call__(self, command, **options):
@@ -91,6 +92,7 @@ class FakeClaude:
             return subprocess.run(command, check=False, **options)
         assert command[0] == "claude"
         self.calls.append(command)
+        self.environments.append(options.get("env") or {})
         self.prompts.append(options.get("input"))
         self.count += 1
         session_id = f"session-{self.count}"
@@ -346,6 +348,24 @@ def test_ask_refuses_a_compacted_warm_session(paths, capsys):
     capsys.readouterr()
     assert ask(paths, run, "Which exit codes?") == 2
     assert "compacted the warm session" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
+
+
+def test_ask_refuses_an_answer_from_a_compacted_fork(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    run.compact_forks = True
+    capsys.readouterr()
+    assert ask(paths, run, "Which exit codes?") == 2
+    output = last_json(capsys)
+    assert "compacted this ask's fork" in output["reasons"][0] and "answer" not in output
+    assert not list(paths.fork_paths().project_dir(paths.home).glob("session-2.jsonl"))
+
+
+def test_every_expert_session_runs_with_auto_compaction_off(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    ask(paths, run, "Which exit codes?")
+    assert len(run.environments) == 2 and all(environment.get("DISABLE_AUTO_COMPACT") == "1" for environment in run.environments)
 
 
 def test_has_compact_boundary_skips_a_torn_line(tmp_path):

@@ -43,6 +43,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
     DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
     DOCUMENTATION_EXPERT_REFRESH_COMMAND,
+    EXPERT_ENVIRONMENT,
     DocumentationExpertError,
     DocumentationExpertPaths,
     Runner,
@@ -324,6 +325,7 @@ def main(
     clock: Callable[[], float] = time.time,
 ) -> int:
     args = build_documentation_expert_refresh_parser().parse_args(arguments)
+    environment = {**environment, **EXPERT_ENVIRONMENT}
     paths = paths or (DocumentationExpertPaths(home=args.home) if args.home else DocumentationExpertPaths())
     output: dict = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "reasons": [], "warnings": []}
     try:
