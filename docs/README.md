@@ -56,7 +56,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 
 | **Document** | **Summary** |
 | --- | --- |
-| [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) | Rung 1 separation of duties, two main GitHub Rulesets, mac-agy, fine-grained PATs, gh auth setup-git |
+| [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) | separation of duties enforced by GitHub, two main GitHub Rulesets, mac-agy, fine-grained PATs, gh auth setup-git |
 | [NN Machine Setup (Mac & ned-box)](./machine-setup.md) | Dual-machine topology (Mac + ned-box), canonical paths, per-worktree .venv/, and bootstrap order |
 | [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) | uv workflow commands, pyproject.toml (--import-mode=importlib), ruff TID251 + CI enforcement; where each kind of test runs (CI, ned-box batch jobs, canaries): [NN Test Systems\_\_hld](./test-systems__hld.md) |
 | [NN Setup Checklist](./setup-checklist.md) | Human-only upfront choices, repo + OAuth/MCP bootstrap flow, and sharp gotchas (links to nedsnodes/nn-gdocs) |

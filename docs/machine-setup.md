@@ -30,10 +30,10 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 
 1. **Base tools (both machines):** Install `git`, `gh`, `uv`, Python 3.12+, and the AI CLIs (`agy`, `claude`, `codex`).
 2. **Clone `nedsnodes/NN` on local disk (both machines):**
-   - `git clone https://github.com/nedsnodes/NN.git ~/NN && mkdir -p ~/NN-worktrees`
-   - Run `gh auth setup-git` once on each machine so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
+   1. `git clone https://github.com/nedsnodes/NN.git ~/NN && mkdir -p ~/NN-worktrees`
+   2. Run `gh auth setup-git` once on each machine so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
 3. **Install & copy `nn-gdocs` credentials:**
-   - On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
-   - On `ned-box`, clone `https://github.com/nedsnodes/nn-gdocs.git` to local disk, run `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`, copy `~/.config/nn-gdocs/` over SSH (`0700`/`0600`), and verify with `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status`.
+   1. On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
+   2. On `ned-box`, clone `https://github.com/nedsnodes/nn-gdocs.git` to local disk, run `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`, copy `~/.config/nn-gdocs/` over SSH (`0700`/`0600`), and verify with `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status`.
 4. **Provision GitHub agent tokens & verify:** Populate `~/.config/nn-github/<account>.token` (`0600`) and verify per-account identity (`GH_TOKEN=... gh api user --jq .login`) per [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).
 5. **Wire MCP per AI CLI:** Register `nn-gdocs-mcp` (and `approval_mode = "approve"` for Codex read/comment/suggest tools) per [NN Setup Checklist](./setup-checklist.md).

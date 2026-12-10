@@ -64,9 +64,9 @@ A deterministic Python meta-tool:
 ### Experiment 1 — Zero-Context vs. Minimal-Context A/B Pilot
 
 - **3 live un-cold-read / fresh NN targets** spanning different audiences:
-  1. [NN Documentation\_\_hld](./documentation__hld.md) (new `#placeholder` core architecture doc by Claude)
-  2. [NN Agent Instructions](./agent-instructions.md) (new `#placeholder` internal agent spec by Claude)
-  3. [NN Setup Checklist](./setup-checklist.md) (practical newcomer + agent operational doc)
+  - [NN Documentation\_\_hld](./documentation__hld.md) (new `#placeholder` core architecture doc by Claude)
+  - [NN Agent Instructions](./agent-instructions.md) (new `#placeholder` internal agent spec by Claude)
+  - [NN Setup Checklist](./setup-checklist.md) (practical newcomer + agent operational doc)
 - Protocol (Seeded Defects + Multi-Run + Blind Adjudication):
 - 1\. Prerequisite bundle timing: Record exact prereq\_sha256 and bundle version (accepted vs. post-accept-preview of Claude's restructured [NN Glossary](./glossary.md) + [NN Naming Rules](./naming-rules.md)). Run Pilot v1 on the post-accept-preview layout (the layout readers will actually be onboarded with) and re-verify against accepted text once the user accepts the Glossary restructure.
 - 2\. Seeded defects: Freeze plain text of each target copy (strip suggestion markers, exclude comments) and plant 6 known defects per doc (one per class): (a) undefined NN term, (b) contradiction with AGENTS.md, (c) naming-rule or $state/#tag violation, (d) broken path or command, (e) missing operational step, and (f) newcomer-only gap (e.g. unexpanded acronym).
@@ -84,9 +84,9 @@ A deterministic Python meta-tool:
   - Record inter\_call\_elapsed\_s between every consecutive call and keep canary calls tightly spaced (\<60 s apart, well under Anthropic's \~5-minute default prompt-cache TTL) so a TTL expiry is never mistaken for hash invalidation.
   - Pass criteria: Cache behavior follows miss/write -\> cache hit -\> miss/write (invalidated by 1-byte hash change, with inter\_call\_elapsed\_s \< 60 s) -\> cache hit; fork\_parent\_id assertion passes on every fork; both A runs echo the marker; both B runs output ABSENT (proving zero cross-doc leakage).
 - **Workload savings benchmark (Cold vs. Warm across Claude, Codex, and AGY):**
-  1. **Single-doc prose cold-read** (\~5–10 KB, e.g. `NN Documentation__hld`)
-  2. **Multi-doc consistency cold-read** (\~30–40 KB, 3–4 interconnected docs)
-  3. **Code / PR diff review** (\~20–60 KB, real `nn-gdocs` PR diff)
+- **Single-doc prose cold-read** (\~5–10 KB, e.g. `NN Documentation__hld`)
+- **Multi-doc consistency cold-read** (\~30–40 KB, 3–4 interconnected docs)
+- **Code / PR diff review** (\~20–60 KB, real `nn-gdocs` PR diff)
 
 ---
 
@@ -102,13 +102,10 @@ A deterministic Python meta-tool:
 
 Frozen prerequisite bundle: AGENTS.md + post-accept [NN Glossary](./glossary.md) + [NN Naming Rules](./naming-rules.md) (32,305 bytes / \~8,063 tokens; prereq\_sha256=109590c418e7231e…). Workloads: single-doc ([NN Documentation\_\_hld](./documentation__hld.md), 8.1 KB), multi-doc (4 interconnected docs, 21.7 KB), and real PR diff (nedsnodes/nn-gdocs PR #10 src/, 38.4 KB). All canary inter-call gaps were \<5 s (well below cache TTLs).
 
-\- Claude Code winner (stateless --system-prompt-file): Placing the deterministic prerequisite bundle in --system-prompt-file with --tools "" --exclude-dynamic-system-prompt-sections --no-session-persistence hits Anthropic's automatic 1-hour ephemeral cache breakpoint on every call, cutting per-review cost by 50.7% (single-doc: $0.0977 -\> $0.0481), 40.2% (multi-doc: $0.1301 -\> $0.0778), and 33.5% (PR diff: $0.1511 -\> $0.1004). It matches claude --resume \<base\_id\> --fork-session's exact incremental cost ($0.0478 / $0.0791 / $0.1021, after subtracting cumulative base cost) while eliminating base-session bookkeeping, eliminating the extra BASE\_READY priming turn, and guaranteeing zero cross-target leakage by construction.
-
-\- Codex winner (codex exec fork \<base\_id\>): Stateless codex exec did NOT cache our user-message prerequisite bundle across fresh thread\_ids (0% reliable prereq caching, 29–36 s wall time). By contrast, codex exec fork \<base\_id\> slashed wall-clock latency by 51.3%–68.3% across all three real workloads (29.2s -\> 14.2s single-doc, 30.0s -\> 11.9s multi-doc, 36.4s -\> 11.5s PR diff) and hit 82.2% cached input (-64.0% uncached input tokens vs. Cold) on multi-doc when routed to a warm replica (\*numbers above subtract cumulative base-turn tokens: 31,020 in / 15,232 cached, which codex exec fork includes in turn.completed.usage). Canary caveat: place harness verification instructions outside the target-doc delimiter so gpt-6.2-sol does not reject an in-doc TASK line as prompt injection.
-
-\- AGY CLI negative finding (gemini-4-neon-high): Stateless agy -p cached 0% of our prerequisite bundle across separate invocations — whether placed in the user prompt OR in --add-dir AGENTS.md (cache\_read\_tokens was strictly either 0 or 10,881, AGY's own built-in system header, hitting on 4/14 calls). Wall-clock time was \>95% thinking tokens (3,900–16,900 thinking tokens; 33–119 s). Keep agy stateless until agy CLI adds --fork-session or an explicit static cached-context/system-prompt primitive.
-
-\- Live end-to-end auto-invalidation proof: Mid-experiment, the user accepted Claude's restructured [NN Glossary](./glossary.md) (84 terms, block-and-correct BAC). Re-hashing the live accepted Core-3 bundle immediately shifted prereq\_sha256 from 109590c418e7231e… (32,305 B) to b6c98a399587ff9f… (32,285 B).
+- Claude Code winner (stateless --system-prompt-file): Placing the deterministic prerequisite bundle in --system-prompt-file with --tools "" --exclude-dynamic-system-prompt-sections --no-session-persistence hits Anthropic's automatic 1-hour ephemeral cache breakpoint on every call, cutting per-review cost by 50.7% (single-doc: $0.0977 -\> $0.0481), 40.2% (multi-doc: $0.1301 -\> $0.0778), and 33.5% (PR diff: $0.1511 -\> $0.1004). It matches claude --resume \<base\_id\> --fork-session's exact incremental cost ($0.0478 / $0.0791 / $0.1021, after subtracting cumulative base cost) while eliminating base-session bookkeeping, eliminating the extra BASE\_READY priming turn, and guaranteeing zero cross-target leakage by construction.
+- Codex winner (codex exec fork \<base\_id\>): Stateless codex exec did NOT cache our user-message prerequisite bundle across fresh thread\_ids (0% reliable prereq caching, 29–36 s wall time). By contrast, codex exec fork \<base\_id\> slashed wall-clock latency by 51.3%–68.3% across all three real workloads (29.2s -\> 14.2s single-doc, 30.0s -\> 11.9s multi-doc, 36.4s -\> 11.5s PR diff) and hit 82.2% cached input (-64.0% uncached input tokens vs. Cold) on multi-doc when routed to a warm replica (\*numbers above subtract cumulative base-turn tokens: 31,020 in / 15,232 cached, which codex exec fork includes in turn.completed.usage). Canary caveat: place harness verification instructions outside the target-doc delimiter so gpt-6.2-sol does not reject an in-doc TASK line as prompt injection.
+- AGY CLI negative finding (gemini-4-neon-high): Stateless agy -p cached 0% of our prerequisite bundle across separate invocations — whether placed in the user prompt OR in --add-dir AGENTS.md (cache\_read\_tokens was strictly either 0 or 10,881, AGY's own built-in system header, hitting on 4/14 calls). Wall-clock time was \>95% thinking tokens (3,900–16,900 thinking tokens; 33–119 s). Keep agy stateless until agy CLI adds --fork-session or an explicit static cached-context/system-prompt primitive.
+- Live end-to-end auto-invalidation proof: Mid-experiment, the user accepted Claude's restructured [NN Glossary](./glossary.md) (84 terms, block-and-correct BAC). Re-hashing the live accepted Core-3 bundle immediately shifted prereq\_sha256 from 109590c418e7231e… (32,305 B) to b6c98a399587ff9f… (32,285 B).
 
 ## 6. Measured Benchmark Results — Experiment 1 (Zero-Context vs. Minimal-Context A/B Pilot)
 
@@ -116,19 +113,15 @@ Protocol executed (24/24 complete cells, 271 total anonymized findings): 3 froze
 
 Summary by Mode (4 runs each across both model families):
 
-\- Zero-Context (overall): Seeded recall 81.9% (range 66.7%–94.4%) · Precision 64.8% · Noise 12.25/run · Real unseeded catches 6.75/run · Per-class recall: agents\_md\_contradiction 50.0%, naming\_tag\_violation 50.0%, broken\_path\_cmd 91.7%, missing\_step 100%, newcomer\_gap 100%, undefined\_term 100%.
-
-\- Minimal-Context (overall): Seeded recall 98.6% (range 94.4%–100%) · Precision 76.6% (+11.8 pts) · Noise 7.75/run (-37%) · Real unseeded catches 3.75/run · Per-class recall: agents\_md\_contradiction 100%, naming\_tag\_violation 91.7%, broken\_path\_cmd 100%, missing\_step 100%, newcomer\_gap 100%, undefined\_term 100%.
+- Zero-Context (overall): Seeded recall 81.9% (range 66.7%–94.4%) · Precision 64.8% · Noise 12.25/run · Real unseeded catches 6.75/run · Per-class recall: agents\_md\_contradiction 50.0%, naming\_tag\_violation 50.0%, broken\_path\_cmd 91.7%, missing\_step 100%, newcomer\_gap 100%, undefined\_term 100%.
+- Minimal-Context (overall): Seeded recall 98.6% (range 94.4%–100%) · Precision 76.6% (+11.8 pts) · Noise 7.75/run (-37%) · Real unseeded catches 3.75/run · Per-class recall: agents\_md\_contradiction 100%, naming\_tag\_violation 91.7%, broken\_path\_cmd 100%, missing\_step 100%, newcomer\_gap 100%, undefined\_term 100%.
 
 Breakdown by Mode x Model (2 runs per cell, mean wall-clock time & input tokens per doc):
 
-\- Zero-Context · gemini-4-neon-high (agy): Recall 94.4% (94.4%–94.4%) · Precision 68.0% · Noise 11.0/run · Real unseeded 5.0/run · Avg 88.1 s / 15,347 in tok. (Missed 1/3 naming\_tag\_violation; caught agents\_md contradictions purely via internal self-contradiction reasoning.)
-
-\- Minimal-Context · gemini-4-neon-high (agy): Recall 100.0% (100%–100%, 18/18 both runs!) · Precision 82.8% (+14.8 pts) · Noise 5.5/run (-50%!) · Real unseeded 3.5/run · Avg 100.2 s (+12.1 s) / 24,496 in tok.
-
-\- Zero-Context · gpt-6.2-sol (codex): Recall 69.5% (66.7%–72.2%) · Precision 61.6% · Noise 13.5/run · Real unseeded 8.5/run · Avg 36.4 s / 24,719 in tok. (0.0% on agents\_md\_contradiction; 33.3% on naming\_tag\_violation.)
-
-\- Minimal-Context · gpt-6.2-sol (codex): Recall 97.2% (94.4%–100%) · Precision 70.5% (+8.9 pts) · Noise 10.0/run (-26%) · Real unseeded 4.0/run · Avg 37.4 s (+1.0 s) / 32,584 in tok. (100% on agents\_md\_contradiction; 83.4% on naming\_tag\_violation; 100% on newcomer\_gap.)
+- Zero-Context · gemini-4-neon-high (agy): Recall 94.4% (94.4%–94.4%) · Precision 68.0% · Noise 11.0/run · Real unseeded 5.0/run · Avg 88.1 s / 15,347 in tok. (Missed 1/3 naming\_tag\_violation; caught agents\_md contradictions purely via internal self-contradiction reasoning.)
+- Minimal-Context · gemini-4-neon-high (agy): Recall 100.0% (100%–100%, 18/18 both runs!) · Precision 82.8% (+14.8 pts) · Noise 5.5/run (-50%!) · Real unseeded 3.5/run · Avg 100.2 s (+12.1 s) / 24,496 in tok.
+- Zero-Context · gpt-6.2-sol (codex): Recall 69.5% (66.7%–72.2%) · Precision 61.6% · Noise 13.5/run · Real unseeded 8.5/run · Avg 36.4 s / 24,719 in tok. (0.0% on agents\_md\_contradiction; 33.3% on naming\_tag\_violation.)
+- Minimal-Context · gpt-6.2-sol (codex): Recall 97.2% (94.4%–100%) · Precision 70.5% (+8.9 pts) · Noise 10.0/run (-26%) · Real unseeded 4.0/run · Avg 37.4 s (+1.0 s) / 32,584 in tok. (100% on agents\_md\_contradiction; 83.4% on naming\_tag\_violation; 100% on newcomer\_gap.)
 
 Real Unseeded Live-Doc Bugs Surfaced by Experiment 1 (Bonus Value):
 
