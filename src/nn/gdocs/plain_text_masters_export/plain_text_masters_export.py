@@ -41,6 +41,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN cold_read__answer_format__prompt": "src/nn/mini_agents/cold_read/cold_read__answer_format__prompt.md",
     "NN cold_read__defect_hunt__prompt": "src/nn/mini_agents/cold_read/cold_read__defect_hunt__prompt.md",
     "NN cold_read__fast_clarify__prompt": "src/nn/mini_agents/cold_read/cold_read__fast_clarify__prompt.md",
+    "NN failed_calls_digest__prompt": "src/nn/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
 }
 USER_APPROVAL_FILES = {".agents/skills/merge/SKILL.md"}
 

@@ -46,8 +46,12 @@ def _files(*names):
     return [{"id": f"id-{name}", "name": f"NN {name}__instructions"} for name in names]
 
 
-def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box"):
-    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname)
+def _clean_masters(repo_root, masters_paths, docs_account, run):
+    return {"output_state": "clean", "files": []}
+
+
+def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters):
+    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, masters_check=masters_check)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -221,3 +225,49 @@ def test_tool_level_doc_without_a_header_rule_exits_2_without_rewriting(tmp_path
     code, out = _run(paths, fake, ["--apply"], capsys)
     assert code == 2 and "no horizontal rule" in out["reasons"][0] and "NN ned-box Claude CLAUDE.md__instructions" in out["reasons"][0]
     assert copy.read_text() == "old\n"
+
+
+def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewritten(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    seen = []
+
+    def masters(repo_root, masters_paths, docs_account, run):
+        seen.append((repo_root, masters_paths.home, docs_account))
+        return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"]}
+
+    code, out = _run(paths, _NnGdocs([], {}), ["--apply"], capsys, masters_check=masters)
+    assert seen == [(tmp_path / "NN", tmp_path, "claude")]
+    assert code == 1 and out["findings"] == [{"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")}]
+    assert "open a PR" in out["reasons"][0] and out["fixed"] == []
+
+
+def test_a_failed_masters_check_exits_2_and_says_what_was_rewritten(tmp_path, capsys):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+
+    def masters(repo_root, masters_paths, docs_account, run):
+        raise PlainTextMastersError("NN merge SKILL.md__instructions has pending suggestions")
+
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys, masters_check=masters)
+    assert code == 2 and "plain_text_masters_export --check failed: NN merge SKILL.md__instructions has pending suggestions" in out["reasons"][0]
+    assert "already rewritten" in out["reasons"][0]
+
+
+def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
+    from nn.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"files": []}), stderr="")
+
+    paths = MastersPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": "F"}))
+    with pytest.raises(PlainTextMastersError, match="no doc titled"):
+        check_plain_text_masters(tmp_path / "NN", paths, "claude", run)
+    assert calls[0][3:] == ["list-folder", "F"]

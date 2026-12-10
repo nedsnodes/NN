@@ -15,6 +15,10 @@ AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the name
 doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
 isn't there yet is listed under "unchecked", not as a finding.
 
+It also runs plain_text_masters_export --check against ned-box's main checkout (~/NN): each mini-agent prompt and
+skill file that differs from its plain-text master is a plain_text_master_drift finding. --apply never rewrites
+those, since they reach main only through a reviewed PR.
+
 With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
 Mac copies are only reported: the Mac exports its own. It runs only on ned-box: its paths are ned-box's (the Mac's
 copies arrive through mac-state), so on another host it would compare, and with --apply overwrite, the wrong files.
@@ -36,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.gdocs.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError, export_plain_text_masters
 from nn.named_agents.named_agent_create import strip_google_markdown_escapes
 
 _TOOL_NAME = "instructions_export_drift_check"
@@ -52,6 +57,11 @@ MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
+MastersCheck = Callable[[Path, MastersPaths, str, Runner], dict[str, Any]]
+
+
+def check_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner) -> dict[str, Any]:
+    return export_plain_text_masters(repo_root, paths, docs_account, run, check=True)
 
 
 NED_BOX_HOSTNAME = "ned-box"
@@ -80,6 +90,10 @@ class DriftPaths:
     @property
     def nn_gdocs(self) -> Path:
         return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+
+    @property
+    def nn_main_checkout(self) -> Path:
+        return self.home / "NN"
 
 
 def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
@@ -134,7 +148,9 @@ def write_atomically_keeping_previous(path: Path, text: str) -> None:
     os.replace(tmp.name, path)
 
 
-def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: Runner, apply: bool) -> dict[str, Any]:
+def check_instructions_export_drift(
+    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck = check_plain_text_masters
+) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -179,6 +195,12 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
             if apply and machine == "ned-box":
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
+    try:
+        masters = masters_check(paths.nn_main_checkout, MastersPaths(home=paths.home), docs_account, run)
+    except PlainTextMastersError as error:
+        done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
+        raise DriftCheckError(f"plain_text_masters_export --check failed: {error}{done}") from error
+    findings.extend({"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(paths.nn_main_checkout / relative)} for relative in masters["files"])
     return {
         "output_state": "drift" if findings else "clean",
         "dry_run": not apply,
@@ -192,6 +214,11 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
 
 
 def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
+    if finding["kind"] == "plain_text_master_drift":
+        return (
+            f"{finding['file']} differs from its plain-text master; if the master is newer, run "
+            "'uv run python -m nn.gdocs.plain_text_masters_export' in a worktree and open a PR (never with --apply here)"
+        )
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
@@ -208,7 +235,11 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
 
 
 def run_instructions_export_drift_check_cli(
-    argv: list[str] | None = None, paths: DriftPaths | None = None, run: Runner = subprocess.run, hostname: Callable[[], str] = socket.gethostname
+    argv: list[str] | None = None,
+    paths: DriftPaths | None = None,
+    run: Runner = subprocess.run,
+    hostname: Callable[[], str] = socket.gethostname,
+    masters_check: MastersCheck = check_plain_text_masters,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.instructions_export_drift_check",
@@ -231,7 +262,7 @@ def run_instructions_export_drift_check_cli(
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
     try:
-        result = check_instructions_export_drift(paths or DriftPaths(), args.docs_account, run, args.apply)
+        result = check_instructions_export_drift(paths or DriftPaths(), args.docs_account, run, args.apply, masters_check)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
