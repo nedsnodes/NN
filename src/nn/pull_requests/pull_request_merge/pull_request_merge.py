@@ -12,7 +12,9 @@ nn-merge, with a token minted for this run) or as the account whose token is in
     2026-12-10). No reviewer's latest review asks for changes. Besides
     nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
-  - changes to merge gate files also have nedlern's approval of the head commit.
+  - changes to merge gate files also have an approval of the head commit from an
+    agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS);
+    no person approves by hand (the user, 2026-12-10).
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
@@ -42,7 +44,7 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
-# Changes here need nedlern's approval too: the merge tool, CI, the merge skill, and the review tool whose approval is
+# Changes here also need an approval from another model family (GATE_FILE_OTHER_FAMILY_APPROVERS): the merge tool, CI, the merge skill, and the review tool whose approval is
 # the only one that counts, with the mini-agent runner, recipe and token minter it depends on.
 GATE_FILE_PREFIXES = (
     ".github/",
@@ -60,6 +62,9 @@ GATE_FILE_PREFIXES = (
 )
 # The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
+# nn-review1's reviewer is a Claude model, so a gate change also needs one of these: agents of other model families
+# (Gemini, GPT). The stand-in until code-review-manager's review-and-release design replaces it.
+GATE_FILE_OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.pull_requests.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
@@ -158,8 +163,11 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
-    if gate_files and "nedlern" not in approvers:
-        blockers.append(f"nedlern must approve head {head[:7]} for changes to gate files: {', '.join(gate_files)}")
+    if gate_files and not set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers):
+        blockers.append(
+            f"changes to gate files need an approval of head {head[:7]} from another model family "
+            f"({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: {', '.join(gate_files)}"
+        )
     return blockers
 
 

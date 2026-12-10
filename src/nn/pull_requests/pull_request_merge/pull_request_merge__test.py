@@ -443,13 +443,16 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
     ("owner_reviews", "expected"),
     [
         ([], "blocked"),
-        ([review("nedlern", "APPROVED", commit="b" * 40)], "blocked"),
-        ([review("nedlern", "APPROVED", association="NONE")], "blocked"),
-        ([review("nedlern", "APPROVED"), review("nedlern", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
-        ([review("nedlern", "APPROVED", association="OWNER")], "merged"),
+        ([review("nedlern", "APPROVED", association="OWNER")], "blocked"),  # no person approves by hand
+        ([review("nn-claude", "APPROVED")], "blocked"),  # the same model family as nn-review1
+        ([review("nn-agy", "APPROVED", commit="b" * 40)], "blocked"),
+        ([review("nn-agy", "APPROVED", association="NONE")], "blocked"),
+        ([review("nn-agy", "APPROVED"), review("nn-agy", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
+        ([review("nn-agy", "APPROVED")], "merged"),
+        ([review("nn-codex", "APPROVED")], "merged"),
     ],
 )
-def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected):
+def test_gate_changes_need_a_current_approval_from_another_model_family(owner_reviews, expected):
     files = [".github/workflows/ci.yml", "src/nn/pull_requests/pull_request_merge/__main__.py"]
     gh = FakeGh({**pr(), "changed_files": 2}, [review(BOT, "APPROVED"), *owner_reviews], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "moved.yml", "previous_filename": files[0]}], [{"filename": files[1]}]]
@@ -460,7 +463,7 @@ def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected)
     assert any("--paginate" in args and "files?per_page=100" in args[-1] for args, _ in gh.calls)
     if expected == "blocked":
         assert not result.changed
-        assert "nedlern must approve head" in result.reasons[0]
+        assert "from another model family" in result.reasons[0]
         assert all(path in result.reasons[0] for path in files)
 
 
@@ -503,15 +506,15 @@ def test_failed_changed_file_lookup_prevents_merge():
     ],
 )
 def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
-    # nn-review1's approval is the only one that counts, so weakening the reviewer needs nedlern's approval too.
+    # nn-review1's approval is the only one that counts, so weakening the reviewer needs another model family's approval too.
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
-    assert result.output_state == "blocked" and "nedlern must approve head" in result.reasons[0] and path in result.reasons[0]
+    assert result.output_state == "blocked" and "from another model family" in result.reasons[0] and path in result.reasons[0]
 
 
 def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
-    # A change to anything the merge or review tool runs needs nedlern's approval, so this list must stay complete.
+    # A change to anything the merge or review tool runs needs another model family's approval, so this list must stay complete.
     code = (
         "import sys, pathlib\n"
         "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
