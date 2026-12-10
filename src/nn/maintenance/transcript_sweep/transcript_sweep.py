@@ -54,8 +54,12 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _GUARDED_FILE = re.compile(
     r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
 )
-_FILE_WRITE = re.compile(
-    r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S|\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
+# A redirect to a file; one to /dev/null or another fd writes nothing.
+_REDIRECT = re.compile(r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S")
+# A command passed as a quoted string, whose quoted > is a real redirect.
+_QUOTED_SHELL = re.compile(r"\bssh\b|\b(ba|z)?sh\s+-c\b")
+_WRITE_VERB = re.compile(
+    r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
 _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
 # A shell command run inside an NN worktree that writes a source file there (a heredoc patch or append) is the
@@ -72,7 +76,7 @@ _GATE_APP_USE = re.compile(
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # A gh call that only reads: any -X or --method is GET, and no field or --input turns it into a POST.
 _GH_SUBCOMMAND = re.compile(r"\bgh\s+([\w-]+)")
-_GH_API_WRITE = re.compile(r"\s(-X|--method)[ =]?\s*(?!GET\b)[A-Za-z]|\s(-f|-F|--field|--raw-field|--input)\b")
+_GH_API_WRITE = re.compile(r"\s(-X|--method)(?![ =]?\s*GET\b)|\s(-f|-F|--field|--raw-field|--input)\b")
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
 # The user rejected the call in the prompt: a choice, not a permission rule.
@@ -190,9 +194,19 @@ def _gh_calls_only_read(line: str) -> bool:
     return not any(_GH_API_WRITE.search(re.split(r"[|;&]", part, maxsplit=1)[0]) for part in line.split("gh api")[1:])
 
 
+def _command_lines(command: str) -> list[str]:
+    """A command's lines without heredoc bodies or long quoted strings, each backslash-continued line joined into one."""
+    return [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).replace("\\\n", " ").splitlines()]
+
+
+def _writes_file(line: str) -> bool:
+    """Whether a command line writes a file. Quoted text is a pattern or message, unless the line runs it as a command."""
+    return bool(_WRITE_VERB.search(line) or _REDIRECT.search(line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)))
+
+
 def _gate_app_lines(command: str) -> list[str]:
     """Command lines that mint a merge-gate App token or read its key outside the gate's tools."""
-    lines = [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).splitlines()]
+    lines = _command_lines(command)
     return [line for line in lines if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
 
 
@@ -222,7 +236,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     command = str(tool_input.get("command") or "")
     if not command:
         return found
-    lines = [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).splitlines()]
+    lines = _command_lines(command)
     gate_lines = _gate_app_lines(command)
     for line in lines:
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
@@ -230,8 +244,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge token used outside pull_request_merge")
         if line in gate_lines and not _is_gate_app_read(line):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
-        # Quoted text is a pattern or message, so a > inside it is no redirect.
-        if _GUARDED_FILE.search(line) and _FILE_WRITE.search(_QUOTED.sub('""', line)):
+        if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
     if "entry-post" not in command:

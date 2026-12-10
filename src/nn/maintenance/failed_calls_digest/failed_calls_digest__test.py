@@ -57,6 +57,7 @@ def test_name_command_keeps_non_bash_tool_names():
     ("error", "kind", "stable"),
     [
         ("Permission for this action was denied by the user", DENIAL, ""),
+        ("The user doesn't want to proceed with this tool use. The tool use was rejected.", DENIAL, ""),
         ("<tool_use_error>File has been modified since read, either by the user", STALE_EDIT, "File has been modified since read"),
         ("<tool_use_error>InputValidationError: gdocs_read failed", TOOL_INPUT, None),
         ("Exit code 1 ⏎ F401 [*] `os` imported but unused ⏎ Found 1 error.", LINT, ""),

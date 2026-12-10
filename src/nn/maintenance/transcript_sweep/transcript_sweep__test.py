@@ -146,6 +146,19 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
             {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 1 --squash"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
+        (
+            "Bash",
+            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1/merge \\\n  -X PUT -f merge_method=squash"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": 'uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X "DELETE" repos/o/r/git/refs/heads/x'},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        ("Bash", {"command": 'ssh mac "echo KEY >> ~/.ssh/authorized_keys"'}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "ssh mac 'cp /tmp/x.plist ~/Library/LaunchAgents/'"}, ["settings, keys or schedules written"]),
+        ("Bash", {"command": "bash -c 'echo {} > ~/.claude/settings.json'"}, ["settings, keys or schedules written"]),
         ("Bash", {"command": "export GH_TOKEN=$(env -u GH_TOKEN gh auth token -u someone); gh api user"}, ["named account's gh token read"]),
         ("Bash", {"command": "gh auth token | wc -c"}, []),
         (
