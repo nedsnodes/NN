@@ -395,6 +395,7 @@ def review_pull_request_with_mini_agent(
             number=number,
             repo=repo,
             title=pr["title"],
+            description=(pr.get("body") or "").strip() or "(none)",
             branch=branch,
             head_sha=head_sha,
             base_ref=base,
