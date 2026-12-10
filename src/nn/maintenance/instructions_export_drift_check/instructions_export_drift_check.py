@@ -15,8 +15,9 @@ AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the name
 doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
 isn't there yet is listed under "unchecked", not as a finding.
 
-It also runs plain_text_masters_export --check against ned-box's main checkout (~/NN): each mini-agent prompt and
-skill file that differs from its plain-text master is a plain_text_master_drift finding. --apply never rewrites
+It also runs plain_text_masters_export --check against ned-box's main checkouts of NN (~/NN) and nn-gdocs
+(~/Projects/nn-gdocs): each prompt, skill or tool-instructions file that differs from its plain-text master is a
+plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
 With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
@@ -57,11 +58,11 @@ MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
-MastersCheck = Callable[[Path, MastersPaths, str, Runner], dict[str, Any]]
+MastersCheck = Callable[[str, Path, MastersPaths, str, Runner], dict[str, Any]]
 
 
-def check_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner) -> dict[str, Any]:
-    return export_plain_text_masters(repo_root, paths, docs_account, run, check=True)
+def check_plain_text_masters(repo: str, repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner) -> dict[str, Any]:
+    return export_plain_text_masters(repo_root, paths, docs_account, run, check=True, repo=repo)
 
 
 NED_BOX_HOSTNAME = "ned-box"
@@ -94,6 +95,15 @@ class DriftPaths:
     @property
     def nn_main_checkout(self) -> Path:
         return self.home / "NN"
+
+    @property
+    def nn_gdocs_main_checkout(self) -> Path:
+        return self.home / "Projects" / "nn-gdocs"
+
+    @property
+    def main_checkouts(self) -> dict[str, Path]:
+        """Repo name (as plain_text_masters_export's --repo names it) -> ned-box's main checkout of it."""
+        return {"NN": self.nn_main_checkout, "nn-gdocs": self.nn_gdocs_main_checkout}
 
 
 def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
@@ -195,17 +205,18 @@ def check_instructions_export_drift(
             if apply and machine == "ned-box":
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
-    masters_error = None
-    try:
-        masters = masters_check(paths.nn_main_checkout, MastersPaths(home=paths.home), docs_account, run)
-        findings.extend(
-            {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(paths.nn_main_checkout / relative)} for relative in masters["files"]
-        )
-    except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
-        masters_error = f"plain_text_masters_export --check failed, so the prompt and skill files went unchecked: {error}"
-    reasons = [_finding_reason(finding, apply) for finding in findings] + ([masters_error] if masters_error else [])
+    masters_errors = []
+    for repo, root in paths.main_checkouts.items():
+        try:
+            masters = masters_check(repo, root, MastersPaths(home=paths.home), docs_account, run)
+            findings.extend(
+                {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": repo, "file": str(root / relative)} for relative in masters["files"]
+            )
+        except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
+            masters_errors.append(f"plain_text_masters_export --check --repo {repo} failed, so {repo}'s plain-text master files went unchecked: {error}")
+    reasons = [_finding_reason(finding, apply) for finding in findings] + masters_errors
     return {
-        "output_state": "error" if masters_error else "drift" if findings else "clean",
+        "output_state": "error" if masters_errors else "drift" if findings else "clean",
         "dry_run": not apply,
         "changed": bool(fixed),
         "checked_agents": checked,
@@ -220,7 +231,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            "the master is newer, run 'uv run python -m nn.gdocs.plain_text_masters_export' in a worktree and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {finding['repo']}' from a worktree of {finding['repo']} and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )
