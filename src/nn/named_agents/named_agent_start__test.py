@@ -572,3 +572,4 @@ def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, cap
     main(["nn-trial", "mac-claude", "--dry-run"], paths=paths, run=RecordingRun())
     out = json.loads(capsys.readouterr().out)
     assert out["planned_actions"][0] == "write nn-trial's gh shim and record nn-trial's bot user"
+    assert out["github_app_role"] == "nn-trial"

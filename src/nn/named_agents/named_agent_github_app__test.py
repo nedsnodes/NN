@@ -245,3 +245,13 @@ def test_a_bot_user_lookup_that_cant_run_writes_nothing(folders, monkeypatch, fa
 def test_the_helper_module_refuses_to_run_on_its_own():
     done = subprocess.run([sys.executable, "-m", "nn.named_agents.named_agent_github_app"], check=False, capture_output=True, text=True)
     assert done.returncode == 2 and done.stderr.startswith("named_agent_github_app: ") and "named_agent_start" in done.stderr
+
+
+def test_credential_cli_turns_an_unexpected_error_into_one_line_and_exit_2(monkeypatch):
+    def broken(role, cache):
+        raise AttributeError("'NoneType' object has no attribute 'get'")
+
+    monkeypatch.setattr(named_agent_git_credential, "mint_cached_github_token", broken)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code = named_agent_git_credential.main([ROLE, "cache", "get"], io.StringIO("protocol=https\nhost=github.com\n\n"), stdout, stderr)
+    assert code == 2 and stdout.getvalue() == "" and stderr.getvalue().startswith("named_agent_git_credential: failed (AttributeError")

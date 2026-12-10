@@ -381,7 +381,8 @@ def main(
                 reasons=[str(error)],
             )
             return print_named_agent_start_output(output, f"error: {error}")
-        output.update(output_state="started", changed=True, tmux_command=result.tmux_command)
+        # For an agent switched to its GitHub App, git_author_* means its gh shim and bot user (named_agent_github_app.py).
+        output.update(output_state="started", changed=True, tmux_command=result.tmux_command, github_app_role=result.github_app_role)
         if not args.dry_run:
             output.update(
                 presets_written=result.presets_written,
