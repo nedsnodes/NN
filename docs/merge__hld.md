@@ -1,22 +1,22 @@
-Index: [NN Home](./README.md) (this doc exports to docs/merge\_\_hld.md) · Owner: merge-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/merge\_\_hld.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Builds: NN's merge system: the local gate script, the merge tool (pull\_request\_merge), the rulesets on main, and the scheduled merge job.
 
 Runbooks: none yet.
 
-Related: [NN Git & GitHub Rules](./git-and-github-rules.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Code Review\_\_hld](./code-review__hld.md) · [NN Documentation\_\_hld](./documentation__hld.md)
+Related: NN Git & GitHub Rules · [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) · NN Code Review\_\_hld · NN Code Review and Release\_\_hld (Drive only) · [NN Documentation\_\_hld](./documentation__hld.md)
 
 ---
 
-This page covers how an NN code change gets from an agent's branch onto main: its states, who or what moves it, the one gate at GitHub, and send-backs. It doesn't cover how to review code ([NN Code Review\_\_hld](./code-review__hld.md)) or how accounts and tokens are provisioned ([NN GitHub Identities & Permissions](./github-identities-and-permissions.md)). Parts are marked #live (runs today) or #aspirational (target); almost all of the state machine is #aspirational.
+This page covers how an NN code change gets from an agent's branch onto main: its states, who or what moves it, the one gate at GitHub, and send-backs. It doesn't cover how to review code ([NN Code Review\_\_hld](./code-review__hld.md)) or how accounts, Apps and tokens are provisioned ([NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md)). Parts are marked #live (runs today) or #aspirational (target); almost all of the state machine is #aspirational.
 
 ## 1. Goal and Principles
 
-Goal: every change that reaches main is formatted, linted, tested, approved by a reviewer from another model family under another account, and is exactly the commit that was reviewed, at the lowest total NN-cost.
+Goal: every change that reaches main is formatted, linted, tested, approved by the review tool (and, for gate files, by an agent of another model family), and is exactly the commit that was reviewed, at the lowest total NN-cost.
 
-1\. Our system owns the process. A change moves through a small state machine (§2) driven by NN's own tools and named agents. The rules for approval, green and cross-family review live in our code, where we can read, test and change them.
+1\. Our system owns the process. A change moves through a small state machine (§2) driven by NN's own tools and named agents. The rules for approval, green and the gate files' second-family review live in our code, where we can read, test and change them.
 
-2\. GitHub is storage plus one simple gate. It stores the PRs, reviews, labels and CI results our tools read, and enforces one rule: only ned-review-merge, whose token only the merge tool loads, can update main. GitHub is complex and sometimes goes down, so we depend on as few of its rules as we can.
+2\. GitHub is storage plus one simple gate. It stores the PRs, reviews, labels and CI results our tools read, and enforces one rule: only the nn-merge App, whose token only the merge tool mints, can update main (besides the user's admin bypass). GitHub is complex and sometimes goes down, so we depend on as few of its rules as we can.
 
 3\. Minimize total cost over days 1 to 999. Review and testing serialize, so a step that runs on every PR must be cheap, and a rare failure with a cheap fix doesn't earn a guard (2-Condition Guard Rule).
 
@@ -28,9 +28,9 @@ Goal: every change that reaches main is formatted, linted, tested, approved by a
 
 A change is one PR. Its state is not stored anywhere new: the merge tool computes it each run from facts GitHub already holds (draft flag, label, reviews, CI result and mergeable for the head commit).
 
-The merge rule (#live): a PR merges only when its author and a reviewer from another model family agree, and only through pull\_request\_merge ([AGENTS.md](https://github.com/nedsnodes/NN/blob/main/AGENTS.md), [NN Git & GitHub Rules](./git-and-github-rules.md)). A relayed instruction is not an approval. No PR waits for the user's per-PR yes (user, 2026-12-08: "You don't need to ask me about any merges. I approve at the GDOC level.").
+The merge rule (#live): a PR merges only through pull\_request\_merge, as the nn-merge App, once the review tool's App nn-review1 has approved its head commit and CI is green; a gate-file PR also needs an approval of the head from an agent of another model family (§2.3). A relayed instruction is not an approval. No PR waits for the user's yes, gate-file PRs included (the user, 2026-12-08: "You don't need to ask me about any merges. I approve at the GDOC level."; 2026-12-10: a PR that has passed review merges without asking).
 
-Today (#live): after a cross-family approval, the interactive author agent runs pull\_request\_merge by hand. Target (#aspirational): only the scheduled merge job (§2.4) runs it, and hand runs stop once the job is installed. The rest of §2 describes the target.
+Today (#live): once those approvals are in, the interactive author agent runs pull\_request\_merge --app nn-merge by hand. Target (#aspirational): only the scheduled merge job (§2.4) runs it, and hand runs stop once the job is installed. The rest of §2 describes the target.
 
 ### 2.1 States (#aspirational)
 
@@ -40,7 +40,7 @@ A state is a fact about the PR. The tool checks these rules in order, and the fi
 
 \| --- \| --- \| --- \|
 
-\| 1 \| $pull\_request\_merged \| End state: squash-merged to main by ned-review-merge \|
+\| 1 \| $pull\_request\_merged \| End state: squash-merged to main by nn-merge \|
 
 \| 2 \| $pull\_request\_closed \| End state: closed without merging \|
 
@@ -54,7 +54,7 @@ A state is a fact about the PR. The tool checks these rules in order, and the fi
 
 \| 7 \| $pull\_request\_ready \| Green, no conflict, and the gate-files rule met \|
 
-\| 8 \| $pull\_request\_approved \| Anything else: CI pending or failed, mergeable null or false, or waiting on nedlern's gate-file approval \|
+\| 8 \| $pull\_request\_approved \| Anything else: CI pending or failed, mergeable null or false, or a gate-file PR waiting on its second-family approval \|
 
 ### 2.2 Transitions (#aspirational)
 
@@ -66,7 +66,7 @@ A state is a fact about the PR. The tool checks these rules in order, and the fi
 
 \| $pull\_request\_drafting → $pull\_request\_in\_review \| Author marks it ready and adds the label ("merge when approved and green": intent, never authorization) \|
 
-\| $pull\_request\_in\_review → $pull\_request\_approved \| Reviewer of another family posts an APPROVED review of the head SHA \|
+\| $pull\_request\_in\_review → $pull\_request\_approved \| nn-review1 posts an APPROVED review of the head SHA (for a gate-file PR, an agent of another family approves it too) \|
 
 \| $pull\_request\_approved → $pull\_request\_ready \| Computed: CI turns green and mergeable is known \|
 
@@ -82,19 +82,19 @@ A state is a fact about the PR. The tool checks these rules in order, and the fi
 
 Only named agents and the merge job move a change between states. Subagents (headless reviewers, fix-round helpers, mini-agents) report to the named agent that started them, and that agent acts under its own token. A subagent never touches the label, posts an approval, closes a PR or calls the merge tool.
 
-### 2.3 What our system checks (#aspirational)
+### 2.3 What our system checks
 
-pull\_request\_merge checks these itself; they replace rules in the GitHub rulesets (§3).
+pull\_request\_merge checks these itself; they replace rules in the GitHub rulesets (§3). Reviews that count, stale approvals, the gate-files rule and green are #live; the rest is #aspirational.
 
-- Reviews that count: only decisive reviews (APPROVED, CHANGES\_REQUESTED, DISMISSED) from accounts in the account-to-family map (§4). COMMENTED and PENDING reviews and reviews by unmapped accounts are ignored. Each account's latest decisive review is the one that counts. If the PR's author is unmapped, the tool fails closed ($fatal\_error).
-- Approved: an account other than the author's, of a different model family, has APPROVED the current head SHA as its latest decisive review; that account did not push the head commit; and no account's latest decisive review is CHANGES\_REQUESTED. A CHANGES\_REQUESTED on the head SHA sends the PR back; one on an older SHA means not approved, so the tool waits for that reviewer to review again.
-- Pusher: the account that pushed the head commit comes from GitHub's repository activity API (GET /repos/nedsnodes/\<repo\>/activity?ref=refs/heads/\<branch\>): the actor of the push whose after SHA equals the head SHA. The commit's author or committer never stands in for it. If no such push is found, the tool fails closed ($fatal\_error).
+- Reviews that count: an approval counts only from the review tool's App, nn-review1\[bot\] (user type Bot, so an account can't claim its login), as its latest review of the head commit. Besides nn-review1, only reviews by the repo's owner, org members and collaborators count, since on a public repo anyone can leave a review; any of them whose latest review asks for changes blocks.
+- Stale approvals: nn-review1's approval binds to the head and the base branch through the marker on its review's last line. A missing, dismissed or older-head approval, or a marker naming another base (a stacked PR retargeted onto main), blocks until the review tool reviews again.
+- Pusher (#aspirational, for a gate file's second-family approver): the account that pushed the head commit comes from GitHub's repository activity API (GET /repos/nedsnodes/\<repo\>/activity?ref=refs/heads/\<branch\>): the actor of the push whose after SHA equals the head SHA. The commit's author or committer never stands in for it. If no such push is found, the tool fails closed ($fatal\_error).
 - Green: the CI check lint-and-test concluded success on the head SHA. Any other conclusion (skipped, neutral, cancelled, failure) is not green. Other checks don't count.
 - No conflict: mergeable is true. If it is null, wait.
-- Gate-files rule: a PR that changes pull\_request\_merge, .github/ or the rulesets also needs nedlern's APPROVED review of the head SHA, so a PR can't weaken its own gate unnoticed. #aspirational: enforced in pull\_request\_merge's code.
+- Gate-files rule: a PR that changes a gate file (GATE\_FILE\_PREFIXES in pull\_request\_merge: .github/, the merge skill, the merge and review tools, the code\_review recipe, mini\_agent\_start, the GitHub token code, and the modules they import) also needs an APPROVED review of the head from an agent of another model family than the review tool's Claude, today nn-agy or nn-codex (GATE\_FILE\_OTHER\_FAMILY\_APPROVERS), so a PR can't weaken its own gate unnoticed. No person approves by hand (the user, 2026-12-10). Rulesets aren't files: changing them is an admin action the user takes.
 - Main is green: if main's latest CI result failed, merge nothing and alert the user.
 
-The job runs pull\_request\_merge from its own private clone, hard-reset to origin/main on each run, never from the PR's branch, so a PR can't change the checks that judge it.
+The job runs pull\_request\_merge as the review-and-merge Unix user (§4), from its own private clone, hard-reset to origin/main on each run, never from the PR's branch, so a PR can't change the checks that judge it.
 
 ### 2.4 The merge job (#aspirational)
 
@@ -120,7 +120,7 @@ Every 5 minutes the merge job (plain code, no model) takes a single-flight lock 
 
 \| $check\_pending (CI running, or mergeable null) \| Wait; alert the user after 60 minutes pending \|
 
-\| $needs\_owner\_approval (gate files) \| Wait; tell the user once per head SHA \|
+\| blocked: a gate-file PR without its second-family approval \| Wait; tell the author once per head SHA \|
 
 \| $sha\_mismatch (head moved) \| Wait; re-read next run \|
 
@@ -130,7 +130,7 @@ Every 5 minutes the merge job (plain code, no model) takes a single-flight lock 
 
 Alerts: every alert for the user becomes a task in NN User Tasks (open question 9).
 
-Send-back: the job posts the reason as a PR comment as ned-review-merge, removes the label, and posts an entry to the shared agent scratchpad addressed to the author (--to \<agent\>, the agent the author's account maps to), falling back to nn-leader, at most once per (PR, head SHA, failure kind).
+Send-back: the job posts the reason as a PR comment as nn-merge, removes the label, and posts an entry to the shared agent scratchpad addressed to the author (--to \<agent\>, the agent the author's account maps to), falling back to nn-leader, at most once per (PR, head SHA, failure kind).
 
 Waiting: the author's session checks the PR every few minutes until it merges or comes back, and tells nn-leader if it is approved and green but unmerged after an hour.
 
@@ -142,7 +142,7 @@ The Target ownership column is where each concern lives after the cutover (§6).
 
 \| --- \| --- \| --- \|
 
-\| Only ned-review-merge (and the user, for emergencies) updates main \| GitHub ruleset (kept) \| The one simple gate \|
+\| Only nn-merge (and the user, for emergencies) updates main \| GitHub ruleset (kept) \| The one simple gate \|
 
 \| Block force pushes and deletion of main \| GitHub ruleset (kept) \| Same ruleset \|
 
@@ -152,7 +152,7 @@ The Target ownership column is where each concern lives after the cutover (§6).
 
 \| Run CI \| GitHub Actions (kept) \| Our tool reads the result; it is not a required check \|
 
-\| Required approving review \| Our system (§2.3) \| In GitHub until the cutover \|
+\| Required approving review \| Our system (§2.3) \| In GitHub until the cutover; GitHub counts nn-review1's approval only because the App holds Contents: write (tested on nedsnodes/nn-canary) \|
 
 \| Required status checks \| Our system (§2.3) \| In GitHub until the cutover \|
 
@@ -160,29 +160,29 @@ The Target ownership column is where each concern lives after the cutover (§6).
 
 \| Approval of the most recent push \| Our system: the approver did not push the head commit (activity API) \| In GitHub until the cutover \|
 
-\| CODEOWNERS on gate files \| Our system: gate-files rule \| In GitHub until the cutover \|
+\| CODEOWNERS on gate files \| Our system: gate-files rule (a second family's approval) \| In GitHub until the cutover \|
 
-\| Cross-family approval, conflict and main-is-green checks \| Our system \| GitHub can't see model families \|
+\| Second-family approval on gate files, conflict and main-is-green checks \| Our system \| GitHub can't see model families \|
 
 \| Delete head branch after merge \| GitHub repo setting (kept, optional) \| Off today; pull\_request\_merge deletes the branch by API, which closes a stacked child PR, so the child is retargeted first (NN Git & GitHub Rules §1) \|
 
-So the two rulesets in [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
+So the two rulesets (recorded in [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md)) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
 
 - Rules: update, non\_fast\_forward and deletion on main.
-- Bypass: ned-review-merge in pull-requests-only mode, and the user as org admin, always.
+- Bypass: the nn-merge App in pull-request-only mode (set on 2026-12-10, per NN PR 98), and the user as org admin, always.
 - Agents hold Write only, so they can push branches and open PRs but can't update main.
-- The bypass list is recorded in [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).
+- The bypass list is recorded in [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md).
 
 ## 4. Identities and the Boundary
 
-Everything on a machine runs as one Unix user; agents don't get separate OS users or VMs. The boundary is:
+Each actor has its own GitHub identity, so every push, review and merge shows who did it: agents use their own accounts (nn-claude, nn-agy, nn-codex), the review tool posts as the App nn-review1, and pull\_request\_merge merges as the App nn-merge. Both Apps belong to the nedsnodes organization. Each tool mints a one-hour token per run with github\_token\_mint, narrowed to the PR's repository: the merge tool gets contents write, pull requests write and checks read; the review tool gets contents read and pull requests write. The boundary is:
 
-- Each agent or agent type uses its own GitHub token, so every push, review and comment shows who did it, and privileges can be reserved per account.
-- Target (#aspirational): only the merge job loads the ned-review-merge token, and the token file lives only on the job host. No agent session loads it or calls GitHub's merge API; agents test the job with a fake runner or --dry-run. Today agents run pull\_request\_merge by hand (§2).
+- Today (#live): both App keys are in \~/.config/nedsnodes/github-apps/ on ned-box and on the Mac, readable by every agent session on each, and the author agent runs pull\_request\_merge by hand. transcript\_sweep flags any nn-merge or nn-review1 mint, or any read of their keys, outside pull\_request\_merge and pull\_request\_mini\_agent\_review.
+- Target (#aspirational; the user, 2026-12-10; agent-ops-manager is building it): a separate Unix user on ned-box holds both App keys (mode 600) and its own clones of NN and nn-gdocs, and runs the review tool and the merge job. Agents reach it only through a narrow entry point (sudo -u for exactly those commands, or a queue). The Mac keeps its copies of both keys (accepted; the user, 2026-12-10: "I would leave it on Mac anyway, because like I said, I don't see any real harm").
 
-This is attribution plus convention, not prevention: any process of that user could read any token file. The job's alert on merges it didn't make (§6) makes a breach visible.
+Agents keep passwordless sudo, so even the separate user guards against accidents, not a determined agent; full isolation would need agents to lose sudo, a later decision for the user. The job's alert on merges it didn't make (§6) makes a breach visible.
 
-pull\_request\_merge holds an account-to-model-family map, because account names don't match agents: agy uses ubuntu-claude, claude uses mac-claude, codex uses mac-codex, and nedlern maps to human. Only mapped accounts count as reviewers; nedlern, as human, is a valid approver for any PR.
+pull\_request\_merge needs no account-to-family map: only nn-review1's approval counts, and for gate files it accepts the second-family approval only from the accounts in GATE\_FILE\_OTHER\_FAMILY\_APPROVERS (nn-agy, nn-codex), since the review tool's reviewer is Claude.
 
 ## 5. Lessons from Design-to-Main
 
@@ -198,7 +198,7 @@ Avoid:
 
 - Subagents acting on their own. A subagent inherits its parent's token and session ID, so its pushes were credited to the parent and the subagent was recorded nowhere. Here only named agents and the merge job move states; subagents only report.
 - Designing the whole machine before running any of it. The old spec grew to 78 transition rows, and no end-to-end run is on record. This one has seven states: build the checks, run them by hand, then schedule the job.
-- A separate OS user for the merge token. The old project withdrew it when every agent turned out to have sudo. Here the boundary is per-agent tokens plus the job's alert on merges it didn't make.
+- Treating a separate OS user as a wall. The old project withdrew its merge user when every agent turned out to have sudo. NN builds one anyway (§4), as a guard against accidents, and keeps the job's alert on merges it didn't make.
 
 ## 6. Today vs. Target, and Operations
 
@@ -208,15 +208,15 @@ Avoid:
 
 \| Gate script \| None; CI runs ruff check and pytest \| Read-only script (format check, lint, tests) run locally and called by CI \| merge-manager \|
 
-\| CI calls the gate script \| Not yet; PR [ruff: format at line length 160](https://github.com/nedsnodes/NN/pull/21) asks for the format check \| ci.yml calls the gate script; nn-gdocs gets the same workflow \| The user \|
+\| CI calls the gate script \| ci.yml runs ruff check and pytest; adding the docs export gate (docs\_export --verify-gate) waits on a push with workflow scope, which no agent token has. It never checks formatting or line length: ruff format stays a local habit (the user, 2026-12-10) \| ci.yml calls the gate script; nn-gdocs gets the same workflow \| The user \|
 
-\| Rulesets on main \| Two, on NN and nn-gdocs: nn-main-merge-restriction and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
+\| Rulesets on main \| Two, on NN and nn-gdocs: nn-main-merge-restriction (nn-merge is its bypass actor) and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
 
-\| pull\_request\_merge \| One PR per run; reports merged, blocked or error; pins the head \| Computes the state and runs every check in §2.3 \| merge-manager \|
+\| pull\_request\_merge \| One PR per run, as nn-merge; counts only nn-review1's approval and checks the gate-files rule; reports merged, blocked or error; pins the head \| Computes the state and runs every check in §2.3 \| merge-manager \|
 
-\| Approval bridge \| An interactive session posts approvals under its own account \| The other-family named agent posts the review under its own account (open question 3) \| merge-manager \|
+\| Approval bridge \| The review tool (pull\_request\_mini\_agent\_review) posts APPROVE or REQUEST\_CHANGES as nn-review1 \| pull\_request\_review's panel of three families posts as nn-review1 (NN Code Review and Release\_\_hld (Drive only)) \| merge-manager \|
 
-\| Merge job \| None; after cross-family approval the interactive author agent runs pull\_request\_merge by hand \| Scheduled every 5 minutes on one host (open question 1), from its own private clone hard-reset to origin/main each run; hand runs stop once it is installed \| merge-manager builds; the user installs \|
+\| Merge job \| None; once approved, the interactive author agent runs pull\_request\_merge by hand \| Scheduled every 5 minutes on ned-box, as the review-and-merge Unix user (§4), from its own private clone hard-reset to origin/main each run; hand runs stop once it is installed \| merge-manager builds; the user installs \|
 
 \| Label and send-back \| None \| ready-to-merge label; PR comment, label removal, scratchpad entry to the author \| merge-manager \|
 
@@ -224,7 +224,7 @@ Cutover, in order:
 
 1\. Build each §2.3 check and the gate script, with tests, while nn-main-review-required stays active.
 
-2\. The user runs deliberately bad throwaway PRs, and the tool must refuse each: unapproved, approved only by the same family, a stale approval (of an older SHA), red CI, and a gate-file change without the user's approval.
+2\. The user runs deliberately bad throwaway PRs, and the tool must refuse each: unapproved, approved only by the same family, a stale approval (of an older SHA), red CI, an approval from an account other than nn-review1, and a gate-file change without a second family's approval.
 
 3\. Only then retire nn-main-review-required (open question 7).
 
@@ -234,7 +234,7 @@ Operations (#aspirational):
 
 2\. Log: one line per run, giving main's CI state, each PR with its state and action, and any error.
 
-3\. Dead-man alert: each completed run records its time; a separate check alerts the user if the last success is more than 30 minutes old. The user also gets a warning 14 days before the ned-review-merge token expires.
+3\. Dead-man alert: each completed run records its time; a separate check alerts the user if the last success is more than 30 minutes old. The canary checks that nn-merge and nn-review1 can each mint a token narrowed to what they need.
 
 4\. Merges the job didn't make: each run compares main's new commits with its own merges and alerts the user about any other, so every bypass or misused token leaves a record.
 
@@ -244,13 +244,13 @@ Branch sync follows NN Git & GitHub Rules §1: a pushed commit is never rewritte
 
 ## 7. Open Questions
 
-1\. #open-question Which host runs the merge job? Recommendation: ned-box, with its own private clone and the merge token file kept only there. It is always on, and the identities doc already places ned-review-merge there; a sleeping Mac would stop merges.
+1\. Settled (the user, 2026-12-10): the merge job runs on ned-box, as a separate Unix user that alone holds the nn-merge and nn-review1 keys on ned-box; the Mac keeps its copies (§4).
 
-2\. #open-question How does pull\_request\_merge find the author's family for a PR opened under nedlern? Recommendation: never from the branch prefix, which the author controls. Move every agent onto its own account before nn-main-review-required is retired; until then the job fails closed on any PR opened under nedlern (skips it and alerts the user).
+2\. Settled: the author's family no longer matters, since only nn-review1's approval counts (the user, 2026-12-10).
 
-3\. #open-question How does a headless reviewer's verdict become a GitHub review? Recommendation: a named agent of the reviewer's family (for example codex for a claude PR) runs or receives the headless review, decides, and posts it under its own account, on the head SHA. That account must not be the one that pushed the head. The headless reviewer only reports, so no separate bridge is needed.
+3\. Settled: the review tool posts the verdict as nn-review1 (NN PR 98); headless reviewers only report.
 
-4\. #open-question Is the user's one-time install of the merge job their standing permission to merge? Recommendation: yes, once the cutover's throwaway-PR tests (§6) pass and the bypass list is recorded in NN GitHub Identities & Permissions, since the job runs pull\_request\_merge from a clean clone of main, is the only loader of the merge token, and alerts on merges it didn't make.
+4\. Settled (the user, 2026-12-10): a PR that has passed review merges without asking the user, gate-file PRs included; rulesets, App permissions, keys, secrets and token scopes stay the user's hard stops.
 
 5\. #open-question Do we bring back any of design-to-main's earlier states (design, test-design, their reviews)? Recommendation: not now. Start with these seven PR states and add earlier ones only when a real failure shows one is needed.
 
@@ -258,6 +258,6 @@ Branch sync follows NN Git & GitHub Rules §1: a pushed commit is never rewritte
 
 7\. #open-question When is nn-main-review-required retired? Recommendation: only after every §2.3 check is built and tested and the user's throwaway PRs (§6 cutover) are each refused, and not before the merge job is installed. Until then it stays as a second gate at no extra cost.
 
-8\. Settled: pyproject.toml and the gate script are not gate files; only pull\_request\_merge, .github/ and the rulesets wait for the user.
+8\. Settled: gate files are the paths in GATE\_FILE\_PREFIXES (§2.3), and they need a second family's approval, not the user's (2026-12-10). pyproject.toml and the gate script are not gate files. Rulesets are admin actions, which stay with the user.
 
 9\. #open-question Where do alerts for the user go? Recommendation: NN User Tasks, the one list of what needs the user, so alerts don't scatter across PR comments and scratchpads.

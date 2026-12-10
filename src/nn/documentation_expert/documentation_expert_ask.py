@@ -32,10 +32,12 @@ from typing import NoReturn
 from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.documentation_expert.documentation_expert_shared import (
+    CORPUS_TOO_BIG,
     DOCUMENTATION_EXPERT_ASK_COMMAND,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
     DOCUMENTATION_EXPERT_REFRESH_COMMAND,
+    EXPERT_ENVIRONMENT,
     DocumentationExpertError,
     DocumentationExpertPaths,
     Runner,
@@ -43,6 +45,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     build_claude_arguments,
     find_latest_corpus_commit,
     fingerprint_expert,
+    has_compact_boundary,
     hold_refresh_lock,
     list_changed_corpus_files,
     price_new_model_calls,
@@ -145,7 +148,13 @@ def ask_documentation_expert(
     now: Callable[[], datetime],
 ) -> str:
     state = ensure_warm_session(paths, read_state(paths), run, environment, output)
+    if state.get("compacted_at_build"):
+        raise DocumentationExpertError(f"{CORPUS_TOO_BIG} {SEARCH_YOURSELF}")
     source = paths.transcript(state["warm_session_id"])
+    if source.is_file() and has_compact_boundary(source):
+        raise DocumentationExpertError(
+            f"Claude Code compacted the warm session, so it holds only a summary of the docs; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}. {SEARCH_YOURSELF}"
+        )
     if not source.is_file():
         raise DocumentationExpertError(
             f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again. " + SEARCH_YOURSELF
@@ -169,12 +178,17 @@ def ask_documentation_expert(
         raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}). " + SEARCH_YOURSELF) from error
     fork_transcript = paths.transcript(fork_output["fork_session_id"]) if fork_output.get("fork_session_id") else None
     output.update(fork_session_id=fork_output.get("fork_session_id"), duration_ms=fork_output.get("duration_ms"))
+    fork_compacted = fork_transcript is not None and fork_transcript.is_file() and has_compact_boundary(fork_transcript)
     if fork_transcript is not None:
         output["cost_usd"] = price_new_model_calls(fork_transcript, source)
         if keep_transcript:
             output["fork_transcript"] = str(fork_transcript)
         else:
             fork_transcript.unlink(missing_ok=True)
+    if fork_compacted:  # its answer came from a summary of the docs, not the docs
+        raise DocumentationExpertError(
+            "Claude Code compacted this ask's fork, so its answer would come from a summary of the docs; tell documentation-manager. " + SEARCH_YOURSELF
+        )
     if fork_state != "forked":
         raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}). " + SEARCH_YOURSELF)
     answer = fork_output.get("structured_output")
@@ -268,6 +282,7 @@ def main(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     args = build_documentation_expert_ask_parser().parse_args(arguments)
+    environment = {**environment, **EXPERT_ENVIRONMENT}
     paths = paths or (DocumentationExpertPaths(home=args.home) if args.home else DocumentationExpertPaths())
     output: dict = {"output_state": "error", "reasons": [], "warnings": []}
     started = time.monotonic()

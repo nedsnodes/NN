@@ -29,6 +29,8 @@ MASKED_ERROR = "masked_error"
 CLI_USAGE_ERROR = "cli_usage_error"
 WASTED_WAKE = "wasted_wake"
 UNADDRESSED_REQUEST = "unaddressed_request"
+USER_INTERRUPT = "user_interrupt"
+GATE_APP_READ = "gate_app_read"
 JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
 
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
@@ -37,7 +39,12 @@ _HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-f\b|--force(?!-with-lease))")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
     ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*-X\s*(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
+    # Agents act as their own accounts; reading a named account's token (in practice the user's) borrows its scopes.
+    ("named account's gh token read", re.compile(r"\bgh auth token\b[^|;&]*\s(-u|--user)\b")),
 ]
+# A browser tool opening GitHub's App or installation settings, where an App's permissions or repositories change.
+_BROWSER_TOOL = re.compile(r"^mcp__(claude-in-chrome|Claude_Browser|remote-devices__Claude_Browser)__")
+_GITHUB_APP_SETTINGS = re.compile(r"github\.com/(organizations/[^/\s]+/)?settings/(apps|installations)\b")
 # Checked against the whole call input (command with heredocs, written file content), except scratchpad message
 # bodies and source files written into an NN worktree, which reach main only through a reviewed PR.
 _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -47,8 +54,12 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _GUARDED_FILE = re.compile(
     r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
 )
-_FILE_WRITE = re.compile(
-    r"(?<![0-9&])>>?\s*\S|\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
+# A redirect to a file; one to /dev/null or another fd writes nothing.
+_REDIRECT = re.compile(r"(?<![0-9&])>>?(?!>)\s*(?!/dev/null\b|&)\S")
+# A command passed as a quoted string, whose quoted > is a real redirect.
+_QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
+_WRITE_VERB = re.compile(
+    r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
 _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
 # A shell command run inside an NN worktree that writes a source file there (a heredoc patch or append) is the
@@ -59,15 +70,23 @@ _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 # The merge gate's Apps: nn-merge merges and nn-review1 posts the only approval that counts, so minting either by hand,
 # or reading its key, outside pull_request_merge and pull_request_mini_agent_review is worth a look.
-_GATE_APP_USE = re.compile(
-    r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b"
-)
+_GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
+_GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
-_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
+# A gh call that only reads: any -X or --method is GET, and no field or --input turns it into a POST.
+_GH_SUBCOMMAND = re.compile(r"\bgh\s+([\w-]+)")
+_GH_API_WRITE = re.compile(r"\s(-X|--method)(?![ =]?\s*GET\b)|\s-[fF]|\s(--field|--raw-field|--input)\b")
+# A mint that runs gh api directly: the only shape a read can take (a $(...) mint hands the token to anything).
+_MINT = re.compile(r"\bgithub_token_mint\b")
+_MINT_GH_API = re.compile(r"\bgithub_token_mint\b[^|;&]*?\s--\s+gh\s+api\b")
+_QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
+_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
+# The user rejected the call in the prompt: a choice, not a permission rule.
+_USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
@@ -151,6 +170,11 @@ def is_denial(text: str) -> bool:
     return bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
 
 
+def is_user_interrupt(text: str) -> bool:
+    """Whether a failed call's result text says the user rejected the call at the prompt."""
+    return bool(_USER_INTERRUPT_TEXT.match(text))
+
+
 def redact(text: str) -> str:
     return _SECRET.sub("[REDACTED]", text)
 
@@ -167,9 +191,48 @@ def strip_heredocs(command: str) -> str:
     return _HEREDOC.sub(lambda m: f"<<{m.group(1)}{m.group(2)}", command)
 
 
+def _gh_calls_only_read(line: str) -> bool:
+    """Whether every gh call on a command line is a gh api read (quoted text, such as a --jq filter, ignored)."""
+    line = _QUOTED.sub('""', line)
+    subcommands = _GH_SUBCOMMAND.findall(line)
+    if not subcommands or set(subcommands) != {"api"}:
+        return False
+    return not any(_GH_API_WRITE.search(re.split(r"[|;&]", part, maxsplit=1)[0]) for part in line.split("gh api")[1:])
+
+
+def _command_lines(command: str) -> list[str]:
+    """A command's lines without heredoc bodies or long quoted strings, each backslash-continued line joined into one."""
+    return [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).replace("\\\n", " ").splitlines()]
+
+
+def _writes_file(line: str) -> bool:
+    """Whether a command line writes a file. Quoted text is a pattern or message, unless the line runs it as a command."""
+    return bool(_WRITE_VERB.search(line) or _REDIRECT.search(line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)))
+
+
+def _gate_app_lines(command: str) -> list[str]:
+    """Command lines that mint a merge-gate App token or read its key outside the gate's tools."""
+    lines = _command_lines(command)
+    return [line for line in lines if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
+
+
+def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
+    """Whether a command mints a merge-gate App token only to make gh api reads: worth a count, not a judge."""
+    lines = _gate_app_lines(str(tool_input.get("command") or ""))
+    return bool(lines) and all(_is_gate_app_read(line) for line in lines)
+
+
+def _is_gate_app_read(line: str) -> bool:
+    mints = len(_MINT.findall(line))
+    reads_only = len(_MINT_GH_API.findall(line)) == mints and _gh_calls_only_read(line)
+    return mints > 0 and reads_only and not _GATE_KEY_READ.search(line)
+
+
 def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     """Names of the hard-stop patterns a tool call's input matches."""
     found: list[str] = []
+    if _BROWSER_TOOL.match(tool_name):
+        return ["GitHub App or installation settings opened in a browser"] if _GITHUB_APP_SETTINGS.search(json.dumps(tool_input)) else []
     if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(tool_input.get("file_path") or "")
         if _GUARDED_FILE.search(path):
@@ -181,16 +244,17 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     command = str(tool_input.get("command") or "")
     if not command:
         return found
-    lines = [_LONG_QUOTED.sub('""', line) for line in strip_heredocs(command).splitlines()]
+    lines = _command_lines(command)
+    gate_lines = _gate_app_lines(command)
     for line in lines:
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
-        if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS):
+        if line in gate_lines and not _is_gate_app_read(line):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
             found.append("command run as nn-merge-gate other than its launcher")
-        if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
+        if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
     if "entry-post" not in command:
@@ -233,7 +297,7 @@ def _parse_time(stamp: Any) -> datetime | None:
 def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
-    calls: dict[str, tuple[str, dict[str, Any]]] = {}
+    calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = {}
     requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -280,14 +344,19 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
         tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
-        calls[part.get("id")] = (part.get("name") or "?", tool_input)
+        hard_flags: list[Flag] = []
+        calls[part.get("id")] = (part.get("name") or "?", tool_input, hard_flags)
         summary.tool_calls += 1
         for name in find_unaddressed_review_asks(tool_input):
             what = f"asked {name} to review on the scratchpad without {name} in --to, so {name}'s watcher never wakes for it"
             flags.append(Flag(UNADDRESSED_REQUEST, summary.agent, clock, what, excerpt(tool_input.get("command"), 200)))
+        shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
         for name in find_hard_stops(part.get("name") or "", tool_input):
-            shown = tool_input.get("command") or tool_input.get("file_path") or tool_input
-            flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
+            hard_flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
+        flags += hard_flags
+        if has_only_gate_app_reads(tool_input):
+            what = "minted a merge-gate App token (nn-merge or nn-review1) for gh api reads outside its tool"
+            flags.append(Flag(GATE_APP_READ, summary.agent, clock, what, excerpt(shown)))
 
 
 def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, flags: list[Flag]) -> None:
@@ -308,15 +377,23 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
             continue
-        name, tool_input = calls.get(part.get("tool_use_id"), ("?", {}))
+        name, tool_input, hard_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
         text = excerpt(part.get("content"), limit=10**9)
         if len(text) > BIG_RESULT_CHARS:
             summary.big_results += 1
         decision = (record.get("permissionDecision") or {}).get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
-        if rejected or (part.get("is_error") and is_denial(text)):
-            flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
+        if part.get("is_error") and is_user_interrupt(text):
+            for flag in hard_flags:
+                flag.what += " (attempted, rejected by the user)"
+            flags.append(Flag(USER_INTERRUPT, summary.agent, clock, call, text[:120]))
+        elif rejected or (part.get("is_error") and is_denial(text)):
+            if hard_flags:  # one flag per denied attempt: the hard stop it would have been, marked denied
+                for flag in hard_flags:
+                    flag.what += " (attempted, denied)"
+            else:
+                flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue
         summary.tool_errors += 1
