@@ -24,7 +24,7 @@ Only through the merge gate's launcher. It runs main's pull_request_merge as the
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO
 ```
 
-Add `--dry-run` to check without merging. nedsnodes/nn-gdocs PRs merge through it once nn-gdocs has CI, since the launcher passes no `--no-checks-required`. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
+Add `--dry-run` to check without merging. A repo with no CI merges without green checks: the launcher adds `--no-checks-required` only while the repo's main has no file under .github/workflows/, checked at each merge, and callers can't pass it. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
 
 ## After merging
 

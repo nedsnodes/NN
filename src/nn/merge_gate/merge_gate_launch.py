@@ -14,8 +14,7 @@ Tokens__hld). It is stdlib only and imports nothing from the repo, so a PR can't
 
 Each run:
   1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and a repo in
-     MERGE_GATE_REPOS: nothing else reaches the tools (no --repo-dir, --config, --app or --no-checks-required, so a
-     repo merges only once it has CI).
+     MERGE_GATE_REPOS: nothing else reaches the tools (no --repo-dir, --config, --app or --no-checks-required).
   2. Takes a lock per subcommand and PR, so the same PR is never reviewed or merged twice at once.
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
@@ -24,6 +23,8 @@ Each run:
      MERGE_GATE_CLAUDE_TOKEN_FILE (merge_gate_install says how it is made): pull_request_mini_agent_review
      (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
      --app nn-merge, or merge_gate_app_keys_validate. The tool's output and exit code pass through.
+     A merge adds --no-checks-required only when the repo's origin/main, fetched for this run, has no file under
+     .github/workflows/: a repo with no CI can merge, and once its CI lands every merge needs green checks again.
   5. Removes the worktree.
 
 Its own errors print one JSON object (output_state error) on stdout and exit 2.
@@ -93,8 +94,9 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     return parser
 
 
-def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home: Path) -> list[str]:
-    """The tool command one run executes inside worktree (main's code at origin/main)."""
+def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home: Path, checks_required: bool = True) -> list[str]:
+    """The tool command one run executes inside worktree (main's code at origin/main); checks_required False (a repo
+    with no CI) adds --no-checks-required to a merge."""
     if args.number is not None and args.number <= 0:
         raise MergeGateError(f"PR number {args.number} is not a positive number")
     dry_run = ["--dry-run"] if getattr(args, "dry_run", False) else []
@@ -113,7 +115,8 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *dry_run,
         ]
     if args.subcommand == "merge":
-        return [*python, "nn.pull_requests.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
+        no_checks = [] if checks_required else ["--no-checks-required"]
+        return [*python, "nn.pull_requests.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *no_checks, *dry_run]
     return [*python, "nn.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
@@ -139,7 +142,7 @@ def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
     return f"{args.subcommand}-{args.repo.replace('/', '-')}-{args.number}"
 
 
-def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> None:
+def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
     try:
         done = runner(cmd, env=env, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -147,6 +150,7 @@ def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str
     if done.returncode != 0:
         detail = (done.stderr or done.stdout or "").strip().splitlines()
         raise MergeGateError(f"couldn't {what} (exit {done.returncode}: {detail[-1] if detail else 'no message'})")
+    return done
 
 
 def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> Path:
@@ -171,6 +175,22 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
         remove_merge_gate_worktree(runner, home, worktree, env)
         raise
     return worktree
+
+
+def find_merge_gate_repo_has_ci(runner: Runner, home: Path, repo: str, env: dict[str, str]) -> bool:
+    """Whether repo's origin/main has any file under .github/workflows/. The NN clone was just fetched for the
+    worktree; another repo's clone is fetched here, under the same lock."""
+    clone = home / MERGE_GATE_REPOS[repo]
+    with (home / ".merge_gate_fetch.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if repo != "nedsnodes/NN":
+            run_merge_gate_setup_step(
+                runner, ["git", "-C", str(clone), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], env, f"fetch {repo}'s main"
+            )
+        done = run_merge_gate_setup_step(
+            runner, ["git", "-C", str(clone), "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"], env, f"list {repo}'s workflows"
+        )
+    return bool((done.stdout or "").strip())
 
 
 def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: dict[str, str]) -> str | None:
@@ -208,7 +228,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             except BlockingIOError:
                 raise MergeGateError(f"another {args.subcommand} run for this PR is still going; wait for it, then run this again") from None
             worktree = add_merge_gate_worktree(runner, home, env)
-            cmd = build_merge_gate_tool_command(args, worktree, home)
+            checks_required = args.subcommand != "merge" or find_merge_gate_repo_has_ci(runner, home, args.repo, env)
+            cmd = build_merge_gate_tool_command(args, worktree, home, checks_required)
             try:
                 done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:

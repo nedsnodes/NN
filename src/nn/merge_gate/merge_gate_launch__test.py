@@ -12,10 +12,11 @@ from nn.merge_gate import merge_gate_launch as launch
 class FakeRunner:
     """Records each command; fails the first one that contains fail_on."""
 
-    def __init__(self, fail_on: str | None = None, tool_exit: int = 0) -> None:
+    def __init__(self, fail_on: str | None = None, tool_exit: int = 0, workflows: str = ".github/workflows/ci.yml\n") -> None:
         self.calls: list[tuple[list[str], dict]] = []
         self.fail_on = fail_on
         self.tool_exit = tool_exit
+        self.workflows = workflows
 
     def __call__(self, cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
         self.calls.append((cmd, kwargs))
@@ -23,6 +24,8 @@ class FakeRunner:
             return subprocess.CompletedProcess(cmd, 128, "", "fatal: boom\n")
         if "-m" in cmd:
             return subprocess.CompletedProcess(cmd, self.tool_exit)
+        if "ls-tree" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, self.workflows, "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
@@ -225,3 +228,57 @@ def test_claude_login_that_is_not_text_is_an_error(tmp_path, capsys):
     token.write_bytes(b"\xff\xfe bad paste")
     assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 2
     assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def tool_args(runner: FakeRunner) -> list[str]:
+    cmd, _ = find_tool_call(runner)
+    return cmd[cmd.index("-m") + 1 :]
+
+
+def test_merge_of_repo_with_ci_requires_checks(tmp_path):
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "7"], runner) == 0
+    assert tool_args(runner) == ["nn.pull_requests.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
+    ls_tree = [c for c, _ in runner.calls if "ls-tree" in c]
+    assert ls_tree == [["git", "-C", str(tmp_path / "NN"), "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"]]
+
+
+def test_merge_of_repo_without_ci_fetches_it_and_passes_no_checks_required(tmp_path):
+    runner = FakeRunner(workflows="")
+    assert run(tmp_path, ["merge", "51", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 0
+    assert tool_args(runner) == [
+        "nn.pull_requests.pull_request_merge",
+        "nedsnodes/nn-gdocs",
+        "51",
+        "--app",
+        "nn-merge",
+        "--no-checks-required",
+        "--dry-run",
+    ]
+    clone = str(tmp_path / "nn-gdocs")
+    git_steps = [c for c, _ in runner.calls if c[0] == "git" and c[2] == clone]
+    assert git_steps == [
+        ["git", "-C", clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"],
+        ["git", "-C", clone, "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"],
+    ]
+
+
+def test_merge_of_repo_whose_ci_landed_requires_checks_again(tmp_path):
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "60", "--repo", "nedsnodes/nn-gdocs"], runner) == 0
+    assert "--no-checks-required" not in tool_args(runner)
+
+
+def test_review_never_lists_workflows(tmp_path):
+    runner = FakeRunner(workflows="")
+    assert run(tmp_path, ["review", "51", "--repo", "nedsnodes/nn-gdocs"], runner) == 0
+    assert not any("ls-tree" in c for c, _ in runner.calls)
+    assert "--no-checks-required" not in tool_args(runner)
+
+
+def test_merge_stops_when_workflow_check_fails(tmp_path, capsys):
+    runner = FakeRunner(fail_on="ls-tree")
+    assert run(tmp_path, ["merge", "51", "--repo", "nedsnodes/nn-gdocs"], runner) == 2
+    assert not any("-m" in c for c, _ in runner.calls)
+    assert "couldn't list nedsnodes/nn-gdocs's workflows" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert next(c for c, _ in runner.calls if "remove" in c)[3:5] == ["worktree", "remove"]
