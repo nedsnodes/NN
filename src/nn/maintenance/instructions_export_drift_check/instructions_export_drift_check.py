@@ -102,6 +102,7 @@ MAC_MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "NN agy GEMINI.md__instructions": [(MAC, ".gemini/config/GEMINI.md")],
     "NN Mac Codex AGENTS.md__instructions": [(MAC, ".codex/AGENTS.md")],
 }
+MAC_JOB_LOG = "~/.local/state/nn-agents/instructions-drift-check.log"  # nn-instructions-drift-check.plist writes it
 MACHINE_FILE_COPIES_BY_MACHINE = {NED_BOX: MACHINE_FILE_COPIES, MAC: MAC_MACHINE_FILE_COPIES}
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -399,14 +400,14 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     title = f"{INSTRUCTIONS_TITLE_PREFIX}{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
     if finding["machine"] != local_machine and title in MACHINE_FILE_COPIES:
         return (
-            f"Mac copy {finding['file']} of {title} {what}; the Mac's daily drift-check job rewrites the real file from the "
-            "doc's body and pushes it here, so it should clear by itself. If it persists, nn-leader re-exports the doc's body "
-            "(below its first horizontal rule, escapes stripped) to the real file on the Mac"
+            f"Mac copy {finding['file']} of {title} {what}; the Mac's daily drift-check job (07:20) should have rewritten the "
+            f"real file from the doc's body, so nn-leader checks {MAC_JOB_LOG} on the Mac for why it didn't, then re-exports "
+            "the doc's body (below its first horizontal rule, escapes stripped) to the real file there"
         )
     if finding["machine"] != local_machine:
         return (
-            f"Mac copy of {finding['agent']}'s instructions {what}; the Mac's daily drift-check job rewrites it, so it should "
-            "clear by itself. If it persists, nn-leader re-exports it on the Mac with escapes stripped"
+            f"Mac copy of {finding['agent']}'s instructions {what}; the Mac's daily drift-check job (07:20) should have rewritten "
+            f"it, so nn-leader checks {MAC_JOB_LOG} on the Mac for why it didn't; then nn-leader re-exports it on the Mac with escapes stripped"
         )
     action = "rewritten from the doc (old copy kept as .previous)" if apply else "rerun with --apply to rewrite it from the doc"
     where = "ned-box" if local_machine == NED_BOX else "Mac"

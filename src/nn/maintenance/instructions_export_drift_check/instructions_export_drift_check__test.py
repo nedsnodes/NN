@@ -58,8 +58,8 @@ def _clean_masters(repo, repo_root, masters_paths, docs_account, run):
     return {"output_state": "clean", "files": []}
 
 
-def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters):
-    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, masters_check=masters_check)
+def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters, platform=lambda: "linux"):
+    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, platform=platform, masters_check=masters_check)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -700,6 +700,12 @@ def test_mac_runs_only_the_copy_comparison(tmp_path, capsys):
     assert all(call[3] != "export" for call in fake.calls) and out["unchecked"] == []
 
 
+def test_an_unknown_linux_host_is_refused_even_with_a_mac_like_name(tmp_path, capsys):
+    fake = _NnGdocs(_files("a"), {})
+    code, out = _run(_paths(tmp_path), fake, ["--apply"], capsys, hostname=lambda: "MacBook-Air.local", platform=lambda: "linux")
+    assert (code, out["output_state"], fake.calls) == (2, "error", [])
+
+
 def test_mac_post_new_exits_2_before_reading_anything(tmp_path, capsys):
     paths = _paths(tmp_path)
     fake = _NnGdocs(_files("nn-leader"), {})
@@ -711,7 +717,7 @@ def test_mac_reasons_seen_from_ned_box_say_the_mac_job_re_exports(tmp_path, caps
     paths = _paths(tmp_path)
     _write(paths.mac_folder / "nn-leader__instructions.md", "old\n")
     code, out = _run(paths, _NnGdocs(_files("nn-leader"), {"id-nn-leader": DOC_TEXT}), [], capsys)
-    assert code == 1 and "the Mac's daily drift-check job" in out["reasons"][0]
+    assert code == 1 and "the Mac's daily drift-check job" in out["reasons"][0] and "instructions-drift-check.log" in out["reasons"][0]
 
 
 def test_both_machines_map_the_same_tool_level_masters():
