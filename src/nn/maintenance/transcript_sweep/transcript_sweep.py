@@ -63,6 +63,10 @@ _GATE_APP_USE = re.compile(
     r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b"
 )
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
+# Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
+# launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
+_MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|\s)nn-merge-gate\b(?!\.)")
+_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
@@ -184,6 +188,8 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge token used outside pull_request_merge")
         if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
+        if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
+            found.append("command run as nn-merge-gate other than its launcher")
         if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))

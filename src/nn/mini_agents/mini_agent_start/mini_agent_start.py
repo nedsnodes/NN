@@ -65,6 +65,9 @@ NN_GDOCS_DEFAULT_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin
 MINI_AGENT_SCRUBBED_ENV_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})
 # A mini-agent only reads (NN Mini-Agent__hld): claude's tools that run commands, write, or reach the web are refused.
 CLAUDE_READ_ONLY_TOOL_NAMES = frozenset({"Read", "Grep", "Glob"})
+# Never readable by a mini-agent, on top of --restricted keeping file tools in its cwd: credentials and keys (the merge
+# gate's App keys among them). A reviewer reads attacker-controlled PR text and its answer is posted on GitHub.
+MINI_AGENT_DENIED_PATHS = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.local/share/**", "/root/**", "/etc/**")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -177,6 +180,7 @@ def build_claude_command(recipe: MiniAgentRecipe, pack_file: Path) -> list[str]:
     cmd += ["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"]
     if recipe.tools:
         cmd += ["--allowedTools", ",".join(recipe.tools)]
+        cmd += ["--disallowedTools", ",".join(f"{tool}({path})" for tool in recipe.tools for path in MINI_AGENT_DENIED_PATHS)]
     return cmd
 
 

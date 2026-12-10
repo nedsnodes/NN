@@ -55,6 +55,7 @@ GATE_FILE_PREFIXES = (
     "src/nn/mini_agents/code_review/",
     "src/nn/mini_agents/mini_agent_start/",
     "src/nn/github_tokens/",
+    "src/nn/merge_gate/",
     # Everything else the two tools import (a test keeps this list complete).
     "src/nn/__init__.py",
     "src/nn/pull_requests/__init__.py",
