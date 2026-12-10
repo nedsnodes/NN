@@ -33,14 +33,14 @@ def _sample_read_doc() -> dict:
                 "commentId": "c1",
                 "status": "OPEN",
                 "plainTextQuote": "NN Naming Rules",
-                "headPost": {"author": {"displayName": "Ned Lerner"}, "content": "Keep concise."},
+                "headPost": {"author": {"displayName": "USER NAME"}, "content": "Keep concise."},
                 "replies": [{"author": {"displayName": "agy Lerner"}, "content": "Done."}],
             },
             {
                 "commentId": "c2",
                 "status": "RESOLVED",
                 "plainTextQuote": "Old",
-                "headPost": {"author": {"displayName": "Ned Lerner"}, "content": "Already fixed."},
+                "headPost": {"author": {"displayName": "USER NAME"}, "content": "Already fixed."},
                 "replies": [],
             },
         ],
@@ -88,7 +88,7 @@ def test_build_bridge_artifacts_keeps_only_open_comments_and_open_suggestion_thr
     assert meta["revision_id"] == "rev-42"
     assert meta["counts"] == {"open_comments": 1, "open_suggestion_threads": 1, "protected_spans": 5}
     assert [c["comment_id"] for c in meta["open_comments"]] == ["c1"]
-    assert meta["open_comments"][0]["author"] == "Ned Lerner"
+    assert meta["open_comments"][0]["author"] == "USER NAME"
     assert meta["open_comments"][0]["replies"] == [{"author": "agy Lerner", "text": "Done."}]
     assert [t["suggestion_id"] for t in meta["open_suggestion_threads"]] == ["suggest.open1"]
     assert len(meta["base_markdown_sha256"]) == 64

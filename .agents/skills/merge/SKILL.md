@@ -1,11 +1,11 @@
 ---
 name: merge
-description: Merge an NN pull request (nedsnodes/NN or nedsnodes/nn-gdocs). Use whenever a PR is approved, someone says merge, or you wonder whether to ask Ned before merging. Never ask Ned for merge approval.
+description: Merge an NN pull request (nedsnodes/NN or nedsnodes/nn-gdocs). Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval.
 ---
 
 # Merge an NN Pull Request
 
-Ned approves at the design-doc level, not per PR (Ned, 2026-12-08: "You don't need to ask me about any merges. I approve at the GDOC level."). Never ask him "may I merge?".
+The user approves at the design-doc level, not per PR (user, 2026-12-08: "You don't need to ask me about any merges. I approve at the GDOC level."). Never ask the user "may I merge?".
 
 ## When a PR may merge
 

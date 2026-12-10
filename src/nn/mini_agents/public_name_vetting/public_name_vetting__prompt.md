@@ -14,7 +14,7 @@ Then apply these tests. A name fails a test when:
 
 Established glossary names are settled: never propose renaming one; flag only misuse. Clarity beats brevity: an extra word is cheap next to an agent misreading a name.
 
-For each failing name, give the best fix, in this order of preference: the name the glossary already has; a standard term; a better name the passage already uses; or a new name built by NN Naming Rules, with a one-sentence definition, marked as a candidate for Ned. When you can't tell what the author meant, ask a question instead of guessing.
+For each failing name, give the best fix, in this order of preference: the name the glossary already has; a standard term; a better name the passage already uses; or a new name built by NN Naming Rules, with a one-sentence definition, marked as a candidate for the user. When you can't tell what the author meant, ask a question instead of guessing.
 
 Answer with ONLY one JSON object, no prose around it:
 {"output_state": "all_pass" or "some_fail", "names": [{"name": "...", "restatement": "...", "verdict": "pass" or "fail", "failed_tests": [1, 2], "evidence": "quotes of what it clashes with, with file paths", "fix": "exact replacement name or null", "fix_definition": "one sentence or null", "question": "for the author, or null"}]}

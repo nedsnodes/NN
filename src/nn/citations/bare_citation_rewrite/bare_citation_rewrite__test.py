@@ -105,7 +105,7 @@ def test_commit_reference_gets_short_hash_link_and_subject():
         f'commit [bf2abe5]({NN_COMMIT.url}) "{NN_COMMIT.title}"',
         "Tag it #root-cause and #last-fast-review: 2026-12-08.",
         "Run `gh pr view 9` or:\n```\ngit show bf2abe5\nPR #8\n```\n",
-        "Ned's 42 threads sit in 7 docs.",
+        "The user's 42 threads sit in 7 docs.",
     ],
 )
 def test_cited_tagged_or_code_text_is_unchanged_and_passes(text):
@@ -115,13 +115,13 @@ def test_cited_tagged_or_code_text_is_unchanged_and_passes(text):
     assert result.rewrites == []
 
 
-# Reported, never guessed: these are the slips Ned actually saw.
+# Reported, never guessed: these are the slips the user actually saw.
 
 
 @pytest.mark.parametrize(
     "text, reason_part",
     [
-        ("Independent review #14, for Ned only.", "untyped number"),
+        ("Independent review #14, for the user only.", "untyped number"),
         ("BOLD #6: merge the review docs.", "untyped number"),
         ("#1 of its 15, and a real contradiction.", "untyped number"),
         ("the merge step we ran on nn-gdocs PRs 9 and 10", "several items"),
@@ -318,9 +318,9 @@ def test_typed_commit_with_quoted_subject_is_already_cited():
 
 
 def test_quoted_prose_after_a_pr_link_is_kept():
-    text = f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said Ned", see PR 8.'
+    text = f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said the user", see PR 8.'
     result = rewrite(text)
-    assert result.text == f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said Ned", see PR [{NN_PR_8.title}]({NN_PR_8.url}).'
+    assert result.text == f'PR [{NN_PR_9.title}]({NN_PR_9.url}) "said the user", see PR [{NN_PR_8.title}]({NN_PR_8.url}).'
 
 
 def test_link_whose_text_is_a_google_docs_url_is_reported():

@@ -204,8 +204,8 @@ def test_find_none_says_what_blocks_the_owner():
     assert "Blocked: b waits on a." in result.reasons[0]
 
 
-def test_find_ned_blocker_always_blocks_and_is_reported():
-    text = HEADER + "| a | A | agy | $agent_task_done | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a, ned | 9 | 1 | ask Ned |\n"
+def test_find_user_blocker_always_blocks_and_is_reported():
+    text = HEADER + "| a | A | agy | $agent_task_done | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a, ned | 9 | 1 | ask the user |\n"
     tasks = parse_agent_tasks_table(text)
     assert tasks[1].blocked_by == ("a", "ned")
     result = find_agent_tasks_next_unblocked(tasks, pickable_by="codex")

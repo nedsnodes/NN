@@ -36,7 +36,7 @@ Second line of that entry.
 [2026-12-09 09:10 PST — nn-leader → Trial] Second entry for trial.
 """
 OPENING = "Start up as trial."
-PROVENANCE = "The text above this line came from named_agent_start's launch command; Ned did not type it."
+PROVENANCE = "The text above this line came from named_agent_start's launch command; the user did not type it."
 
 
 class FakeRun:

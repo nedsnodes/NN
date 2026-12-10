@@ -27,7 +27,7 @@ DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.documenta
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh"
 # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
 DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-5"
-# Ned, 2026-12-08: past about 800K tokens, rebuild from scratch rather than keep adding diffs.
+# User, 2026-12-08: past about 800K tokens, rebuild from scratch rather than keep adding diffs.
 DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 800_000
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600

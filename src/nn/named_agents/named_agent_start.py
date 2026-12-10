@@ -61,7 +61,7 @@ NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
 NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE = "Start up as {name}."
-NAMED_AGENT_FIRST_PROMPT_PROVENANCE = "The text above this line came from named_agent_start's launch command; Ned did not type it."
+NAMED_AGENT_FIRST_PROMPT_PROVENANCE = "The text above this line came from named_agent_start's launch command; the user did not type it."
 NAMED_AGENT_FIRST_PROMPT_TEMPLATE = f"{NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE}\n\n{NAMED_AGENT_FIRST_PROMPT_PROVENANCE}"
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -202,7 +202,7 @@ def start_named_agent(
     except ClaudeJsonNotAJsonObjectError as error:
         raise NamedAgentStartError(
             f"{error}. It holds the Claude Code login, so it was left unchanged and no agent "
-            "was started. Ask Ned to restore it from the newest good copy in ~/.claude/backups/.",
+            "was started. Ask the user to restore it from the newest good copy in ~/.claude/backups/.",
             git_author_written=git_author_written,
         ) from error
     except OSError as error:
