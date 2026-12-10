@@ -10,6 +10,7 @@ import pytest
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
+    PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES,
     PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
     build_pull_request_mini_agent_review_body,
     find_pull_request_author_agent,
@@ -58,6 +59,7 @@ class FakeRunner:
         self.claude_result, self.branch, self.checked_out = claude_result, branch, checked_out
         self.calls: list[list[str]] = []
         self.envs: list[dict | None] = []
+        self.main_own_files: dict[str, str] = {}
         self.claude_cwd: str | None = None
         self.posted_body: str | None = None
 
@@ -78,6 +80,9 @@ class FakeRunner:
             return self.done(cmd, 0, json.dumps({"html_url": "https://github.com/nedsnodes/NN/pull/7#pullrequestreview-1"}))
         if key == "git-archive":
             files = {PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH: json.dumps(RECIPE), "AGENTS.md": "rules\n", "src/nn/x.py": "x = 1\n"}
+            # The tool's own files as main has them: the same as the running copy unless a test says otherwise.
+            files |= {rel: local.read_text(encoding="utf-8") for rel, local in PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES.items()}
+            files |= self.main_own_files
             return subprocess.CompletedProcess(cmd, 0, tar_bytes(files), b"")
         if key == "git-branch":
             return self.done(cmd, 0, self.checked_out + "\n")
@@ -191,8 +196,15 @@ def test_approve_label_with_an_important_finding_becomes_request_changes(env, ca
     assert code == 1 and out["output_state"] == "request_changes"
 
 
+BOT_USER = {"login": "nn-review1[bot]", "type": "Bot"}
+
+
+def marked_review(verdict="request_changes", user=BOT_USER, state="CHANGES_REQUESTED", sha=HEAD):
+    return {"user": user, "state": state, "body": f"old\n<!-- pull_request_mini_agent_review sha={sha} verdict={verdict} -->"}
+
+
 def test_head_already_reviewed_runs_and_posts_nothing(env, capsys):
-    prior = {"body": f"old\n<!-- pull_request_mini_agent_review sha={HEAD} verdict=request_changes -->"}
+    prior = marked_review()
     runner = FakeRunner(reviews=[prior])
     code, out = run(env, runner, capsys=capsys)
     assert code == 1 and out["output_state"] == "request_changes" and out["changed"] is False
@@ -208,7 +220,7 @@ def test_closed_pr_is_not_reviewed(env, capsys):
 def test_too_large_diff_is_reported_not_truncated(env, capsys):
     runner = FakeRunner(diff="+" + "x" * PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES)
     code, out = run(env, runner, capsys=capsys)
-    assert code == 1 and out["output_state"] == "too_large" and "full cross-family review" in out["reasons"][0]
+    assert code == 1 and out["output_state"] == "too_large" and "Split the PR" in out["reasons"][0]
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
 
 
@@ -235,7 +247,7 @@ def test_dry_run_runs_no_mini_agent_and_posts_nothing(env, capsys):
     runner = FakeRunner()
     code, out = run(env, runner, "--dry-run", capsys=capsys)
     assert code == 0 and out["output_state"] == "planned" and out["dry_run"] is True and out["changed"] is True
-    assert any("COMMENT review on PR 7" in a for a in out["planned_actions"])
+    assert any("post its verdict (APPROVE or REQUEST_CHANGES) as nn-review1 on PR 7" in a for a in out["planned_actions"])
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds() and not env["log"].exists()
 
 
@@ -275,8 +287,9 @@ def test_body_scrubs_temp_paths_and_round_trips_its_marker():
     answer = {**CHANGES, "summary": "Read /tmp/nn-pr-review-1/head/src/nn/x.py fully."}
     body = build_pull_request_mini_agent_review_body(answer, HEAD, model="m", scrub=["/tmp/nn-pr-review-1/head"])
     assert "/tmp" not in body and "Read src/nn/x.py fully." in body
-    assert find_pull_request_mini_agent_review_verdict([{"body": body}], HEAD) == "request_changes"
-    assert find_pull_request_mini_agent_review_verdict([{"body": body}], "b" * 40) is None
+    review = {"user": BOT_USER, "state": "CHANGES_REQUESTED", "body": body}
+    assert find_pull_request_mini_agent_review_verdict([review], HEAD) == "request_changes"
+    assert find_pull_request_mini_agent_review_verdict([review], "b" * 40) is None
 
 
 @pytest.mark.parametrize(
@@ -330,7 +343,7 @@ def test_pack_comes_from_nn_main_even_for_another_repo(env, tmp_path, capsys):
     assert code == 0, capsys.readouterr().out
     archives = [c for c in runner.calls if FakeRunner.key(c) == "git-archive"]
     assert archives[0][2] == "/clone/nn-gdocs" and archives[0][5] == HEAD
-    assert all(c[2] == "/clone/NN" and c[5] == "origin/main" for c in archives[1:]) and len(archives) == 3
+    assert all(c[2] == "/clone/NN" and c[5] == "origin/main" for c in archives[1:]) and len(archives) == 4
     fetches = [c for c in runner.calls if FakeRunner.key(c) == "git-fetch"]
     assert any(c[2] == "/clone/NN" and c[-1] == "+refs/heads/main:refs/remotes/origin/main" for c in fetches)
 
@@ -366,3 +379,27 @@ def test_a_failed_mint_is_an_error_and_nothing_runs(env, capsys):
     code, out = run(env, runner, capsys=capsys, mint_token=mint_fails)
     assert code == 2 and out["output_state"] == "error" and "no key for nn-review1" in out["reasons"][0]
     assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "prior",
+    [
+        marked_review(verdict="approve", user={"login": "passerby", "type": "User"}, state="APPROVED"),
+        marked_review(verdict="approve", user={"login": "nn-review1[bot]", "type": "User"}, state="APPROVED"),
+        marked_review(verdict="approve", state="COMMENTED"),
+        marked_review(verdict="approve", state="DISMISSED"),
+    ],
+)
+def test_a_marker_outside_a_standing_nn_review1_verdict_does_not_stop_the_review(env, capsys, prior):
+    # A planted marker, an old COMMENT review or a dismissed approval must not block the approval merging needs.
+    runner = FakeRunner(reviews=[prior])
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 0 and out["output_state"] == "approve" and "gh-post" in runner.call_kinds()
+
+
+def test_a_copy_of_the_tool_that_differs_from_main_runs_and_posts_nothing(env, capsys):
+    runner = FakeRunner()
+    runner.main_own_files = {"src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md": "main's brief\n"}
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and "differs from origin/main" in out["reasons"][0] and "__prompt.md" in out["reasons"][0]
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()

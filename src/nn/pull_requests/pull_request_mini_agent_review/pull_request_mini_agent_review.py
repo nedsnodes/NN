@@ -10,12 +10,13 @@ except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
      carries this tool's review, ends here: nothing is run or posted.
   2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
-     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): it needs the full
-     cross-family review.
+     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
+     pull_request_merge needs this tool's approval.
   3. Export the head commit into a temporary folder, where the mini-agent runs and reads, and build its context pack
      from the code_review recipe's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
      first), so a PR can't change its own reviewer's rules, PRs in other repos (nedsnodes/nn-gdocs) get NN's rules,
-     and the pack stays byte-identical (and cached) across PRs.
+     and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
+     refuses to run unless its own code and brief match origin/main.
   4. Run the mini-agent (NN Mini-Agent__hld) with the brief in pull_request_mini_agent_review__prompt.md, and check
      its answer against the answer shape before acting on it.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
@@ -85,6 +86,12 @@ PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
 PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
+# This tool's verdict gates merging, so it posts only when its own code and brief are main's: a PR can't review itself
+# with an edited reviewer by running the tool from its own branch.
+PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES = {
+    "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review.py": Path(__file__),
+    "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md": PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
+}
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
 HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -139,9 +146,17 @@ def run_command(
 
 
 def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str) -> str | None:
-    """The verdict of this tool's latest review of head_sha, from its body marker, or None if it never reviewed it."""
+    """The verdict of this tool's latest standing review of head_sha, from its body marker, or None if there is none.
+
+    Only nn-review1[bot]'s approvals and change requests count: a marker in anyone else's review, in a comment, or in a
+    dismissed review would otherwise stop the tool from posting the approval pull_request_merge needs."""
     verdict = None
-    for review in reviews:
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        user = review.get("user") or {}
+        if user.get("login") != f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]" or user.get("type") != "Bot":
+            continue
+        if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
+            continue
         for sha, found in PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN.findall(review.get("body") or ""):
             if sha == head_sha:
                 verdict = found
@@ -197,7 +212,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, mo
         lines.append("")
     lines.append(
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
-        "This comment doesn't count toward the merge gate; a cross-family reviewer still approves._"
+        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit is the one pull_request_merge counts._"
     )
     lines.append(f"<!-- pull_request_mini_agent_review sha={head_sha} verdict={answer['output_state']} -->")
     return "\n".join(lines)
@@ -290,7 +305,7 @@ def review_pull_request_with_mini_agent(
         result.output_state = "too_large"
         result.reasons.append(
             f"PR {number}'s diff is {len(diff.encode('utf-8'))} bytes, over the {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap for a single "
-            "mini-agent pass; nothing was posted. Give it the full cross-family review (NN Code Review__runbook), or split the PR"
+            "mini-agent pass; nothing was posted, and pull_request_merge needs this tool's approval. Split the PR into smaller ones"
         )
         return result
 
@@ -307,6 +322,15 @@ def review_pull_request_with_mini_agent(
                 f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
                 "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
             ) from exc
+        own_dir = Path(tmp) / "own"
+        own_dir.mkdir()
+        extract_git_tree(runner, nn_dir, pack_ref, own_dir, list(PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES))
+        differing = [rel for rel, local in PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES.items() if (own_dir / rel).read_bytes() != local.read_bytes()]
+        if differing:
+            raise PullRequestMiniAgentReviewError(
+                f"this copy of the tool differs from {pack_ref} ({', '.join(differing)}), and its verdict gates merging; nothing was run "
+                f"or posted. Run it from an up-to-date checkout of main: cd ~/NN && git pull --ff-only, then run this again there"
+            )
         extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
         try:
             recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)
@@ -334,7 +358,7 @@ def review_pull_request_with_mini_agent(
             result.changed = True
             result.planned_actions = [
                 f"run the code_review mini-agent ({recipe.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
-                f"post a COMMENT review on PR {number} in {repo} at {head_sha[:7]}",
+                f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
                 if author_is_caller
                 else f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
@@ -414,7 +438,7 @@ def review_pull_request_with_mini_agent(
     elif result.output_state == "request_changes":
         text = (
             f"The code_review mini-agent requests changes on NN PR {number} ({pr['title']}) at {head_sha[:7]}: {result.review_url}. "
-            "Fix them in a new commit, then rerun pull_request_mini_agent_review before asking for the cross-family review."
+            "Fix them in a new commit, then rerun pull_request_mini_agent_review; its approval is the one pull_request_merge counts."
         )
         cmd = [
             str(nn_gdocs_bin),
