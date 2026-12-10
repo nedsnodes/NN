@@ -73,6 +73,12 @@ _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file
 _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
+# nn-tools is the one App with the Workflows permission, so only pull_request_workflow_push may mint it with that
+# permission or push with it; a hand mint that asks for workflows, or pushes or writes under .github/, is worth a look.
+_WORKFLOW_PUSH_TOOL = "pull_request_workflow_push"
+_NN_TOOLS_MINT = re.compile(r"\bgithub_token_mint\b[^|;&]*\snn-tools(?![\w.-])")
+_WORKFLOWS_PERMISSION = re.compile(r"--permissions[ =]\S*\bworkflows=")
+_GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.github/")
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
@@ -240,7 +246,12 @@ def _blank_entry_post_text(command: str) -> str:
 
 def _writes_file(line: str) -> bool:
     """Whether a command line writes a file. Quoted text is a pattern or message, unless the line runs it as a command."""
-    return bool(_WRITE_VERB.search(line) or _REDIRECT.search(line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)))
+    return bool(_WRITE_VERB.search(line) or _REDIRECT.search(_unquoted_unless_shell(line)))
+
+
+def _unquoted_unless_shell(line: str) -> str:
+    """The line with quoted text blanked, unless the line runs quoted text as a command (ssh, sh -c)."""
+    return line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)
 
 
 def _gate_app_lines(command: str) -> list[tuple[str, str]]:
@@ -299,6 +310,11 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
+        if _NN_TOOLS_MINT.search(_unquoted_unless_shell(raw)) and _WORKFLOW_PUSH_TOOL not in raw:
+            if _WORKFLOWS_PERMISSION.search(raw):
+                found.append("nn-tools token with workflows permission minted outside pull_request_workflow_push")
+            if _GITHUB_FOLDER_WRITE.search(raw):
+                found.append("nn-tools token pushed or wrote .github/ outside pull_request_workflow_push")
         if _is_gate_app_use(line) and not _is_gate_app_read(raw):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
