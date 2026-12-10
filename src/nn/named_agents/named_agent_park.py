@@ -49,6 +49,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-
     CHECKPOINT_DOC_STATUS_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     HORIZONTAL_RULE_PATTERN,
+    NAMED_AGENT_NEVER_PARKS,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_RESUME_DAEMON_SENDER,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
@@ -72,7 +73,6 @@ NAMED_AGENT_PARK_MODULE = "nn.named_agents.named_agent_park"
 NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
 NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_park": 1}
-NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30

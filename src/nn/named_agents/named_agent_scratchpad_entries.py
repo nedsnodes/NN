@@ -24,6 +24,8 @@ HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
 BULLET_MARKER_PATTERN = re.compile(r"^\s*- ")
 # Alert senders whose entries must not wake an agent: park helpers (NAME-park) and the resume daemon.
 NAMED_AGENT_PARK_HELPER_SUFFIX = "-park"
+# Named agents that stay live and never park (named_agent_park refuses them without --hand-off).
+NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})
 NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
 
 

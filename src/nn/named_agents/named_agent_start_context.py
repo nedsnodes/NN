@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from nn.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
+    NAMED_AGENT_NEVER_PARKS,
     ScratchpadEntry,
     checkpoint_doc_first_body_line,
     find_scratchpad_entries_addressed_to,
@@ -160,6 +161,17 @@ def build_named_agent_start_context_prompt(
             "those reads again. Still to do: set Status: active in your checkpoint doc, arm your watcher (it also delivers any entry "
             "that arrived after this snapshot), post your hello, then handle the entries below. Each part that couldn't be "
             "preloaded says so; do that part yourself."
+        ),
+        *(
+            [
+                "",
+                (
+                    "If the entries below need nothing from you and your checkpoint doc lists no work to do, skip the hello: "
+                    "save your cursor and park without posting, since a no-action entry wakes its recipients for nothing."
+                ),
+            ]
+            if entries and name not in NAMED_AGENT_NEVER_PARKS
+            else []
         ),
         "",
         "## Identities",
