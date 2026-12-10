@@ -17,6 +17,10 @@ By default each reader gets the Minimal-Context pack (the recipe's files: AGENTS
 context swapped for ones that say it has none (COLD_READ_ZERO_CONTEXT_SWAPS). Use it for docs that must work for an
 agent with no other context, such as the pack's own docs.
 
+Each reader's whole report is also written next to the change list, as OUT-STEM__READER__report.md, after the doc's
+text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
+sentence, so the author can check what the reader understood, even when the doc read clean.
+
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed or gave no findings list (a lost answer is never a clean read).
@@ -211,6 +215,18 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
     )
 
 
+def cold_read_report_file(change_list_file: Path, reader: str) -> Path:
+    """Where a reader's report goes: next to the change list, named after it."""
+    resolved = change_list_file.resolve()
+    return resolved.with_name(f"{resolved.stem}__{reader}__report.md")
+
+
+def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> str:
+    """The doc's text as the reader saw it (with sentence ids, for readers that get them), then the reader's whole reply."""
+    shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
+    return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
+
+
 def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
     """Comment changes in document order (overlapping spans merged) and the findings that could not be placed."""
     placed, unplaced = [], []
@@ -290,6 +306,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     }
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
+        planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": False, "planned_actions": planned, "pack_sha256": pack.sha256}
 
@@ -302,15 +319,23 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     findings_by_reader, reader_rows, reasons = {}, [], []
     for reader, record in records.items():
         findings = findings_from_record(record)
-        reader_rows.append(
-            {
-                "reader": reader,
-                "output_state": record.get("output_state"),
-                "findings": None if findings is None else len(findings),
-                "cost_usd": record.get("cost_usd"),
-                "wall_s": record.get("wall_s"),
-            }
-        )
+        row = {
+            "reader": reader,
+            "output_state": record.get("output_state"),
+            "findings": None if findings is None else len(findings),
+            "cost_usd": record.get("cost_usd"),
+            "wall_s": record.get("wall_s"),
+        }
+        reply = record.get("result")
+        if isinstance(reply, str) and reply.strip():
+            report_file = cold_read_report_file(args.change_list_file, reader)
+            try:
+                _write_mini_agent_file_atomically(report_file, build_cold_read_report(reader, target, reply))
+            except OSError as exc:
+                reasons.append(f"could not write the {reader} reader's report to {report_file}: {exc}; pick a writable --change-list-file and run again")
+            else:
+                row["report_file"] = str(report_file)
+        reader_rows.append(row)
         if findings is None:
             why = "; ".join(record.get("reasons") or []) or "its answer has no findings list"
             reasons.append(
@@ -328,11 +353,15 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         result["change_list_file"] = str(args.change_list_file.resolve())
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
+    check = (
+        "First read each reader's report_file: fast-clarify's restates the doc sentence by sentence, so check that it understood "
+        "what the doc means to say, and fix the doc where it did not."
+    )
     if not changes and not unplaced:
-        return {**result, "output_state": "clean"}
+        return {**result, "output_state": "clean", "next": check}
     doc_arg = target.doc or "DOC-ID"
     result["next"] = (
-        f"Triage the change list (NN Prose Review__runbook): drop wrong, minor and duplicate comments, and turn clear fixes on #edit docs "
+        f"{check} Then triage the change list (NN Prose Review__runbook): drop wrong, minor and duplicate comments, and turn clear fixes on #edit docs "
         f"into replace changes. Then check it with `nn-gdocs --account {args.account} change-list-apply {doc_arg} "
         f"--changes {args.change_list_file} --dry-run`, and apply it without --dry-run."
     )

@@ -20,9 +20,10 @@ files are off, and GitHub tokens are removed from its environment. The brief sho
 output_state field as the answer.
 
 The answer file holds one JSON object: output_state "answered" (the mini-agent's answer parsed as JSON with an
-output_state), "unparsed_answer" (it finished, but its answer isn't such an object; the raw text is kept) or
-"error" (claude failed, timed out, or an input was unusable), plus the pack's sha256, the model, cost, tokens
-and time. If the answer file can't be written, the run is an error and the answer stays in the stdout JSON.
+output_state), "unparsed_answer" (it finished, but its answer isn't such an object) or "error" (claude failed, timed
+out, or an input was unusable), plus the pack's sha256, the model, cost, tokens and time. Whenever the mini-agent
+finished, answered or unparsed, result holds its whole reply text, so prose written before the JSON block (such as a
+cold reader's restatement) is kept. If the answer file can't be written, the run is an error and the answer stays in the stdout JSON.
 --post-to also posts a one-line scratchpad entry, as the nn-gdocs account --post-account, naming the answer file,
 so a caller that handed off in the meantime still hears about it.
 
@@ -284,7 +285,7 @@ def run_mini_agent_job(
             "result": result_text,
             "reasons": ["the mini-agent's answer is not a JSON object with a non-blank output_state; read result, and tighten the brief's answer format"],
         }
-    return {**record, "output_state": "answered", "answer": answer}
+    return {**record, "output_state": "answered", "answer": answer, "result": result_text}
 
 
 def post_mini_agent_entry(

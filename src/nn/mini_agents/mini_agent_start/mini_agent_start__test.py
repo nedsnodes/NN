@@ -165,6 +165,14 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, ca
     assert pack_file.read_text(encoding="utf-8").startswith("You are a mini-agent of kind code-review.")
 
 
+def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
+    reply = '## Question 1\n[s1]\n- says hello\n\n```json\n{"output_state": "answered", "findings": []}\n```'
+    code, out = _run(tmp_path, FakeRunner(stdout=_claude_out(reply)), capsys)
+    saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
+    assert code == 0 and out["answer"] == {"output_state": "answered", "findings": []}
+    assert out["result"] == reply and saved["result"] == reply
+
+
 def test_unparsed_answer_exits_1_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
     code, out = _run(tmp_path, FakeRunner(stdout=_claude_out("Looks fine to me.")), capsys)
     assert code == 1 and out["output_state"] == "unparsed_answer" and out["result"] == "Looks fine to me."

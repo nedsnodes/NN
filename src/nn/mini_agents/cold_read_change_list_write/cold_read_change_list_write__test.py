@@ -120,6 +120,39 @@ def test_clean_read_exits_0_with_empty_change_list(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["output_state"] == "clean"
 
 
+def test_reader_report_is_written_next_to_the_change_list_even_on_a_clean_read(tmp_path, capsys):
+    record = {**_answered([]), "result": "## Question 1: What it says\n[s1]\n- alpha\n\n```json\n{}\n```"}
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": record}))
+    result = json.loads(capsys.readouterr().out)
+    report = tmp_path / "cl__fast-clarify__report.md"
+    assert code == 0 and result["readers"][0]["report_file"] == str(report)
+    text = report.read_text(encoding="utf-8")
+    assert "[s1] Alpha beta gamma." in text and "[s2] Delta epsilon zeta. [s3] Eta theta iota." in text
+    assert text.index("[s3] Eta") < text.index("## Question 1: What it says")
+    assert "report_file" in result["next"]
+
+
+def test_unparsed_reader_still_gets_its_report_and_a_record_without_result_gets_none(tmp_path, capsys):
+    jr = _job_runner(
+        {
+            "fast-clarify": {"output_state": "unparsed_answer", "result": "Looks fine.", "reasons": ["no JSON block"]},
+            "defect-hunt": _answered([{"anchor": "Alpha beta", "problem": "p"}]),
+        }
+    )
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=jr)
+    rows = {r["reader"]: r for r in json.loads(capsys.readouterr().out)["readers"]}
+    assert code == 2 and "Looks fine." in (tmp_path / "cl__fast-clarify__report.md").read_text(encoding="utf-8")
+    assert "report_file" not in rows["defect-hunt"] and not (tmp_path / "cl__defect-hunt__report.md").exists()
+
+
+def test_report_write_failure_is_an_error(tmp_path, capsys):
+    (tmp_path / "cl__fast-clarify__report.md").mkdir()
+    record = {**_answered([]), "result": "restatement"}
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": record}))
+    result = json.loads(capsys.readouterr().out)
+    assert code == 2 and "could not write the fast-clarify reader's report" in result["reasons"][0]
+
+
 def test_only_unplaced_findings_still_count_as_findings(tmp_path):
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "nowhere", "problem": "x"}])})
     code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
@@ -207,6 +240,8 @@ def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert code == 0 and result["dry_run"] is True and not out.exists()
     assert result["planned_actions"][0].startswith("run the defect-hunt reader")
+    assert any("cl__defect-hunt__report.md" in a for a in result["planned_actions"])
+    assert not (tmp_path / "cl__defect-hunt__report.md").exists()
 
 
 def test_unexpected_exception_is_an_error(tmp_path):
