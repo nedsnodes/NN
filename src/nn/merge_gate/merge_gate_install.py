@@ -244,9 +244,10 @@ def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = s
     result: dict[str, object] = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "steps": [], "reasons": []}
     installer: MergeGateInstaller | None = None
     try:
-        if os.geteuid() != 0 and not args.dry_run:
-            raise MergeGateInstallError("run it as root: sudo python3 -I ~/NN/src/nn/merge_gate/merge_gate_install.py")
-        caller = os.environ.get("SUDO_USER") or (pwd.getpwuid(os.getuid()).pw_name if args.dry_run else "")
+        if os.geteuid() != 0:
+            # A dry run too: it reads the gate's private home to see what is already done.
+            raise MergeGateInstallError("run it as root, --dry-run included: sudo python3 -I ~/NN/src/nn/merge_gate/merge_gate_install.py")
+        caller = os.environ.get("SUDO_USER", "")
         if not caller or caller == "root":
             raise MergeGateInstallError("run it through sudo from the agents' user, so SUDO_USER names who may call the launcher")
         installer = MergeGateInstaller(caller, args.dry_run, runner)

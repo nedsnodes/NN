@@ -166,9 +166,10 @@ def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
     assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
 
 
-def test_cli_refuses_to_run_without_root(capsys, monkeypatch):
+@pytest.mark.parametrize("argv", [[], ["--dry-run"]])
+def test_cli_refuses_to_run_without_root(capsys, monkeypatch, argv):
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
-    assert install.run_merge_gate_install_cli([]) == 2
+    assert install.run_merge_gate_install_cli(argv) == 2
     out = json.loads(capsys.readouterr().out)
     assert "run it as root" in out["reasons"][0] and out["changed"] is False
 
