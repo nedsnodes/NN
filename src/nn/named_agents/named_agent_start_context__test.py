@@ -4,11 +4,13 @@ from datetime import datetime
 
 import pytest
 
+from nn.named_agents.named_agent_scratchpad_entries import find_scratchpad_entries_addressed_to
 from nn.named_agents.named_agent_start_context import (
     NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES,
     NAMED_AGENT_START_CONTEXT_MAX_BYTES,
     build_named_agent_start_context,
     build_named_agent_start_context_or_none,
+    build_named_agent_start_context_prompt,
     cut_to_utf8_bytes,
     find_named_agent_checkpoint_doc_cursor,
 )
@@ -212,6 +214,27 @@ def test_find_named_agent_checkpoint_doc_cursor_reads_bulleted_header_lines():
     assert find_named_agent_checkpoint_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
 
 
-def test_prompt_says_to_park_without_a_hello_when_nothing_needs_doing(folder):
-    # A no-action hello wakes nn-leader for nothing.
-    assert "skip the hello: save your cursor and park without posting" in build(folder, FakeRun())
+SKIP_HELLO = "skip the hello: save your cursor and park without posting"
+
+
+def test_skip_the_hello_only_when_woken_by_entries_and_never_for_nn_leader(folder):
+    # A no-action hello wakes nn-leader for nothing, but a fresh start or a hand-off (no new entries) still says hello,
+    # and nn-leader never parks.
+    entry = "[2026-12-09 09:05 PST — agy → trial] An entry.\n"
+    assert SKIP_HELLO in build(folder, FakeRun(scratchpad=f"{CURSOR} The cursor entry.\n{entry}"))
+    assert SKIP_HELLO not in build(folder, FakeRun(scratchpad=f"{CURSOR} The cursor entry.\n"))
+    entries = find_scratchpad_entries_addressed_to(entry.replace("trial", "nn-leader") + entry, "trial", CURSOR)
+    assert len(entries) == 1
+    for name, expected in (("trial", True), ("nn-leader", False)):
+        prompt = build_named_agent_start_context_prompt(
+            name,
+            snapshot="now",
+            identity_lines=[],
+            checkpoint_doc=None,
+            checkpoint_doc_error="x",
+            entries=entries,
+            entries_note=None,
+            opening="o",
+            provenance="p",
+        )
+        assert (SKIP_HELLO in prompt) is expected
