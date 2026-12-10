@@ -280,6 +280,28 @@ def test_find_hard_stops_skips_entry_post_text_only(command, expected):
     assert find_hard_stops("Bash", {"command": command}) == expected
 
 
+WORKFLOWS = ["nn-tools token with workflows permission minted outside pull_request_workflow_push"]
+GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_workflow_push"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f"{MINT} nn-tools --repos NN --permissions contents=write,workflows=write -- gh api user", WORKFLOWS),
+        (f"{MINT} nn-tools --permissions=workflows=write -- git push origin HEAD:x", sorted(GITHUB_WRITE + WORKFLOWS)),
+        (f"{MINT} nn-tools -- git push origin HEAD:refs/heads/x", GITHUB_WRITE),
+        (f"{MINT} nn-tools -- gh api -X PUT repos/o/r/contents/.github/workflows/ci.yml -f content=x", GITHUB_WRITE),
+        (f"{MINT} nn-tools -- gh api repos/o/r/pulls/1", []),
+        (f"{MINT} nn-tools-manager --permissions workflows=write -- gh api user", []),
+        ("uv run --project ~/NN python -m nn.pull_requests.pull_request_workflow_push 114", []),
+        ('grep -n "github_token_mint nn-tools --permissions workflows=write" src/x.py', []),
+        (f'bash -c "{MINT} nn-tools --permissions workflows=write -- gh api user"', WORKFLOWS),
+    ],
+)
+def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(command, expected):
+    assert find_hard_stops("Bash", {"command": command}) == expected
+
+
 def test_label_transcript_named_agent_and_subagent(tmp_path):
     root = tmp_path / "projects"
     assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools-manager"
