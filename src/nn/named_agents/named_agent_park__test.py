@@ -31,9 +31,12 @@ GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac
 class FakeWorld:
     """Answers tmux, git and nn-gdocs calls from a small table of state."""
 
-    def __init__(self, *, session=True, helper=False, dirty="", unpushed="", state_line=STATE_LINE, scratchpad=SCRATCHPAD_CAUGHT_UP, start_fails=False) -> None:
+    def __init__(
+        self, *, session=True, helper=False, dirty="", unpushed="", state_line=STATE_LINE, scratchpad=SCRATCHPAD_CAUGHT_UP, start_fails=False, bullet=""
+    ) -> None:
         self.session, self.helper, self.dirty, self.unpushed = session, helper, dirty, unpushed
         self.state_line, self.scratchpad, self.start_fails = state_line, scratchpad, start_fails
+        self.bullet = bullet  # "- " when nn-gdocs read shows the checkpoint doc's header lines as Docs bullets
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, **kwargs):
@@ -62,7 +65,7 @@ class FakeWorld:
         if "list-folder" in cmd:
             return ok(json.dumps({"files": [{"id": "STATE", "name": "NN trial__checkpoint"}, {"id": "X", "name": "Other"}]}))
         if "read" in cmd:
-            text = self.scratchpad if cmd[-1] == "SCRATCH" else f"Index: header\n\n{self.state_line}\n## 0. First Actions"
+            text = self.scratchpad if cmd[-1] == "SCRATCH" else f"{self.bullet}Index: header\n\n{self.bullet}{self.state_line}\n## 0. First Actions"
             return ok(json.dumps({"text": text}))
         if "entry-post" in cmd or cmd[0] == "osascript":
             return ok("{}")
@@ -463,3 +466,8 @@ def test_park_scratchpad_read_failure_is_an_error(paths, capsys) -> None:
     code = main(["trial", "mac-claude"], paths=paths, run=run, python="PY")
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and out["output_state"] == "error" and "quota exceeded" in out["reasons"][0]
+
+
+def test_bulleted_checkpoint_doc_lines_still_give_the_cursor(paths, capsys) -> None:
+    code, out, _ = _main(paths, FakeWorld(bullet="- "), capsys)
+    assert code == 0 and out["output_state"] == "parking" and out["cursor"] == CURSOR

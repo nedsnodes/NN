@@ -29,8 +29,8 @@ from zoneinfo import ZoneInfo
 from nn.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
-    HORIZONTAL_RULE_PATTERN,
     ScratchpadEntry,
+    checkpoint_doc_first_body_line,
     find_scratchpad_entries_addressed_to,
     parse_scratchpad_entry_headers,
 )
@@ -122,12 +122,8 @@ def read_named_agent_start_checkpoint_doc(name: str, config: dict[str, str], nn_
 
 def find_named_agent_checkpoint_doc_cursor(checkpoint_doc_text: str) -> str | None:
     """The [HEADER] in the checkpoint doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
-    for line in checkpoint_doc_text.splitlines():
-        if not line.strip() or line.startswith(("Index:", "#")) or HORIZONTAL_RULE_PATTERN.match(line):
-            continue
-        match = CHECKPOINT_DOC_CURSOR_PATTERN.search(line)
-        return match.group(1) if match else None
-    return None
+    match = CHECKPOINT_DOC_CURSOR_PATTERN.search(checkpoint_doc_first_body_line(checkpoint_doc_text))
+    return match.group(1) if match else None
 
 
 def cut_to_utf8_bytes(text: str, limit: int) -> tuple[str, bool]:
