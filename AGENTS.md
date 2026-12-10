@@ -16,7 +16,7 @@
 
 | **If you are going to…** | **Read first** |
 | --- | --- |
-| Look up a rule, a definition, or where something is written in the docs | Ask documentation-expert first, on ned-box: uv run --project \~/NN python -m nn.documentation\_expert.documentation\_expert\_ask "QUESTION" (one question; exit 1 = not in the docs or the docs conflict; exit 2 = failed, so search the docs yourself) |
+| Look up a rule, a definition, or where something is written in the docs | Ask documentation-expert first, on ned-box: `uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_ask "QUESTION"` (one question; exit 1 = not in the docs or the docs conflict; exit 2 = failed, so search the docs yourself) |
 | Edit or create Google Docs | [NN Google Docs\_\_runbook](docs/google-docs__runbook.md) |
 | Write, structure, or test Python | [NN Python Tooling & Pre-Tool Hooks](docs/python-tooling-and-pre-tool-hooks.md), [NN Directory Structure](docs/directory-structure.md) |
 | Choose any public name, `#tag`, or `$state` | [NN Naming Rules](docs/naming-rules.md), [NN Tags\_\_glossary](docs/tags__glossary.md), [NN File Subtypes\_\_glossary](docs/file-subtypes__glossary.md) |
