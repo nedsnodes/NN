@@ -85,7 +85,7 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
     if status == 429 or status >= 500 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)):
         raise CanaryNoAnswer(f"GitHub answered HTTP {status} for {account} (rate-limited or unavailable)")
     if status in (401, 403):
-        raise CanaryFailed(f"GitHub rejected {account}'s token (HTTP {status}): it has expired or been revoked; Ned must issue a new one")
+        raise CanaryFailed(f"GitHub rejected {account}'s token (HTTP {status}): it has expired or been revoked; the user must issue a new one")
     if status != 200:
         raise CanaryFailed(f"GET /user with {account}'s token answered HTTP {status}")
     try:
@@ -103,7 +103,7 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
         raise CanaryFailed(f"{account}'s token expiration header {expiration!r} isn't in the expected form; update this canary") from None
     days_left = (expires - now).total_seconds() / 86400
     if days_left < CANARY_TOKEN_EXPIRY_WARN_DAYS:
-        raise CanaryFailed(f"{account}'s token expires {expiration} (in {max(days_left, 0):.1f} days); Ned must issue a new one before then")
+        raise CanaryFailed(f"{account}'s token expires {expiration} (in {max(days_left, 0):.1f} days); the user must issue a new one before then")
 
 
 def validate_live_suite_stamp_age(suite: str, stamp: Path, now: datetime) -> None:

@@ -266,7 +266,7 @@ def create_named_agent(
 
     token_file = paths.github_token(account)
     if not token_file.is_file() or not token_file.read_text(encoding="utf-8").strip():
-        raise NamedAgentCreateError(f"no token file {token_file}, or it is blank. Tokens are Ned's to add; ask nn-leader.")
+        raise NamedAgentCreateError(f"no token file {token_file}, or it is blank. Tokens are the user's to add; ask nn-leader.")
     try:
         fetch_github_account_id(account, token_file.read_text(encoding="utf-8").strip(), run, os.environ)
     except NamedAgentWorktreeGitAuthorError as error:

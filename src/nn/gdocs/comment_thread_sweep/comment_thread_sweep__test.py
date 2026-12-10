@@ -693,7 +693,7 @@ def test_apply_mode_rechecks_aborts_on_race_missing_resolved_and_records_errors(
                 head_time="2026-12-02T00:00:00Z",
                 replies=[
                     make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_raced"),
-                    make_reply(author_id=HUMAN_ID, content="Wait!", create_time=iso_hours_ago(PST_NOW, 0.01), post_id="p_ned"),
+                    make_reply(author_id=HUMAN_ID, content="Wait!", create_time=iso_hours_ago(PST_NOW, 0.01), post_id="p_user"),
                 ],
             ),
             # doco.vanished is missing here!

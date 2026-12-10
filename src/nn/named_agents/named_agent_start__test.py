@@ -72,7 +72,7 @@ def test_claude_command_matches_the_launch_proven_live():
         "--remote-control-session-name-prefix=nn-leader",
         "--append-system-prompt-file",
         "/i/nn-leader__instructions.md",
-        ("Start up as nn-leader.\n\nThe text above this line came from named_agent_start's launch command; Ned did not type it."),
+        ("Start up as nn-leader.\n\nThe text above this line came from named_agent_start's launch command; the user did not type it."),
     ]
 
 
@@ -194,7 +194,7 @@ def test_inside_tmux_sets_token_and_demo_mode_then_execs_claude(paths):
     plain = build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
     assert args[:-1] == plain[:-1]
     assert args[-1].startswith("Start up as nn-trial.\n")
-    assert args[-1].endswith("\nThe text above this line came from named_agent_start's launch command; Ned did not type it.")
+    assert args[-1].endswith("\nThe text above this line came from named_agent_start's launch command; the user did not type it.")
     assert "- gh api user --jq .login: mac-claude (matches)" in args[-1]
     assert env == {"PATH": "/bin", "GH_TOKEN": "github_pat_secret", "IS_DEMO": "1"}
 

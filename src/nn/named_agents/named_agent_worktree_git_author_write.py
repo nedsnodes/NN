@@ -86,7 +86,7 @@ def fetch_github_account_id(account: str, token: str, run: Callable[..., subproc
     if user.get("login") != account:
         raise NamedAgentWorktreeGitAuthorError(
             f"the {account} token signs in as {user.get('login')!r}, not {account}, so no git author was set. "
-            f"Put {account}'s own token in ~/.config/nedsnodes/{account}.token (tokens are Ned's to change)."
+            f"Put {account}'s own token in ~/.config/nedsnodes/{account}.token (tokens are the user's to change)."
         )
     return account_id
 
