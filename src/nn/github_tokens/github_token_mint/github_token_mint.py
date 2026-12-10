@@ -62,6 +62,10 @@ class GitHubTokenMintError(Exception):
     """Minting failed; the message says what happened and what to do, and never holds the key, JWT or token."""
 
 
+class GitHubUnavailableError(GitHubTokenMintError):
+    """GitHub couldn't be reached, timed out, rate-limited (429) or failed (5xx): nothing is known to be wrong with the App."""
+
+
 @dataclass(frozen=True)
 class GitHubToken:
     role: str
@@ -184,15 +188,20 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
                 f"and permissions the App has, at or below its level. To see its permissions, run it with only ROLE; to see its repositories, run it with "
                 f"only ROLE and -- gh api installation/repositories --jq '[.repositories[].name]'."
             ) from None
-        if status == 429 or status >= 500 or status == 403:
-            raise GitHubTokenMintError(
+        if status == 429 or status >= 500:
+            raise GitHubUnavailableError(
                 f"GitHub answered HTTP {status} on {what} ({message}): rate-limited or unavailable. Wait a minute and run it again once; "
+                f"if it fails the same way, tell tools-manager."
+            ) from None
+        if status == 403:
+            raise GitHubTokenMintError(
+                f"GitHub answered HTTP {status} on {what} ({message}): rate-limited or refused. Wait a minute and run it again once; "
                 f"if it fails the same way, tell tools-manager."
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools-manager, with this message.") from None
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         reason = getattr(error, "reason", None) or type(error).__name__
-        raise GitHubTokenMintError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
+        raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
         parsed = json.loads(response_body)
     except ValueError:

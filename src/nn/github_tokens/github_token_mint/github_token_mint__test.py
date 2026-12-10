@@ -14,6 +14,7 @@ from nn.github_tokens.github_token_mint.github_token_mint import (
     GitHubApp,
     GitHubToken,
     GitHubTokenMintError,
+    GitHubUnavailableError,
     build_github_token_environment,
     call_github_api,
     mint_cached_github_token,
@@ -214,7 +215,7 @@ JWT = "header.payload.SECRETjwtSIGNATURE"
             http_error(422, "not granted"),
             "refused to narrow nn-tools's token .*HTTP 422: not granted.*To see its permissions, run it with only ROLE.*gh api installation/repositories",
         ),
-        (INSTALLATION_PATH, http_error(403), "HTTP 403 .*rate-limited or unavailable"),
+        (INSTALLATION_PATH, http_error(403), "HTTP 403 .*rate-limited or refused"),
         (INSTALLATION_PATH, http_error(429), "HTTP 429 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, http_error(502), "HTTP 502 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, (418, b"<html>teapot</html>"), "HTTP 418 on GET .*\\(no message\\)"),
@@ -230,6 +231,10 @@ def test_call_github_api_failures_name_the_cause_and_hide_the_jwt(path, answer, 
     with pytest.raises(GitHubTokenMintError, match=message) as caught:
         call_github_api(method, path, JWT, github, None, "nn-tools")
     assert "SECRETjwt" not in str(caught.value)
+    # Only an outage, timeout, 429 or 5xx is "unavailable" (a canary then says it couldn't tell); 403 may be a real refusal.
+    status = answer[0] if isinstance(answer, tuple) else None
+    unavailable = isinstance(answer, (urllib.error.URLError, TimeoutError)) or status == 429 or (status or 0) >= 500
+    assert isinstance(caught.value, GitHubUnavailableError) == unavailable
 
 
 def test_call_github_api_sends_bearer_jwt_and_json_body():

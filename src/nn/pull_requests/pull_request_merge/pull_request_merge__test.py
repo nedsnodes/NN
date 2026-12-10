@@ -179,7 +179,7 @@ def test_failed_branch_delete_keeps_the_merge_and_says_so():
 EXIT_CODE_FOR_OUTPUT_STATE = {"merged": 0, "blocked": 1, "error": 2}
 
 
-def refuse_to_mint(role):
+def refuse_to_mint(role, *_narrowing):
     raise AssertionError(f"a test tried to mint a real token for {role}")
 
 
@@ -378,22 +378,27 @@ def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
-def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys):
+def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys, monkeypatch):
+    for variable in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+        monkeypatch.setenv(variable, f"inherited-{variable}")  # an agent's own token must never reach the merge's gh
     minted = []
 
-    def mint(role):
-        minted.append(role)
+    def mint(role, repositories, permissions):
+        minted.append((role, repositories, permissions))
         return node.GitHubToken(role=role, token="token-of-nn-merge", expires_at="", permissions={}, repository_selection="all", repositories=None)
 
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh, mint_token=mint)
-    assert code == 0 and output["output_state"] == "merged" and minted == ["nn-merge"]
+    assert (
+        code == 0 and output["output_state"] == "merged" and minted == [("nn-merge", ["NN"], {"checks": "read", "contents": "write", "pull_requests": "write"})]
+    )
     assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"}
+    assert not [call_env for call_env in gh.envs if {"GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"} & set(call_env)]
     assert "token-of-nn-merge" not in json.dumps(output)
 
 
 def test_cli_app_mint_failure_is_an_error_and_calls_no_gh(capsys):
-    def mint(role):
+    def mint(role, *_narrowing):
         raise node.GitHubTokenMintError(f"no key for {role}")
 
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
@@ -443,13 +448,16 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
     ("owner_reviews", "expected"),
     [
         ([], "blocked"),
-        ([review("nedlern", "APPROVED", commit="b" * 40)], "blocked"),
-        ([review("nedlern", "APPROVED", association="NONE")], "blocked"),
-        ([review("nedlern", "APPROVED"), review("nedlern", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
-        ([review("nedlern", "APPROVED", association="OWNER")], "merged"),
+        ([review("nedlern", "APPROVED", association="OWNER")], "blocked"),  # no person approves by hand
+        ([review("nn-claude", "APPROVED")], "blocked"),  # the same model family as nn-review1
+        ([review("nn-agy", "APPROVED", commit="b" * 40)], "blocked"),
+        ([review("nn-agy", "APPROVED", association="NONE")], "blocked"),
+        ([review("nn-agy", "APPROVED"), review("nn-agy", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
+        ([review("nn-agy", "APPROVED")], "merged"),
+        ([review("nn-codex", "APPROVED")], "merged"),
     ],
 )
-def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected):
+def test_gate_changes_need_a_current_approval_from_another_model_family(owner_reviews, expected):
     files = [".github/workflows/ci.yml", "src/nn/pull_requests/pull_request_merge/__main__.py"]
     gh = FakeGh({**pr(), "changed_files": 2}, [review(BOT, "APPROVED"), *owner_reviews], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "moved.yml", "previous_filename": files[0]}], [{"filename": files[1]}]]
@@ -460,7 +468,7 @@ def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected)
     assert any("--paginate" in args and "files?per_page=100" in args[-1] for args, _ in gh.calls)
     if expected == "blocked":
         assert not result.changed
-        assert "nedlern must approve head" in result.reasons[0]
+        assert "from another model family" in result.reasons[0]
         assert all(path in result.reasons[0] for path in files)
 
 
@@ -503,15 +511,15 @@ def test_failed_changed_file_lookup_prevents_merge():
     ],
 )
 def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
-    # nn-review1's approval is the only one that counts, so weakening the reviewer needs nedlern's approval too.
+    # nn-review1's approval is the only one that counts, so weakening the reviewer needs another model family's approval too.
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
-    assert result.output_state == "blocked" and "nedlern must approve head" in result.reasons[0] and path in result.reasons[0]
+    assert result.output_state == "blocked" and "from another model family" in result.reasons[0] and path in result.reasons[0]
 
 
 def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
-    # A change to anything the merge or review tool runs needs nedlern's approval, so this list must stay complete.
+    # A change to anything the merge or review tool runs needs another model family's approval, so this list must stay complete.
     code = (
         "import sys, pathlib\n"
         "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"

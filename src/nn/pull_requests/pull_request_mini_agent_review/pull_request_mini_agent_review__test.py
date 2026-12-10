@@ -124,7 +124,7 @@ def env(tmp_path):
     return {"config": config, "log": tmp_path / "log" / "reviews.jsonl", "packs": tmp_path / "packs"}
 
 
-def fake_mint(role):
+def fake_mint(role, *_narrowing):
     # Never the real minter: it would sign with this machine's App keys and call GitHub.
     return GitHubToken(role=role, token=f"token-of-{role}", expires_at="2026-12-08T01:00:00Z", permissions={}, repository_selection="all", repositories=None)
 
@@ -139,7 +139,10 @@ def run(env, runner, *extra, capsys=None, mint_token=fake_mint):
 
 def test_approve_posts_an_approval_as_nn_review1_with_marker_and_logs_cost(env, capsys):
     runner = FakeRunner()
-    code, out = run(env, runner, capsys=capsys)
+    minted = []
+    code, out = run(env, runner, capsys=capsys, mint_token=lambda *request: minted.append(request) or fake_mint(*request))
+    # nn-review1's token reaches only the PR's repository, and can read the code and review, nothing more.
+    assert minted == [("nn-review1", ["NN"], {"contents": "read", "pull_requests": "write"})]
     assert code == 0 and out["output_state"] == "approve" and out["changed"] is True
     post = next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
     assert "event=APPROVE" in post and f"commit_id={HEAD}" in post
@@ -393,7 +396,7 @@ def test_nn_fetch_failure_names_the_nn_checkout(env, capsys):
 
 
 def test_a_failed_mint_is_an_error_and_nothing_runs(env, capsys):
-    def mint_fails(role):
+    def mint_fails(role, *_narrowing):
         raise GitHubTokenMintError(f"no key for {role}")
 
     runner = FakeRunner()
