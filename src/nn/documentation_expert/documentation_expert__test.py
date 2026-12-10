@@ -80,10 +80,10 @@ COMPACT_BOUNDARY_LINE = json.dumps({"type": "system", "subtype": "compact_bounda
 class FakeClaude:
     """Runs git for real and stands in for claude: a warm build or a fork writes a transcript where Claude Code would."""
 
-    def __init__(self, paths, answer=DEFAULT_ANSWER, returncode=0, compact_forks=False):
+    def __init__(self, paths, answer=DEFAULT_ANSWER, returncode=0, compact_forks=False, build_tokens=200_000):
         self.paths, self.returncode, self.calls, self.prompts = paths, returncode, [], []
         self.answer = answer
-        self.compact_forks = compact_forks
+        self.compact_forks, self.compact_builds, self.build_tokens = compact_forks, False, build_tokens
         self.count = 0
 
     def __call__(self, command, **options):
@@ -105,7 +105,9 @@ class FakeClaude:
             lines.append(json.dumps({"type": "assistant", "message": {"id": f"synthetic-{self.count}", "model": "<synthetic>", "usage": {}}}))
             lines.append(assistant_line(f"msg-{self.count}", read=200_000, output=100))
         else:
-            lines.append(assistant_line(f"msg-{self.count}", write=200_000, output=5))
+            lines.append(assistant_line(f"msg-{self.count}", write=self.build_tokens, output=5))
+            if self.compact_builds:
+                lines.append(COMPACT_BOUNDARY_LINE)
         (folder / f"{session_id}.jsonl").write_text("\n".join(lines) + "\n")
         result = {"session_id": session_id, "is_error": False, "result": "", "structured_output": self.answer, "duration_ms": 1234}
         return subprocess.CompletedProcess(command, self.returncode, json.dumps(result), "claude said no" if self.returncode else "")
@@ -291,6 +293,35 @@ def test_refresh_rebuilds_a_compacted_warm_session_even_when_current(paths, caps
     output = last_json(capsys)
     assert output["action"] == "rebuild" and "compacted the warm session" in output["why"]
     assert read_state(paths)["warm_session_id"] == "session-2"
+
+
+def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "big")
+    capsys.readouterr()
+    assert refresh(paths, run, "--dry-run") == 0
+    output = last_json(capsys)
+    assert output["action"] == "rebuild" and output["planned_actions"][0].startswith("rebuild") and len(run.calls) == 1
+
+
+def test_a_fresh_build_over_the_line_warns_and_is_not_rebuilt_again(paths, capsys):
+    run = FakeClaude(paths, build_tokens=320_000)
+    assert refresh(paths, run) == 0
+    assert "past the 300000-token rebuild line" in last_json(capsys)["warnings"][0]
+    assert refresh(paths, run) == 0
+    assert last_json(capsys)["output_state"] == "current" and len(run.calls) == 1
+
+
+def test_a_compacted_fresh_build_fails_loudly_without_rebuilding_in_a_loop(paths, capsys):
+    run = FakeClaude(paths)
+    run.compact_builds = True
+    assert refresh(paths, run) == 2
+    assert "passes its auto-compact window" in last_json(capsys)["reasons"][0] and read_state(paths)["compacted_at_build"]
+    assert refresh(paths, run) == 2
+    assert "passes its auto-compact window" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
+    assert ask(paths, run, "Which exit codes?") == 2
+    assert "search the docs yourself" in last_json(capsys)["reasons"][0].lower() and len(run.calls) == 1
 
 
 def test_has_compact_boundary_skips_a_torn_line(tmp_path):

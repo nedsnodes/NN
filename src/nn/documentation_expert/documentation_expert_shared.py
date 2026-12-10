@@ -33,6 +33,11 @@ DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-5"
 DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 300_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5
+CORPUS_TOO_BIG = (
+    "Claude Code compacted a fresh build of the whole corpus, so the corpus alone passes its auto-compact window and "
+    "documentation-expert holds only a summary. documentation-manager must raise that window for the expert or shrink the corpus; "
+    "until then asks fail."
+)
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (claude-api skill, 2026-11-03).
