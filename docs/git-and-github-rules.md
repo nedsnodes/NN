@@ -1,6 +1,6 @@
 Index: [NN Home](./README.md) (this doc exports to `docs/git-and-github-rules.md`) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: NN GitHub Accounts and Tokens\_\_hld (Drive only) (child; draft for the user's review) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) (child; draft for the user's review) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
 ---
 
