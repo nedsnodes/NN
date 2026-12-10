@@ -235,3 +235,11 @@ def test_cli_passes_the_chosen_families_and_exits_0_when_observed(capsys):
 
     assert run_pull_request_review_cli(["7", "--repo", "nedsnodes/nn-gdocs", "--families", "gpt,gemini", "--timeout-s", "60"], review=fake) == 0
     assert seen == {"repo": "nedsnodes/nn-gdocs", "families": ["gpt", "gemini"], "timeout_s": 60.0}
+
+
+def test_the_brief_fences_the_description_and_diff_beyond_their_own_backticks():
+    from nn.pull_requests.pull_request_review.pull_request_review import build_brief
+
+    pr = {**PR, "body": "Run:\n```\nx\n```"}
+    brief = build_brief(pr, REPO, "diff --git a/r.md b/r.md\n ```\n+y\n", [])
+    assert "````text\nRun:\n```\nx\n```\n````" in brief and "````diff\ndiff --git" in brief and brief.rstrip().endswith("````")
