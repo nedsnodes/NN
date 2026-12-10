@@ -81,7 +81,23 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
         except (_GitError, IndexError, ValueError) as error:
             errors.append(f"{worktree} ({type(error).__name__}: {error})")
             continue
-        if behind:
-            owner = worktree_owner(worktree, branch)
-            findings.append({"kind": "worktree_behind_main", "agent": owner, "machine": "ned-box", "file": str(worktree), "branch": branch, "paths": behind})
+        if not behind:
+            continue
+        try:  # main's latest change to these files, so a later change is posted as a new finding
+            main_change = _git(run, worktree, "log", "-1", "--format=%h", "origin/main", "--", *behind).strip()
+        except _GitError as error:
+            errors.append(f"{worktree} ({error})")
+            continue
+        owner = worktree_owner(worktree, branch)
+        findings.append(
+            {
+                "kind": "worktree_behind_main",
+                "agent": owner,
+                "machine": "ned-box",
+                "file": str(worktree),
+                "branch": branch,
+                "paths": behind,
+                "main_change": main_change,
+            }
+        )
     return findings, unchecked, errors

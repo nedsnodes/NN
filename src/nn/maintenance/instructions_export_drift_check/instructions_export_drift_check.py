@@ -324,7 +324,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
 
 
 def finding_key(finding: dict[str, Any]) -> str:
-    detail = finding.get("doc_digest") or ",".join(finding.get("paths") or finding.get("doc_ids") or finding.get("titles") or [])
+    detail = finding.get("doc_digest") or finding.get("main_change") or ",".join(finding.get("paths") or finding.get("doc_ids") or finding.get("titles") or [])
     return "|".join((finding["kind"], finding.get("file") or finding.get("title") or finding.get("agent", ""), detail))
 
 
@@ -391,10 +391,15 @@ def run_instructions_export_drift_check_cli(
     try:
         started = now()
         result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
-    except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
+    except Exception as exc:  # noqa: BLE001 -- an aborted check is still posted under --post-new, so the timer is heard
+        result = {
+            "output_state": "error",
+            "dry_run": not args.apply,
+            "changed": False,
+            "findings": [],
+            "fixed": [],
+            "reasons": [f"{type(exc).__name__}: {exc}"],
+        }
     if args.post_new:
         result["dry_run"] = False
         try:

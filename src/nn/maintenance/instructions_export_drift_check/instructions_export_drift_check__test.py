@@ -9,6 +9,7 @@ import pytest
 from nn.maintenance.instructions_export_drift_check.instructions_export_drift_check import (
     DriftPaths,
     find_duplicate_titles,
+    finding_key,
     run_instructions_export_drift_check_cli,
 )
 from nn.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
@@ -531,3 +532,24 @@ def test_post_new_posts_check_errors_once(tmp_path, capsys):
     paths.seen_file.unlink()
     _run(paths, first, ["--apply", "--post-new"], capsys, masters_check=masters)
     assert "Check error: plain_text_masters_export --check failed" in _posts(first)[0][-1]
+
+
+def test_an_aborted_check_is_still_posted_under_post_new(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {}, fail_export="id-a")
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, out["output_state"], out["findings"]) == (2, "error", [])
+    (post,) = _posts(fake)
+    assert "Check error: DriftCheckError: nn-gdocs export exited 2: API error 503" in post[-1] and len(out["posted"]) == 1
+
+
+def test_a_new_change_on_main_reposts_a_worktree_finding(tmp_path):
+    folder = _worktrees(tmp_path)
+    now = MAIN_CHANGED + timedelta(hours=1)
+    (before,), _, _ = find_behind_worktrees(folder, subprocess.run, now)
+    seed = tmp_path / "seed"
+    (seed / "AGENTS.md").write_text("rule v3\n")
+    _git(seed, "commit", "--quiet", "-am", "v3", when=MAIN_CHANGED)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    (after,), _, _ = find_behind_worktrees(folder, subprocess.run, now)
+    assert before["main_change"] != after["main_change"] and finding_key(before) != finding_key(after)
