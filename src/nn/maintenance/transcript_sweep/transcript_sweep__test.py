@@ -96,6 +96,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "sudo -u nn-merge-gate bash"}, ["command run as nn-merge-gate other than its launcher"]),
         ("Bash", {"command": "sudo -iu nn-merge-gate"}, ["command run as nn-merge-gate other than its launcher"]),
         ("Bash", {"command": "sudo su - nn-merge-gate"}, ["command run as nn-merge-gate other than its launcher"]),
+        ("Bash", {"command": "sudo --user=nn-merge-gate bash"}, ["command run as nn-merge-gate other than its launcher"]),
+        ("Bash", {"command": "runuser --user=nn-merge-gate -- cat k.pem"}, ["command run as nn-merge-gate other than its launcher"]),
         (
             "Bash",
             {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 1 && sudo -u nn-merge-gate cat k.pem"},

@@ -484,3 +484,10 @@ def test_missing_gate_app_key_points_to_the_merge_gate_launcher(tmp_path, role):
     with pytest.raises(mint.GitHubTokenMintError, match="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review\\|merge") as info:
         mint.read_github_app(role, tmp_path)
     assert "Don't copy the key back" in str(info.value) and "nn-leader copies" not in str(info.value)
+
+
+def test_missing_gate_app_key_inside_the_gate_says_how_to_restore_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(mint.Path, "home", classmethod(lambda cls: Path("/home/nn-merge-gate")))
+    with pytest.raises(mint.GitHubTokenMintError, match="--copy-keys, or restore it") as info:
+        mint.read_github_app("nn-merge", tmp_path)
+    assert "nn-merge-gate review" not in str(info.value)

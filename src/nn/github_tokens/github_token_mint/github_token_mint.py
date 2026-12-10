@@ -109,6 +109,11 @@ def read_github_app(role: str, app_folder: Path = GITHUB_APP_FOLDER) -> GitHubAp
         )
     metadata_path = app_folder / f"{role}.json"
     key_path = app_folder / f"{role}.pem"
+    if role in MERGE_GATE_APP_ROLES and not (metadata_path.is_file() and key_path.is_file()) and Path.home().name == "nn-merge-gate":
+        raise GitHubTokenMintError(
+            f"the merge gate has no {role} key in {app_folder}: run sudo python3 -I ~/NN/src/nn/merge_gate/merge_gate_install.py "
+            "--copy-keys, or restore it from the gate's key-backup folder or /root/nn-app-keys (NN GitHub Accounts and Tokens__hld, section 5)."
+        )
     if role in MERGE_GATE_APP_ROLES and not (metadata_path.is_file() and key_path.is_file()):
         raise GitHubTokenMintError(
             f"no {role} key in {app_folder}: on ned-box only the Unix user nn-merge-gate holds it (NN GitHub Accounts and Tokens__hld, "

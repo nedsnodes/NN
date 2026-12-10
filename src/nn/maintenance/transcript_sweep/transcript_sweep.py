@@ -65,7 +65,7 @@ _GATE_APP_USE = re.compile(
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
-_MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|\s)nn-merge-gate\b(?!\.)")
+_MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.

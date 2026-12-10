@@ -20,15 +20,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
-from nn.pull_requests.pull_request_merge.pull_request_merge import PULL_REQUEST_MERGE_TOKEN_PERMISSIONS
-from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
+from nn.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
 
-# The merge gate's GitHub Apps and what each needs on NN: what its tool's token asks for, and for nn-review1 also
-# Contents: write, without which GitHub's review rule ignores its approval (whatever its narrowed token holds).
-CANARY_GITHUB_APP_PERMISSIONS = {
-    "nn-merge": PULL_REQUEST_MERGE_TOKEN_PERMISSIONS,
-    "nn-review1": {**PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS, "contents": "write"},
-}
+# The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
+CANARY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 CANARY_GH_TIMEOUT_S = 60

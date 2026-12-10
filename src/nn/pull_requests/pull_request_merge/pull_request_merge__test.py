@@ -523,6 +523,7 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
     code = (
         "import sys, pathlib\n"
         "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
+        "import nn.merge_gate.merge_gate_app_keys_validate\n"
         "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
         "for m in list(sys.modules.values()):\n"
         "    f = getattr(m, '__file__', None)\n"
