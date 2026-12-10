@@ -57,14 +57,13 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.claude_api_price__shared import price_turn
+from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
 AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork"
 AGENT_SESSION_FORK_EXIT_CODES = {"forked": 0, "fork_failed": 1}
 DEFAULT_FORK_TIMEOUT_S = 1800
 GIT_TIMEOUT_S = 120
-# Variables that would let the fork act as an agent on GitHub; the fork gets none of them.
-GITHUB_CREDENTIAL_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
