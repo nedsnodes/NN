@@ -14,8 +14,8 @@ of REPO (or pass --repo-root); --project matters for nn-gdocs, whose own environ
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
-A change to the merge skill also needs the user's GitHub approval on its PR, as a merge-gate file does; the
-output says so when that file differs.
+The merge skill is a merge-gate file, so its PR also needs an approval from another model family than nn-review1's
+(pull_request_merge's GATE_FILE_OTHER_FAMILY_APPROVERS); the output says so when that file differs.
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
@@ -50,7 +52,6 @@ NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
 }
 # repo name -> its masters
 MASTERS_BY_REPO: dict[str, dict[str, str]] = {"NN": PLAIN_TEXT_MASTERS, "nn-gdocs": NN_GDOCS_PLAIN_TEXT_MASTERS}
-USER_APPROVAL_FILES = {".agents/skills/merge/SKILL.md"}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -160,17 +161,17 @@ def export_plain_text_masters(
                     f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
             written.append(relative)
-    needs_user = sorted(set(differing) & USER_APPROVAL_FILES)
+    needs_gate = [relative for relative in differing if relative.startswith(GATE_FILE_PREFIXES)]
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
     reasons = [f"{relative} {verb} its master" for relative in differing]
-    if needs_user:
-        reasons.append(f"{', '.join(needs_user)} sits next to the merge gate: its PR also needs the user's GitHub approval")
+    if needs_gate:
+        reasons.append(f"{', '.join(needs_gate)} is a merge-gate file: its PR also needs an approval from another model family (nn-agy or nn-codex)")
     return {
         "output_state": ("differs" if differing else "clean") if check else "exported",
         "dry_run": check or dry_run,
         "changed": bool(differing) and not check,
         "files": differing,
-        "user_approval_required": bool(needs_user),
+        "gate_approval_required": bool(needs_gate),
         "reasons": reasons,
     }
 

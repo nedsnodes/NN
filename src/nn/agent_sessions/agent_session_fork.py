@@ -159,7 +159,13 @@ def find_source_commit(transcript: Path, paths: AgentSessionForkPaths, run: Runn
 
 
 def build_fork_environment(environment: Mapping[str, str], empty_folder: Path, *, allow_docs: bool) -> dict[str, str]:
-    child = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+    # Also drop what lets a named agent's session mint its App's tokens: NN_GITHUB_APP (the gh shim mints only when it
+    # is set) and the environment git config that holds the credential helper (named_agent_github_app.py).
+    child = {
+        key: value
+        for key, value in environment.items()
+        if key not in GITHUB_CREDENTIAL_VARIABLES and key != "NN_GITHUB_APP" and not key.startswith("GIT_CONFIG_")
+    }
     child["GH_CONFIG_DIR"] = str(empty_folder)
     if not allow_docs:
         child["NN_GDOCS_CONFIG_DIR"] = str(empty_folder)

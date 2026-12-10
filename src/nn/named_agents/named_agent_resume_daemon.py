@@ -95,7 +95,7 @@ _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
         "cooldown_seconds",
     }
 )
-_ALLOWED_AGENT_SPEC_KEYS = frozenset({"github_account", "harness"})
+_ALLOWED_AGENT_SPEC_KEYS = frozenset({"github_account", "harness", "github_app"})  # github_app: named_agent_start's
 
 # Matches nn-gdocs coordination_doc_entries_watch.py dated entry headers verbatim.
 _SCRATCHPAD_HEADER_RE = re.compile(
@@ -229,6 +229,8 @@ def load_named_agent_resume_daemon_config(
         harness = raw_spec.get("harness", "claude")
         if not isinstance(harness, str) or harness not in _SUPPORTED_HARNESSES:
             raise NamedAgentResumeDaemonError(f"Config file {path}: agents[{name!r}].harness must be one of {sorted(_SUPPORTED_HARNESSES)}, got {harness!r}.")
+        if not isinstance(raw_spec.get("github_app", False), bool):
+            raise NamedAgentResumeDaemonError(f"Config file {path}: agents[{name!r}].github_app must be true or false.")
         agents[name] = ManagedAgentSpec(name=name, github_account=gh_acct, harness=harness)
 
     limits = raw.get("resume_daemon")
