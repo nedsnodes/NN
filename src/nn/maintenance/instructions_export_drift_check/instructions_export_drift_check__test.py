@@ -46,8 +46,8 @@ def _files(*names):
     return [{"id": f"id-{name}", "name": f"NN {name}__instructions"} for name in names]
 
 
-def _run(paths, fake, argv, capsys):
-    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake)
+def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box"):
+    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -117,8 +117,25 @@ def test_empty_export_exits_2_without_rewriting(tmp_path, capsys):
     assert (paths.ned_box_folder / "a__instructions.md").read_text() == "old\n"
 
 
+@pytest.mark.parametrize("host", ["Mac", "Mac.local", "els-mac.lan"])
+def test_another_host_is_refused_before_reading_or_writing_anything(tmp_path, capsys, host):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    claude = tmp_path / ".claude" / "CLAUDE.md"
+    claude.write_text("the Mac's own CLAUDE.md\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "h\n---\nned-box text\n"})
+    code, out = _run(paths, fake, ["--apply"], capsys, hostname=lambda: host)
+    assert (code, out["output_state"]) == (2, "error") and "runs only on ned-box" in out["reasons"][0]
+    assert fake.calls == [] and claude.read_text() == "the Mac's own CLAUDE.md\n"
+
+
+def test_ned_box_fqdn_counts_as_ned_box(tmp_path, capsys):
+    code, out = _run(_paths(tmp_path), _NnGdocs([], {}), [], capsys, hostname=lambda: "ned-box.lan")
+    assert (code, out["output_state"]) == (0, "clean")
+
+
 def test_missing_config_exits_2(tmp_path, capsys):
-    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs([], {}), [], capsys)
+    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs([], {}), [], capsys)  # on ned-box
     assert code == 2 and "can't read folder_id" in out["reasons"][0]
 
 

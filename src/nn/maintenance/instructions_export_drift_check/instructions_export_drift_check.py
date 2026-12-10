@@ -16,7 +16,8 @@ doc's body (below its first horizontal rule), and trailing spaces on a line don'
 isn't there yet is listed under "unchecked", not as a finding.
 
 With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
-Mac copies are only reported: the Mac exports its own.
+Mac copies are only reported: the Mac exports its own. It runs only on ned-box: its paths are ned-box's (the Mac's
+copies arrive through mac-state), so on another host it would compare, and with --apply overwrite, the wrong files.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -50,6 +52,9 @@ MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+NED_BOX_HOSTNAME = "ned-box"
 
 
 class DriftCheckError(RuntimeError):
@@ -202,7 +207,9 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     return f"ned-box copy {finding['file']} {what}; {action}. A running session keeps its old instructions until restarted."
 
 
-def run_instructions_export_drift_check_cli(argv: list[str] | None = None, paths: DriftPaths | None = None, run: Runner = subprocess.run) -> int:
+def run_instructions_export_drift_check_cli(
+    argv: list[str] | None = None, paths: DriftPaths | None = None, run: Runner = subprocess.run, hostname: Callable[[], str] = socket.gethostname
+) -> int:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.instructions_export_drift_check",
         description=(
@@ -214,6 +221,15 @@ def run_instructions_export_drift_check_cli(argv: list[str] | None = None, paths
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped ned-box copies from their docs")
     args = parser.parse_args(argv)
+    host = hostname().split(".")[0]
+    if host != NED_BOX_HOSTNAME:
+        reason = (
+            f"this runs only on {NED_BOX_HOSTNAME}, not {host!r}: its paths are ned-box's (the Mac's copies arrive through "
+            "mac-state), so here it would check, and with --apply overwrite, the wrong files. Run it on ned-box."
+        )
+        sys.stderr.write(f"{_TOOL_NAME}: {reason}\n")
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
+        return 2
     try:
         result = check_instructions_export_drift(paths or DriftPaths(), args.docs_account, run, args.apply)
     except Exception as exc:  # noqa: BLE001
