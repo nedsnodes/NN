@@ -1,0 +1,164 @@
+"""Export the plain-text masters of NN's mini-agent prompts and skills from Google Docs into the repo.
+
+Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
+doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
+text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
+So the file is the doc's text below the rule plus a final newline, byte for byte.
+
+Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
+renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
+
+Modes (run from the repo root of a checkout or worktree):
+  - default: rewrite each file that differs from its master; review and merge the change as a normal PR.
+  - --check: write nothing; exit 1 if any file differs.
+A change to the merge skill also needs the user's GitHub approval on its PR, as a merge-gate file does; the
+output says so when that file differs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+_TOOL_NAME = "plain_text_masters_export"
+NN_GDOCS_TIMEOUT_S = 120
+
+# master title -> file path relative to the repo root
+PLAIN_TEXT_MASTERS: dict[str, str] = {
+    "NN merge SKILL.md__instructions": ".agents/skills/merge/SKILL.md",
+    "NN cold-read SKILL.md__instructions": ".agents/skills/cold-read/SKILL.md",
+    "NN pull_request_mini_agent_review__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+    "NN public_name_vetting__prompt": "src/nn/mini_agents/public_name_vetting/public_name_vetting__prompt.md",
+    "NN cold_read__answer_format__prompt": "src/nn/mini_agents/cold_read/cold_read__answer_format__prompt.md",
+    "NN cold_read__defect_hunt__prompt": "src/nn/mini_agents/cold_read/cold_read__defect_hunt__prompt.md",
+    "NN cold_read__fast_clarify__prompt": "src/nn/mini_agents/cold_read/cold_read__fast_clarify__prompt.md",
+}
+USER_APPROVAL_FILES = {".agents/skills/merge/SKILL.md"}
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class PlainTextMastersError(RuntimeError):
+    pass
+
+
+@dataclass
+class MastersPaths:
+    home: Path = field(default_factory=Path.home)
+
+    @property
+    def config(self) -> Path:
+        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+
+    @property
+    def nn_gdocs(self) -> Path:
+        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+
+
+def run_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
+    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} failed: {type(error).__name__}: {error}") from error
+    if done.returncode != 0:
+        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError as error:
+        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} printed no JSON: {done.stdout.strip()[:200]!r}") from error
+
+
+def master_file_text(title: str, doc: dict[str, Any]) -> str:
+    """The file's text from a master's read: its accepted text below the header rule, plus a final newline."""
+    if doc.get("suggestions"):
+        raise PlainTextMastersError(f"{title} has pending suggestions; accept or reject them, then export again")
+    header, text = doc.get("header_before_first_hr") or "", doc.get("text") or ""
+    if not header or not text.startswith(header):
+        raise PlainTextMastersError(f"{title} has no horizontal rule under its header line, so its body can't be found; add the rule")
+    body = text[len(header) :]
+    for link in doc.get("links") or []:
+        if f"[{link.get('text')}]({link.get('url')})" in body:
+            raise PlainTextMastersError(f"{title} has a hyperlink in its body ({link.get('text')!r}); remove it, since the file is plain text")
+    if not body.strip():
+        raise PlainTextMastersError(f"{title} has an empty body, so its file was left as it was")
+    return body if body.endswith("\n") else body + "\n"
+
+
+def find_master_ids(files: list[dict[str, Any]]) -> dict[str, str]:
+    ids: dict[str, list[str]] = {}
+    for file in files:
+        if file.get("name") in PLAIN_TEXT_MASTERS:
+            ids.setdefault(file["name"], []).append(file["id"])
+    missing = sorted(set(PLAIN_TEXT_MASTERS) - set(ids))
+    duplicated = sorted(title for title, found in ids.items() if len(found) > 1)
+    if missing or duplicated:
+        problems = [f"no doc titled {title!r}" for title in missing] + [f"{len(ids[t])} docs titled {t!r}" for t in duplicated]
+        raise PlainTextMastersError(f"in the NN folder: {'; '.join(problems)}")
+    return {title: found[0] for title, found in ids.items()}
+
+
+def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool) -> dict[str, Any]:
+    try:
+        folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
+    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
+    staged: dict[str, str] = {}
+    for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
+        target = repo_root / relative
+        if not target.is_file():
+            raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout")
+        expected = master_file_text(title, run_nn_gdocs(paths, docs_account, ["read", ids[title]], run))
+        if target.read_text(encoding="utf-8") != expected:
+            staged[relative] = expected
+    if not check:  # every master was read and checked before any file is written
+        for relative, text in staged.items():
+            (repo_root / relative).write_text(text, encoding="utf-8")
+    differing = sorted(staged)
+    needs_user = sorted(set(differing) & USER_APPROVAL_FILES)
+    reasons = [f"{relative} {'differs from' if check else 'was rewritten from'} its master" for relative in differing]
+    if needs_user:
+        reasons.append(f"{', '.join(needs_user)} sits next to the merge gate: its PR also needs the user's GitHub approval")
+    return {
+        "output_state": "differs" if differing else "clean",
+        "dry_run": check,
+        "changed": bool(differing) and not check,
+        "files": differing,
+        "user_approval_required": bool(needs_user),
+        "reasons": reasons,
+    }
+
+
+def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: MastersPaths | None = None, run: Runner = subprocess.run) -> int:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.gdocs.plain_text_masters_export",
+        description=(
+            "Write each mini-agent prompt and skill file from its plain-text Google Doc master (accepted text only). "
+            "Exit 0 if every file matches (or was rewritten), 1 with --check if any differs, 2 if it could not run."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
+    parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the NN checkout to write into (default: the current folder)")
+    parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
+    args = parser.parse_args(argv)
+    try:
+        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check)
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
+        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 1 if args.check and result["files"] else 0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.plain_text_masters_export\n")
+    sys.exit(2)
