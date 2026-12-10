@@ -1,0 +1,346 @@
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nn.maintenance.failed_calls_digest.failed_calls_digest import (
+    CLI_USAGE,
+    DENIAL,
+    EXIT_STATUS,
+    LINT,
+    RECIPIENTS,
+    SENDER,
+    STALE_EDIT,
+    TEST,
+    TOOL_INPUT,
+    TRACEBACK,
+    DigestPaths,
+    build_failures,
+    check_answer,
+    classify,
+    group_failures,
+    load_recipe,
+    name_command,
+    read_known,
+    run_failed_calls_digest_cli,
+)
+from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall
+
+NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
+IN_WINDOW = "2026-12-09T12:00:00.000Z"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cd ~/NN && uv run --project ~/NN pytest -q", "uv run pytest"),
+        ("H=1; ~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read $H --section X", "nn-gdocs read"),
+        ("gh pr view 3 --repo a/b", "gh pr"),
+        ("uv run python -m nn.maintenance.transcript_sweep --minutes 90 | jq .flags", "python -m nn.maintenance.transcript_sweep"),
+        ("python3 -c \"import json; print(json.load(open('x'))['k'])\"", "python -c"),
+        ("for a in x y; do\n  ls ~/foo/$a\ndone", "ls"),
+        ("cd x && python3 - <<'EOF'\nimport os; os.listdir('a && b')\nEOF", "python3"),
+        ("echo hi; true", "shell"),
+    ],
+)
+def test_name_command_names_the_program_that_ran(command, expected):
+    assert name_command("Bash", command) == expected
+
+
+def test_name_command_keeps_non_bash_tool_names():
+    assert name_command("mcp__nn-gdocs__gdocs_read", "{}") == "mcp__nn-gdocs__gdocs_read"
+
+
+@pytest.mark.parametrize(
+    ("error", "kind", "stable"),
+    [
+        ("Permission for this action was denied by the user", DENIAL, ""),
+        ("<tool_use_error>File has been modified since read, either by the user", STALE_EDIT, "File has been modified since read"),
+        ("<tool_use_error>InputValidationError: gdocs_read failed", TOOL_INPUT, None),
+        ("Exit code 1 ⏎ F401 [*] `os` imported but unused ⏎ Found 1 error.", LINT, ""),
+        ("Exit code 1 ⏎ FAILED src/a__test.py::test_x - assert 1 ⏎ 1 failed, 3 passed", TEST, ""),
+        (
+            "Exit code 2 ⏎ usage: nn-gdocs read ⏎ nn-gdocs: error: unrecognized arguments: --tail-chars 400",
+            CLI_USAGE,
+            "nn-gdocs: error: unrecognized arguments: --tail-chars N",
+        ),
+        ("Exit code 1 ⏎ Traceback (most recent call last): ⏎   File x ⏎ KeyError: 'scratchpad'", TRACEBACK, "KeyError: 'X'"),
+        ("Exit code 1 ⏎ 29 passed in 0.4s ⏎ All checks passed!", EXIT_STATUS, "exit 1: All checks passed!"),
+        ("Exit code 1", EXIT_STATUS, "exit 1: no output"),
+    ],
+)
+def test_classify_names_kind_and_stable_error(error, kind, stable):
+    got_kind, got_stable = classify("Bash", error)
+    assert got_kind == kind
+    if stable is not None:
+        assert got_stable == stable
+
+
+def test_classify_removes_paths_and_numbers_so_variants_share_a_signature():
+    first = classify("Bash", "Traceback ⏎ FileNotFoundError: [Errno 2] No such file or directory: '/home/a/x.json'")
+    second = classify("Bash", "Traceback ⏎ FileNotFoundError: [Errno 2] No such file or directory: '/home/b/y/z.json'")
+    assert first == second
+
+
+def _call(agent, error, command="ls ~/nope", tool_use_id="", time=IN_WINDOW):
+    return FailedCall(agent, time, tool_use_id, "Bash", command, error)
+
+
+def test_build_failures_dedupes_forked_records_and_folds_subagents_into_their_agent():
+    calls = [
+        _call("ned-box:a", "Exit code 2 ⏎ ls: cannot access", tool_use_id="t1"),
+        _call("ned-box:a-fork", "Exit code 2 ⏎ ls: cannot access", tool_use_id="t1"),
+        _call("ned-box:a subagent 1234abcd", "Exit code 2 ⏎ ls: cannot access", tool_use_id="t2"),
+    ]
+    failures = build_failures(calls)
+    assert [f.agent for f in failures] == ["ned-box:a", "ned-box:a"]
+    assert failures[0].signature == failures[1].signature == "ls | exit_status | exit 2: ls: cannot access"
+
+
+def test_build_failures_keeps_the_tail_of_a_long_error():
+    failures = build_failures([_call("a", "Exit code 1 ⏎ " + "x" * 2000 + " ⏎ KeyError: 'k'", tool_use_id="t")])
+    assert failures[0].error.endswith("KeyError: 'k'")
+    assert failures[0].kind == TRACEBACK or "KeyError" in failures[0].error
+
+
+def test_a_repeat_needs_two_calls_or_two_agents():
+    groups = group_failures(build_failures([_call("a", "Exit code 9 ⏎ boom", tool_use_id="1"), _call("b", "Exit code 9 ⏎ bang", tool_use_id="2")]))
+    assert not any(g.is_repeat for g in groups.values())
+    groups = group_failures(build_failures([_call("a", "Exit code 9 ⏎ boom", tool_use_id="1"), _call("b", "Exit code 9 ⏎ boom", tool_use_id="2")]))
+    assert all(g.is_repeat for g in groups.values())
+
+
+def _groups():
+    return group_failures(
+        build_failures(
+            [
+                _call("a", "Traceback ⏎ KeyError: 'x'", command="python3 -c 'a'", tool_use_id="1"),
+                _call("b", "Traceback ⏎ KeyError: 'y'", command="python3 -c 'b'", tool_use_id="2"),
+                _call("a", "Exit code 9 ⏎ boom", tool_use_id="3"),
+                _call("c", "Exit code 9 ⏎ bang", command="pgrep -f x", tool_use_id="4"),
+            ]
+        )
+    )
+
+
+def test_check_answer_recounts_drops_invented_signatures_and_keeps_missed_repeats():
+    groups = _groups()
+    boom = "ls | exit_status | exit 9: boom"
+    bang = "pgrep | exit_status | exit 9: bang"
+    answer = {
+        "output_state": "answered",
+        "repeats": [
+            {"name": "merged exits", "signatures": [boom, bang, "made | up"], "count": 99, "fix_kind": "instructions", "owner": "a", "fix": "do X"},
+            {"name": "lonely", "signatures": [boom], "fix_kind": "tool"},
+            "junk",
+        ],
+    }
+    repeats, warnings = check_answer(answer, groups)
+    by_name = {r.name: r for r in repeats}
+    assert by_name["merged exits"].count == 2
+    assert by_name["merged exits"].agents == ["a", "c"]
+    assert "lonely" not in by_name  # its only signature was already claimed
+    assert "python -c | traceback | KeyError: 'X'" in by_name  # the model missed it; code keeps it
+    assert any("invented" in w for w in warnings)
+    assert any("not an object" in w for w in warnings)
+
+
+def test_check_answer_without_a_repeats_list_warns():
+    repeats, warnings = check_answer({"output_state": "answered"}, _groups())
+    assert repeats == []
+    assert "no repeats list" in warnings[0]
+
+
+def test_recipe_loads_and_its_pack_is_the_prompt():
+    recipe, pack = load_recipe()
+    assert recipe.kind == "failed-calls-digest"
+    assert recipe.tools == ()
+    assert "Copy each signature exactly as given" in pack.text
+
+
+def test_read_known_drops_old_entries_and_rejects_a_non_object(tmp_path):
+    path = tmp_path / "known.json"
+    path.write_text(json.dumps({"old": (NOW - timedelta(days=15)).isoformat(), "new": (NOW - timedelta(days=1)).isoformat()}))
+    assert list(read_known(path, NOW)) == ["new"]
+    path.write_text("[]")
+    with pytest.raises(TypeError, match="delete it to start fresh"):
+        read_known(path, NOW)
+
+
+# --- the whole run, with transcripts on disk, a fake model and a fake nn-gdocs ---
+
+
+def _records(errors):
+    records = []
+    for i, (command, error) in enumerate(errors):
+        tool_use = {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": command}}
+        usage = {"input_tokens": 10, "output_tokens": 10}
+        records.append(
+            {"type": "assistant", "timestamp": IN_WINDOW, "message": {"id": f"m{i}", "model": "claude-opus-5-5", "usage": usage, "content": [tool_use]}}
+        )
+        result = {"type": "tool_result", "tool_use_id": f"t{i}", "content": error, "is_error": True}
+        records.append({"type": "user", "timestamp": IN_WINDOW, "message": {"content": [result]}})
+    return records
+
+
+def _home(tmp_path: Path, errors) -> DigestPaths:
+    folder = tmp_path / ".claude" / "projects" / f"-{str(tmp_path).strip('/').replace('/', '-')}-NN-worktrees-a"
+    folder.mkdir(parents=True)
+    (folder / "s.jsonl").write_text("\n".join(json.dumps(r) for r in _records(errors)) + "\n")
+    config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"scratchpad_id": "PAD"}))
+    return DigestPaths(home=tmp_path)
+
+
+REPEATED = [
+    ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"),
+    ("ls ~/b", "Exit code 2 ⏎ ls: cannot access"),
+    ("ruff check", "Exit code 1 ⏎ F401 x ⏎ Found 1 error."),
+]
+LS_SIGNATURE = "ls | exit_status | exit 2: ls: cannot access"
+
+
+class _Runner:
+    def __init__(self, returncode=0):
+        self.calls = []
+        self.returncode = returncode
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(argv)
+        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="" if self.returncode == 0 else "Drive said no")
+
+
+class _Model:
+    def __init__(self, answer=None, state="answered"):
+        self.briefs = []
+        self.answer = (
+            answer
+            if answer is not None
+            else {
+                "output_state": "answered",
+                "repeats": [{"name": "guessed paths", "signatures": [LS_SIGNATURE], "fix_kind": "instructions", "owner": "a", "fix": "ls first"}],
+            }
+        )
+        self.state = state
+
+    def __call__(self, recipe, pack, brief, *, cwd, pack_dir):
+        self.briefs.append(brief)
+        job = {"model": recipe.model, "cost_usd": 0.02, "wall_s": 1.0, "output_state": self.state}
+        return {**job, "answer": self.answer} if self.state == "answered" else {**job, "reasons": ["claude exited 1"]}
+
+
+def _run(paths, capsys, *argv, runner=None, model=None):
+    code = run_failed_calls_digest_cli(list(argv), paths=paths, now=NOW, run=runner or _Runner(), job_runner=model or _Model())
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
+    paths, runner, model = _home(tmp_path, REPEATED), _Runner(), _Model()
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"]) == (1, "posted")
+    assert result["failed_calls"] == 3
+    assert result["by_kind"] == {"exit_status": 2, LINT: 1}
+    assert "F401" not in model.briefs[0]  # routine lint stays out of the brief
+    argv = runner.calls[0]
+    assert argv[argv.index("--from") + 1] == SENDER
+    assert argv[argv.index("--to") + 1] == RECIPIENTS
+    assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]
+    assert "check whether a fix merged after its last call" in argv[-1]
+    assert "maintenance-manager: forward each to its owner" in argv[-1]
+    assert "ls | exit 2" in json.loads(paths.known_file.read_text())
+
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"]) == (0, "nothing_new")
+    assert len(runner.calls) == 1
+    assert len(paths.runs_log.read_text().splitlines()) == 2
+
+
+def test_a_posted_mistake_in_new_wording_stays_quiet_but_a_new_mistake_posts(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    _run(paths, capsys, runner=runner)
+    drifted = [("ls ~/c", "Exit code 2 ⏎ ls: cannot open directory"), ("ls ~/d", "Exit code 2 ⏎ ls: cannot open directory")]
+    other_home = tmp_path / "next-day"
+    later = _home(other_home, drifted)
+    later.home.joinpath(".local/state/nn-agents/maintenance-manager").mkdir(parents=True)
+    paths.known_file.replace(later.known_file)
+    any_repeat = _Model(answer={"output_state": "answered", "repeats": []})
+    code, result = _run(later, capsys, runner=runner, model=any_repeat)
+    assert (code, result["output_state"]) == (0, "nothing_new")
+    assert len(runner.calls) == 1
+
+    fresh = _home(tmp_path / "fresh", [("ls ~/c", "Exit code 3 ⏎ boom"), ("ls ~/d", "Exit code 3 ⏎ boom")])
+    fresh.known_file.parent.mkdir(parents=True)
+    later.known_file.replace(fresh.known_file)
+    code, result = _run(fresh, capsys, runner=runner, model=any_repeat)
+    assert (code, result["output_state"]) == (1, "posted")
+
+
+def test_build_known_key_drops_the_command_for_tracebacks_and_the_text_for_exits():
+    failures = build_failures(
+        [
+            _call("a", "Traceback ⏎ KeyError: 'x'", command="python3 -c 'a'", tool_use_id="1"),
+            _call("a", "Traceback ⏎ KeyError: 'y'", command="cat x | python3 -", tool_use_id="2"),
+            _call("a", "Exit code 2 ⏎ ls: one", tool_use_id="3"),
+            _call("a", "Exit code 2 ⏎ ls: two", tool_use_id="4"),
+        ]
+    )
+    assert [f.known_key for f in failures] == ["traceback | KeyError", "traceback | KeyError", "ls | exit 2", "ls | exit 2"]
+
+
+def test_claude_code_permission_wording_is_a_routine_denial():
+    error = "Permission to use Bash with command cd /x && rm -rf y && git clone z has been denied."
+    assert classify("Bash", error) == (DENIAL, "")
+
+
+def test_run_without_repeats_calls_no_model_and_posts_nothing(tmp_path, capsys):
+    paths, runner, model = _home(tmp_path, [("ls ~/a", "Exit code 2 ⏎ ls: cannot access")]), _Runner(), _Model()
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"]) == (0, "nothing_new")
+    assert model.briefs == [] and runner.calls == []
+    assert "model" not in result
+
+
+def test_dry_run_shows_the_entry_and_writes_nothing(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, "--dry-run", runner=runner)
+    assert (code, result["dry_run"]) == (1, True)
+    assert "guessed paths" in result["entry"]
+    assert runner.calls == []
+    assert not paths.runs_log.exists() and not paths.known_file.exists()
+
+
+def test_a_failed_post_leaves_the_repeats_unknown_so_the_next_run_retries(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(paths, capsys, runner=_Runner(returncode=1))
+    assert (code, result["output_state"]) == (2, "error")
+    assert "Drive said no" in result["reasons"][0] and "next run posts" in result["reasons"][0]
+    assert not paths.known_file.exists()
+    assert paths.runs_log.exists()
+
+
+def test_a_failed_model_still_posts_repeats_by_signature(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=_Model(state="error"))
+    assert code == 1
+    assert any("didn't answer (error: claude exited 1)" in w for w in result["warnings"])
+    assert LS_SIGNATURE in runner.calls[0][-1]
+
+
+def test_bad_hours_and_a_corrupt_known_file_exit_2(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(paths, capsys, "--hours", "0")
+    assert (code, result["output_state"]) == (2, "error")
+    paths.known_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.known_file.write_text("[]")
+    code, result = _run(paths, capsys)
+    assert code == 2 and "delete it to start fresh" in result["reasons"][0]
+
+
+def test_help_exits_0(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        run_failed_calls_digest_cli(["--help"])
+    assert exit_info.value.code == 0
+    assert "Exit 0 if there were no new repeats" in capsys.readouterr().out

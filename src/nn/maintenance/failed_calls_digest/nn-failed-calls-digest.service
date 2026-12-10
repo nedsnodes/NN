@@ -1,0 +1,15 @@
+# Install on ned-box: copy this file and nn-failed-calls-digest.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-failed-calls-digest.timer
+[Unit]
+Description=NN failed-calls digest: post the day's repeated tool-call mistakes to maintenance-manager and efficiency-manager (NN Maintenance__hld §2)
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv or claude.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.maintenance.failed_calls_digest
+# Exit 1 means new repeats were posted: a normal result, not a failed run.
+SuccessExitStatus=1
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle

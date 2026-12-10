@@ -58,6 +58,8 @@ _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.
 # Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
+# Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
+_PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # "NAME: please review ..." or "NAME: could you re-review ..." in a scratchpad entry. A watcher wakes an agent only for entries
 # addressed to it, so a request whose reviewer isn't in --to sits unseen.
@@ -94,6 +96,18 @@ class Flag:
 
 
 @dataclass
+class FailedCall:
+    """One tool call whose result came back with is_error, kept whole enough to find its cause."""
+
+    agent: str
+    time: str
+    tool_use_id: str
+    tool: str
+    tool_input: str
+    error: str
+
+
+@dataclass
 class TranscriptSummary:
     agent: str
     file: str
@@ -104,6 +118,7 @@ class TranscriptSummary:
     compactions: int = 0
     big_results: int = 0
     models: Counter[str] = field(default_factory=Counter)
+    failed_calls: list[FailedCall] = field(default_factory=list)  # left out of to_json; sweep_transcripts adds it on request
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -117,6 +132,11 @@ class TranscriptSummary:
             "big_results": self.big_results,
             "models": dict(self.models),
         }
+
+
+def is_denial(text: str) -> bool:
+    """Whether a failed call's result text says a permission check refused it."""
+    return bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
 
 
 def redact(text: str) -> str:
@@ -278,18 +298,22 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             summary.big_results += 1
         decision = (record.get("permissionDecision") or {}).get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
-        if (decision and decision != "accept") or (part.get("is_error") and _DENIAL_TEXT.search(text[:500])):
+        if (decision and decision != "accept") or (part.get("is_error") and is_denial(text)):
             flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue
         summary.tool_errors += 1
+        shown_input = tool_input.get("command") or tool_input.get("file_path") or tool_input
+        summary.failed_calls.append(
+            FailedCall(summary.agent, record.get("timestamp") or clock, part.get("tool_use_id") or "", name, redact(str(shown_input)), text)
+        )
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
         elif match := _CLI_USAGE_TEXT.search(text):
             flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.start() - 20) : match.start() + 200]))
 
 
-def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime) -> dict[str, Any]:
+def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, include_failed_calls: bool = False) -> dict[str, Any]:
     since = now - timedelta(minutes=minutes)
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
@@ -310,7 +334,9 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime) 
                     flags += found
     summaries.sort(key=lambda s: -s.cost_usd)
     kinds = Counter(flag.kind for flag in flags)
+    extra = {"failed_calls": [call for s in summaries for call in s.failed_calls]} if include_failed_calls else {}
     return {
+        **extra,
         "output_state": "flagged" if flags else "clean",
         "window": {"since": since.isoformat(timespec="minutes"), "until": now.isoformat(timespec="minutes"), "minutes": minutes},
         "judge_needed": any(flag.kind in JUDGE_KINDS for flag in flags),

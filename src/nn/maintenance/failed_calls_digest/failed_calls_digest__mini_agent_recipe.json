@@ -1,0 +1,7 @@
+{
+  "kind": "failed-calls-digest",
+  "model": "claude-haiku-5-5",
+  "files": ["src/nn/maintenance/failed_calls_digest/failed_calls_digest__prompt.md"],
+  "tools": [],
+  "timeout_s": 300
+}
