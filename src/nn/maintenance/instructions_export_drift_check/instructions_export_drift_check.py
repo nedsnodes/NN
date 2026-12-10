@@ -9,6 +9,12 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
 - duplicate_title: two docs in the NN folder share a title, so a lookup by title picks one at random.
 
+The tool-level instruction files have masters too (NN Agent Instructions §5), each mapped to its copy in
+MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
+AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the names below. Such a copy holds only the
+doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
+isn't there yet is listed under "unchecked", not as a finding.
+
 With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
 Mac copies are only reported: the Mac exports its own.
 """
@@ -34,6 +40,14 @@ _TOOL_NAME = "instructions_export_drift_check"
 INSTRUCTIONS_TITLE_PREFIX = "NN "
 INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
 NN_GDOCS_TIMEOUT_S = 120
+
+# title -> (machine, path relative to home on ned-box) for each master that isn't a named agent's instructions
+MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
+    "NN ned-box Claude CLAUDE.md__instructions": [("ned-box", ".claude/CLAUDE.md")],
+    "NN Mac Claude CLAUDE.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/claude-CLAUDE.md")],
+    "NN agy GEMINI.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
+    "NN Mac Codex AGENTS.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md")],
+}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -83,12 +97,24 @@ def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def compare_copy(expected: str, copy: Path, machine: str, agent: str) -> dict[str, Any] | None:
-    """A finding for one local copy, or None when it matches the doc exactly."""
+def body_below_first_rule(text: str) -> str:
+    """The doc text below its header's horizontal rule (the part a tool-level file like CLAUDE.md holds)."""
+    lines = text.split("\n")
+    if "---" not in lines:
+        raise DriftCheckError("it has no horizontal rule under its header, so its body can't be told from the header; add the rule to the doc")
+    return "\n".join(lines[lines.index("---") + 1 :]).lstrip("\n")
+
+
+def same_ignoring_trailing_spaces(a: str, b: str) -> bool:
+    return [line.rstrip() for line in a.rstrip().split("\n")] == [line.rstrip() for line in b.rstrip().split("\n")]
+
+
+def compare_copy(expected: str, copy: Path, machine: str, agent: str, loose: bool = False) -> dict[str, Any] | None:
+    """A finding for one local copy, or None when it matches the doc (exactly, or with loose up to trailing spaces)."""
     if not copy.exists():
         return None  # an agent that doesn't run on this machine has no copy here
     text = copy.read_text(encoding="utf-8")
-    if text == expected:
+    if text == expected or (loose and same_ignoring_trailing_spaces(text, expected)):
         return None
     if strip_google_markdown_escapes(text) == expected:
         return {"kind": "escaped", "agent": agent, "machine": machine, "file": str(copy)}
@@ -111,13 +137,17 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
     files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
     findings = find_duplicate_titles(files)
     duplicated = {finding["title"] for finding in findings}
-    checked, fixed = [], []
+    checked, fixed, unchecked = [], [], []
     for file in sorted(files, key=lambda f: f["name"]):
         title = file["name"]
         if not (title.startswith(INSTRUCTIONS_TITLE_PREFIX) and title.endswith(INSTRUCTIONS_TITLE_SUFFIX)) or title in duplicated:
             continue
         agent = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)]
-        copies = [("ned-box", paths.ned_box_folder / f"{agent}__instructions.md"), ("mac", paths.mac_folder / f"{agent}__instructions.md")]
+        if title in MACHINE_FILE_COPIES:
+            copies = [(machine, paths.home / relative) for machine, relative in MACHINE_FILE_COPIES[title]]
+            unchecked.extend(str(copy) for _, copy in copies if not copy.exists())
+        else:
+            copies = [("ned-box", paths.ned_box_folder / f"{agent}__instructions.md"), ("mac", paths.mac_folder / f"{agent}__instructions.md")]
         if not any(copy.exists() for _, copy in copies):
             continue
         try:
@@ -125,6 +155,11 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
                 exported = Path(folder) / "export.md"
                 run_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
                 expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
+                if title in MACHINE_FILE_COPIES:
+                    try:
+                        expected = body_below_first_rule(expected)
+                    except DriftCheckError as error:
+                        raise DriftCheckError(f"{title} ({file['id']}): {error}; its copies were left as they were") from error
             if not expected.strip():
                 raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
         except DriftCheckError as error:
@@ -132,7 +167,7 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
             raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
         checked.append(agent)
         for machine, copy in copies:
-            finding = compare_copy(expected, copy, machine, agent)
+            finding = compare_copy(expected, copy, machine, agent, loose=title in MACHINE_FILE_COPIES)
             if finding is None:
                 continue
             findings.append(finding)
@@ -144,6 +179,7 @@ def check_instructions_export_drift(paths: DriftPaths, docs_account: str, run: R
         "dry_run": not apply,
         "changed": bool(fixed),
         "checked_agents": checked,
+        "unchecked": unchecked,
         "findings": findings,
         "fixed": fixed,
         "reasons": [_finding_reason(finding, apply) for finding in findings],
@@ -154,6 +190,12 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
+    title = f"{INSTRUCTIONS_TITLE_PREFIX}{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
+    if finding["machine"] == "mac" and title in MACHINE_FILE_COPIES:
+        return (
+            f"Mac copy {finding['file']} of {title} {what}; nn-leader re-exports the doc's body (below its first horizontal "
+            "rule, escapes stripped) to the real file on the Mac, which the Mac then pushes here"
+        )
     if finding["machine"] == "mac":
         return f"Mac copy of {finding['agent']}'s instructions {what}; nn-leader re-exports it on the Mac with escapes stripped"
     action = "rewritten from the doc (old copy kept as .previous)" if apply else "rerun with --apply to rewrite it from the doc"
@@ -164,8 +206,8 @@ def run_instructions_export_drift_check_cli(argv: list[str] | None = None, paths
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.instructions_export_drift_check",
         description=(
-            "Compare each named agent's exported instructions (ned-box and Mac copies) with its Google Doc, and flag "
-            "duplicate titles in the NN folder. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
+            "Compare each named agent's exported instructions (ned-box and Mac copies), and the CLAUDE.md, GEMINI.md and "
+            "codex AGENTS.md copies, with their Google Docs, and flag duplicate titles in the NN folder. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
         ),
         allow_abbrev=False,
     )

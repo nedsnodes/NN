@@ -131,3 +131,75 @@ def test_usage_error_exits_2():
     with pytest.raises(SystemExit) as exc:
         run_instructions_export_drift_check_cli(["--nope"])
     assert exc.value.code == 2
+
+
+def test_tool_level_masters_compare_their_mapped_copies(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    ned_box_claude = tmp_path / ".claude" / "CLAUDE.md"
+    ned_box_claude.write_text("old\n")
+    (paths.mac_folder / "gemini-GEMINI.md").write_text(CLEAN_TEXT)
+    files = [
+        {"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"},
+        {"id": "g", "name": "NN agy GEMINI.md__instructions"},
+        {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"},
+    ]
+    ruled = "Index: NN Agent Instructions\n\n---\n\n" + DOC_TEXT
+    fake = _NnGdocs(files, {"nb": ruled, "g": ruled})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and out["checked_agents"] == ["agy GEMINI.md", "ned-box Claude CLAUDE.md"]
+    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [("content_drift", "ned-box")]
+    assert ned_box_claude.read_text() == CLEAN_TEXT and out["fixed"] == [str(ned_box_claude)]
+    # the Mac CLAUDE.md copy hasn't been pushed yet: listed, not exported, not a finding
+    assert out["unchecked"] == [str(paths.mac_folder / "claude-CLAUDE.md")]
+    assert all(call[4] != "mc" for call in fake.calls if call[3] == "export")
+
+
+def test_tool_level_master_is_not_looked_up_as_an_agent_copy(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    # a stray file named like an agent copy of the master's title is ignored: the mapping decides the copy
+    (paths.ned_box_folder / "ned-box Claude CLAUDE.md__instructions.md").write_text("stray\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "h\n---\n" + DOC_TEXT})
+    code, out = _run(paths, fake, [], capsys)
+    assert (code, out["checked_agents"], out["unchecked"]) == (0, [], [str(tmp_path / ".claude" / "CLAUDE.md")])
+    assert all(call[3] != "export" for call in fake.calls)
+
+
+def test_tool_level_copy_holds_the_body_below_the_rule_and_ignores_trailing_spaces(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    copy = tmp_path / ".claude" / "CLAUDE.md"
+    copy.write_text("# Rules  \n- Run \\~/x  \n- Keep it.")  # hard-break spaces, no final newline; escapes count as drift
+    doc = "Index: NN Agent Instructions · #edit\n\n---\n\n# Rules\n- Run \\~/x\n- Keep it.\n"
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": doc})
+    code, out = _run(paths, fake, [], capsys)
+    assert [f["kind"] for f in out["findings"]] == ["content_drift"]
+    copy.write_text("# Rules  \n- Run ~/x  \n- Keep it.")
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["output_state"], out["fixed"]) == (0, "clean", [])
+    copy.write_text("# Rules\n- Run ~/x\n- Changed.\n")
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and copy.read_text() == "# Rules\n- Run ~/x\n- Keep it.\n"  # rewritten without the doc's header
+
+
+def test_drifted_mac_tool_level_copy_says_to_export_only_the_body(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.mac_folder / "codex-AGENTS.md"
+    copy.write_text("old\n")
+    doc = "Index: NN Agent Instructions\n\n---\n\nUse uv run.\n"
+    fake = _NnGdocs([{"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"}], {"cx": doc})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, []) and copy.read_text() == "old\n"  # Mac copies are never rewritten here
+    reason = out["reasons"][0]
+    assert str(copy) in reason and "NN Mac Codex AGENTS.md__instructions" in reason and "below its first horizontal rule" in reason
+
+
+def test_tool_level_doc_without_a_header_rule_exits_2_without_rewriting(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    copy = tmp_path / ".claude" / "CLAUDE.md"
+    copy.write_text("old\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "Index: header\nbody\n"})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 2 and "no horizontal rule" in out["reasons"][0] and "NN ned-box Claude CLAUDE.md__instructions" in out["reasons"][0]
+    assert copy.read_text() == "old\n"
