@@ -529,7 +529,7 @@ def test_a_failed_app_setup_starts_nothing(paths, monkeypatch):
 
     monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", fail)
     run = RecordingRun()
-    with pytest.raises(NamedAgentStartError, match="no key. Nothing else was written and no agent was started."):
+    with pytest.raises(NamedAgentStartError, match=r"no key\. No shim, bot user or preset was written \(at most a cached token\) and no agent was started\."):
         start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
     assert not [command for command in run.commands if "new-session" in command]
 

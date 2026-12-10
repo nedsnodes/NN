@@ -25,6 +25,8 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -107,6 +109,18 @@ def build_named_agent_gh_shim(role: str, python: str, token_cache: Path, real_gh
     )
 
 
+def write_file_atomically(path: Path, text: str, mode: int) -> None:
+    """Write text to path through a temp file in its folder, so a crash never leaves a half-written or wrong-mode file."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
+        temporary.write(text)
+    try:
+        os.chmod(temporary.name, mode)
+        os.replace(temporary.name, path)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
+
+
 def write_named_agent_gh_shim(name: str, role: str, python: str, environment: Mapping[str, str], state_folder: Path, *, dry_run: bool = False) -> bool:
     """Write NAME's gh shim (mode 700) unless it already says the same; return whether it was (or would be) written."""
     shim = named_agent_github_app_bin_folder(name, state_folder) / "gh"
@@ -119,8 +133,7 @@ def write_named_agent_gh_shim(name: str, role: str, python: str, environment: Ma
     if not dry_run:
         shim.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         named_agent_github_app_folder(name, state_folder).chmod(0o700)
-        shim.write_text(text, encoding="utf-8")
-        shim.chmod(0o700)
+        write_file_atomically(shim, text, 0o700)
     return True
 
 
@@ -162,9 +175,9 @@ def prepare_named_agent_github_app(
     *,
     dry_run: bool = False,
 ) -> bool:
-    """Write NAME's gh shim and record role's bot user, minting a token to check the key works. Return whether
-    anything was (or, with dry_run, would be) written."""
-    written = write_named_agent_gh_shim(name, role, python, environment, state_folder, dry_run=dry_run)
+    """Mint a token to check the key works, look up role's bot user if it isn't recorded yet, then write NAME's gh shim
+    and record the bot user. Every check comes before the first write, so a failure leaves at most a cached token.
+    Return whether anything was (or, with dry_run, would be) written."""
     try:  # a dry run mints without the cache, so it writes nothing
         if dry_run:
             token = mint_github_token(role, app_folder=app_folder, run=run)
@@ -172,12 +185,13 @@ def prepare_named_agent_github_app(
             token = mint_cached_github_token(role, named_agent_github_app_token_cache(name, state_folder), app_folder=app_folder, run=run)
     except GitHubTokenMintError as error:
         raise NamedAgentGitHubAppError(f"couldn't mint a token for the GitHub App {role}: {error}") from error
-    if read_named_agent_github_app_identity(name, role, state_folder) is not None:
+    recorded = read_named_agent_github_app_identity(name, role, state_folder) is not None
+    bot_user_id = None if recorded else fetch_github_app_bot_user_id(role, token.token, find_real_gh(environment, state_folder), run, environment)
+    written = write_named_agent_gh_shim(name, role, python, environment, state_folder, dry_run=dry_run)
+    if recorded:
         return written
-    bot_user_id = fetch_github_app_bot_user_id(role, token.token, find_real_gh(environment, state_folder), run, environment)
     if not dry_run:
-        identity_file = named_agent_github_app_identity_file(name, state_folder)
-        identity_file.write_text(json.dumps({"role": role, "bot_user_id": bot_user_id}) + "\n", encoding="utf-8")
+        write_file_atomically(named_agent_github_app_identity_file(name, state_folder), json.dumps({"role": role, "bot_user_id": bot_user_id}) + "\n", 0o600)
     return True
 
 
@@ -205,3 +219,11 @@ def build_named_agent_github_app_environment(
     author, email = f"{role}[bot]", build_github_noreply_email(bot_user_id, f"{role}[bot]")
     child |= {"GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": author, "GIT_COMMITTER_EMAIL": email}
     return child
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_github_app: this module is named_agent_start's helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )
+    sys.exit(2)

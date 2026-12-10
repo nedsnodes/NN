@@ -213,8 +213,10 @@ def start_named_agent(
         else:
             token = paths.github_token(account).read_text(encoding="utf-8").strip()
             git_author_written = write_named_agent_worktree_git_author(paths.worktree(name), account, token, run=run, dry_run=dry_run)
-    except (NamedAgentWorktreeGitAuthorError, NamedAgentGitHubAppError) as error:
+    except NamedAgentWorktreeGitAuthorError as error:
         raise NamedAgentStartError(f"{error} Nothing else was written and no agent was started.") from error
+    except NamedAgentGitHubAppError as error:
+        raise NamedAgentStartError(f"{error} No shim, bot user or preset was written (at most a cached token) and no agent was started.") from error
     try:
         presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
     except ClaudeJsonNotAJsonObjectError as error:

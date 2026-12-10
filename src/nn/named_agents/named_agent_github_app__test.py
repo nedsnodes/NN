@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -227,3 +228,20 @@ def test_a_broken_switch_is_an_error_not_a_silent_family_identity(folders, tmp_p
     config.write_text(text)
     with pytest.raises(NamedAgentGitHubAppError, match=re.escape(message)):
         named_agent_github_app_role("agent", config, folders["apps"])
+
+
+@pytest.mark.parametrize("failure", [OSError("gh vanished"), subprocess.TimeoutExpired(["gh"], 30)])
+def test_a_bot_user_lookup_that_cant_run_writes_nothing(folders, monkeypatch, failure):
+    monkeypatch.setattr(named_agent_github_app, "mint_cached_github_token", lambda role, cache, **_: TOKEN)
+
+    def run(command, **options):
+        raise failure
+
+    with pytest.raises(NamedAgentGitHubAppError, match="failed to run .*run this again once"):
+        prepare_named_agent_github_app("agent", ROLE, "py", folders["state"], folders["apps"], run=run, environment={"PATH": str(folders["real_gh"].parent)})
+    assert not (folders["state"] / "agent" / "bin" / "gh").exists()  # every check comes before the first write
+
+
+def test_the_helper_module_refuses_to_run_on_its_own():
+    done = subprocess.run([sys.executable, "-m", "nn.named_agents.named_agent_github_app"], check=False, capture_output=True, text=True)
+    assert done.returncode == 2 and done.stderr.startswith("named_agent_github_app: ") and "named_agent_start" in done.stderr
