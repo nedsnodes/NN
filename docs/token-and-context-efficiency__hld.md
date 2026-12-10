@@ -6,6 +6,8 @@ Related: [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Agent
 
 Scope: how NN measures the token and context cost of anything an agent runs, compares two variants in an A/B test, and makes those numbers part of acceptance. Out of scope: money budgets, and model choice for its own sake.
 
+Cost versus care (user, 2026-12-10): "At this point, I'm not worried about cost. The project is so tiny that costs are, again, today's costs are essentially immaterial compared to the next 1,000 days, and I expect this project to be 10, 20, 50 times bigger in 3 months, so we should do everything as carefully as possible at this point." So for foundation work, choose the careful option over the cheap one: thorough reviews, Fable or Opus where judgment matters, more mini-agent passes. Cost is still measured and reported, but it does not block careful work, and analysis such as log mining has no spend cap. No spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference").
+
 ## 1. Why Context Matters More Than Tokens
 
 The user, 2026-12-08: "I don't think there's a 1 to 1 relationship between tokens spent and context filled. But context filled effects all future token spent, so it's super important. That needs to be part of our acceptance criteria."
