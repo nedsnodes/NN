@@ -209,7 +209,11 @@ JWT = "header.payload.SECRETjwtSIGNATURE"
         (INSTALLATION_PATH, http_error(401, "bad credentials"), "rejected nn-tools's JWT .*HTTP 401: bad credentials.*date -u.*tell nn-leader"),
         (INSTALLATION_PATH, http_error(404), "isn't installed on the nedsnodes organization.*Only the user installs Apps"),
         (ACCESS_TOKENS_PATH, http_error(404), "HTTP 404 on POST .*Tell tools-manager"),
-        (ACCESS_TOKENS_PATH, http_error(422, "not granted"), "refused to narrow nn-tools's token .*HTTP 422: not granted.*no --repos or --permissions"),
+        (
+            ACCESS_TOKENS_PATH,
+            http_error(422, "not granted"),
+            "refused to narrow nn-tools's token .*HTTP 422: not granted.*To see its permissions, run it with only ROLE.*gh api installation/repositories",
+        ),
         (INSTALLATION_PATH, http_error(403), "HTTP 403 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, http_error(429), "HTTP 429 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, http_error(502), "HTTP 502 .*rate-limited or unavailable"),

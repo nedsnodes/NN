@@ -181,7 +181,8 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         if status == 422:
             raise GitHubTokenMintError(
                 f"GitHub refused to narrow {slug}'s token ({what}: HTTP 422: {message}). Ask only for repositories the App is installed on "
-                f"and permissions the App has, at or below its level; run it with no --repos or --permissions to see them."
+                f"and permissions the App has, at or below its level. To see its permissions, run it with only ROLE; to see its repositories, run it with "
+                f"only ROLE and -- gh api installation/repositories --jq '[.repositories[].name]'."
             ) from None
         if status == 429 or status >= 500 or status == 403:
             raise GitHubTokenMintError(
