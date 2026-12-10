@@ -87,7 +87,9 @@ PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
-# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer.
+# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The recipe's standing docs
+# (AGENTS.md and the runbooks it lists) are deliberately not gate files: the pack always comes from origin/main, so a PR
+# can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
 PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
@@ -217,18 +219,23 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, mo
 
 def find_modules_loaded_outside(allowed: Path, folder: Path) -> list[str]:
     """Modules imported from folder (the caller's working folder, first on sys.path) rather than from allowed or a venv."""
+    # The interpreter's own standard library and site-packages are never shadowing, wherever they live (uv keeps
+    # Pythons under ~/.local/share/uv, inside a working folder of $HOME).
+    interpreter = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
     found = []
     for module in list(sys.modules.values()):
         path = getattr(module, "__file__", None)
         if not path:
             continue
         resolved = Path(path).resolve()
-        if resolved.is_relative_to(folder) and not resolved.is_relative_to(allowed) and ".venv" not in resolved.parts:
+        if any(resolved.is_relative_to(prefix) for prefix in interpreter) or ".venv" in resolved.parts:
+            continue
+        if resolved.is_relative_to(folder) and not resolved.is_relative_to(allowed):
             found.append(str(resolved))
     return sorted(found)
 
 
-def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: Path, ref: str, rerun: str, working_folder: Path | None = None) -> None:
+def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: Path, ref: str, working_folder: Path | None = None) -> None:
     """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref, and no module
     was imported from the working folder instead."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
@@ -237,7 +244,8 @@ def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: 
     if shadowing:
         raise PullRequestMiniAgentReviewError(
             f"Python loaded {', '.join(shadowing[:3])} from the working folder instead of NN's main code, and this tool's verdict gates "
-            f"merging; nothing was run or posted. Rerun it with -P so the working folder isn't on the import path: {rerun}"
+            "merging; nothing was run or posted. Run the same command again with python -P (uv run --project ~/NN python -P -m "
+            "nn.pull_requests.pull_request_mini_agent_review ...), so the working folder isn't on the import path"
         )
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
@@ -249,7 +257,7 @@ def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: 
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            f"posted. Run it with main's code from your worktree: git -C ~/NN pull --ff-only, then {rerun}"
+            "posted. Update it with git -C ~/NN pull --ff-only (or run the tool from a checkout of main), then run the same command again"
         )
 
 
@@ -357,12 +365,7 @@ def review_pull_request_with_mini_agent(
                 f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
                 "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
             ) from exc
-        check_pull_request_mini_agent_review_source_is_main(
-            runner,
-            nn_dir,
-            pack_ref,
-            f"uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review {number} --repo {repo} --gdocs-account {gdocs_account}",
-        )
+        check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, pack_ref)
         extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
         try:
             recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)

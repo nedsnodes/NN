@@ -430,11 +430,15 @@ def test_source_check_that_cannot_run_or_fails_is_an_error_and_nothing_runs(env,
         assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
 
 
-def test_the_rerun_command_names_the_repo_and_pr(env, capsys):
+def test_a_module_shadowed_from_the_working_folder_runs_and_posts_nothing(env, capsys, monkeypatch):
+    import types
+
+    planted = Path.cwd() / "tarfile_planted_by_a_pr.py"  # never written: only its path matters
+    monkeypatch.setitem(sys.modules, "tarfile_planted_by_a_pr", types.SimpleNamespace(__file__=str(planted)))
     runner = FakeRunner()
-    runner.source_differs = True
-    code, out = run(env, runner, "--repo", "nedsnodes/nn-gdocs", capsys=capsys)
-    assert code == 2 and "python -P -m nn.pull_requests.pull_request_mini_agent_review 7 --repo nedsnodes/nn-gdocs --gdocs-account claude" in out["reasons"][0]
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 2 and "from the working folder" in out["reasons"][0] and "python -P" in out["reasons"][0]
+    assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
 
 
 def test_a_module_loaded_from_the_working_folder_is_found(tmp_path, monkeypatch):
