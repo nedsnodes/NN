@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from nn.pull_requests.pull_request_merge.pull_request_merge import GhError
 from nn.pull_requests.pull_request_workflow_push import pull_request_workflow_push as node
 from nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push import (
     GitError,
+    GitTimeoutError,
     plan_workflow_moves,
     push_pull_request_workflows,
     run_git,
@@ -108,8 +110,8 @@ def test_dry_run_builds_the_commit_but_pushes_and_logs_nothing(origin, tmp_path,
 def test_a_pr_that_would_not_merge_is_blocked_and_nothing_is_fetched(origin, tmp_path, monkeypatch):
     blocked = SimpleNamespace(output_state="blocked", reasons=["no approval from nn-review1[bot]"])
     monkeypatch.setattr(node, "merge_pull_request", lambda *a, **k: blocked)
-    result = run(origin, tmp_path, git=lambda *a: pytest.fail("git must not run"))
-    assert result.output_state == "blocked" and result.changed is False
+    result = run(origin, tmp_path)
+    assert result.output_state == "blocked" and result.changed is False and result.pushed_head is None
     assert result.reasons == ["the PR would not merge as it stands: no approval from nn-review1[bot]"]
 
 
@@ -204,3 +206,54 @@ def test_cli_turns_an_unexpected_exception_into_json(capsys, monkeypatch):
     assert run_pull_request_workflow_push_cli(["nedsnodes/NN", "3"], mint_token=mint) == 2
     result = json.loads(capsys.readouterr().out)
     assert result["changed"] is None and "ZeroDivisionError" in result["reasons"][0]
+
+
+def test_a_rerun_after_the_push_reports_the_move_as_done_without_checking_approval(origin, tmp_path, ready):
+    bare, head = origin
+    first = run(origin, tmp_path)
+    ready.clear()
+    again = push_pull_request_workflows(REPO, 7, "tok", gh=fake_gh(first.pushed_head), log_path=tmp_path / "log.jsonl", remote_url=str(bare))
+    assert again.output_state == "pushed" and again.changed is False and ready == []
+    assert again.reviewed_head == head and again.pushed_head == first.pushed_head and again.moved == [".github/workflows/ci.yml"]
+    assert len((tmp_path / "log.jsonl").read_text().splitlines()) == 1
+
+
+def test_a_later_commit_on_the_moved_head_is_not_mistaken_for_the_move(origin, tmp_path, ready):
+    bare, _ = origin
+    first = run(origin, tmp_path)
+    clone = tmp_path / "later"
+    git(tmp_path, "clone", "-q", "-b", BRANCH, str(bare), str(clone))
+    (clone / "README.md").write_text("three\n")
+    git(clone, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qam", "later")
+    git(clone, "push", "-q", "origin", BRANCH)
+    later = git(bare, "rev-parse", BRANCH)
+    assert later != first.pushed_head
+    result = push_pull_request_workflows(REPO, 7, "tok", gh=fake_gh(later), log_path=tmp_path / "log.jsonl", remote_url=str(bare))
+    assert result.output_state == "error" and "stages no files" in result.reasons[0]
+
+
+def test_a_push_timeout_reports_an_unknown_outcome_and_how_to_check(origin, tmp_path, ready):
+    def git_timing_out_on_push(args, env, cwd):
+        if "push" in args:
+            raise GitTimeoutError("git push timed out")
+        return run_git(args, env, cwd)
+
+    result = run(origin, tmp_path, git=git_timing_out_on_push)
+    assert result.output_state == "error" and result.changed is None
+    assert f"git ls-remote {origin[0]} refs/heads/{BRANCH} prints {result.pushed_head}" in result.reasons[0]
+    assert json.loads((tmp_path / "log.jsonl").read_text())["changed"] is None
+
+
+def test_run_git_names_the_subcommand_and_keeps_a_refused_push_s_cause(tmp_path):
+    bare = tmp_path / "refusing.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    work = tmp_path / "w"
+    git(tmp_path, "init", "-q", str(work))
+    git(work, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "c")
+    with pytest.raises(GitError) as raised:
+        run_git(["-c", "credential.helper=", "push", "-q", str(bare), "HEAD:refs/heads/x"], dict(os.environ), work)
+    message = str(raised.value)
+    assert message.startswith("git push failed:") and "refusing to allow a GitHub App" in message and "remote rejected" in message

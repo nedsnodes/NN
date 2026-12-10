@@ -13,8 +13,10 @@ passing checks), this tool:
   - pushes it to the PR's branch, fast-forward only, as nn-tools, with a token narrowed
     to the PR's repository and to contents, workflows and pull-request reads.
 The new head has no approvals, so the PR is reviewed again (a rename-only diff) and
-merged with pull_request_merge as usual. Any other use of an nn-tools token on
-.github/ is misuse, and transcript_sweep reports it.
+merged with pull_request_merge as usual. Run again after a push, it reports the
+move as done (changed false) instead of failing. Any other use of an nn-tools token
+on .github/ is misuse; the push log lets transcript_sweep tell this tool's pushes
+from any other.
 
 Output is one JSON object on stdout: output_state "pushed", "blocked" (nothing
 changed, with the reasons) or "error". Exit 0 pushed (with --dry-run: would push),
@@ -58,6 +60,10 @@ class GitError(Exception):
     """A git command failed."""
 
 
+class GitTimeoutError(GitError):
+    """A git command did not finish in time, so whether it took effect is unknown."""
+
+
 @dataclass
 class PullRequestWorkflowPushResult:
     output_state: str  # "pushed", "blocked" or "error"
@@ -76,14 +82,17 @@ class PullRequestWorkflowPushResult:
 
 
 def run_git(args: list[str], env: dict[str, str], cwd: Path) -> str:
-    """Run git in cwd and return stdout; raise GitError on failure or timeout."""
+    """Run git in cwd and return stdout; raise GitError on failure, GitTimeoutError on timeout."""
+    subcommand = next((arg for before, arg in zip(["", *args], args, strict=False) if before != "-c" and arg != "-c"), "")
     try:
         done = subprocess.run(["git", *args], cwd=cwd, env=env, check=False, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
-        raise GitError(f"git {args[0]} timed out") from exc
+        raise GitTimeoutError(f"git {subcommand} timed out") from exc
     if done.returncode != 0:
         lines = (done.stderr or done.stdout).strip().splitlines()
-        raise GitError(f"git {args[0]} failed: {lines[-1] if lines else 'no output'}")
+        # A refused push ends with hints; its cause is on the "rejected" and "remote:" lines.
+        causes = [line.strip() for line in lines if "rejected" in line or line.startswith("remote:")] or lines[-1:]
+        raise GitError(f"git {subcommand} failed: {' | '.join(causes) or 'no output'}")
     return done.stdout
 
 
@@ -101,26 +110,48 @@ def plan_workflow_moves(tree_listing: str) -> list[tuple[str, str, str, str]]:
     return moves
 
 
-def build_workflow_commit(remote_url: str, head: str, workdir: Path, env: dict[str, str], git: GitRunner) -> tuple[str, list[str]]:
-    """Fetch head into a new repository in workdir and commit on it the staged workflows moved into place.
-
-    Returns the new commit and the workflow paths it writes. Nothing but the moves changes:
-    the blobs are the ones reviewed at head.
-    """
+def fetch_head(remote_url: str, head: str, workdir: Path, env: dict[str, str], git: GitRunner) -> None:
+    """Fetch head and its parent into a new repository in workdir."""
     git(["init", "-q"], env, workdir)
-    git(["fetch", "-q", "--depth=1", remote_url, head], env, workdir)
-    moves = plan_workflow_moves(git(["ls-tree", "-r", "-z", head], env, workdir))
+    git(["fetch", "-q", "--depth=2", remote_url, head], env, workdir)
+
+
+def build_workflow_tree(commit: str, workdir: Path, env: dict[str, str], git: GitRunner) -> tuple[str, list[str]] | None:
+    """Return the tree of commit with its staged workflows moved into place, and their new paths; None if it stages none."""
+    moves = plan_workflow_moves(git(["ls-tree", "-r", "-z", commit], env, workdir))
     if not moves:
-        raise GitError(f"the PR stages no files under {WORKFLOW_STAGING_FOLDER}")
+        return None
     index_env = {**env, "GIT_INDEX_FILE": str(workdir / "workflow_push.index")}
-    git(["read-tree", head], index_env, workdir)
+    git(["read-tree", commit], index_env, workdir)
     for mode, blob, staged, target in moves:
         git(["update-index", "--force-remove", staged], index_env, workdir)
         git(["update-index", "--add", "--cacheinfo", f"{mode},{blob},{target}"], index_env, workdir)
-    tree = git(["write-tree"], index_env, workdir).strip()
+    return git(["write-tree"], index_env, workdir).strip(), [target for _, _, _, target in moves]
+
+
+def find_done_move(head: str, workdir: Path, env: dict[str, str], git: GitRunner) -> tuple[str, list[str]] | None:
+    """If head is already the move of its parent's staged workflows, return (parent, moved paths)."""
+    try:
+        parent = git(["rev-parse", "--verify", "-q", f"{head}^"], env, workdir).strip()
+    except GitError:
+        return None
+    built = build_workflow_tree(parent, workdir, env, git)
+    if built is None or built[0] != git(["rev-parse", f"{head}^{{tree}}"], env, workdir).strip():
+        return None
+    return parent, built[1]
+
+
+def build_workflow_commit(head: str, workdir: Path, env: dict[str, str], git: GitRunner) -> tuple[str, list[str]]:
+    """Commit on the fetched head its staged workflows moved into place; return the commit and the moved paths.
+
+    Nothing but the moves changes: the blobs are the ones reviewed at head.
+    """
+    built = build_workflow_tree(head, workdir, env, git)
+    if built is None:
+        raise GitError(f"the PR stages no files under {WORKFLOW_STAGING_FOLDER}")
+    tree, targets = built
     name, email = git(["log", "-1", "--format=%an%x00%ae", head], env, workdir).strip().split("\0")
     ident = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
-    targets = [target for _, _, _, target in moves]
     message = f"Move the reviewed staged workflows into {WORKFLOW_FOLDER}\n\nReviewed at {head}. {PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME} moved, unchanged: {', '.join(targets)}\n"
     commit = git(["commit-tree", tree, "-p", head, "-m", message], {**env, **ident}, workdir).strip()
     return commit, targets
@@ -149,17 +180,22 @@ def push_pull_request_workflows(
             result.output_state = "blocked"
             result.reasons.append(f"the PR's branch is not in {repo}; only a same-repo branch can be pushed")
             return result
-        readiness = merge_pull_request(repo, number, token, checks_required=checks_required, dry_run=True, gh=gh)
-        if readiness.output_state != "merged":
-            result.output_state = readiness.output_state
-            result.reasons = [f"the PR would not merge as it stands: {reason}" for reason in readiness.reasons]
-            return result
-        if json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))["head"]["sha"] != head:
-            raise GhError(f"PR {number}'s head moved while it was checked; run this again")
         with tempfile.TemporaryDirectory(prefix="pull_request_workflow_push-") as folder:
             workdir = Path(folder)
             remote_url = remote_url or f"https://github.com/{repo}.git"
-            commit, result.moved = build_workflow_commit(remote_url, head, workdir, env, git)
+            fetch_head(remote_url, head, workdir, env, git)
+            done = find_done_move(head, workdir, env, git)
+            if done is not None:
+                result.output_state, result.reviewed_head, result.pushed_head, result.moved = "pushed", done[0], head, done[1]
+                return result
+            readiness = merge_pull_request(repo, number, token, checks_required=checks_required, dry_run=True, gh=gh)
+            if readiness.output_state != "merged":
+                result.output_state = readiness.output_state
+                result.reasons = [f"the PR would not merge as it stands: {reason}" for reason in readiness.reasons]
+                return result
+            if json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))["head"]["sha"] != head:
+                raise GhError(f"PR {number}'s head moved while it was checked; run this again")
+            commit, result.moved = build_workflow_commit(head, workdir, env, git)
             result.pushed_head = commit
             if dry_run:
                 result.output_state, result.changed = "pushed", True
@@ -169,9 +205,13 @@ def push_pull_request_workflows(
             try:
                 git(["-c", "credential.helper=", "-c", f"credential.helper={helper}", "push", "-q", remote_url, f"{commit}:refs/heads/{branch}"], env, workdir)
                 result.output_state, result.changed = "pushed", True
+            except GitTimeoutError as exc:
+                result.changed = None
+                result.reasons.append(
+                    f"{exc}, so {branch} may or may not have moved. Check before running this again: "
+                    f"git ls-remote {remote_url} refs/heads/{branch} prints {commit} if the push landed"
+                )
             except GitError as exc:
-                # A push is all or nothing, except a timeout, after which the branch may or may not have moved.
-                result.changed = None if "timed out" in str(exc) else False
                 result.reasons.append(f"{exc} (the push only fast-forwards {branch} from {head[:7]}, so it fails if the branch moved)")
             append_workflow_push_log(log_path, result)
     except (GhError, GitError, json.JSONDecodeError, KeyError, ValueError) as exc:
@@ -181,7 +221,7 @@ def push_pull_request_workflows(
 
 
 def append_workflow_push_log(log_path: Path, result: PullRequestWorkflowPushResult) -> None:
-    """Record a push attempt, whatever its outcome, for transcript_sweep and the docs."""
+    """Record a push attempt, whatever its outcome, so every nn-tools push to .github/workflows/ can be traced to this tool."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     line = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "tool": PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME, **result.to_json()}
     with log_path.open("a", encoding="utf-8") as log:
