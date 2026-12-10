@@ -70,6 +70,8 @@ def run_main(capsys, paths, run, *extra):
 
 def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_cut_off(paths, capsys, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "github_pat_secret")
+    for key, value in {"NN_GITHUB_APP": "nn-x", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "!mint"}.items():
+        monkeypatch.setenv(key, value)  # a named agent's App session: its gh shim and git helper must not reach the fork
     run = FakeRun()
     code, output = run_main(capsys, paths, run, "--", "--model", "sonnet")
     assert code == 0 and output["fork_session_id"] == "FORK-ID" and output["result"] == "OK"
@@ -83,6 +85,7 @@ def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_c
     assert run.claude_options["cwd"] == worktree
     environment = run.claude_options["env"]
     assert "GH_TOKEN" not in environment and environment["GH_CONFIG_DIR"] == environment["NN_GDOCS_CONFIG_DIR"]
+    assert not [key for key in environment if key == "NN_GITHUB_APP" or key.startswith("GIT_CONFIG_")]
     assert (paths.project_dir(worktree) / f"{SOURCE_ID}.jsonl").is_file()
     assert not worktree.exists() and output["fork_worktree_removed"] is True
 

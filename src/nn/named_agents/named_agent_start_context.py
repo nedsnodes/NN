@@ -4,7 +4,7 @@ Without it, every start spends its first turns on the same reads: the identity c
 the checkpoint doc, the checkpoint doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
 named_agent_start runs those reads once and puts what they found into the first prompt:
 
-  - the GitHub login (gh api user) and the Google Docs account status (nn-gdocs auth status);
+  - the GitHub identity (gh api user, or for an agent acting as its GitHub App, gh api installation/repositories) and the Google Docs account status (nn-gdocs auth status);
   - the checkpoint doc, "NN NAME__checkpoint", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
   - the full text of each scratchpad entry addressed to NAME after the checkpoint doc's
     "Last scratchpad entry handled: [HEADER]", with the same skips as named_agent_park.
@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from nn.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
 from nn.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
@@ -91,12 +92,22 @@ def read_named_agent_start_context_config(instructions_folder: Path) -> dict[str
 def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> list[str]:
     """One line per identity check, each saying whether it matched."""
     lines = []
-    try:
-        login = json.loads(run_named_agent_start_context_command(["gh", "api", "user"], run, environment)).get("login")
-        mark = "matches" if login == account else f"DOES NOT match the expected {account}: stop and tell nn-leader"
-        lines.append(f"- gh api user --jq .login: {login} ({mark})")
-    except (NamedAgentStartContextError, json.JSONDecodeError, AttributeError) as error:
-        lines.append(f"- gh api user --jq .login: not checked ({error}); run it yourself")
+    role = environment.get(NAMED_AGENT_GITHUB_APP_VARIABLE)
+    if role:  # an App token can't read GET /user (403), so check that gh mints one and what it reaches
+        check = "gh api installation/repositories"
+        try:
+            found = json.loads(run_named_agent_start_context_command(["gh", "api", "installation/repositories"], run, environment))
+            repositories = ", ".join(repository["full_name"] for repository in found["repositories"])
+            lines.append(f"- {check}: ok, as the GitHub App {role}[bot], reaching {repositories or 'no repositories: stop and tell nn-leader'}")
+        except (NamedAgentStartContextError, json.JSONDecodeError, KeyError, TypeError) as error:
+            lines.append(f"- {check}: not checked ({error}); run it yourself, and tell nn-leader if gh can't act as {role}")
+    else:
+        try:
+            login = json.loads(run_named_agent_start_context_command(["gh", "api", "user"], run, environment)).get("login")
+            mark = "matches" if login == account else f"DOES NOT match the expected {account}: stop and tell nn-leader"
+            lines.append(f"- gh api user --jq .login: {login} ({mark})")
+        except (NamedAgentStartContextError, json.JSONDecodeError, AttributeError) as error:
+            lines.append(f"- gh api user --jq .login: not checked ({error}); run it yourself")
     try:
         status = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["auth", "status"], run, environment)
         accounts = {a.get("account"): a for a in status.get("accounts", []) if isinstance(a, dict)}

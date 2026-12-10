@@ -45,9 +45,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
 
+from nn.github_tokens.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 from nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
+)
+from nn.named_agents.named_agent_github_app import (
+    NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
+    NamedAgentGitHubAppError,
+    build_named_agent_github_app_environment,
+    named_agent_github_app_role,
+    prepare_named_agent_github_app,
+    read_named_agent_github_app_identity,
 )
 from nn.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
 from nn.named_agents.named_agent_worktree_git_author_write import (
@@ -79,6 +88,8 @@ class NamedAgentStartPaths:
     github_token_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nedsnodes")
     claude_json: Path = field(default_factory=lambda: Path.home() / ".claude.json")
     nn_gdocs_bin_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin")
+    github_app_folder: Path = GITHUB_APP_FOLDER
+    github_app_state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 
     def worktree(self, name: str) -> Path:
         return self.worktrees_folder / name
@@ -192,10 +203,16 @@ def start_named_agent(
         raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
         raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
-    token = paths.github_token(account).read_text(encoding="utf-8").strip()
+    role = named_agent_github_app_role(name, paths.github_app_folder)
     try:
-        git_author_written = write_named_agent_worktree_git_author(paths.worktree(name), account, token, run=run, dry_run=dry_run)
-    except NamedAgentWorktreeGitAuthorError as error:
+        if role:  # the session's environment sets git's author and credentials (named_agent_github_app.py)
+            git_author_written = prepare_named_agent_github_app(
+                name, role, python, paths.github_app_state_folder, paths.github_app_folder, run=run, dry_run=dry_run
+            )
+        else:
+            token = paths.github_token(account).read_text(encoding="utf-8").strip()
+            git_author_written = write_named_agent_worktree_git_author(paths.worktree(name), account, token, run=run, dry_run=dry_run)
+    except (NamedAgentWorktreeGitAuthorError, NamedAgentGitHubAppError) as error:
         raise NamedAgentStartError(f"{error} Nothing else was written and no agent was started.") from error
     try:
         presets_written = write_claude_json_folder_trust_and_onboarding_presets(paths.claude_json, paths.worktree(name), dry_run=dry_run)
@@ -248,8 +265,15 @@ def exec_named_agent_claude(
 ) -> None:
     """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
     start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
-    child_environment = dict(environment)
-    child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
+    role = named_agent_github_app_role(name, paths.github_app_folder)
+    bot_user_id = read_named_agent_github_app_identity(name, role, paths.github_app_state_folder) if role else None
+    if role and bot_user_id is not None:
+        child_environment = build_named_agent_github_app_environment(name, role, bot_user_id, sys.executable, environment, paths.github_app_state_folder)
+    else:
+        if role:
+            print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
+        child_environment = dict(environment)
+        child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
     if paths.nn_gdocs_bin_folder.is_dir():  # so instructions can say plain `nn-gdocs`; the CLI lives in its own venv
         child_environment["PATH"] = os.pathsep.join([str(paths.nn_gdocs_bin_folder), *filter(None, [child_environment.get("PATH")])])
