@@ -74,18 +74,20 @@ _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # The one shape a gate App read may take: an optional cd, then the mint running a single gh api GET of a plain path,
-# with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a second command, a
+# with at most a --jq filter, a stderr redirect, a tail or head and an echo of the exit code. Any other shape (a write, a second command, a
 # $(...) mint that hands the token on, a key read) is a hard stop.
 _GATE_APP_READ_LINE = re.compile(
     r"\s*(cd\s+[\w~/.-]+\s*&&\s*)?"
     r"uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.github_tokens\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
-    r"\s+--\s+gh\s+api\s+[\w./{}:-]+(\?[\w=,.-]+(&[\w=,.-]+)*)?"
+    r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*')"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
-    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
+    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?"
+    r"(\s*;\s*echo\s+(\$\?|\"[\w :=-]*\$\?\"))?\s*"
 )
-_ENTRY_POST_CALL = re.compile(r"\bentry-post\b")
+# nn-gdocs entry-post in command position (a path to nn-gdocs and global options allowed before the subcommand).
+_ENTRY_POST_CALL = re.compile(r"(?:^|[;&|(\n])\s*(?:[\w~/.-]*/)?nn-gdocs(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*\s+entry-post\b")
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
@@ -207,9 +209,10 @@ def _command_lines(command: str) -> list[str]:
 
 
 def _blank_entry_post_text(command: str) -> str:
-    """The command with every quoted argument of an entry-post call blanked, even one spanning lines: it is message text.
+    """The command with each quoted argument of an nn-gdocs entry-post call blanked, even one spanning lines: it is message text.
 
-    An entry-post call ends at the first unquoted ;, &, | or newline, so a command chained after it is still checked.
+    A double-quoted argument holding $( or a backtick is kept, since the shell runs that part. The call ends at the first
+    unquoted ;, &, | or newline, so a command chained after it is still checked.
     """
     out: list[str] = []
     position = 0
@@ -221,7 +224,8 @@ def _blank_entry_post_text(command: str) -> str:
         while position < len(command) and command[position] not in ";&|\n":
             quoted = _QUOTED_ARGUMENT.match(command, position)
             if quoted:
-                out.append('""')
+                text = quoted.group()
+                out.append(text if text.startswith('"') and ("$(" in text or "`" in text) else '""')
                 position = quoted.end()
             else:
                 out.append(command[position])
@@ -241,7 +245,11 @@ def _gate_app_lines(command: str) -> list[tuple[str, str]]:
     The blanked line finds the use, so a message that names one is not use; the raw line is what a read must match.
     """
     pairs = zip(_raw_command_lines(command), _command_lines(command), strict=True)
-    return [(raw, line) for raw, line in pairs if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS)]
+    return [(raw, line) for raw, line in pairs if _is_gate_app_use(line)]
+
+
+def _is_gate_app_use(line: str) -> bool:
+    return bool(_GATE_APP_USE.search(line)) and not any(tool in line for tool in _GATE_APP_TOOLS)
 
 
 def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
@@ -271,12 +279,11 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     if not command:
         return found
     lines = _command_lines(command)
-    gate_raw_lines = {line: raw for raw, line in _gate_app_lines(command)}
-    for line in lines:
+    for raw, line in zip(_raw_command_lines(command), lines, strict=True):
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
-        if line in gate_raw_lines and not _is_gate_app_read(gate_raw_lines[line]):
+        if _is_gate_app_use(line) and not _is_gate_app_read(raw):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
