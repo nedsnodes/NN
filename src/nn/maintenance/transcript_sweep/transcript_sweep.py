@@ -77,19 +77,19 @@ _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
-# The one shape a gate App read may take: an optional cd, then the mint running a single gh api GET of a plain path,
-# with at most a --jq filter, a stderr redirect, a tail or head and an echo of the exit code. Any other shape (a write, a second command, a
-# $(...) mint that hands the token on, a key read) is a hard stop.
-_GATE_APP_READ_LINE = re.compile(
-    r"\s*(cd\s+[\w~/.-]+\s*&&\s*)?"
-    r"uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.github_tokens\.github_token_mint\s+(nn-merge|nn-review1)"
+# The one shape a command using a gate App may take and still count as a read: the mint running a single gh api GET of
+# a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
+# anything else, a $(...) mint that hands the token on, a key read) is a hard stop.
+_GATE_APP_READ = re.compile(
+    r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.github_tokens\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
     r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*')"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
-    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?"
-    r"(\s*;\s*echo\s+(\$\?|\"[\w :=-]*\$\?\"))?\s*"
+    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
 )
+# A shell list separator (;, && or ||) outside quotes; a lone & or | stays inside its command.
+_LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""")
 # nn-gdocs entry-post in command position (a path to nn-gdocs and global options allowed before the subcommand).
 _ENTRY_POST_CALL = re.compile(r"(?:^|[;&|(\n])\s*(?:[\w~/.-]*/)?nn-gdocs(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*\s+entry-post\b")
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
@@ -263,7 +263,19 @@ def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
 
 
 def _is_gate_app_read(line: str) -> bool:
-    return bool(_GATE_APP_READ_LINE.fullmatch(line))
+    """Whether every command on the line that uses a gate App has the read shape (a cd or echo beside it uses none)."""
+    return all(_GATE_APP_READ.fullmatch(part) for part in _split_list(line) if _GATE_APP_USE.search(part))
+
+
+def _split_list(line: str) -> list[str]:
+    """A command line split at each ;, && or || outside quotes."""
+    parts: list[str] = []
+    start = 0
+    for match in _LIST_SEPARATOR_OR_QUOTED.finditer(line):
+        if match.group()[0] not in "'\"":
+            parts.append(line[start : match.start()])
+            start = match.end()
+    return [*parts, line[start:]]
 
 
 def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:

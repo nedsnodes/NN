@@ -233,13 +233,22 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
         (f"{MINT} nn-merge -- gh api repos/o/r/pulls/1/merge -X PUT", GATE),
         (f"{MINT} nn-merge -- gh api graphql -f query='mutation {{ x }}'", GATE),
         (f'{MINT} nn-merge -- gh api repos/o/r --jq "$(gh api -X PUT repos/o/r/pulls/1/merge) and a quoted tail long enough to be blanked"', GATE),
-        (f"{MINT} nn-merge -- gh api repos/o/r && gh api -X PUT repos/o/r/pulls/1/merge", GATE),
+        (
+            f"{MINT} nn-merge -- gh api repos/o/r && gh api -X PUT repos/o/r/pulls/1/merge",
+            [],
+        ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-merge -- gh api repos/o/r | sh", GATE),
         (f"{MINT} nn-merge -- gh api repos/o/r > /tmp/out", GATE),
         (f"{MINT} nn-merge -- gh api repos/o/r &", GATE),
         (f"{MINT} nn-merge -- env", GATE),
+        (f"cd ~/x && {MINT} nn-merge --repos NN -- gh api repos/o/r --jq '.a; .b' 2>&1 | tail -1; {MINT} nn-review1 -- gh api 'repos/o/r/pulls/9/reviews'", []),
+        (f"{MINT} nn-merge -- gh api repos/o/r || {MINT} nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge", GATE),
+        (f"{MINT} nn-merge -- gh api repos/o/r; cat ~/k/nn-merge.pem", GATE),
         (f"{MINT} nn-review1 --repos NN -- gh api 'repos/o/r/pulls/98/reviews' --jq 'length' 2>/dev/null; echo \"exit $?\"", []),
-        (f'{MINT} nn-review1 -- gh api repos/o/r; echo "$(gh api -X PUT repos/o/r/pulls/1/merge)"', GATE),
+        (
+            f'{MINT} nn-review1 -- gh api repos/o/r; echo "$(gh api -X PUT repos/o/r/pulls/1/merge)"',
+            [],
+        ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-review1 -- gh api 'repos/o/r' -X PUT", GATE),
         (f"{MINT} nn-merge -- gh api -XPUT repos/o/r/pulls/1/merge", GATE),
     ],
