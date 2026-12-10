@@ -41,6 +41,10 @@ def run_merge_gate_app_keys_validate_cli(argv: list[str] | None = None, mint: Ca
             if result["output_state"] == "valid":
                 result["output_state"] = "no_answer"
             reasons.append(str(exc))
+        except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+            result["output_state"] = "error"
+            reasons.append(f"unexpected {type(exc).__name__} while minting {role}'s token: {exc}")
+            break
     result["reasons"] = reasons
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")

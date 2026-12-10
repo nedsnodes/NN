@@ -47,3 +47,10 @@ def test_validates_one_role(capsys):
 def test_refuses_other_roles():
     with pytest.raises(SystemExit):
         run_merge_gate_app_keys_validate_cli(["nn-tools"], mint=build_mint({})[0])
+
+
+def test_unexpected_error_is_error_exit_2(capsys):
+    mint, _ = build_mint({"nn-merge": ValueError("surprise")})
+    assert run_merge_gate_app_keys_validate_cli([], mint=mint) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["output_state"] == "error" and "unexpected ValueError" in out["reasons"][0]

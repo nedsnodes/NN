@@ -26,8 +26,12 @@ class FakeRunner:
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
-def run(tmp_path: Path, argv: list[str], runner: FakeRunner, user: str = "nn-merge-gate") -> int:
+def run(tmp_path: Path, argv: list[str], runner: FakeRunner, user: str = "nn-merge-gate", claude_login: bool = True) -> int:
     (tmp_path / "NN").mkdir(exist_ok=True)
+    if claude_login:
+        token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+        token.parent.mkdir(parents=True, exist_ok=True)
+        token.write_text("oauth-token-of-the-gate\n")
     return launch.run_merge_gate_launch(argv, runner=runner, user=user, home=tmp_path)
 
 
@@ -78,8 +82,29 @@ def test_environment_is_clean(tmp_path, monkeypatch):
     run(tmp_path, ["validate-app-keys", "nn-review1"], runner)
     cmd, kwargs = find_tool_call(runner)
     assert cmd[-2:] == ["nn.merge_gate.merge_gate_app_keys_validate", "nn-review1"]
-    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
-    assert kwargs["env"]["HOME"] == str(tmp_path)
+    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT", "CLAUDE_CODE_OAUTH_TOKEN"}
+    assert kwargs["env"]["HOME"] == str(tmp_path) and kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
+
+
+def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys):
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
+    assert runner.calls == []
+    assert "the gate has no claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+    runner = FakeRunner()
+    assert run(tmp_path, ["merge", "5"], runner, claude_login=False) == 0
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in find_tool_call(runner)[1]["env"]
+
+
+def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
+    def runner(cmd, **kwargs):
+        if "-m" in cmd:
+            raise ValueError("surprise")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    (tmp_path / "NN").mkdir()
+    assert launch.run_merge_gate_launch(["merge", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
+    assert "unexpected ValueError: surprise" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
 @pytest.mark.parametrize(
@@ -88,6 +113,7 @@ def test_environment_is_clean(tmp_path, monkeypatch):
         ["merge", "abc"],
         ["merge", "5", "--repo", "evil/NN"],
         ["merge", "5", "--app", "nn-review1"],
+        ["merge", "5", "--repo", "nedsnodes/nn-gdocs", "--no-checks-required"],
         ["review", "5", "--repo-dir", "/tmp"],
         ["review", "5", "--rep", "nedsnodes/NN"],
         ["validate-app-keys", "nn-tools"],
@@ -134,8 +160,8 @@ def test_tool_timeout_reports_and_removes_worktree(tmp_path, capsys):
 
     calls: list[list[str]] = []
     (tmp_path / "NN").mkdir()
-    assert launch.run_merge_gate_launch(["review", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
-    assert "review failed to finish: TimeoutExpired" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert launch.run_merge_gate_launch(["merge", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
+    assert "merge failed to finish: TimeoutExpired" in json.loads(capsys.readouterr().out)["reasons"][0]
     assert calls[-1][3:5] == ["worktree", "remove"]
 
 
@@ -164,15 +190,3 @@ def test_dry_run_passes_through_to_both_tools(tmp_path):
         runner = FakeRunner()
         run(tmp_path, [sub, "4", "--dry-run"], runner)
         assert find_tool_call(runner)[0][-1] == "--dry-run"
-
-
-def test_no_checks_required_only_for_repos_without_ci(tmp_path, capsys):
-    runner = FakeRunner()
-    assert run(tmp_path, ["merge", "4", "--repo", "nedsnodes/nn-gdocs", "--no-checks-required"], runner) == 0
-    assert find_tool_call(runner)[0][-1] == "--no-checks-required"
-    runner = FakeRunner()
-    assert run(tmp_path, ["merge", "4", "--no-checks-required"], runner) == 2
-    assert not any("-m" in c for c, _ in runner.calls)
-    assert "allowed only for nedsnodes/nn-gdocs" in json.loads(capsys.readouterr().out)["reasons"][0]
-    with pytest.raises(SystemExit):
-        run(tmp_path, ["review", "4", "--no-checks-required"], FakeRunner())

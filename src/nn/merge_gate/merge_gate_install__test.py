@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import subprocess
 from pathlib import Path
 
@@ -13,6 +12,62 @@ from nn.merge_gate import merge_gate_install as install
 KEYS = install.MERGE_GATE_KEY_FILES
 
 
+class FakeSystem:
+    """A runner that does what install, mkdir, chmod and git clone would do, inside tmp_path; visudo answers visudo_exit."""
+
+    def __init__(self, visudo_exit: int = 0) -> None:
+        self.calls: list[list[str]] = []
+        self.visudo_exit = visudo_exit
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        if cmd[:3] == ["runuser", "-u", "nn-merge-gate"]:
+            cmd = cmd[4:]
+        if cmd[0] == "install" and "-d" in cmd:
+            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
+        elif cmd[0] == "install":
+            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(cmd[-1]).write_bytes(Path(cmd[-2]).read_bytes())
+        elif cmd[0] == "mkdir":
+            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
+        elif cmd[0] == "chmod":
+            Path(cmd[-1]).chmod(int(cmd[1], 8))
+        elif cmd[:2] == ["git", "clone"]:
+            (Path(cmd[-1]) / ".git").mkdir(parents=True)
+        elif cmd[0] == "visudo":
+            return subprocess.CompletedProcess(cmd, self.visudo_exit, "bad rule" if self.visudo_exit else "parsed OK", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def kinds(self) -> list[str]:
+        return [c[4] if c[0] == "runuser" else c[0] for c in self.calls]
+
+
+def build_installer(tmp_path: Path, system: FakeSystem, dry_run: bool = False, user_present: bool = False) -> install.MergeGateInstaller:
+    caller_home = tmp_path / "caller"
+    (caller_home / ".local" / "bin").mkdir(parents=True)
+    for name in install.MERGE_GATE_BINARIES:
+        binary = caller_home / ".local" / "bin" / name
+        binary.write_text(f"#!/bin/sh\necho {name}\n")
+        binary.chmod(0o755)
+    keys = install.find_merge_gate_key_folder(caller_home)
+    keys.mkdir(parents=True)
+    for name in KEYS:
+        (keys / name).write_text(f"secret {name}")
+    (tmp_path / "gate").mkdir()
+    (tmp_path / "sudoers.d").mkdir()
+    return install.MergeGateInstaller(
+        "agentuser",
+        dry_run,
+        system,
+        caller_home=caller_home,
+        gate_home=tmp_path / "gate",
+        launcher_path=tmp_path / "bin" / "nn-merge-gate",
+        sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
+        root_key_backup_folder=tmp_path / "root-backup",
+        is_user_present=lambda: user_present,
+    )
+
+
 def test_sudoers_rule_allows_only_the_launcher_as_the_gate_user():
     text = install.build_merge_gate_sudoers_text("agentuser")
     rule = [line for line in text.splitlines() if not line.startswith("#")]
@@ -20,45 +75,67 @@ def test_sudoers_rule_allows_only_the_launcher_as_the_gate_user():
     assert "SETENV" not in text and "ALL=(ALL" not in text and "!env_reset" not in text
 
 
-def build_installer(tmp_path: Path, monkeypatch, dry_run: bool = False) -> install.MergeGateInstaller:
-    me = pwd.getpwuid(os.getuid()).pw_name
-    calls: list[list[str]] = []
+def test_install_does_every_step_then_a_rerun_changes_nothing(tmp_path):
+    system = FakeSystem()
+    installer = build_installer(tmp_path, system)
+    installer.install()
+    assert system.kinds() == ["useradd", "passwd", "chmod", "mkdir", "install", "install", "git", "git", "install", "visudo"]
+    assert (tmp_path / "sudoers.d" / "nn-merge-gate").read_text() == install.build_merge_gate_sudoers_text("agentuser", tmp_path / "bin" / "nn-merge-gate")
+    assert (tmp_path / "bin" / "nn-merge-gate").read_bytes() == installer.launcher_source.read_bytes()
+    assert list((tmp_path / "sudoers.d").iterdir()) == [tmp_path / "sudoers.d" / "nn-merge-gate"]
 
-    def runner(cmd, **kwargs):
-        calls.append(cmd)
-        if cmd[0] == "install" and "-d" not in cmd:
-            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
-            Path(cmd[-1]).write_bytes(Path(cmd[-2]).read_bytes())
-        if cmd[0] == "install" and "-d" in cmd:
-            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    installer = install.MergeGateInstaller(me, dry_run, runner)
-    installer.caller_home = tmp_path / "caller"
-    installer.gate_home = tmp_path / "gate"
-    monkeypatch.setattr(install, "MERGE_GATE_ROOT_KEY_BACKUP_FOLDER", tmp_path / "root-backup")
-    installer.calls = calls
-    source = install.find_merge_gate_key_folder(installer.caller_home)
-    source.mkdir(parents=True)
-    for name in KEYS:
-        (source / name).write_text(f"secret {name}")
-    return installer
+    again = build_installer_again(tmp_path, FakeSystem())
+    again.install()
+    assert again.done == [] and again.runner.calls == []
 
 
-def test_copy_keys_makes_three_copies_owned_and_private(tmp_path, monkeypatch):
-    installer = build_installer(tmp_path, monkeypatch)
+def build_installer_again(tmp_path: Path, system: FakeSystem) -> install.MergeGateInstaller:
+    return install.MergeGateInstaller(
+        "agentuser",
+        False,
+        system,
+        caller_home=tmp_path / "caller",
+        gate_home=tmp_path / "gate",
+        launcher_path=tmp_path / "bin" / "nn-merge-gate",
+        sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
+        root_key_backup_folder=tmp_path / "root-backup",
+        is_user_present=lambda: True,
+    )
+
+
+def test_rejected_sudoers_rule_installs_nothing_and_removes_the_staged_file(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem(visudo_exit=1))
+    with pytest.raises(install.MergeGateInstallError, match="visudo rejected the sudoers rule \\(bad rule\\); nothing was installed"):
+        installer.install_sudoers()
+    assert list((tmp_path / "sudoers.d").iterdir()) == []
+
+
+def test_copy_keys_makes_three_private_copies_and_keeps_the_originals(tmp_path):
+    system = FakeSystem()
+    installer = build_installer(tmp_path, system)
     installer.copy_keys()
     copies = [install.find_merge_gate_key_folder(tmp_path / "gate"), install.find_merge_gate_key_backup_folder(tmp_path / "gate"), tmp_path / "root-backup"]
     for folder in copies:
         assert sorted(p.name for p in folder.iterdir()) == sorted(KEYS)
-    file_copies = [c for c in installer.calls if c[0] == "install" and "-d" not in c]
+    file_copies = [c for c in system.calls if c[0] == "install" and "-d" not in c]
     assert len(file_copies) == 3 * len(KEYS) and all(c[c.index("-m") + 1] == "600" for c in file_copies)
     assert {c[c.index("-o") + 1] for c in file_copies} == {"nn-merge-gate", "root"}
     assert all((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
+    rerun = build_installer_again(tmp_path, FakeSystem())
+    rerun.copy_keys()
+    assert rerun.done == []
 
 
-def test_remove_original_keys_needs_every_copy_to_match(tmp_path, monkeypatch):
-    installer = build_installer(tmp_path, monkeypatch)
+def test_copy_keys_refuses_when_a_key_is_missing(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem())
+    (install.find_merge_gate_key_folder(tmp_path / "caller") / "nn-merge.pem").unlink()
+    with pytest.raises(install.MergeGateInstallError, match="nn-merge.pem missing; nothing was copied"):
+        installer.copy_keys()
+    assert installer.done == []
+
+
+def test_remove_original_keys_needs_every_copy_to_match(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem())
     with pytest.raises(install.MergeGateInstallError, match="run --copy-keys first"):
         installer.remove_original_keys()
     installer.copy_keys()
@@ -71,14 +148,29 @@ def test_remove_original_keys_needs_every_copy_to_match(tmp_path, monkeypatch):
     assert not any((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
 
 
-def test_dry_run_lists_steps_and_runs_nothing(tmp_path, monkeypatch):
-    installer = build_installer(tmp_path, monkeypatch, dry_run=True)
+def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
+    system = FakeSystem()
+    installer = build_installer(tmp_path, system, dry_run=True)
+    installer.install()
     installer.copy_keys()
-    assert installer.calls == [] and len(installer.done) == 3 + 3 * len(KEYS)
-    assert not (tmp_path / "root-backup").exists()
+    assert system.calls == [] and len(installer.done) == 10 + 3 + 3 * len(KEYS)
+    assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
 
 
 def test_cli_refuses_to_run_without_root(capsys, monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     assert install.run_merge_gate_install_cli([]) == 2
-    assert "run it as root" in json.loads(capsys.readouterr().out)["reasons"][0]
+    out = json.loads(capsys.readouterr().out)
+    assert "run it as root" in out["reasons"][0] and out["changed"] is False
+
+
+def test_cli_unexpected_error_prints_json_and_exits_2(capsys, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_USER", "agentuser")
+
+    def broken(*_args, **_kwargs):
+        raise ValueError("surprise")
+
+    monkeypatch.setattr(install, "MergeGateInstaller", broken)
+    assert install.run_merge_gate_install_cli([]) == 2
+    assert "unexpected ValueError: surprise" in json.loads(capsys.readouterr().out)["reasons"][0]

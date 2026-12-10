@@ -4,7 +4,7 @@ the private keys of the GitHub Apps nn-review1 (posts the review that lets a PR 
 
 Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run] [--no-checks-required]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
@@ -14,13 +14,14 @@ Tokens__hld). It is stdlib only and imports nothing from the repo, so a PR can't
 
 Each run:
   1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and a repo in
-     MERGE_GATE_REPOS: nothing else reaches the tools (no --repo-dir, --config or --app). --no-checks-required is
-     allowed only for repos in MERGE_GATE_REPOS_WITHOUT_CI.
+     MERGE_GATE_REPOS: nothing else reaches the tools (no --repo-dir, --config, --app or --no-checks-required, so a
+     repo merges only once it has CI).
   2. Takes a lock per subcommand and PR, so the same PR is never reviewed or merged twice at once.
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
-     GH_HOST, whatever sudo passes): pull_request_mini_agent_review
+     GH_HOST, whatever sudo passes) plus the gate's own claude login, CLAUDE_CODE_OAUTH_TOKEN read from
+     MERGE_GATE_CLAUDE_TOKEN_FILE (merge_gate_install says how it is made): pull_request_mini_agent_review
      (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
      --app nn-merge, or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
@@ -46,11 +47,11 @@ MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_COMMAND = f"sudo -n -u {MERGE_GATE_USER} {MERGE_GATE_LAUNCHER_PATH}"
 # The repos the gate reviews and merges, and the clone in the gate's home each is fetched into.
 MERGE_GATE_REPOS = {"nedsnodes/NN": "NN", "nedsnodes/nn-gdocs": "nn-gdocs"}
-# Repos with no CI yet, where merge may pass --no-checks-required (remove nn-gdocs once its CI runs).
-MERGE_GATE_REPOS_WITHOUT_CI = ("nedsnodes/nn-gdocs",)
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
 MERGE_GATE_TIMEOUT_S = {"review": 3600, "merge": 600, "validate-app-keys": 300}
 MERGE_GATE_SETUP_TIMEOUT_S = 600
+# The gate's claude login (claude setup-token), relative to its home; review needs it, merge doesn't.
+MERGE_GATE_CLAUDE_TOKEN_FILE = Path(".config") / "nn-merge-gate" / "claude-oauth-token"
 MERGE_GATE_TOOL_NAME = "merge_gate_launch"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -82,10 +83,6 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         p.add_argument("number", type=int, help="PR number")
         p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
-        if name == "merge":
-            p.add_argument(
-                "--no-checks-required", action="store_true", help=f"allow a PR with no status checks (only {', '.join(MERGE_GATE_REPOS_WITHOUT_CI)})"
-            )
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     return parser
@@ -95,8 +92,6 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     """The tool command one run executes inside worktree (main's code at origin/main)."""
     if args.number is not None and args.number <= 0:
         raise MergeGateError(f"PR number {args.number} is not a positive number")
-    if getattr(args, "no_checks_required", False) and args.repo not in MERGE_GATE_REPOS_WITHOUT_CI:
-        raise MergeGateError(f"--no-checks-required is allowed only for {', '.join(MERGE_GATE_REPOS_WITHOUT_CI)}, which have no CI; {args.repo} has CI")
     dry_run = ["--dry-run"] if getattr(args, "dry_run", False) else []
     python = ["uv", "run", "--frozen", "--project", str(worktree), "python", "-P", "-m"]
     if args.subcommand == "review":
@@ -113,14 +108,13 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *dry_run,
         ]
     if args.subcommand == "merge":
-        no_checks = ["--no-checks-required"] if args.no_checks_required else []
-        return [*python, "nn.pull_requests.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *no_checks, *dry_run]
+        return [*python, "nn.pull_requests.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
     return [*python, "nn.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
 def build_merge_gate_environment(home: Path) -> dict[str, str]:
     """A clean environment: nothing from the caller (sudo resets it anyway), so no caller token reaches the tools."""
-    return {
+    environment = {
         "HOME": str(home),
         "USER": MERGE_GATE_USER,
         "LOGNAME": MERGE_GATE_USER,
@@ -128,6 +122,10 @@ def build_merge_gate_environment(home: Path) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
     }
+    token_file = home / MERGE_GATE_CLAUDE_TOKEN_FILE
+    if token_file.is_file():
+        environment["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text(encoding="utf-8").strip()
+    return environment
 
 
 def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
@@ -183,7 +181,14 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         print_merge_gate_error(f"this runs only as {MERGE_GATE_USER}, not {user}: run it as {MERGE_GATE_COMMAND} ...")
         return 2
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
-    env = build_merge_gate_environment(home)
+    try:
+        env = build_merge_gate_environment(home)
+    except OSError as exc:
+        print_merge_gate_error(f"couldn't read the gate's claude login {home / MERGE_GATE_CLAUDE_TOKEN_FILE}: {exc}")
+        return 2
+    if args.subcommand == "review" and "CLAUDE_CODE_OAUTH_TOKEN" not in env:
+        print_merge_gate_error(f"the gate has no claude login ({home / MERGE_GATE_CLAUDE_TOKEN_FILE} is missing); see merge_gate_install for how to make it")
+        return 2
     lock_dir = home / ".local" / "state" / "nn-merge-gate"
     worktree: Path | None = None
     try:
@@ -202,6 +207,9 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             return done.returncode
     except (MergeGateError, OSError) as exc:
         print_merge_gate_error(str(exc))
+        return 2
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        print_merge_gate_error(f"unexpected {type(exc).__name__}: {exc}; check the PR before running this again")
         return 2
     finally:
         if worktree is not None:
