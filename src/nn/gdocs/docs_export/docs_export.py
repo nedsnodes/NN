@@ -206,12 +206,15 @@ def rewrite_links(
     doc_export_map: dict[str, str],
     redirect_map: dict[str, str] | None = None,
     drive_only_ids: frozenset[str] = frozenset(),
+    unlisted_ids_out: set[str] | None = None,
 ) -> str:
     """Rewrite links to exported Google Docs as relative ``.md`` paths; turn links to any other Google Doc into plain text.
 
     A Google Doc is Drive-only when it is listed in ``drive_only_ids`` or has no path in ``doc_export_map`` or
     ``redirect_map``. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
     A bare Drive URL with no link text is left as is for the export gate to reject.
+    When ``unlisted_ids_out`` is given, the ID of each Drive-only doc not listed in ``drive_only_ids`` is added
+    to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
     """
     redir = redirect_map or {}
     md = GOOGLE_REDIRECT_RE.sub(lambda m: _unwrap_google_redirect(m.group(0)), markdown)
@@ -219,7 +222,10 @@ def rewrite_links(
     def _export_target(did: str) -> str | None:
         if did in drive_only_ids:
             return None
-        return doc_export_map.get(did) or redir.get(did)
+        target = doc_export_map.get(did) or redir.get(did)
+        if target is None and unlisted_ids_out is not None:
+            unlisted_ids_out.add(did)
+        return target
 
     ref_defs: dict[str, str] = {}
     for m in REF_DEF_RE.finditer(md):
@@ -335,6 +341,7 @@ def export_docs(
     # never deletes retired files or leaves a half-written tree).
     staged_files: list[tuple[str, str]] = []
     applied_by_file: dict[str, list[str]] = {}
+    unlisted_by_doc: dict[str, list[str]] = {}
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
         if repo_rel in config.never_overwrite_files or repo_rel in config.accepted_only_files:
             continue
@@ -348,13 +355,17 @@ def export_docs(
         sids = sorted(str(s) for s in (res.get("applied_suggestion_ids") or []))
         applied_by_file[repo_rel] = sids
 
+        unlisted: set[str] = set()
         rewritten = rewrite_links(
             markdown,
             from_repo_rel=repo_rel,
             doc_export_map=config.doc_export_map,
             redirect_map=config.redirect_map,
             drive_only_ids=config.drive_only_ids,
+            unlisted_ids_out=unlisted,
         )
+        for did in unlisted:
+            unlisted_by_doc.setdefault(did, []).append(repo_rel)
         staged_files.append((repo_rel, rewritten))
 
     for repo_rel, rewritten in staged_files:
@@ -381,6 +392,7 @@ def export_docs(
         "removed_retired_files": removed_retired,
         "manifest_path": str(MANIFEST_REL_PATH),
         "manifest_diff": manifest_diff,
+        "unlisted_drive_only_links": {did: sorted(rels) for did, rels in sorted(unlisted_by_doc.items())},
     }
 
 
@@ -570,6 +582,12 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         if args.export:
             assert config is not None and runner is not None
             result["export"] = export_docs(repo_root=repo_root, config=config, runner=runner)
+            for did, rels in result["export"]["unlisted_drive_only_links"].items():
+                print(
+                    f"{_TOOL_NAME}: warning: linked doc {did} (from {', '.join(rels)}) is in neither doc_export_map "
+                    "nor drive_only_ids, so its links read '(Drive only)'. Add it to one of them.",
+                    file=sys.stderr,
+                )
 
         gate = verify_export_gate(
             repo_root=repo_root,
