@@ -32,6 +32,7 @@ from typing import NoReturn
 from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.documentation_expert.documentation_expert_shared import (
+    CORPUS_TOO_BIG,
     DOCUMENTATION_EXPERT_ASK_COMMAND,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
@@ -43,6 +44,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     build_claude_arguments,
     find_latest_corpus_commit,
     fingerprint_expert,
+    has_compact_boundary,
     hold_refresh_lock,
     list_changed_corpus_files,
     price_new_model_calls,
@@ -145,7 +147,13 @@ def ask_documentation_expert(
     now: Callable[[], datetime],
 ) -> str:
     state = ensure_warm_session(paths, read_state(paths), run, environment, output)
+    if state.get("compacted_at_build"):
+        raise DocumentationExpertError(f"{CORPUS_TOO_BIG} {SEARCH_YOURSELF}")
     source = paths.transcript(state["warm_session_id"])
+    if source.is_file() and has_compact_boundary(source):
+        raise DocumentationExpertError(
+            f"Claude Code compacted the warm session, so it holds only a summary of the docs; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}. {SEARCH_YOURSELF}"
+        )
     if not source.is_file():
         raise DocumentationExpertError(
             f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again. " + SEARCH_YOURSELF
