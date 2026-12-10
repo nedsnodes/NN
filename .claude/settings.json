@@ -1,3 +1,16 @@
 {
-  "autoMemoryEnabled": false
+  "autoMemoryEnabled": false,
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python \"$CLAUDE_PROJECT_DIR/src/nn/named_agents/named_agent_context_handoff_hook.py\" 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
 }
