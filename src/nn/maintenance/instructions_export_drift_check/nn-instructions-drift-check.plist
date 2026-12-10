@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder and __UV__ with the absolute path of uv
+(command -v uv), save it as ~/Library/LaunchAgents/com.nedsnodes.nn-instructions-drift-check.plist, then run
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-instructions-drift-check.plist
+It rewrites the Mac's drifted instruction copies daily at 07:20 local time, before the Mac's 10-minute push to
+mac-state and ned-box's 07:45 check, which reports whatever this job didn't fix. It never posts (only ned-box reports).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nedsnodes.nn-instructions-drift-check</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__UV__</string>
+    <string>run</string>
+    <string>--project</string>
+    <string>__HOME__/NN</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nn.maintenance.instructions_export_drift_check</string>
+    <string>--apply</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>7</integer>
+    <key>Minute</key>
+    <integer>20</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/.local/state/nn-agents/instructions-drift-check.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.local/state/nn-agents/instructions-drift-check.log</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+</dict>
+</plist>

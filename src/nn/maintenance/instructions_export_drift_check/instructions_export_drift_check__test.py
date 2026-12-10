@@ -138,7 +138,7 @@ def test_another_host_is_refused_before_reading_or_writing_anything(tmp_path, ca
     claude.write_text("the Mac's own CLAUDE.md\n")
     fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "h\n---\nned-box text\n"})
     code, out = _run(paths, fake, ["--apply"], capsys, hostname=lambda: host)
-    assert (code, out["output_state"]) == (2, "error") and "runs only on ned-box" in out["reasons"][0]
+    assert (code, out["output_state"]) == (2, "error") and "runs only on ned-box or the Mac" in out["reasons"][0]
     assert fake.calls == [] and claude.read_text() == "the Mac's own CLAUDE.md\n"
 
 
@@ -624,3 +624,117 @@ def test_the_default_masters_check_passes_the_repo_through(tmp_path):
     paths.config.write_text(json.dumps({"folder_id": "F"}))
     result = check_plain_text_masters("nn-gdocs", repo, paths, "claude", run)
     assert result["files"] == ["src/nn_gdocs/nn_gdocs_mcp__instructions.md"] and reads == list(NN_GDOCS_PLAIN_TEXT_MASTERS)
+
+
+def _mac_run(paths, fake, argv, capsys, masters_check=_clean_masters):
+    code = run_instructions_export_drift_check_cli(
+        argv, paths=paths, run=fake, hostname=lambda: "Some-MacBook", platform=lambda: "darwin", masters_check=masters_check
+    )
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_mac_apply_never_crosses_masters(tmp_path, capsys):
+    """Both CLAUDE.md masters resolve to ~/.claude/CLAUDE.md; on the Mac only the Mac master may write it."""
+    paths = _paths(tmp_path)
+    claude = _write(tmp_path / ".claude" / "CLAUDE.md", "mac rules\n")
+    files = [{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}, {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"}]
+    fake = _NnGdocs(files, {"nb": "h\n---\nned-box rules\n", "mc": "h\n---\nmac rules\n"})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert (code, out["output_state"], out["fixed"]) == (0, "clean", []) and claude.read_text() == "mac rules\n"
+    assert [call[4] for call in fake.calls if call[3] == "export"] == ["mc"]  # the ned-box master maps to nothing here
+    fake = _NnGdocs(files, {"nb": "h\n---\nned-box rules\n", "mc": "h\n---\nnew mac rules\n"})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, [str(claude)]) and claude.read_text() == "new mac rules\n"
+    assert [(f["kind"], f["machine"], f["file"]) for f in out["findings"]] == [("content_drift", "mac", str(claude))]
+
+
+def test_mac_apply_rewrites_the_macs_own_copies_and_ignores_mac_state(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    leader = _write(paths.ned_box_folder / "nn-leader__instructions.md", "old\n")  # ~/.config/nn-agents on the Mac
+    gemini = _write(tmp_path / ".gemini" / "config" / "GEMINI.md", "old\n")
+    codex = _write(tmp_path / ".codex" / "AGENTS.md", "old\n")
+    _write(paths.mac_folder / "nn-leader__instructions.md", "stale\n")  # a mac-state folder isn't the Mac's own
+    files = _files("nn-leader", "nn-trial") + [
+        {"id": "g", "name": "NN agy GEMINI.md__instructions"},
+        {"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"},
+        {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"},
+    ]
+    ruled = "h\n---\n" + DOC_TEXT
+    fake = _NnGdocs(files, {"id-nn-leader": DOC_TEXT, "g": ruled, "cx": ruled})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and sorted(out["fixed"]) == sorted(map(str, (leader, gemini, codex)))
+    assert {(f["machine"], f["file"]) for f in out["findings"]} == {("mac", str(p)) for p in (leader, gemini, codex)}
+    assert all(p.read_text() == CLEAN_TEXT for p in (leader, gemini, codex))
+    assert all("rewritten from the doc" in reason for reason in out["reasons"])
+    assert out["unmapped"] == [] and out["unchecked"] == [str(tmp_path / ".claude" / "CLAUDE.md")]
+
+
+def test_mac_dry_run_says_to_rerun_with_apply(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = _write(paths.ned_box_folder / "nn-leader__instructions.md", "old\n")
+    code, out = _mac_run(paths, _NnGdocs(_files("nn-leader"), {"id-nn-leader": DOC_TEXT}), [], capsys)
+    assert (code, out["fixed"]) == (1, []) and copy.read_text() == "old\n"
+    assert out["reasons"][0].startswith(f"Mac copy {copy} differs") and "rerun with --apply" in out["reasons"][0]
+
+
+def test_mac_runs_only_the_copy_comparison(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _write(paths.ned_box_folder / "gone__instructions.md", "x\n")  # would be an orphan on ned-box
+    _write(tmp_path / "NN-worktrees" / "x" / "AGENTS.md", "x\n")
+    called = []
+
+    def masters(*args):
+        called.append(args)
+        return {"output_state": "clean", "files": []}
+
+    dupes = [{"id": "1", "name": "NN a__instructions"}, {"id": "2", "name": "NN a__instructions"}]
+    fake = _NnGdocs(dupes, {})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys, masters_check=masters)
+    assert code == 1 and called == [] and [f["kind"] for f in out["findings"]] == ["duplicate_title"]
+    assert all(call[3] != "export" for call in fake.calls) and out["unchecked"] == []
+
+
+def test_mac_post_new_exits_2_before_reading_anything(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    fake = _NnGdocs(_files("nn-leader"), {})
+    code, out = _mac_run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, out["output_state"]) == (2, "error") and "--post-new" in out["reasons"][0] and fake.calls == []
+
+
+def test_mac_reasons_seen_from_ned_box_say_the_mac_job_re_exports(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _write(paths.mac_folder / "nn-leader__instructions.md", "old\n")
+    code, out = _run(paths, _NnGdocs(_files("nn-leader"), {"id-nn-leader": DOC_TEXT}), [], capsys)
+    assert code == 1 and "the Mac's daily drift-check job" in out["reasons"][0]
+
+
+def test_both_machines_map_the_same_tool_level_masters():
+    from nn.maintenance.instructions_export_drift_check.instructions_export_drift_check import MACHINE_FILE_COPIES_BY_MACHINE
+
+    ned_box, mac = MACHINE_FILE_COPIES_BY_MACHINE["ned-box"], MACHINE_FILE_COPIES_BY_MACHINE["mac"]
+    assert set(ned_box) == set(mac)
+    assert all(label == "mac" for copies in mac.values() for label, _ in copies)  # the Mac writes only its own files
+    assert all(relative.startswith(".local/state/nn-agents/mac-state/") for copies in ned_box.values() for label, relative in copies if label == "mac")
+    targets = [relative for copies in mac.values() for _, relative in copies]
+    assert len(targets) == len(set(targets))  # no two masters write one Mac file
+
+
+def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
+    import plistlib
+
+    template = Path(__file__).with_name("nn-instructions-drift-check.plist")
+    text = template.read_text()
+    assert "Users/" not in text and "ned-box" not in text.split("-->")[-1]
+    job = plistlib.loads(text.replace("__HOME__", "/home/u").replace("__UV__", "/home/u/.local/bin/uv").encode())
+    assert job["Label"] == "com.nedsnodes.nn-instructions-drift-check"
+    assert job["ProgramArguments"] == [
+        "/home/u/.local/bin/uv", "run", "--project", "/home/u/NN", "python", "-m", "nn.maintenance.instructions_export_drift_check", "--apply",
+    ]  # fmt: skip
+    assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 20}  # before ned-box's 07:45 run and the Mac's 10-minute push
+    assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job

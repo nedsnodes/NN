@@ -35,9 +35,16 @@ With --post-new (the daily timer) it posts each finding not seen in the last 7 d
 maintenance-manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance-manager/; a failed post
 is retried by the next run.
 
-With --apply it rewrites each drifted or escaped ned-box copy (atomically, keeping the old file as .previous).
-Mac copies are only reported: the Mac exports its own. It runs only on ned-box: its paths are ned-box's (the Mac's
-copies arrive through mac-state), so on another host it would compare, and with --apply overwrite, the wrong files.
+With --apply it rewrites each drifted or escaped copy on the machine it runs on (atomically, keeping the old file as
+.previous), never another machine's.
+
+It runs on ned-box (found by hostname) or on the Mac (found by sys.platform darwin), and refuses any other host, whose
+paths it doesn't know. On the Mac it runs only the copy comparison, against the Mac's own files: each agent's
+~/.config/nn-agents/NAME__instructions.md, ~/.claude/CLAUDE.md (from the Mac master; the ned-box master maps to nothing
+there), ~/.gemini/config/GEMINI.md and ~/.codex/AGENTS.md. It skips mac-state, orphans, unmapped docs, worktrees and
+plain-text masters, which ned-box checks, and refuses --post-new: ned-box stays the one reporter, seeing the Mac's
+copies through mac-state. A launchd job (nn-instructions-drift-check.plist) runs it daily with --apply before ned-box's
+run, so ned-box reports a Mac copy only when that job didn't fix it.
 """
 
 from __future__ import annotations
@@ -78,6 +85,9 @@ RECIPIENT = "maintenance-manager"
 SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
 NN_GDOCS_TIMEOUT_S = 120
 
+NED_BOX = "ned-box"
+MAC = "mac"
+
 # title -> (machine, path relative to home on ned-box) for each master that isn't a named agent's instructions
 MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "NN ned-box Claude CLAUDE.md__instructions": [("ned-box", ".claude/CLAUDE.md")],
@@ -85,6 +95,14 @@ MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "NN agy GEMINI.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
     "NN Mac Codex AGENTS.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md")],
 }
+# the same masters, mapped to the Mac's own files (relative to its home) when the check runs there
+MAC_MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
+    "NN ned-box Claude CLAUDE.md__instructions": [],  # never the Mac's ~/.claude/CLAUDE.md, which has its own master
+    "NN Mac Claude CLAUDE.md__instructions": [(MAC, ".claude/CLAUDE.md")],
+    "NN agy GEMINI.md__instructions": [(MAC, ".gemini/config/GEMINI.md")],
+    "NN Mac Codex AGENTS.md__instructions": [(MAC, ".codex/AGENTS.md")],
+}
+MACHINE_FILE_COPIES_BY_MACHINE = {NED_BOX: MACHINE_FILE_COPIES, MAC: MAC_MACHINE_FILE_COPIES}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 MastersCheck = Callable[[str, Path, MastersPaths, str, Runner], dict[str, Any]]
@@ -95,6 +113,13 @@ def check_plain_text_masters(repo: str, repo_root: Path, paths: MastersPaths, do
 
 
 NED_BOX_HOSTNAME = "ned-box"
+
+
+def find_local_machine(hostname: str, platform: str) -> str | None:
+    """ned-box by hostname, the Mac by platform (its hostname holds a personal name, so it stays out of the repo), else None."""
+    if hostname.split(".")[0].lower() == NED_BOX_HOSTNAME:
+        return NED_BOX
+    return MAC if platform == "darwin" else None
 
 
 class DriftCheckError(RuntimeError):
@@ -113,6 +138,7 @@ class DriftPaths:
 
     @property
     def ned_box_folder(self) -> Path:
+        """Each agent's exported NAME__instructions.md; the same path holds the Mac's own copies when run there."""
         return self.home / ".config" / "nn-agents"
 
     @property
@@ -219,12 +245,18 @@ def write_atomically_keeping_previous(path: Path, text: str) -> None:
 
 
 def check_instructions_export_drift(
-    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck = check_plain_text_masters, now: datetime | None = None
+    paths: DriftPaths,
+    docs_account: str,
+    run: Runner,
+    apply: bool,
+    masters_check: MastersCheck = check_plain_text_masters,
+    now: datetime | None = None,
+    machine: str = NED_BOX,
 ) -> dict[str, Any]:
-    """The check's result; any abort is a DriftCheckError carrying the copies --apply already rewrote."""
+    """The check's result on the local machine; any abort is a DriftCheckError carrying the copies --apply already rewrote."""
     fixed: list[str] = []
     try:
-        return _check_instructions_export_drift(paths, docs_account, run, apply, masters_check, now, fixed)
+        return _check_instructions_export_drift(paths, docs_account, run, apply, masters_check, now, fixed, machine)
     except DriftCheckError as error:
         error.fixed = fixed
         raise
@@ -232,9 +264,16 @@ def check_instructions_export_drift(
         raise DriftCheckError(f"{type(error).__name__}: {error}", fixed) from error
 
 
+def agent_copies(paths: DriftPaths, agent: str, machine: str) -> list[tuple[str, Path]]:
+    """Where the local machine keeps (or, on ned-box, receives) copies of an agent's instructions, by machine label."""
+    own = (machine, paths.ned_box_folder / f"{agent}{COPY_SUFFIX}")
+    return [own, (MAC, paths.mac_folder / f"{agent}{COPY_SUFFIX}")] if machine == NED_BOX else [own]
+
+
 def _check_instructions_export_drift(
-    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck, now: datetime | None, fixed: list[str]
+    paths: DriftPaths, docs_account: str, run: Runner, apply: bool, masters_check: MastersCheck, now: datetime | None, fixed: list[str], machine: str
 ) -> dict[str, Any]:
+    file_copies = MACHINE_FILE_COPIES_BY_MACHINE[machine]
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -257,13 +296,13 @@ def _check_instructions_export_drift(
         if not is_instructions_title(title) or title in duplicated:
             continue
         agent = agent_name_from_title(title)
-        if title in MACHINE_FILE_COPIES:
-            copies = [(machine, paths.home / relative) for machine, relative in MACHINE_FILE_COPIES[title]]
+        if title in file_copies:
+            copies = [(label, paths.home / relative) for label, relative in file_copies[title]]
             unchecked.extend(str(copy) for _, copy in copies if not copy.exists())
         else:
-            copies = [("ned-box", paths.ned_box_folder / f"{agent}__instructions.md"), ("mac", paths.mac_folder / f"{agent}__instructions.md")]
+            copies = agent_copies(paths, agent, machine)
         if not any(copy.exists() for _, copy in copies):
-            if title not in MACHINE_FILE_COPIES | PLAIN_TEXT_MASTERS | NN_GDOCS_PLAIN_TEXT_MASTERS:
+            if machine == NED_BOX and title not in MACHINE_FILE_COPIES | PLAIN_TEXT_MASTERS | NN_GDOCS_PLAIN_TEXT_MASTERS:
                 unmapped.append(title)
             continue
         try:
@@ -282,14 +321,16 @@ def _check_instructions_export_drift(
             done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
             raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
         checked.append(agent)
-        for machine, copy in copies:
-            finding = compare_copy(expected, copy, machine, agent, loose=title in MACHINE_FILE_COPIES)
+        for label, copy in copies:
+            finding = compare_copy(expected, copy, label, agent, loose=title in MACHINE_FILE_COPIES)
             if finding is None:
                 continue
             findings.append(finding)
-            if apply and machine == "ned-box":
+            if apply and label == machine:
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
+    if machine == MAC:  # orphans, worktrees and plain-text masters are checked on ned-box
+        return _result(findings, [], apply, fixed, checked, unchecked, unmapped, machine)
     findings.extend(find_orphan_copies(paths, agents))
     worktree_findings, worktrees_unchecked, worktree_errors = find_behind_worktrees(paths.worktrees_folder, run, now or datetime.now(UTC))
     findings.extend(worktree_findings)
@@ -303,7 +344,20 @@ def _check_instructions_export_drift(
             )
         except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
             errors.append(f"plain_text_masters_export --check --repo {repo} failed, so {repo}'s plain-text master files went unchecked: {error}")
-    reasons = [_finding_reason(finding, apply) for finding in findings] + errors
+    return _result(findings, errors, apply, fixed, checked, unchecked, unmapped, machine)
+
+
+def _result(
+    findings: list[dict[str, Any]],
+    errors: list[str],
+    apply: bool,
+    fixed: list[str],
+    checked: list[str],
+    unchecked: list[str],
+    unmapped: list[str],
+    machine: str,
+) -> dict[str, Any]:
+    reasons = [_finding_reason(finding, apply, machine) for finding in findings] + errors
     return {
         "output_state": "error" if errors else "drift" if findings else "clean",
         "dry_run": not apply,
@@ -317,7 +371,7 @@ def _check_instructions_export_drift(
     }
 
 
-def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
+def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = NED_BOX) -> str:
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
@@ -343,15 +397,20 @@ def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
     title = f"{INSTRUCTIONS_TITLE_PREFIX}{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
-    if finding["machine"] == "mac" and title in MACHINE_FILE_COPIES:
+    if finding["machine"] != local_machine and title in MACHINE_FILE_COPIES:
         return (
-            f"Mac copy {finding['file']} of {title} {what}; nn-leader re-exports the doc's body (below its first horizontal "
-            "rule, escapes stripped) to the real file on the Mac, which the Mac then pushes here"
+            f"Mac copy {finding['file']} of {title} {what}; the Mac's daily drift-check job rewrites the real file from the "
+            "doc's body and pushes it here, so it should clear by itself. If it persists, nn-leader re-exports the doc's body "
+            "(below its first horizontal rule, escapes stripped) to the real file on the Mac"
         )
-    if finding["machine"] == "mac":
-        return f"Mac copy of {finding['agent']}'s instructions {what}; nn-leader re-exports it on the Mac with escapes stripped"
+    if finding["machine"] != local_machine:
+        return (
+            f"Mac copy of {finding['agent']}'s instructions {what}; the Mac's daily drift-check job rewrites it, so it should "
+            "clear by itself. If it persists, nn-leader re-exports it on the Mac with escapes stripped"
+        )
     action = "rewritten from the doc (old copy kept as .previous)" if apply else "rerun with --apply to rewrite it from the doc"
-    return f"ned-box copy {finding['file']} {what}; {action}. A running session keeps its old instructions until restarted."
+    where = "ned-box" if local_machine == NED_BOX else "Mac"
+    return f"{where} copy {finding['file']} {what}; {action}. A running session keeps its old instructions until restarted."
 
 
 def finding_key(finding: dict[str, Any]) -> str:
@@ -394,34 +453,41 @@ def run_instructions_export_drift_check_cli(
     paths: DriftPaths | None = None,
     run: Runner = subprocess.run,
     hostname: Callable[[], str] = socket.gethostname,
+    platform: Callable[[], str] = lambda: sys.platform,
     masters_check: MastersCheck = check_plain_text_masters,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.instructions_export_drift_check",
         description=(
-            "Compare each named agent's exported instructions (ned-box and Mac copies), and the CLAUDE.md, GEMINI.md and "
-            "codex AGENTS.md copies, with their Google Docs, and flag duplicate titles in the NN folder. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
+            "Compare each named agent's exported instructions, and the CLAUDE.md, GEMINI.md and codex AGENTS.md copies, with "
+            "their Google Docs, and flag duplicate titles in the NN folder. On ned-box it checks ned-box's copies and the Mac's "
+            "pushed ones; on the Mac, only the Mac's own copies. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
         ),
         allow_abbrev=False,
     )
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
-    parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped ned-box copies from their docs")
+    parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped copies on this machine from their docs (never another machine's)")
     parser.add_argument("--post-new", action="store_true", help="post findings not posted in the last 7 days to maintenance-manager (the daily timer)")
     args = parser.parse_args(argv)
     host = hostname().split(".")[0].lower()
-    if host != NED_BOX_HOSTNAME:
+    machine = find_local_machine(host, platform())
+    reason = None
+    if machine is None:
         reason = (
-            f"this runs only on {NED_BOX_HOSTNAME}, not {host!r}: its paths are ned-box's (the Mac's copies arrive through "
-            "mac-state), so here it would check, and with --apply overwrite, the wrong files. Run it on ned-box."
+            f"this runs only on {NED_BOX_HOSTNAME} or the Mac, not {host!r}: it knows only their paths, so here it would "
+            "check, and with --apply overwrite, the wrong files."
         )
+    elif machine == MAC and args.post_new:
+        reason = "--post-new runs only on ned-box, the one reporter (it sees the Mac's copies through mac-state); on the Mac use --apply alone."
+    if reason:
         sys.stderr.write(f"{_TOOL_NAME}: {reason}\n")
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
     paths = paths or DriftPaths()
     try:
         started = now()
-        result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started)
+        result = check_instructions_export_drift(paths, args.docs_account, run, args.apply, masters_check, started, machine)
     except Exception as exc:  # noqa: BLE001 -- an aborted check is still posted under --post-new, so the timer is heard
         fixed = exc.fixed if isinstance(exc, DriftCheckError) else []  # check_instructions_export_drift raises only DriftCheckError
         result = {
