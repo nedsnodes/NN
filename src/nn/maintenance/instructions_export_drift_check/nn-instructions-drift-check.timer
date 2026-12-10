@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily, check every exported instructions copy and worktree against its master
+
+[Timer]
+OnCalendar=*-*-* 15:45:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target
