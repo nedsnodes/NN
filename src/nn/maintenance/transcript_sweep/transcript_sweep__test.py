@@ -284,3 +284,13 @@ def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
     assert [(c.agent, c.tool_use_id, c.tool, c.tool_input, c.error) for c in calls] == [
         ("ned-box:a", "t1", "Bash", "ls ~/nope", "Exit code 2 ⏎ ls: cannot access")
     ]
+
+
+def test_sweep_transcript_flags_claude_code_permission_wording_with_a_long_command(tmp_path):
+    command = "cd /x && rm -rf y && " + "git clone z; " * 60
+    records = [
+        _assistant("m1", content=[_tool_use("t1", "Bash", {"command": command})]),
+        _result("t1", f"Permission to use Bash with command {command} has been denied.", is_error=True),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [f.kind for f in flags] == [DENIAL]

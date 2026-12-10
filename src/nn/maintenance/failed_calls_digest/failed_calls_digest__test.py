@@ -249,12 +249,49 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     assert argv[argv.index("--to") + 1] == RECIPIENTS
     assert "guessed paths: 2 calls by ned-box:a" in argv[-1]
     assert "maintenance-manager: forward each to its owner" in argv[-1]
-    assert LS_SIGNATURE in json.loads(paths.known_file.read_text())
+    assert "ls | exit 2" in json.loads(paths.known_file.read_text())
 
     code, result = _run(paths, capsys, runner=runner, model=model)
     assert (code, result["output_state"]) == (0, "nothing_new")
     assert len(runner.calls) == 1
     assert len(paths.runs_log.read_text().splitlines()) == 2
+
+
+def test_a_posted_mistake_in_new_wording_stays_quiet_but_a_new_mistake_posts(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    _run(paths, capsys, runner=runner)
+    drifted = [("ls ~/c", "Exit code 2 ⏎ ls: cannot open directory"), ("ls ~/d", "Exit code 2 ⏎ ls: cannot open directory")]
+    other_home = tmp_path / "next-day"
+    later = _home(other_home, drifted)
+    later.home.joinpath(".local/state/nn-agents/maintenance-manager").mkdir(parents=True)
+    paths.known_file.replace(later.known_file)
+    any_repeat = _Model(answer={"output_state": "answered", "repeats": []})
+    code, result = _run(later, capsys, runner=runner, model=any_repeat)
+    assert (code, result["output_state"]) == (0, "nothing_new")
+    assert len(runner.calls) == 1
+
+    fresh = _home(tmp_path / "fresh", [("ls ~/c", "Exit code 3 ⏎ boom"), ("ls ~/d", "Exit code 3 ⏎ boom")])
+    fresh.known_file.parent.mkdir(parents=True)
+    later.known_file.replace(fresh.known_file)
+    code, result = _run(fresh, capsys, runner=runner, model=any_repeat)
+    assert (code, result["output_state"]) == (1, "posted")
+
+
+def test_build_known_key_drops_the_command_for_tracebacks_and_the_text_for_exits():
+    failures = build_failures(
+        [
+            _call("a", "Traceback ⏎ KeyError: 'x'", command="python3 -c 'a'", tool_use_id="1"),
+            _call("a", "Traceback ⏎ KeyError: 'y'", command="cat x | python3 -", tool_use_id="2"),
+            _call("a", "Exit code 2 ⏎ ls: one", tool_use_id="3"),
+            _call("a", "Exit code 2 ⏎ ls: two", tool_use_id="4"),
+        ]
+    )
+    assert [f.known_key for f in failures] == ["traceback | KeyError", "traceback | KeyError", "ls | exit 2", "ls | exit 2"]
+
+
+def test_claude_code_permission_wording_is_a_routine_denial():
+    error = "Permission to use Bash with command cd /x && rm -rf y && git clone z has been denied."
+    assert classify("Bash", error) == (DENIAL, "")
 
 
 def test_run_without_repeats_calls_no_model_and_posts_nothing(tmp_path, capsys):

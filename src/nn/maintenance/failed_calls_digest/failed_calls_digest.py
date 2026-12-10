@@ -9,7 +9,8 @@ merges signatures that are the same mistake, names each repeat, and suggests a f
 agent's instructions. Its answer is checked against the signatures it was given, and code recounts every repeat.
 
 A known-repeats file (~/.local/state/nn-agents/maintenance-manager/failed-calls-known.json) keeps a repeat from being
-posted again for KNOWN_KEEP; a repeat with a signature not in it is new. One scratchpad entry lists the new repeats,
+posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
+most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One scratchpad entry lists the new repeats,
 and none is posted on a day without any. maintenance-manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
 """
@@ -29,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, strip_heredocs, sweep_transcripts
+from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, is_denial, strip_heredocs, sweep_transcripts
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     MiniAgentRecipe,
@@ -62,7 +63,6 @@ CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTH
 )
 
 _NEWLINE = " ⏎ "
-_DENIAL = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed|Permission to use \w+ has been denied")
 _LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would reformat|ruff\b.*\berror")
 _TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
 _CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,60}): error: ([^⏎]{0,160})")
@@ -97,6 +97,7 @@ class Failure:
     signature: str
     tool_input: str
     error: str  # head and tail of the result, so a compound command's failing end and a traceback's last line survive
+    known_key: str = ""  # coarser than signature, so a repeat already posted stays known when its wording drifts
 
     def brief_json(self) -> dict[str, str]:
         return {"agent": self.agent, "time": self.time, "input": self.tool_input, "error": self.error}
@@ -138,7 +139,7 @@ def name_command(tool: str, tool_input: str) -> str:
 
 def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
-    if _DENIAL.search(error[:500]):
+    if is_denial(error):
         return DENIAL, ""
     if _STALE_EDIT.search(error[:300]):
         return STALE_EDIT, normalize(_STALE_EDIT.search(error[:300]).group(0))
@@ -165,6 +166,15 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     return OTHER, normalize(error[:120])
 
 
+def build_known_key(command: str, kind: str, stable: str) -> str:
+    """The key the known-repeats file holds: an exception class whatever ran it, a program and exit code, else the signature's start."""
+    if kind == TRACEBACK:
+        return f"{kind} | {stable.split(':', 1)[0]}"
+    if kind == EXIT_STATUS:
+        return f"{command} | {stable.split(':', 1)[0]}"
+    return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
+
+
 def head_and_tail(text: str, each: int = 400) -> str:
     return text if len(text) <= 2 * each + 5 else f"{text[:each]} … {text[-each:]}"
 
@@ -188,6 +198,7 @@ def build_failures(calls: list[FailedCall]) -> list[Failure]:
                 command=command,
                 kind=kind,
                 signature=f"{command} | {kind} | {stable}".rstrip(" |"),
+                known_key=build_known_key(command, kind, stable),
                 tool_input=head_and_tail(call.tool_input.replace("\n", _NEWLINE), 200),
                 error=head_and_tail(call.error),
             )
@@ -349,7 +360,7 @@ class DigestPaths:
 
 
 def read_known(path: Path, now: datetime) -> dict[str, str]:
-    """Signatures already posted and when, without those older than KNOWN_KEEP."""
+    """Known keys of the repeats already posted, and when, without those older than KNOWN_KEEP."""
     if not path.exists():
         return {}
     known = json.loads(path.read_text(encoding="utf-8"))
@@ -412,7 +423,8 @@ def run_failed_calls_digest(
                 f"the mini-agent didn't answer ({job.get('output_state')}: {'; '.join(job.get('reasons', []))[:300]}); repeats are listed by signature only"
             )
     for repeat in repeats:
-        repeat.new = any(sig not in known for sig in repeat.signatures)
+        keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
+        repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
     new = [r for r in repeats if r.new]
     result.update({"output_state": "posted" if new else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log) if new else None
@@ -428,7 +440,7 @@ def run_failed_calls_digest(
             result.update({"output_state": "error", "reasons": [warning]})
         else:
             stamp = now.isoformat(timespec="seconds")
-            known.update({sig: stamp for r in new for sig in r.signatures})
+            known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
             write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
