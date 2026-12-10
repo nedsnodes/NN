@@ -627,7 +627,7 @@ def build_named_agent_lifecycle_live_test_parser() -> argparse.ArgumentParser:
         "--config", type=lambda a: Path(a).expanduser().absolute(), required=True, help="the test config, e.g. ~/.config/nn-agents/nn-agents__test.json"
     )
     parser.add_argument("--name", default="nn-lifecycle-trial", help="the trial agent's name; must end in -trial (default nn-lifecycle-trial)")
-    parser.add_argument("--account", default="mac-claude", help="the trial agent's GitHub account (default mac-claude)")
+    parser.add_argument("--account", default="nn-claude", help="the trial agent's GitHub account (default nn-claude)")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account (default claude)")
     parser.add_argument("--sha", help="the commit to test (default: origin/main)")
     parser.add_argument("--dry-run", action="store_true", help="run the preflight checks only; start nothing, post nothing, record nothing")
