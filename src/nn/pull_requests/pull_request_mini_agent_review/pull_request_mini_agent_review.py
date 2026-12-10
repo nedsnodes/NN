@@ -181,6 +181,12 @@ def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: s
     return verdict
 
 
+def build_code_fence(text: str) -> str:
+    """A backtick fence longer than any backtick run in text, so the text can't close it and escape its data block."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
     """Return why the mini-agent's answer can't be acted on; empty if it matches the answer shape in the prompt."""
     problems = []
@@ -393,11 +399,13 @@ def review_pull_request_with_mini_agent(
             pack = build_mini_agent_context_pack(recipe, base_dir)
         except MiniAgentStartError as exc:
             raise PullRequestMiniAgentReviewError(f"the code_review recipe on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
+        description = (pr.get("body") or "").strip() or "(none)"
         brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
             number=number,
             repo=repo,
             title=pr["title"],
-            description=(pr.get("body") or "").strip() or "(none)",
+            description=description,
+            description_fence=build_code_fence(description),
             branch=branch,
             head_sha=head_sha,
             base_ref=base,
@@ -406,6 +414,7 @@ def review_pull_request_with_mini_agent(
             deletions=pr.get("deletions"),
             diff_stat=diff_stat.rstrip(),
             diff=diff.rstrip(),
+            diff_fence=build_code_fence(diff),
         )
         author_agent = find_pull_request_author_agent(branch)
         author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)

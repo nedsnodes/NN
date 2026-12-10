@@ -52,6 +52,7 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    build_code_fence,
     validate_pull_request_mini_agent_review_answer,
 )
 
@@ -183,12 +184,14 @@ def extract_tarball(data: bytes, dest: Path) -> None:
 
 def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
     """The same brief pull_request_mini_agent_review sends, from its prompt file."""
+    description = (pr.get("body") or "").strip() or "(none)"
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for item in files)
     return PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
         number=pr["number"],
         repo=repo,
         title=pr["title"],
-        description=(pr.get("body") or "").strip() or "(none)",
+        description=description,
+        description_fence=build_code_fence(description),
         branch=pr["head"]["ref"],
         head_sha=pr["head"]["sha"],
         base_ref=pr["base"]["ref"],
@@ -197,6 +200,7 @@ def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
         deletions=pr.get("deletions"),
         diff_stat=diff_stat,
         diff=diff.rstrip(),
+        diff_fence=build_code_fence(diff),
     )
 
 
