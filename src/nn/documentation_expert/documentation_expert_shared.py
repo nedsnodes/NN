@@ -27,9 +27,9 @@ DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.documenta
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh"
 # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
 DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-5"
-# Rebuild from scratch rather than add a diff that would take the warm context past this line (the user, 2026-12-08:
-# rebuild rather than pile up diffs). It stays well under the point where Claude Code auto-compacts the session
-# (it compacted at 369,437 tokens on 2026-12-10), since a compacted session keeps only a summary of the corpus.
+# Rebuild from scratch rather than add a diff that would take the warm context past this line. The user's 800,000
+# (2026-12-08) can't hold: Claude Code auto-compacts the session at its own window, about 400,000 tokens (it compacted
+# at 369,437 on 2026-12-10), and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
 DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 300_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5

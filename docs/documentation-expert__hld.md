@@ -90,9 +90,9 @@ documentation\_expert\_refresh runs whenever a commit on origin/main touches the
 There are two kinds of refresh. The user, 2026-12-08: past the 800,000-token line, "we essentially reincarnate it ... and have it start by reading all the docs again", so the expert is not "polluted with old versions of docs".
 
 - Diff refresh (the default): fork the warm session with the changed files' full new text. Each file replaces its earlier version whole, and a deleted file is named as deleted. The fork becomes the new warm session, and the state file records its commit and the old versions it still holds. Measured: $0.036 for one changed runbook. The next answer cited the new version and noted the old one.
-- Rebuild (section 3): a fresh warm session from the full corpus. It runs when the warm session's context passes 800,000 tokens, when the model, system prompt or schema changes, or by hand with --rebuild.
+- Rebuild (section 3): a fresh warm session from the full corpus. It runs when the changed files would take the warm session's context past 300,000 tokens, when Claude Code has compacted the warm session or a diff refresh's fork, when the model, system prompt or schema changes, or by hand with --rebuild.
 
-Ruled (user, 2026-12-08, declining the 200,000-token proposal): "I would rebuild the documentation later after like 800K. It's all about having a big cache." The rebuild line stays at 800,000 tokens.
+Ruled (user, 2026-12-08, declining the 200,000-token proposal): "I would rebuild the documentation later after like 800K. It's all about having a big cache." Measured on 2026-12-10: Claude Code auto-compacts a session at its own auto-compact window, about 400,000 tokens, whatever the model's context window. The warm session compacted at 369,437 tokens into a 5,000-token summary, and for four hours its answers came from that summary plus the files changed since (two of them wrongly said not-in-docs). So the line is now 300,000 tokens, under that point, and a refresh that finds a compacted session rebuilds it. Going back to 800,000 needs Claude Code's auto-compact window raised for the expert, which is not yet tested.
 
 ## 7. Cost
 
@@ -100,12 +100,12 @@ These are real costs from the fork transcripts at list prices. claude -p reports
 
 | **Event** | **Sonnet 5.5** | **Opus 5.5** |
 | --- | --- | --- |
-| Question, cache warm | $0.025 to $0.04 (measured) | about $0.05 to $0.07 (estimated) |
-| Question, cache expired (no ask in the last hour) | about $0.75 | about $1.50 |
+| Question, cache warm | $0.025 to $0.04 (measured) | $0.05 to $0.07 (measured) |
+| Question, cache expired (no ask in the last hour) | about $0.75 | about $1.70 (measured: 208,000 tokens rewritten at $8 per million) |
 | Diff refresh | about $0.04 (measured) | about $0.08 |
-| Rebuild | $0.74 (measured) | about $1.47 |
+| Rebuild | $0.74 (measured) | $1.66 (measured) |
 
-Estimated daily spend at 100 questions, 10 refreshes, 1 rebuild and 6 hours without any ask (each rewrites the cache once): about $8 a day on Sonnet 5.5 and $16 on Opus 5.5, under the $20-a-day line. Over 1,000 days that is about $8,000 or $16,000. An hourly keep-alive ping would cost $0.02 an hour on Sonnet and save $0.74 on each idle hour, so it is added only if the logs show many expired-cache asks.
+Estimated daily spend at 100 questions, 10 refreshes, 1 rebuild and 6 hours without any ask (each rewrites the cache once): about $8 a day on Sonnet 5.5 and $16 on Opus 5.5. There is no spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Over 1,000 days that is about $8,000 or $16,000. An hourly keep-alive ping would cost about $0.04 an hour on Opus and save about $1.65 on each ask after an idle hour, so it is added only if the logs show many expired-cache asks.
 
 The test in section 8 measures what an ask saves an agent that would otherwise read docs into its own large context.
 
