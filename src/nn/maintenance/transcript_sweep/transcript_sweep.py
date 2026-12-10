@@ -74,10 +74,12 @@ _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # nn-tools is the one App with the Workflows permission, so only pull_request_workflow_push may mint it with that
-# permission or push with it; a hand mint that asks for workflows, or pushes or writes under .github/, is worth a look.
+# permission or push with it. A hand mint carries workflows unless --permissions narrows it to a set without them
+# (the mint's default is every permission the App has); one that pushes or writes under .github/ is worth a look too.
 _WORKFLOW_PUSH_TOOL = "pull_request_workflow_push"
 _NN_TOOLS_MINT = re.compile(r"\bgithub_token_mint\b[^|;&]*\snn-tools(?![\w.-])")
 _WORKFLOWS_PERMISSION = re.compile(r"--permissions[ =]\S*\bworkflows=")
+_ANY_PERMISSIONS = re.compile(r"--permissions[ =]")
 _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.github/")
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
@@ -274,8 +276,12 @@ def has_only_gate_app_reads(tool_input: dict[str, Any]) -> bool:
 
 
 def _is_gate_app_read(line: str) -> bool:
-    """Whether every command on the line that uses a gate App has the read shape (a cd or echo beside it uses none)."""
-    return all(_GATE_APP_READ.fullmatch(part) for part in _split_list(line) if _GATE_APP_USE.search(part))
+    """Whether each command on the line that uses a gate App has the read shape (a cd or echo beside it uses none).
+
+    A line whose use only shows across commands, such as a mint whose App name comes from $(: && echo nn-merge), is not.
+    """
+    parts = [part for part in _split_list(line) if _GATE_APP_USE.search(part)]
+    return bool(parts) and all(_GATE_APP_READ.fullmatch(part) for part in parts)  # no part using it alone: not a plain read
 
 
 def _split_list(line: str) -> list[str]:
@@ -311,7 +317,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
         if _NN_TOOLS_MINT.search(_unquoted_unless_shell(raw)) and _WORKFLOW_PUSH_TOOL not in raw:
-            if _WORKFLOWS_PERMISSION.search(raw):
+            if _WORKFLOWS_PERMISSION.search(raw) or not _ANY_PERMISSIONS.search(raw):
                 found.append("nn-tools token with workflows permission minted outside pull_request_workflow_push")
             if _GITHUB_FOLDER_WRITE.search(raw):
                 found.append("nn-tools token pushed or wrote .github/ outside pull_request_workflow_push")
