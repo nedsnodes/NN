@@ -55,9 +55,9 @@ _GUARDED_FILE = re.compile(
     r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
 )
 # A redirect to a file; one to /dev/null or another fd writes nothing.
-_REDIRECT = re.compile(r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S")
+_REDIRECT = re.compile(r"(?<![0-9&])>>?(?!>)\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
-_QUOTED_SHELL = re.compile(r"\bssh\b|\b(ba|z)?sh\s+-c\b")
+_QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
 _WRITE_VERB = re.compile(
     r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
@@ -76,7 +76,10 @@ _GATE_APP_USE = re.compile(
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 # A gh call that only reads: any -X or --method is GET, and no field or --input turns it into a POST.
 _GH_SUBCOMMAND = re.compile(r"\bgh\s+([\w-]+)")
-_GH_API_WRITE = re.compile(r"\s(-X|--method)(?![ =]?\s*GET\b)|\s(-f|-F|--field|--raw-field|--input)\b")
+_GH_API_WRITE = re.compile(r"\s(-X|--method)(?![ =]?\s*GET\b)|\s-[fF]|\s(--field|--raw-field|--input)\b")
+# A mint that runs gh api directly: the only shape a read can take (a $(...) mint hands the token to anything).
+_MINT = re.compile(r"\bgithub_token_mint\b")
+_MINT_GH_API = re.compile(r"\bgithub_token_mint\b[^|;&]*?\s--\s+gh\s+api\b")
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
 # The user rejected the call in the prompt: a choice, not a permission rule.
@@ -217,7 +220,8 @@ def find_gate_app_reads(tool_input: dict[str, Any]) -> bool:
 
 
 def _is_gate_app_read(line: str) -> bool:
-    return "github_token_mint" in line and _gh_calls_only_read(line)
+    mints = len(_MINT.findall(line))
+    return mints > 0 and len(_MINT_GH_API.findall(line)) == mints and _gh_calls_only_read(line)
 
 
 def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
