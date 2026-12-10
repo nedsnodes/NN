@@ -9,8 +9,9 @@ Only accepted text is exported. A master with pending suggestions, or with a Doc
 renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
 
 Modes (run from the repo root of a checkout or worktree):
-  - default: rewrite each file that differs from its master; review and merge the change as a normal PR.
-  - --check: write nothing; exit 1 if any file differs.
+  - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
+    change as a normal PR. --dry-run reports the same without writing.
+  - --check: write nothing; exit 1 if any file differs (the drift gate).
 A change to the merge skill also needs the user's GitHub approval on its PR, as a merge-gate file does; the
 output says so when that file differs.
 """
@@ -19,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,7 +107,18 @@ def find_master_ids(files: list[dict[str, Any]]) -> dict[str, str]:
     return {title: found[0] for title, found in ids.items()}
 
 
-def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool) -> dict[str, Any]:
+def write_atomically(path: Path, text: str) -> None:
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+        tmp.write(text)
+    try:
+        os.chmod(tmp.name, path.stat().st_mode & 0o777)
+        os.replace(tmp.name, path)
+    except OSError:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
+
+
+def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -118,17 +132,27 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         expected = master_file_text(title, run_nn_gdocs(paths, docs_account, ["read", ids[title]], run))
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
-    if not check:  # every master was read and checked before any file is written
-        for relative, text in staged.items():
-            (repo_root / relative).write_text(text, encoding="utf-8")
     differing = sorted(staged)
+    if not (check or dry_run):  # every master was read and checked before any file is written
+        written: list[str] = []
+        for relative in differing:
+            try:
+                write_atomically(repo_root / relative, staged[relative])
+            except OSError as error:
+                unwritten = [r for r in differing if r not in written]
+                raise PlainTextMastersError(
+                    f"writing {relative} failed ({type(error).__name__}: {error}); already rewritten: {written or 'none'}; "
+                    f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
+                ) from error
+            written.append(relative)
     needs_user = sorted(set(differing) & USER_APPROVAL_FILES)
-    reasons = [f"{relative} {'differs from' if check else 'was rewritten from'} its master" for relative in differing]
+    verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
+    reasons = [f"{relative} {verb} its master" for relative in differing]
     if needs_user:
         reasons.append(f"{', '.join(needs_user)} sits next to the merge gate: its PR also needs the user's GitHub approval")
     return {
-        "output_state": "differs" if differing else "clean",
-        "dry_run": check,
+        "output_state": ("differs" if differing else "clean") if check else "exported",
+        "dry_run": check or dry_run,
         "changed": bool(differing) and not check,
         "files": differing,
         "user_approval_required": bool(needs_user),
@@ -141,16 +165,19 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
         prog="uv run python -m nn.gdocs.plain_text_masters_export",
         description=(
             "Write each mini-agent prompt and skill file from its plain-text Google Doc master (accepted text only). "
-            "Exit 0 if every file matches (or was rewritten), 1 with --check if any differs, 2 if it could not run."
+            "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
+            "2 if it could not run."
         ),
         allow_abbrev=False,
     )
-    parser.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
+    modes.add_argument("--dry-run", action="store_true", help="report what a real run would rewrite, without writing")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the NN checkout to write into (default: the current folder)")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     args = parser.parse_args(argv)
     try:
-        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check)
+        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))

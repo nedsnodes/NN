@@ -23,13 +23,17 @@ def _source(relative: str) -> str:
 class _NnGdocs:
     """Fake nn-gdocs: list-folder lists every master; read returns each master's read JSON."""
 
-    def __init__(self, reads, files=None, fail=None):
-        self.reads, self.fail, self.calls = reads, fail, []
+    def __init__(self, reads, files=None, fail=None, raise_on=None, garbage=None):
+        self.reads, self.fail, self.raise_on, self.garbage, self.calls = reads, fail, raise_on, garbage, []
         self.files = files if files is not None else [{"id": f"id-{t}", "name": t} for t in PLAIN_TEXT_MASTERS]
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
         command = argv[3]
+        if command == self.raise_on:
+            raise subprocess.TimeoutExpired(argv, 120)
+        if command == self.garbage:
+            return subprocess.CompletedProcess(argv, 0, stdout="Traceback: oops", stderr="")
         if command == self.fail:
             return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
         if command == "list-folder":
@@ -147,6 +151,16 @@ def test_run_outside_a_checkout_exits_2(setup, capsys):
 def test_nn_gdocs_failure_exits_2(setup, capsys, command):
     code, out = _run(setup, _NnGdocs(_reads(), fail=command), [], capsys)
     assert code == 2 and "API error 503" in out["reasons"][0]
+
+
+def test_nn_gdocs_timeout_exits_2(setup, capsys):
+    code, out = _run(setup, _NnGdocs(_reads(), raise_on="read"), [], capsys)
+    assert code == 2 and "nn-gdocs read failed: TimeoutExpired" in out["reasons"][0]
+
+
+def test_nn_gdocs_non_json_output_exits_2(setup, capsys):
+    code, out = _run(setup, _NnGdocs(_reads(), garbage="list-folder"), [], capsys)
+    assert code == 2 and "nn-gdocs list-folder printed no JSON" in out["reasons"][0] and "Traceback: oops" in out["reasons"][0]
 
 
 def test_missing_config_exits_2(tmp_path, capsys):
