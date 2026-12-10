@@ -16,10 +16,10 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 
 | **Document** | **Summary** |
 | --- | --- |
-| NN User Tasks | **Ned's digest: what agents did and the few things that need him (hard stops, things only he can do). Kept by nn-leader. See** [**NN User Tasks\_\_runbook**](./user-tasks__runbook.md)**. Drive-only: left out of the Git export.** |
+| NN User Tasks (Drive only) | **The user's digest: what agents did and the few things that need them (hard stops, things only they can do). Kept by nn-leader. See** [**NN User Tasks\_\_runbook**](./user-tasks__runbook.md)**. Drive-only: left out of the Git export.** |
 | [What is NedsNodes (NN)](../README.md) | SDLC 2.0 overview (AI + BI/CPC + CI + HI) and why NN rebuilds SDLC as modular state machines |
 | [NN AGENTS.md (Draft)](../AGENTS.md) | Concise standing agent rules destined for \~/NN/AGENTS.md (shrinks as ruff/CI take over) |
-| [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (meta-tools, nodes, $states, cold-read, guard rules, hack) |
+| [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (meta-tools, CPC, nodes, $states, cold-read, guard rules, hack) |
 | [NN Goals](./goals.md) | One-page agent summary of NN's goals and principles; read it first |
 
 ## Core Architecture & Naming

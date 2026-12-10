@@ -1,14 +1,14 @@
-Index: [NN Home](./README.md) (this doc exports to docs/agent-memory\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/agent-memory\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Enforcement Ladder](./enforcement-ladder.md) · [NN Agent Instructions](./agent-instructions.md) · [NN Skills List](./skills-list.md) · [NN Merge\_\_hld](./merge__hld.md) · [NN AGENTS.md (Draft)](../AGENTS.md)
 
 ---
 
-This page plans how to move every rule now held in harness memory into places Ned can see, edit and enforce, and then turn harness memory off. It covers Claude Code's auto-memory first, because that is where the rules are today. Codex and agy have their own stores, covered in §4. It builds on [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §6 (Harness Memories), which already says a memory holds no project knowledge. This page goes further: no memory at all, not even a one-line pointer.
+This page plans how to move every rule now held in harness memory into places the user can see, edit and enforce, and then turn harness memory off. It covers Claude Code's auto-memory first, because that is where the rules are today. Codex and agy have their own stores, covered in §4. It builds on [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) §6 (Harness Memories), which already says a memory holds no project knowledge. This page goes further: no memory at all, not even a one-line pointer.
 
-Ned, 2026-12-08: "I hate memory. In the last project I blocked it. It is invisible to me, unmaintainable, and unclear when it is trigger, and has no mechanism like DIC. Probably more likely to work as a Merge skill, assuming it will trigger on that word. We need a TLD on converting memories to something that uses our system and works better."
+The user, 2026-12-08: "I hate memory. In the last project I blocked it. It is invisible to me, unmaintainable, and unclear when it is trigger, and has no mechanism like DIC. Probably more likely to work as a Merge skill, assuming it will trigger on that word. We need a TLD on converting memories to something that uses our system and works better."
 
-Ned, 2026-08-14, in the previous project: "Memory is useless because you don't know when to check it."
+The user, 2026-08-14, in the previous project: "Memory is useless because you don't know when to check it."
 
 ## 1. Problem (#live)
 
@@ -16,7 +16,7 @@ Claude Code's auto-memory is a folder of Markdown files, \~/.claude/projects/PRO
 
 It fails NN in six ways:
 
-1. Invisible to Ned. The files sit in a hidden folder on one machine. Ned never sees a memory being written, so he never vets it.
+1. Invisible to the user. The files sit in a hidden folder on one machine. The user never sees a memory being written, so they never vet it.
 2. Per machine. The Mac and ned-box each have their own folder. A rule learned on one machine does not exist on the other.
 3. Per harness. Only Claude reads it. agy (Gemini) and Codex never see Claude's memories, and they keep their own stores that Claude never sees.
 4. No review. A memory is not a doc and not a PR. Nobody cold-reads it and no reviewer from another model family checks it. It goes stale silently.
@@ -33,16 +33,16 @@ Evidence found on 2026-12-08:
 
 ## 2. Target (#aspirational)
 
-Every durable rule lives where Ned can see and edit it, and is enforced on the strongest practical rung of the [NN Enforcement Ladder](./enforcement-ladder.md): the cheapest place that actually works. The homes, from most to least preferred:
+Every durable rule lives where the user can see and edit it, and is enforced on the strongest practical rung of the [NN Enforcement Ladder](./enforcement-ladder.md): the cheapest place that actually works. The homes, from most to least preferred:
 
 | **Home** | **Use it for** | **Rung** | **Who sees it** |
 | --- | --- | --- | --- |
 | Plain-code tool check | A rule a program can check: refuse, or do the right thing by default | 1 to 3 | Every agent that uses the tool |
 | DIC hook | A rule tied to a detectable action or word: block, remind, or detect and reverse | 3 to 5 | The harness that runs the hook |
 | Skill | A procedure an agent needs at a known moment, such as merging | 4 at best (see §2.1) | Each harness that loads the skill |
-| Drive doc, exported to Git | The rule itself, its reason and Ned's ruling; the source every other home points to | 6 | Ned and every agent |
-| AGENTS.md | Only always-on invariants. Ned wants it kept lean: every line costs tokens on every turn | 6 | Every harness, every session |
-| Agent state doc or instructions file | Facts about one named agent, such as its role or open work | 6 | That agent and Ned |
+| Drive doc, exported to Git | The rule itself, its reason and the user's ruling; the source every other home points to | 6 | The user and every agent |
+| AGENTS.md | Only always-on invariants. The user wants it kept lean: every line costs tokens on every turn | 6 | Every harness, every session |
+| Agent state doc or instructions file | Facts about one named agent, such as its role or open work | 6 | That agent and the user |
 
 A rule's words live in exactly one Drive doc. A skill, hook or AGENTS.md line points to that doc instead of copying it.
 
@@ -50,7 +50,7 @@ A rule's words live in exactly one Drive doc. A skill, hook or AGENTS.md line po
 
 Verified (Claude Code docs, skills page, read 2026-12-08): a Claude Code skill lives in .claude/skills/SKILL-NAME/SKILL.md. Its frontmatter description is listed in the session's context, and the model decides from that description whether the skill fits the task. There is no keyword match. Typing /SKILL-NAME at the start of a message runs it for sure. The setting disable-model-invocation: true makes a skill run only when typed.
 
-So a skill alone is still text: the model may or may not load it. "Merge" in a description makes loading likely, not certain. The merge skill is a good first case: PR [merge skill: how and when agents merge NN pull requests, without asking Ned](https://github.com/nedsnodes/NN/pull/31) put it on main.
+So a skill alone is still text: the model may or may not load it. "Merge" in a description makes loading likely, not certain. The merge skill is a good first case: PR [merge skill: how and when agents merge NN pull requests, without](https://github.com/nedsnodes/NN/pull/31) asking the user put it on main.
 
 To make a trigger certain, add a DIC hook. Verified in the hooks docs: a UserPromptSubmit hook runs on every prompt, sees its text, and can add context. It can check for the word "merge" and inject "Use the merge skill". That is rung 4 (remind). A PreToolUse hook on the merge command could block a merge that skips the skill (rung 3). Neither hook is built or tested yet.
 
@@ -58,39 +58,39 @@ Not verified: how Codex and agy load skills. Codex has a skills folder on the Ma
 
 ## 3. Conversion Table (#live for the facts, #aspirational for the destinations)
 
-Read on 2026-12-08: every file in the NN memory folder and Ned's user-level \~/.claude/CLAUDE.md, which is a similar invisible store. "Status" says whether the destination already holds the rule. Accepted means the text is live in the doc or in Git, so the memory can be deleted as soon as Ned approves this plan ("Delete now"). Suggested means an open Suggested Edit holds it; delete the memory once Ned accepts. Missing means nobody has written it yet.
+Read on 2026-12-08: every file in the NN memory folder and the user's user-level \~/.claude/CLAUDE.md, which is a similar invisible store. "Status" says whether the destination already holds the rule. Accepted means the text is live in the doc or in Git, so the memory can be deleted as soon as the user approves this plan ("Delete now"). Suggested means an open Suggested Edit holds it; delete the memory once the user accepts. Missing means nobody has written it yet.
 
 | **Memory** | **Rule in one line** | **Destination** | **Rung** | **Status** |
 | --- | --- | --- | --- | --- |
-| agents-may-merge-when-agy-and-claude-agree | Merge once author and a cross-family reviewer agree; never ask Ned per PR | AGENTS.md (Git & GitHub); [NN Merge\_\_hld](./merge__hld.md) §2; merge skill; pull\_request\_merge checks the approval | 3 (tool) plus skill | Accepted in AGENTS.md and the merge skill; Ned's "GDOC level" quote is Suggested in NN Merge\_\_hld §2. Delete now |
+| agents-may-merge-when-agy-and-claude-agree | Merge once author and a cross-family reviewer agree; never ask the user per PR | AGENTS.md (Git & GitHub); [NN Merge\_\_hld](./merge__hld.md) §2; merge skill; pull\_request\_merge checks the approval | 3 (tool) plus skill | Accepted in AGENTS.md and the merge skill; the user's "GDOC level" quote is Suggested in NN Merge\_\_hld §2. Delete now |
 | build-useful-things-if-team-agrees-and-reviews | Build any useful tool, skill or node once the team agrees and reviews | AGENTS.md (Git & GitHub) | 6 | Accepted. Delete now |
 | named-agents-start-with-nn-agent-start | Start named agents with named\_agent\_start; nn-leader is the lead agent | [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) › Start; [NN Agents Roster](./named-agents-roster.md) (nn-leader row); deleting the old launcher copy is a task in NN User Tasks | 2 (the tool is the default way) | Roster row Accepted; Start section Suggested. Delete after accept |
-| naming-rules-apply-to-all-projects | Naming Rules cover every Ned project; functions verb-first, sorted names system then object then action | [NN Naming Rules](./naming-rules.md) §1 Scope and §2 | 6 now; target 3 with a public-name check in code review | Word order Accepted; "every Ned project" Suggested. Delete after accept |
-| ned-answers-once-claude-relays-to-agy | Ned answers once; the agent he talks to relays to the others; NN User Tasks lists what needs him | [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) › Async Messaging; [NN User Tasks\_\_runbook](./user-tasks__runbook.md) | 6 | Accepted. Delete now |
-| ned-approval-in-chat-means-direct-edit | One approval is enough: after Ned's yes, edit directly | [NN Google Docs\_\_runbook](./google-docs__runbook.md) §1, human-edited pages row | 6 | Suggested. Delete after accept |
-| ned-plans-in-docs-and-reply-status-words | Plans go in the design docs, not chat; reply to Ned's comments with Done, Suggested, Question or Deferred; never resolve his threads | Status words: [NN Google Docs\_\_runbook](./google-docs__runbook.md) §4; comment\_thread\_sweep resolves threads only once the suggestion is accepted. Plans in docs: [NN Documentation\_\_hld](./documentation__hld.md) | 3 to 5 for threads (tool); 6 for plans | Status words Suggested; "plans go in docs" Missing: suggest it. Delete after accept |
-| ned-ruling-requests-need-options-with-nn-cost | Before Ned rules on a bug: ideal behavior, downside, do-nothing, fix and bold options with NN-cost, one-line recommendation | [NN Root Cause](./root-cause.md) §5; later a ruling-request-write skill | 6; skill later | Suggested. The suggestion still names NN Review Queue; fix it to NN User Tasks. Delete after accept |
+| naming-rules-apply-to-all-projects | Naming Rules cover every the user project; functions verb-first, sorted names system then object then action | [NN Naming Rules](./naming-rules.md) §1 Scope and §2 | 6 now; target 3 with a public-name check in code review | Word order Accepted; "every the user project" Suggested. Delete after accept |
+| ned-answers-once-claude-relays-to-agy | The user answers once; the agent they talk to relays to the others; NN User Tasks lists what needs them | [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) › Async Messaging; [NN User Tasks\_\_runbook](./user-tasks__runbook.md) | 6 | Accepted. Delete now |
+| ned-approval-in-chat-means-direct-edit | One approval is enough: after the user's yes, edit directly | [NN Google Docs\_\_runbook](./google-docs__runbook.md) §1, human-edited pages row | 6 | Suggested. Delete after accept |
+| ned-plans-in-docs-and-reply-status-words | Plans go in the design docs, not chat; reply to the user's comments with Done, Suggested, Question or Deferred; never resolve their threads | Status words: [NN Google Docs\_\_runbook](./google-docs__runbook.md) §4; comment\_thread\_sweep resolves threads only once the suggestion is accepted. Plans in docs: [NN Documentation\_\_hld](./documentation__hld.md) | 3 to 5 for threads (tool); 6 for plans | Status words Suggested; "plans go in docs" Missing: suggest it. Delete after accept |
+| ned-ruling-requests-need-options-with-nn-cost | Before the user rules on a bug: ideal behavior, downside, do-nothing, fix and bold options with NN-cost, one-line recommendation | [NN Root Cause](./root-cause.md) §5; later a ruling-request-write skill | 6; skill later | Suggested. The suggestion still names NN Review Queue; fix it to NN User Tasks. Delete after accept |
 | nn-github-agent-accounts | Which GitHub account each agent uses | [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) §4 | 1 once each account's token and access are set | Suggested. Delete after accept |
-| suggestions-never-need-ned-approval | Suggested Edits never need Ned's approval first, on any doc, the manifesto included | [NN Google Docs\_\_runbook](./google-docs__runbook.md) §1, manifesto row; AGENTS.md "never directly edit What is NedsNodes (NN)" | 6 | Both Suggested. Delete after accept |
+| suggestions-never-need-ned-approval | Suggested Edits never need the user's approval first, on any doc, the manifesto included | [NN Google Docs\_\_runbook](./google-docs__runbook.md) §1, manifesto row; AGENTS.md "never directly edit What is NedsNodes (NN)" | 6 | Both Suggested. Delete after accept |
 | MEMORY.md (index) | None; it only lists the others | Nowhere | None | Delete with the last memory |
-| \~/.claude/CLAUDE.md: no AskUserQuestion | Never use the multiple-choice question tool; ask in prose with a recommendation | Already blocked by permissions.deny AskUserQuestion in the Mac's user settings. For NN decisions, [NN Root Cause](./root-cause.md) §5 covers the prose format | 3 (block), this Mac only | The block is live here; check ned-box. Line can go once both machines block it; Ned's call, since this file serves all his projects |
-| \~/.claude/CLAUDE.md: cite by title and link | Never cite a PR, issue, commit or session by a bare number | [NN Citations](./citations.md); its Bare-Citation Rewrite (§5) is the DIC | 6 now; 5 once the rewrite runs | Accepted in NN Citations. Keep in CLAUDE.md only for non-NN projects; Ned's call |
+| \~/.claude/CLAUDE.md: no AskUserQuestion | Never use the multiple-choice question tool; ask in prose with a recommendation | Already blocked by permissions.deny AskUserQuestion in the Mac's user settings. For NN decisions, [NN Root Cause](./root-cause.md) §5 covers the prose format | 3 (block), this Mac only | The block is live here; check ned-box. Line can go once both machines block it; the user's call, since this file serves all their projects |
+| \~/.claude/CLAUDE.md: cite by title and link | Never cite a PR, issue, commit or session by a bare number | [NN Citations](./citations.md); its Bare-Citation Rewrite (§5) is the DIC | 6 now; 5 once the rewrite runs | Accepted in NN Citations. Keep in CLAUDE.md only for non-NN projects; the user's call |
 
 Skills worth building from these, named per [NN Naming Rules](./naming-rules.md) (#aspirational; add each to [NN Skills List](./skills-list.md) first):
 
-- merge (exists). Triggers on "merge", an approved PR, or doubt about asking Ned. Add the UserPromptSubmit reminder hook from §2.1.
-- ruling-request-write. Triggers when an agent is about to ask Ned to decide something. Writes the NN Root Cause §5 format and files it in NN User Tasks.
-- comment-thread-reply. Triggers when processing Ned's doc comments. Replies with a status word and never resolves.
+- merge (exists). Triggers on "merge", an approved PR, or doubt about asking the user. Add the UserPromptSubmit reminder hook from §2.1.
+- ruling-request-write. Triggers when an agent is about to ask the user to decide something. Writes the NN Root Cause §5 format and files it in NN User Tasks.
+- comment-thread-reply. Triggers when processing the user's doc comments. Replies with a status word and never resolves.
 
 ## 4. Migration Plan (#aspirational)
 
-1. Ned reviews this page. Who: Ned. Verify: his comments are answered with status words.
+1. The user reviews this page. Who: the user. Verify: their comments are answered with status words.
 2. Land the missing rule. Suggest "plans go in the design docs, not chat" into NN Documentation\_\_hld, and fix the NN Review Queue name in the NN Root Cause §5 suggestion. Who: nn-leader. Verify: re-read both docs; the suggestions are there.
-3. Ned accepts or rejects the pending suggestions named in the table. Who: Ned, in the docs; nn-leader lists them in NN User Tasks as one item. Verify: a re-read shows each rule as accepted text.
+3. The user accepts or rejects the pending suggestions named in the table. Who: the user, in the docs; nn-leader lists them in NN User Tasks as one item. Verify: a re-read shows each rule as accepted text.
 4. Update NN Project and Agent State\_\_hld §6 to point here: no memory at all, not a pointer. Who: nn-leader, as a Suggested Edit. Verify: re-read.
-5. Delete each memory whose status is Accepted. Who: nn-leader, only after Ned approves this plan. Verify: the folder holds only memories still waiting on step 3.
+5. Delete each memory whose status is Accepted. Who: nn-leader, only after the user approves this plan. Verify: the folder holds only memories still waiting on step 3.
 6. Make agy's and Codex's stores follow the same table. agy checks its Knowledge Items and global GEMINI.md and rules; Codex's memories folder gets the same review. Who: agy for its own store; nn-leader asks a Codex session for Codex's. Verify: each posts its table on the scratchpad.
-7. Turn auto-memory off (§5). Who: Ned's call; nn-leader opens the PR or settings change he approves. Verify: a new session's context has no auto-memory section and the folder gets no new files after a day of work.
+7. Turn auto-memory off (§5). Who: the user's call; nn-leader opens the PR or settings change they approve. Verify: a new session's context has no auto-memory section and the folder gets no new files after a day of work.
 8. Build the triggers. The merge reminder hook first, then the two skills in §3. Who: tools-manager, with a cross-family review. Verify: a test prompt with "merge" shows the injected reminder.
 
 ## 5. Turning Auto-Memory Off (#aspirational)
@@ -104,9 +104,9 @@ Found in Claude Code 2.1.340 on the Mac, and in the Claude Code memory docs:
 
 Verified: both names are in the installed binary and in the docs. Not verified: their effect, because nothing was changed. Neither is set on the Mac today. Turning it off does not stop CLAUDE.md or AGENTS.md from loading.
 
-Recommendation: set "autoMemoryEnabled": false in the NN repo's .claude/settings.json, through a reviewed PR. It travels with Git, so it reaches every NN worktree on both machines, and Ned can see it. Turn it off in user settings too only if he wants it gone for his other projects.
+Recommendation: set "autoMemoryEnabled": false in the NN repo's .claude/settings.json, through a reviewed PR. It travels with Git, so it reaches every NN worktree on both machines, and the user can see it. Turn it off in user settings too only if they want it gone for their other projects.
 
-## 6. Open Questions for Ned
+## 6. Open Questions for the user
 
 Should we turn auto-memory off? Recommendation: yes, in the NN repo's project settings, after steps 1 to 5 move the rules out. Doing it first would hide the seven rules still waiting on suggestions, because agents would stop loading them before the docs hold them.
 

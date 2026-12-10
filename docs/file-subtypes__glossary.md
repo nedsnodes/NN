@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
+**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
 
 ---
 
@@ -25,6 +25,7 @@ Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`
 | **Subtype Suffix** | **Purpose** | **Example** |
 | --- | --- | --- |
 | `__instructions.md` | Standing role instructions loaded for a named agent (see [NN Named Agents Roster](./named-agents-roster.md)) | `pr-reviewer__instructions.md` |
+| `__checkpoint` | A named agent's checkpoint doc: its saved state, which it rewrites to save a checkpoint and reads first on every start, whether after a wake, a hand-off or a crash. A Google Doc in Drive only, never exported to Git; named\_agent\_create creates it (see NN Project and Agent State\_\_hld §3) | `NN nn-leader__checkpoint` |
 | `__prompt.md` | Prompt template for a mini-agent step, read by a meta-tool at runtime (Code track in [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)) | `pr_reviewer__prompt.md` |
 | `__schema.json` | JSON Schema validating structured input/output of a meta-tool node (node output states like `$pass`/`$fail` are serialized without `$` in JSON—see [NN Glossary](./glossary.md)) | `pr_reviewer__schema.json` |
 | `__state_machine.json` | Executable JSON state-machine definition wiring typed Python nodes and mini-agent prompts | `code_review__state_machine.json` |

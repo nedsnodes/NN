@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Agents Roster](./named-agents-roster.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)
 
@@ -32,11 +32,13 @@ A task file survives context compaction because the agent can re-read it, and ed
 
 - Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a meta-tool node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).
 - \## 5. Every Instruction Has a Google Doc Master
-- Ned, 2026-12-08: "if there are local Claudes or per named agent instructions or prompts or whatever, those should all be GDocs that I can review. I think they can all be editable. I will, if I need to check them, I can check them at my leisure, and if I decide I want to change them from edit to suggest, I will do that, but they can all start off as editable."
+- The user, 2026-12-08: "if there are local Claudes or per named agent instructions or prompts or whatever, those should all be GDocs that I can review. I think they can all be editable. I will, if I need to check them, I can check them at my leisure, and if I decide I want to change them from edit to suggest, I will do that, but they can all start off as editable."
+- The user, 2026-12-09: "All agent initial instruction files should be gdocs in the gdoc graph that we all can read." So each master is linked from this section, not only named.
 - So every instruction file an agent loads has a Drive master, #edit by default, and the local file is an export of it. Edit the doc, then re-export; never edit the local copy. Masters today:
-- Each named agent: NN NAME\_\_instructions, exported to \~/.config/nn-agents/NAME\_\_instructions.md on the agent's machine.
-- The Mac's \~/.claude/CLAUDE.md: NN Mac Claude CLAUDE.md\_\_instructions.
-- ned-box's \~/.claude/CLAUDE.md: NN ned-box Claude CLAUDE.md\_\_instructions.
-- agy's \~/.gemini/config/GEMINI.md: NN agy GEMINI.md\_\_instructions.
-- AGENTS.md: NN AGENTS.md (Draft) (#suggest, exported to Git).
+- Each named agent: NN NAME\_\_instructions, exported to \~/.config/nn-agents/NAME\_\_instructions.md on the agent's machine. Today: NN nn-leader\_\_instructions (Drive only) (Mac); NN agent-ops-manager\_\_instructions (Drive only), NN code-review-manager\_\_instructions (Drive only), NN documentation-manager\_\_instructions (Drive only), NN efficiency-manager\_\_instructions (Drive only), NN maintenance-manager\_\_instructions (Drive only), NN prose-review-manager\_\_instructions (Drive only), NN test-systems-manager\_\_instructions (Drive only) and NN tools-manager\_\_instructions (Drive only) (ned-box).
+- The Mac's \~/.claude/CLAUDE.md: NN Mac Claude CLAUDE.md\_\_instructions (Drive only).
+- ned-box's \~/.claude/CLAUDE.md: NN ned-box Claude CLAUDE.md\_\_instructions (Drive only).
+- agy's \~/.gemini/config/GEMINI.md, which Antigravity loads at start together with \~/.gemini/config/AGENTS.md (a symlink to the Mac's \~/NN/AGENTS.md, so its master is the AGENTS.md line below; agy checked both on 2026-12-09): NN agy GEMINI.md\_\_instructions (Drive only).
+- The Mac's \~/.codex/AGENTS.md (codex): NN Mac Codex AGENTS.md\_\_instructions (Drive only).
+- AGENTS.md: [NN AGENTS.md (Draft)](../AGENTS.md) (#suggest, exported to Git).
 - Still in Git only, to be mirrored or exported from Drive next: the \_\_prompt.md files (pull\_request\_mini\_agent\_review, public\_name\_vetting) and the skills in \~/NN/.claude/skills and \~/NN/.agents/skills.

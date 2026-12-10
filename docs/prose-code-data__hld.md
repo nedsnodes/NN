@@ -24,5 +24,5 @@ NN divides every artifact into three text-kinds (see text-kind in [NN Glossary](
 
 ## Open Questions (To Settle Later)
 
-- **Automated merge gate (`#open-question`):** When should code-merge-expert (using ned-review-merge) automate approved squash-merges and the trusted approval-posting meta-tool once the repo has multiple active branches?
+- **Automated merge gate (`#open-question`):** When should merge-manager (using ned-review-merge) automate approved squash-merges and the trusted approval-posting meta-tool once the repo has multiple active branches?
 - **Docs-to-Git publish trigger (`#open-question`):** Should exporting settled Google Docs into `NN/docs/` (and rewriting Google Doc URLs to relative `./<file>.md` / `docs/<file>.md` links) stay a manual CLI step for now, or become a small publish node once docs stabilize?

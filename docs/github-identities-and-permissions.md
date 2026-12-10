@@ -16,7 +16,7 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
      - Rules from both rulesets apply together. When configuring, test both boundaries on a throwaway PR: a `write`-role account cannot merge an approved PR, and `ned-review-merge` cannot merge an unapproved one.
   2. **Fine-grained PAT scopes per agent:** Author/reviewer tokens get `Contents: read/write` (or `Contents: read-only` for review-only runs), **`Pull requests: write`** (required by GitHub API even to submit a PR review!), `Issues: write`, and **`Workflows: no access`** so agent tokens cannot modify GitHub Actions workflows.
   3. **Cross-account review pairing:** Because two agents sharing `ubuntu-claude` cannot approve each other's PRs on GitHub, PRs opened by `ubuntu-claude` must be reviewed/approved by a different account (`mac-claude`, `ubuntu-codex`, or `nedlern`). GitHub counts an approval only from an account with **`write`** (or higher) repo access.
-- **Approval bridge (missing today):** Headless reviewers run read-only with no `gh` credentials (see [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)), so a reviewer's `APPROVE` verdict never becomes a GitHub approval on its own. Until a trusted meta-tool step outside the sandbox posts `gh pr review` under the reviewer account's token, Ned (or an interactive, non-sandboxed reviewer session under its own account) posts the approval by hand.
+- **Approval bridge (missing today):** Headless reviewers run read-only with no `gh` credentials (see [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)), so a reviewer's `APPROVE` verdict never becomes a GitHub approval on its own. Until a trusted meta-tool step outside the sandbox posts `gh pr review` under the reviewer account's token, the user (or an interactive, non-sandboxed reviewer session under its own account) posts the approval by hand.
 
 ## 2. Accounts, Hosts & Planned Repo Access (`nedsnodes/NN` & `nedsnodes/nn-gdocs`)
 
@@ -28,7 +28,7 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
 | `mac-claude` | Mac (`claude`) | `write` | Topic branches (`Contents: write`), PR creation & cross-account PR reviews (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | Mac Claude Code sessions & reviewers (see NN Agents Roster) |
 | `mac-codex` | Mac (`codex`) | `write` *(so its approvals count; review-only runs are limited by PAT scopes)* | Ad-hoc Mac-side Codex PR reviews (`Pull requests: write`, `Contents: read`) or topic-branch work; blocked from `main` by ruleset | Ad-hoc Mac Codex runs (non-resident) |
 | `ned-review-merge` | `ned-box` (automation) | `maintain` *(sole member of `nn-mergers` bypass team on `nn-main-merge-restriction`)* | Executes approved squash-merges to `main` after cross-account review + green checks; `Workflows: no access` | `Automated approved merges (see NN Agents Roster)` |
-| `nedlern` | Human (Ned) | `admin` (org owner) | Full repo, org, ruleset, and workflow administration | Human owner |
+| `nedlern` | Human (user) | `admin` (org owner) | Full repo, org, ruleset, and workflow administration | Human owner |
 | `ubuntu-claude` | `ned-box` (`claude`) | `write` | Topic branches (`Contents: write`), PR creation/updates (`Pull requests: write`), `Workflows: no access`; blocked from `main` by ruleset | ned-box Claude named managers & experts (see NN Agents Roster) |
 | `ubuntu-codex` | `ned-box` (`codex`) | `write` *(so its approvals count; review-only runs are limited by PAT scopes)* | Cross-family PR reviews (`Pull requests: write`, `Contents: read`) on `ubuntu-claude` PRs, plus Codex topic-branch work | ned-box Codex reviewers & branch workers |
 
@@ -47,7 +47,7 @@ Ruled by Ned, 2026-12-08: "The agents can use their own GitHub accounts." Which 
 
 \## 5. Accepted Risks (Accepted 2026-12-08)
 
-Approved by Ned (2026-12-08) for the current single-owner phase:
+Approved by the user (2026-12-08) for the current single-owner phase:
 
 \- Shared OS user for agent tokens: All local agents currently run under one Unix user, so account boundaries between agent tokens are enforced by prompt and tooling conventions rather than OS file permissions (each agent process could technically read another agent's token file). Revisit when NN adds an outside user or when the scheduled merge job moves to its own OS user on ned-box (see [NN Merge\_\_hld](./merge__hld.md)).
 

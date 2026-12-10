@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Glossary\_\_hld](./glossary__hld.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Citations](./citations.md)
 
@@ -8,7 +8,7 @@ Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Glossary\
 
 This is the high-level design (HLD) of NN's documentation system: where docs live, how they link into one graph, what every page's header says, how statuses and reviews are tracked, and how docs reach Git. Rules for the act of editing a page live in [NN Google Docs\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [NN Glossary\_\_hld](./glossary__hld.md).
 
-Planning happens in these docs, not in chat (Ned, 2026-12-07: "The way we do planning is by updating these plan/design/spec documents"). Agents put proposals and recommendations into the doc they affect. When an agent processes one of Ned's comments, it replies on the thread starting with one status word: Done, Suggested, Question, or Deferred plus the reason. It never resolves his threads; he does.
+Planning happens in these docs, not in chat (user, 2026-12-07: "The way we do planning is by updating these plan/design/spec documents"). Agents put proposals and recommendations into the doc they affect. When an agent processes one of the user's comments, it replies on the thread starting with one status word: Done, Suggested, Question, or Deferred plus the reason. It never resolves their threads; they do.
 
 The NN docs are the master design of the whole project, so they must always be current. When something changes, update every doc it affects in the same pass. Delete obsolete material instead of leaving it marked as old. Aspirational content is welcome, but a reader must always be able to tell it apart from what is live (section 6 says how). Everything live describes NN as it actually is today. That makes it a claim someone can test, and it should be tested; a test that fails means the doc or the system is wrong, and one of them gets fixed.
 
@@ -16,7 +16,7 @@ The NN docs are the master design of the whole project, so they must always be c
 
 | **Component** | **What it is** |
 | --- | --- |
-| Drive-only working docs | Temporary docs for Ned and the agents (task queues, scratchpads, briefs, ruling sheets), indexed on NN Working Docs and never exported or linked from publishable docs |
+| Drive-only working docs | Temporary docs for the user and the agents (task queues, scratchpads, briefs, ruling sheets), indexed on NN Working Docs and never exported or linked from publishable docs |
 | Git export | docs/\*.md in nedsnodes/NN: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
 | [NN Home](./README.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · Owner: `prose-review-manager` · Status: `#placeholder · #edit` · `#last-edit: 2026-12-08` · `#last-fast-review: pending` · `#last-full-review: pending`
+Index: [NN Home](./README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · Owner: `prose-review-manager` · Status: `#placeholder · #edit` · `#last-edit: 2026-12-09` · `#last-fast-review: pending` · `#last-full-review: pending`
 
 Related: [NN How to Do a Cold Read](./prose-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
@@ -68,7 +68,7 @@ A deterministic Python meta-tool:
   2. [NN Agent Instructions](./agent-instructions.md) (new `#placeholder` internal agent spec by Claude)
   3. [NN Setup Checklist](./setup-checklist.md) (practical newcomer + agent operational doc)
 - Protocol (Seeded Defects + Multi-Run + Blind Adjudication):
-- 1\. Prerequisite bundle timing: Record exact prereq\_sha256 and bundle version (accepted vs. post-accept-preview of Claude's restructured [NN Glossary](./glossary.md) + [NN Naming Rules](./naming-rules.md)). Run Pilot v1 on the post-accept-preview layout (the layout readers will actually be onboarded with) and re-verify against accepted text once Ned accepts the Glossary restructure.
+- 1\. Prerequisite bundle timing: Record exact prereq\_sha256 and bundle version (accepted vs. post-accept-preview of Claude's restructured [NN Glossary](./glossary.md) + [NN Naming Rules](./naming-rules.md)). Run Pilot v1 on the post-accept-preview layout (the layout readers will actually be onboarded with) and re-verify against accepted text once the user accepts the Glossary restructure.
 - 2\. Seeded defects: Freeze plain text of each target copy (strip suggestion markers, exclude comments) and plant 6 known defects per doc (one per class): (a) undefined NN term, (b) contradiction with AGENTS.md, (c) naming-rule or $state/#tag violation, (d) broken path or command, (e) missing operational step, and (f) newcomer-only gap (e.g. unexpanded acronym).
 - 3\. Multi-run execution: Run each mode x model cell 2–3 times (gemini-4-neon-high, plus cross-family check on gpt-6.2-sol) with identical rubric, output cap, and one concrete task probe per doc; report mean and min–max spread.
 - 4\. Two-step blind 3rd-family adjudication: Merge all findings into one deduplicated list with mode/model labels stripped. Pass 1: a fresh Claude Opus session marks each finding real vs. noise BEFORE seeing the seeded-defect key. Pass 2: a separate pass maps findings to seeded defect IDs before un-blinding.
@@ -108,7 +108,7 @@ Frozen prerequisite bundle: AGENTS.md + post-accept [NN Glossary](./glossary.md)
 
 \- AGY CLI negative finding (gemini-4-neon-high): Stateless agy -p cached 0% of our prerequisite bundle across separate invocations — whether placed in the user prompt OR in --add-dir AGENTS.md (cache\_read\_tokens was strictly either 0 or 10,881, AGY's own built-in system header, hitting on 4/14 calls). Wall-clock time was \>95% thinking tokens (3,900–16,900 thinking tokens; 33–119 s). Keep agy stateless until agy CLI adds --fork-session or an explicit static cached-context/system-prompt primitive.
 
-\- Live end-to-end auto-invalidation proof: Mid-experiment, Ned accepted Claude's restructured [NN Glossary](./glossary.md) (84 terms, block-and-correct BAC). Re-hashing the live accepted Core-3 bundle immediately shifted prereq\_sha256 from 109590c418e7231e… (32,305 B) to b6c98a399587ff9f… (32,285 B).
+\- Live end-to-end auto-invalidation proof: Mid-experiment, the user accepted Claude's restructured [NN Glossary](./glossary.md) (84 terms, block-and-correct BAC). Re-hashing the live accepted Core-3 bundle immediately shifted prereq\_sha256 from 109590c418e7231e… (32,305 B) to b6c98a399587ff9f… (32,285 B).
 
 ## 6. Measured Benchmark Results — Experiment 1 (Zero-Context vs. Minimal-Context A/B Pilot)
 

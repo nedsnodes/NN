@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Naming Rules](./naming-rules.md)
 
@@ -23,7 +23,7 @@ Write the citation-type, then the item's title or name, and make it a clickable 
 | session | agent handle + session ID + turn, until session-snapshots exist | #open-question |
 | skill | the skill name with its leading slash | /cold-read |
 | tag | the tag as written | #root-cause |
-| user-ruling | the user's exact words, date, and where they were said | Ned in chat, 2026-12-07: "..." |
+| user-ruling | the user's exact words, date, and where they were said | The user in chat, 2026-12-07: "..." |
 
 ## 3. Citing a Spot Inside a File
 
@@ -42,6 +42,6 @@ Line numbers drift with every edit, so prefer the nearest section heading or anc
 - Prompt, only when code can't decide: which repo a bare #123 belongs to, whether a hex string is really a commit, and whether a number is a citation at all ("3 docs" is not).
 - Code, step 3 (verify): run step 1 again on the rewritten text and report $pass (the text had no bare citations), $fixed (every bare citation was rewritten, so a hook replaces the text and the agent sees the diff) or $needs\_human (something it couldn't identify for certain).
 - Where it runs: in each CLI's pre-send or pre-tool hook (Claude Code, Codex and agy), and as a CI check on PR titles, PR bodies and commit messages. That is rung 3 of the NN Enforcement Ladder: a block that hands the agent the corrected text.
-- Why build it first: it's small, every agent needs it today (agents still slip into bare numbers), and it exercises the whole meta-tool pattern (code, then a prompt, then code) with one schema-checked $state. Its tests come straight from real slips.
+- Why build it first: it's small, every agent needs it today (agents still slip into bare numbers), and it exercises the whole meta-tool pattern, including a CPC step (code, then a prompt, then code) that returns one schema-checked $state. Its tests come straight from real slips.
 
 Reference (obsolete v1, for history only): ID-type in the [nedsnodes glossary](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-glossary.md)
