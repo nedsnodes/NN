@@ -52,6 +52,8 @@ GATE_FILE_PREFIXES = (
     ".agents/skills/merge/",
     "src/nn/pull_requests/pull_request_merge/",
     "src/nn/pull_requests/pull_request_mini_agent_review/",
+    # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
+    "src/nn/pull_requests/pull_request_workflow_push/",
     "src/nn/mini_agents/code_review/",
     "src/nn/mini_agents/mini_agent_start/",
     "src/nn/github_tokens/",
