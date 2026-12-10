@@ -60,6 +60,8 @@ _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
+# A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
+_TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # "NAME: please review ..." or "NAME: could you re-review ..." in a scratchpad entry. A watcher wakes an agent only for entries
 # addressed to it, so a request whose reviewer isn't in --to sits unseen.
@@ -298,7 +300,8 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             summary.big_results += 1
         decision = (record.get("permissionDecision") or {}).get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
-        if (decision and decision != "accept") or (part.get("is_error") and is_denial(text)):
+        rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
+        if rejected or (part.get("is_error") and is_denial(text)):
             flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue

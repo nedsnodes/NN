@@ -173,6 +173,14 @@ def test_sweep_transcript_denial_from_permission_decision(tmp_path):
     assert [f.kind for f in flags] == [DENIAL]
 
 
+def test_sweep_transcript_offline_tool_reject_is_not_a_denial(tmp_path):
+    text = "Browser extension is not connected. Please ensure the Claude browser extension is installed and running"
+    call = _tool_use("c1", "mcp__claude-in-chrome__tabs_context_mcp", {"createIfEmpty": True})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
 def _roots(tmp_path):
     return [
         TranscriptRoot("ned-box", tmp_path / "projects", "-home-u-NN*"),
