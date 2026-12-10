@@ -1,6 +1,6 @@
 Index: [NN Home](./README.md) (this doc exports to `docs/git-and-github-rules.md`) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: NN GitHub Accounts and Tokens\_\_hld (Drive only) (child; draft for the user's review) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) (child; draft for the user's review) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
 ---
 
@@ -34,17 +34,17 @@ Related: NN GitHub Accounts and Tokens\_\_hld (Drive only) (child; draft for the
 
 Nothing in this section is built in `nedsnodes/NN` yet. These are the highest-value Git/GitHub mechanisms proven in obsolete v1 `nedsnodes` (worth porting once NN 2.0's first code PRs land):
 
-| **Idea (#aspirational)** | **Enforcement Rung** | **What It Prevents / Buys** |
+| **Idea (#aspirational)** | **Enforcement** | **What It Prevents / Buys** |
 | --- | --- | --- |
-| **Session-location write guard** (`PreToolUse` in Claude & `agy` `.agents/hooks.json`) | Rung 3 (Block) | Refuses file writes on detached `HEAD` or landing inside the reference checkout (`~/NN`), with a self-detecting refusal naming the file, reason, and fix. |
+| **Session-location write guard** (`PreToolUse` in Claude & `agy` `.agents/hooks.json`) | Block | Refuses file writes on detached `HEAD` or landing inside the reference checkout (`~/NN`), with a self-detecting refusal naming the file, reason, and fix. |
 | **Blocking-guard escape rule** | Principle | Every blocking guard must carry a self-repairable fix or explicit override lane (the one exception is backup immutability); refusals teach the rule at the trigger moment instead of bloating `AGENTS.md`. |
-| **Run review, test, and merge tools from `main`** | Rung 1 / 2 | Runs the test runner, conflict checker, Codex reviewer, and merge gate from a clean `main` worktree — never from the PR branch — so a PR cannot weaken its own gate. |
-| **Merge-gate `head_sha` pinning & stacked-PR retargeting** | Rung 3 (Block) | Pins every merge to the exact reviewed `head_sha` (refusing if unreviewed commits landed after approval) and retargets any open PR stacked on the merging branch before deleting it (preventing GitHub from auto-closing stacked PRs). |
-| **Fix-round delta reviews** | Rung 2 (Default) | After a changes-requested round, reviews only commits pushed since the last reviewed `frozen-head` (falling back to a full diff only if `main` was merged in or history was rewritten). |
-| **Pre-merge conflict & accidental-revert checks** | Rung 3 (Block) | Fast automated checks catching merge conflicts and branches that accidentally revert a file to an older `main` version before reviewers spend tokens. |
-| **Turn-boundary checkout freshness & lag indicator** | Rung 2 / 4 | Automatically fetches `origin/main` (throttled) and shows branch/lag (`⇣N`) on the status line; forces an agent turn only on a failed merge cleanup, never on routine syncs. |
-| **Vacancy-proven worktree reaper** | Rung 5 (Detect) | Reaps merged worktrees only when vacancy is proven (e.g. `lsof` confirms no running process — ambiguity keeps) and reports dead `/tmp` worktree registrations with `git worktree prune`. |
-| **Read-only backup & snapshot stores** | Rung 3 (No lane) | Unconditionally blocks agent writes to Time Machine / Timeshift backup stores (no override lane; reading stays free for recovery). |
+| **Run review, test, and merge tools from `main`** | Platform control / Default | Runs the test runner, conflict checker, Codex reviewer, and merge gate from a clean `main` worktree — never from the PR branch — so a PR cannot weaken its own gate. |
+| **Merge-gate `head_sha` pinning & stacked-PR retargeting** | Block | Pins every merge to the exact reviewed `head_sha` (refusing if unreviewed commits landed after approval) and retargets any open PR stacked on the merging branch before deleting it (preventing GitHub from auto-closing stacked PRs). |
+| **Fix-round delta reviews** | Default | After a changes-requested round, reviews only commits pushed since the last reviewed `frozen-head` (falling back to a full diff only if `main` was merged in or history was rewritten). |
+| **Pre-merge conflict & accidental-revert checks** | Block | Fast automated checks catching merge conflicts and branches that accidentally revert a file to an older `main` version before reviewers spend tokens. |
+| **Turn-boundary checkout freshness & lag indicator** | Default / Remind | Automatically fetches `origin/main` (throttled) and shows branch/lag (`⇣N`) on the status line; forces an agent turn only on a failed merge cleanup, never on routine syncs. |
+| **Vacancy-proven worktree reaper** | Detect | Reaps merged worktrees only when vacancy is proven (e.g. `lsof` confirms no running process — ambiguity keeps) and reports dead `/tmp` worktree registrations with `git worktree prune`. |
+| **Read-only backup & snapshot stores** | Block (no override lane) | Unconditionally blocks agent writes to Time Machine / Timeshift backup stores (no override lane; reading stays free for recovery). |
 
 ## Gotchas
 

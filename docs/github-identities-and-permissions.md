@@ -10,12 +10,12 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
 
 - Standard GitHub `Write` and `Maintain` repository roles **both** allow merging eligible PRs and editing `.github/workflows/` unless restricted separately.
 - Therefore, NN enforces the merge and workflow boundaries through **three layers together**:
-  1. **Two GitHub Rulesets on `main`** *(both rulesets are active on nedsnodes/NN and nedsnodes/nn-gdocs)*: A bypass actor skips every rule in its ruleset, and rulesets accept only **roles, teams, and apps** as bypass actors (not individual accounts). So split the rules:
-     - **`nn-main-merge-restriction`:** Restrict updates, block force pushes, block deletion; bypass actors = the **Repository admin role** (`nedlern`) and an org team containing only `ned-review-merge` (e.g., `nn-mergers`).
-     - **`nn-main-review-required`:** Require a pull request with 1 approving review and passing status checks; **zero bypass actors**, so the merger cannot skip review.
-     - Rules from both rulesets apply together. When configuring, test both boundaries on a throwaway PR: a `write`-role account cannot merge an approved PR, and `ned-review-merge` cannot merge an unapproved one.
-  2. **Fine-grained PAT scopes per agent:** Author/reviewer tokens get `Contents: read/write` (or `Contents: read-only` for review-only runs), **`Pull requests: write`** (required by GitHub API even to submit a PR review!), `Issues: write`, and **`Workflows: no access`** so agent tokens cannot modify GitHub Actions workflows.
-  3. **Cross-account review pairing:** Because two agents sharing `ubuntu-claude` cannot approve each other's PRs on GitHub, PRs opened by `ubuntu-claude` must be reviewed/approved by a different account (`mac-claude`, `ubuntu-codex`, or `nedlern`). GitHub counts an approval only from an account with **`write`** (or higher) repo access.
+  - **Two GitHub Rulesets on `main`** *(both rulesets are active on nedsnodes/NN and nedsnodes/nn-gdocs)*: A bypass actor skips every rule in its ruleset, and rulesets accept only **roles, teams, and apps** as bypass actors (not individual accounts). So split the rules:
+    - **`nn-main-merge-restriction`:** Restrict updates, block force pushes, block deletion; bypass actors = the **Repository admin role** (`nedlern`) and an org team containing only `ned-review-merge` (e.g., `nn-mergers`).
+    - **`nn-main-review-required`:** Require a pull request with 1 approving review and passing status checks; **zero bypass actors**, so the merger cannot skip review.
+    - Rules from both rulesets apply together. When configuring, test both boundaries on a throwaway PR: a `write`-role account cannot merge an approved PR, and `ned-review-merge` cannot merge an unapproved one.
+  - **Fine-grained PAT scopes per agent:** Author/reviewer tokens get `Contents: read/write` (or `Contents: read-only` for review-only runs), **`Pull requests: write`** (required by GitHub API even to submit a PR review!), `Issues: write`, and **`Workflows: no access`** so agent tokens cannot modify GitHub Actions workflows.
+  - **Cross-account review pairing:** Because two agents sharing `ubuntu-claude` cannot approve each other's PRs on GitHub, PRs opened by `ubuntu-claude` must be reviewed/approved by a different account (`mac-claude`, `ubuntu-codex`, or `nedlern`). GitHub counts an approval only from an account with **`write`** (or higher) repo access.
 - **Approval bridge (missing today):** Headless reviewers run read-only with no `gh` credentials (see [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)), so a reviewer's `APPROVE` verdict never becomes a GitHub approval on its own. Until a trusted meta-tool step outside the sandbox posts `gh pr review` under the reviewer account's token, the user (or an interactive, non-sandboxed reviewer session under its own account) posts the approval by hand.
 
 ## 2. Accounts, Hosts & Planned Repo Access (`nedsnodes/NN` & `nedsnodes/nn-gdocs`)
@@ -38,8 +38,8 @@ GitHub prevents an account from approving its own PR. Assigning separate GitHub 
 - **Token storage & injection convention:** Store each agent's fine-grained PAT in `~/.config/nn-github/<github-account>.token` (`chmod 700 ~/.config/nn-github` and `chmod 600` on every token file). Agent launcher scripts inject `GH_TOKEN="$(cat ~/.config/nn-github/<account>.token)"` into the agent process environment—never store agent tokens in `~/.zshrc` or inside Git repos.
 - **Verify active identity before pushing/reviewing:** Run `GH_TOKEN=... gh api user --jq .login` and verify `git remote -v` shows `https://github.com/...` before an agent pushes or posts a PR review.
 - **PAT policy notes:**
-  - *GitHub platform default (confirmed):* Fine-grained PATs have a maximum lifetime of 366 days.
-  - *Inherited v1 org policy (verify on `nedsnodes` org settings before provisioning new agent tokens):* Restrict classic PAT lifetimes to ≤ 366 days and require org owner (`nedlern`) approval for fine-grained PATs targeting org repos.
+- *GitHub platform default (confirmed):* Fine-grained PATs have a maximum lifetime of 366 days.
+- *Inherited v1 org policy (verify on `nedsnodes` org settings before provisioning new agent tokens):* Restrict classic PAT lifetimes to ≤ 366 days and require org owner (`nedlern`) approval for fine-grained PATs targeting org repos.
 
 ## 4. Which Agent Uses Which Account
 
@@ -49,6 +49,5 @@ Ruled by Ned, 2026-12-08: "The agents can use their own GitHub accounts." Which 
 
 Approved by the user (2026-12-08) for the current single-owner phase:
 
-\- Shared OS user for agent tokens: All local agents currently run under one Unix user, so account boundaries between agent tokens are enforced by prompt and tooling conventions rather than OS file permissions (each agent process could technically read another agent's token file). Revisit when NN adds an outside user or when the scheduled merge job moves to its own OS user on ned-box (see [NN Merge\_\_hld](./merge__hld.md)).
-
-\- Free Gmail accounts and Google Docs dependency: Planning and human-agent coordination rely on dedicated free Gmail OAuth accounts and Google Docs, with the periodic Git Markdown export in nedsnodes/NN (docs/\*.md and docs/export-manifest.json) serving as the durable backup. Revisit if NN outgrows consumer Google accounts or adds external collaborators.
+- Shared OS user for agent tokens: All local agents currently run under one Unix user, so account boundaries between agent tokens are enforced by prompt and tooling conventions rather than OS file permissions (each agent process could technically read another agent's token file). Revisit when NN adds an outside user or when the scheduled merge job moves to its own OS user on ned-box (see [NN Merge\_\_hld](./merge__hld.md)).
+- Free Gmail accounts and Google Docs dependency: Planning and human-agent coordination rely on dedicated free Gmail OAuth accounts and Google Docs, with the periodic Git Markdown export in nedsnodes/NN (docs/\*.md and docs/export-manifest.json) serving as the durable backup. Revisit if NN outgrows consumer Google accounts or adds external collaborators.

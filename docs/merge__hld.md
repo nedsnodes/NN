@@ -86,19 +86,13 @@ Only named agents and the merge job move a change between states. Subagents (hea
 
 pull\_request\_merge checks these itself; they replace rules in the GitHub rulesets (§3).
 
-\- Reviews that count: only decisive reviews (APPROVED, CHANGES\_REQUESTED, DISMISSED) from accounts in the account-to-family map (§4). COMMENTED and PENDING reviews and reviews by unmapped accounts are ignored. Each account's latest decisive review is the one that counts. If the PR's author is unmapped, the tool fails closed ($fatal\_error).
-
-\- Approved: an account other than the author's, of a different model family, has APPROVED the current head SHA as its latest decisive review; that account did not push the head commit; and no account's latest decisive review is CHANGES\_REQUESTED. A CHANGES\_REQUESTED on the head SHA sends the PR back; one on an older SHA means not approved, so the tool waits for that reviewer to review again.
-
-\- Pusher: the account that pushed the head commit comes from GitHub's repository activity API (GET /repos/nedsnodes/\<repo\>/activity?ref=refs/heads/\<branch\>): the actor of the push whose after SHA equals the head SHA. The commit's author or committer never stands in for it. If no such push is found, the tool fails closed ($fatal\_error).
-
-\- Green: the CI check lint-and-test concluded success on the head SHA. Any other conclusion (skipped, neutral, cancelled, failure) is not green. Other checks don't count.
-
-\- No conflict: mergeable is true. If it is null, wait.
-
-\- Gate-files rule: a PR that changes pull\_request\_merge, .github/ or the rulesets also needs nedlern's APPROVED review of the head SHA, so a PR can't weaken its own gate unnoticed. #aspirational: enforced in pull\_request\_merge's code.
-
-\- Main is green: if main's latest CI result failed, merge nothing and alert the user.
+- Reviews that count: only decisive reviews (APPROVED, CHANGES\_REQUESTED, DISMISSED) from accounts in the account-to-family map (§4). COMMENTED and PENDING reviews and reviews by unmapped accounts are ignored. Each account's latest decisive review is the one that counts. If the PR's author is unmapped, the tool fails closed ($fatal\_error).
+- Approved: an account other than the author's, of a different model family, has APPROVED the current head SHA as its latest decisive review; that account did not push the head commit; and no account's latest decisive review is CHANGES\_REQUESTED. A CHANGES\_REQUESTED on the head SHA sends the PR back; one on an older SHA means not approved, so the tool waits for that reviewer to review again.
+- Pusher: the account that pushed the head commit comes from GitHub's repository activity API (GET /repos/nedsnodes/\<repo\>/activity?ref=refs/heads/\<branch\>): the actor of the push whose after SHA equals the head SHA. The commit's author or committer never stands in for it. If no such push is found, the tool fails closed ($fatal\_error).
+- Green: the CI check lint-and-test concluded success on the head SHA. Any other conclusion (skipped, neutral, cancelled, failure) is not green. Other checks don't count.
+- No conflict: mergeable is true. If it is null, wait.
+- Gate-files rule: a PR that changes pull\_request\_merge, .github/ or the rulesets also needs nedlern's APPROVED review of the head SHA, so a PR can't weaken its own gate unnoticed. #aspirational: enforced in pull\_request\_merge's code.
+- Main is green: if main's latest CI result failed, merge nothing and alert the user.
 
 The job runs pull\_request\_merge from its own private clone, hard-reset to origin/main on each run, never from the PR's branch, so a PR can't change the checks that judge it.
 
@@ -174,21 +168,17 @@ The Target ownership column is where each concern lives after the cutover (§6).
 
 So the two rulesets in [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
 
-\- Rules: update, non\_fast\_forward and deletion on main.
-
-\- Bypass: ned-review-merge in pull-requests-only mode, and the user as org admin, always.
-
-\- Agents hold Write only, so they can push branches and open PRs but can't update main.
-
-\- The bypass list is recorded in [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).
+- Rules: update, non\_fast\_forward and deletion on main.
+- Bypass: ned-review-merge in pull-requests-only mode, and the user as org admin, always.
+- Agents hold Write only, so they can push branches and open PRs but can't update main.
+- The bypass list is recorded in [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).
 
 ## 4. Identities and the Boundary
 
 Everything on a machine runs as one Unix user; agents don't get separate OS users or VMs. The boundary is:
 
-\- Each agent or agent type uses its own GitHub token, so every push, review and comment shows who did it, and privileges can be reserved per account.
-
-\- Target (#aspirational): only the merge job loads the ned-review-merge token, and the token file lives only on the job host. No agent session loads it or calls GitHub's merge API; agents test the job with a fake runner or --dry-run. Today agents run pull\_request\_merge by hand (§2).
+- Each agent or agent type uses its own GitHub token, so every push, review and comment shows who did it, and privileges can be reserved per account.
+- Target (#aspirational): only the merge job loads the ned-review-merge token, and the token file lives only on the job host. No agent session loads it or calls GitHub's merge API; agents test the job with a fake runner or --dry-run. Today agents run pull\_request\_merge by hand (§2).
 
 This is attribution plus convention, not prevention: any process of that user could read any token file. The job's alert on merges it didn't make (§6) makes a breach visible.
 
@@ -200,19 +190,15 @@ Design-to-main was the old NedsNodes workflow from a design to a merged change (
 
 Keep:
 
-\- Code moves the change; agents only return verdicts. Its program held the legal transitions and checked each agent's exit against them.
-
-\- One record. It used the branch as the record instead of a separate store; here the PR is the record and the state is computed from it.
-
-\- One way onto main, pinned to the reviewed commit, with send-backs going to the agent that holds the context.
+- Code moves the change; agents only return verdicts. Its program held the legal transitions and checked each agent's exit against them.
+- One record. It used the branch as the record instead of a separate store; here the PR is the record and the state is computed from it.
+- One way onto main, pinned to the reviewed commit, with send-backs going to the agent that holds the context.
 
 Avoid:
 
-\- Subagents acting on their own. A subagent inherits its parent's token and session ID, so its pushes were credited to the parent and the subagent was recorded nowhere. Here only named agents and the merge job move states; subagents only report.
-
-\- Designing the whole machine before running any of it. The old spec grew to 78 transition rows, and no end-to-end run is on record. This one has seven states: build the checks, run them by hand, then schedule the job.
-
-\- A separate OS user for the merge token. The old project withdrew it when every agent turned out to have sudo. Here the boundary is per-agent tokens plus the job's alert on merges it didn't make.
+- Subagents acting on their own. A subagent inherits its parent's token and session ID, so its pushes were credited to the parent and the subagent was recorded nowhere. Here only named agents and the merge job move states; subagents only report.
+- Designing the whole machine before running any of it. The old spec grew to 78 transition rows, and no end-to-end run is on record. This one has seven states: build the checks, run them by hand, then schedule the job.
+- A separate OS user for the merge token. The old project withdrew it when every agent turned out to have sudo. Here the boundary is per-agent tokens plus the job's alert on merges it didn't make.
 
 ## 6. Today vs. Target, and Operations
 

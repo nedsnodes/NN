@@ -4,6 +4,7 @@
       "applied_suggestion_ids": [
         "suggest.86k3dyhefo6a",
         "suggest.hdml2vhpbl8u",
+        "suggest.lgr6qnv167i3",
         "suggest.nb9kcxnz1lyo",
         "suggest.pmcyhm7lajw4"
       ]
@@ -68,6 +69,9 @@
       ]
     },
     "docs/git-and-github-rules.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/github-accounts-and-tokens__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/github-identities-and-permissions.md": {
