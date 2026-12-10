@@ -1,19 +1,21 @@
-"""Export the plain-text masters of NN's mini-agent prompts and skills from Google Docs into the repo.
+"""Export the plain-text masters of NN's mini-agent prompts, skills and tool instructions from Google Docs into a repo.
 
 Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
-So the file is the doc's text below the rule plus a final newline, byte for byte.
+So the file is the doc's text below the rule plus a final newline, byte for byte. Most masters write into NN; the
+nn-gdocs MCP server's instructions write into nedsnodes/nn-gdocs, so each run exports one repo's masters (--repo).
 
 Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
 renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
 
-Modes (run from the repo root of a checkout or worktree):
+Run it as uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo REPO from the root of a worktree
+of REPO (or pass --repo-root); --project matters for nn-gdocs, whose own environment has no nn package. Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
-A change to the merge skill also needs the user's GitHub approval on its PR, as a merge-gate file does; the
-output says so when that file differs.
+The merge skill is a merge-gate file, so its PR also needs an approval from another model family than nn-review1's
+(pull_request_merge's GATE_FILE_OTHER_FAMILY_APPROVERS); the output says so when that file differs.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
+
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
 
@@ -43,7 +47,11 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN cold_read__fast_clarify__prompt": "src/nn/mini_agents/cold_read/cold_read__fast_clarify__prompt.md",
     "NN failed_calls_digest__prompt": "src/nn/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
 }
-USER_APPROVAL_FILES = {".agents/skills/merge/SKILL.md"}
+NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
+    "NN nn-gdocs MCP__instructions": "src/nn_gdocs/nn_gdocs_mcp__instructions.md",
+}
+# repo name -> its masters
+MASTERS_BY_REPO: dict[str, dict[str, str]] = {"NN": PLAIN_TEXT_MASTERS, "nn-gdocs": NN_GDOCS_PLAIN_TEXT_MASTERS}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -95,12 +103,12 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
     return body if body.endswith("\n") else body + "\n"
 
 
-def find_master_ids(files: list[dict[str, Any]]) -> dict[str, str]:
+def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN_TEXT_MASTERS) -> dict[str, str]:
     ids: dict[str, list[str]] = {}
     for file in files:
-        if file.get("name") in PLAIN_TEXT_MASTERS:
+        if file.get("name") in masters:
             ids.setdefault(file["name"], []).append(file["id"])
-    missing = sorted(set(PLAIN_TEXT_MASTERS) - set(ids))
+    missing = sorted(set(masters) - set(ids))
     duplicated = sorted(title for title, found in ids.items() if len(found) > 1)
     if missing or duplicated:
         problems = [f"no doc titled {title!r}" for title in missing] + [f"{len(ids[t])} docs titled {t!r}" for t in duplicated]
@@ -119,17 +127,20 @@ def write_atomically(path: Path, text: str) -> None:
         raise
 
 
-def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
+def export_plain_text_masters(
+    repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False, repo: str = "NN"
+) -> dict[str, Any]:
+    masters = MASTERS_BY_REPO[repo]
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
+    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"], masters)
     staged: dict[str, str] = {}
-    for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
+    for title, relative in sorted(masters.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
-            raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout")
+            raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of a checkout of {repo}, or pass --repo-root")
         try:
             read = run_nn_gdocs(paths, docs_account, ["read", ids[title]], run)
         except PlainTextMastersError as error:
@@ -150,17 +161,17 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
                     f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
             written.append(relative)
-    needs_user = sorted(set(differing) & USER_APPROVAL_FILES)
+    needs_gate = [relative for relative in differing if relative.startswith(GATE_FILE_PREFIXES)]
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
     reasons = [f"{relative} {verb} its master" for relative in differing]
-    if needs_user:
-        reasons.append(f"{', '.join(needs_user)} sits next to the merge gate: its PR also needs the user's GitHub approval")
+    if needs_gate:
+        reasons.append(f"{', '.join(needs_gate)} is a merge-gate file: its PR also needs an approval from another model family (nn-agy or nn-codex)")
     return {
         "output_state": ("differs" if differing else "clean") if check else "exported",
         "dry_run": check or dry_run,
         "changed": bool(differing) and not check,
         "files": differing,
-        "user_approval_required": bool(needs_user),
+        "gate_approval_required": bool(needs_gate),
         "reasons": reasons,
     }
 
@@ -169,7 +180,7 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.gdocs.plain_text_masters_export",
         description=(
-            "Write each mini-agent prompt and skill file from its plain-text Google Doc master (accepted text only). "
+            "Write each mini-agent prompt, skill and tool-instructions file of one repo from its plain-text Google Doc master (accepted text only). "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
             "2 if it could not run."
         ),
@@ -178,11 +189,12 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
     modes.add_argument("--dry-run", action="store_true", help="report what a real run would rewrite, without writing")
-    parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the NN checkout to write into (default: the current folder)")
+    parser.add_argument("--repo", choices=sorted(MASTERS_BY_REPO), default="NN", help="which repo's masters to export (default NN)")
+    parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the checkout of that repo to write into (default: the current folder)")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     args = parser.parse_args(argv)
     try:
-        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run)
+        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run, args.repo)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))

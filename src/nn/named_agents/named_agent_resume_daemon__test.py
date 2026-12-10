@@ -36,6 +36,8 @@ def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-cla
         instructions_folder=tmp_path / "instructions",
         github_token_folder=tmp_path / "tokens",
         claude_json=tmp_path / ".claude.json",
+        github_app_folder=tmp_path / "github-apps",
+        github_app_state_folder=tmp_path / "github-app-state",
     )
     paths.claude_json.write_text(json.dumps({"projects": {}}), encoding="utf-8")
     paths.github_token_folder.mkdir(parents=True, exist_ok=True)
@@ -614,6 +616,7 @@ def test_config_validation_reader_errors_top_level_exception_and_cli_entry(tmp_p
         ({"scratchpad_id": "DOC", "agents": {"bad name!": {"github_account": "mac-claude"}}}, "invalid agent name"),
         ({"scratchpad_id": "DOC", "agents": {"foo-park": {"github_account": "mac-claude"}}}, "cannot end with '-park'"),
         ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude", "extra": 1}}}, "unknown keys"),
+        ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude", "github_app": "yes"}}}, "github_app must be true or false"),
         ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude", "harness": "unknown"}}}, "harness"),
         ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"typo": 1}}, "unknown keys"),
         ({"scratchpad_id": "DOC", "agents": {"a": {"github_account": "mac-claude"}}, "resume_daemon": {"max_live_sessions": 0}}, "max_live_sessions"),

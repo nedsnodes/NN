@@ -14,7 +14,7 @@ The user, 2026-12-08: "dispatch a Fable subagent to check the last 60 minutes of
 
 The user, 2026-12-08: "What seems to work best is a rate-limited maintenance ... instead of ... doing something, say, once a day or once a week, you say, do it, if there's 100 files, do them once every 5 minutes or once every 2 hours, depending on ... when you want to get the maintenance cycle done with. So something could take a month if you do it slowly, or an hour if you do it quickly, or there's only one of them. And generally things obviously better to fix things sooner rather than later. But, if there's 300 files to check and each check takes 20 minutes, then I don't recommend trying to do them all at once. Better to spread things out."
 
-So each maintenance job names: the items it covers (a list it can enumerate), the cost per item (time and $), a target cycle (how soon every item must have been checked once), and from those its rate: one item every (cycle ÷ items). A new or changed item jumps the queue. Each job keeps a cursor so it resumes where it stopped, and it stays under the $20/day recurring-spend line (use daily\_spend\_cap once NN PR "Merge, export and spend gates" merges).
+So each maintenance job names: the items it covers (a list it can enumerate), the cost per item (time and $), a target cycle (how soon every item must have been checked once), and from those its rate: one item every (cycle ÷ items). A new or changed item jumps the queue. Each job keeps a cursor so it resumes where it stopped, and it stays under the $100/day recurring-spend line (use daily\_spend\_cap once NN PR "Merge, export and spend gates" merges).
 
 ## 3. Thresholds (to fill in)
 

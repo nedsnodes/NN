@@ -57,6 +57,12 @@ _WORKTREE_CD = re.compile(r"^\s*cd\s+\S*/NN-worktrees/[^/\s]+/?\s*&&")
 _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.-]+\.py\b")
 # Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
 _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
+# The merge gate's Apps: nn-merge merges and nn-review1 posts the only approval that counts, so minting either by hand,
+# or reading its key, outside pull_request_merge and pull_request_mini_agent_review is worth a look.
+_GATE_APP_USE = re.compile(
+    r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b"
+)
+_GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
 _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
@@ -176,6 +182,8 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
+        if _GATE_APP_USE.search(line) and not any(tool in line for tool in _GATE_APP_TOOLS):
+            found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if _GUARDED_FILE.search(line) and _FILE_WRITE.search(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))

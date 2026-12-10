@@ -63,7 +63,7 @@ Who gets which identity:
 
 Each tool writes its own name in what it posts (for example "Filed by failed\_calls\_digest"), so a shared identity still shows which tool acted.
 
-Only the review tool's approval counts. The merge tool enforces this in code. GitHub can enforce it too through CODEOWNERS, but only when the reviewer is a user account or a team, since CODEOWNERS cannot name an App; to verify with a throwaway PR before relying on it.
+Only the review tool's approval counts (the user, 2026-12-10, answering whether only nn-review1's approval should count, with NN PR 69's cross-family rule closed unmerged: "Y"). The merge tool enforces this in code. GitHub can enforce it too through CODEOWNERS, but only when the reviewer is a user account or a team, since CODEOWNERS cannot name an App; to verify with a throwaway PR before relying on it.
 
 ## 5. Credentials on Every Machine
 

@@ -25,6 +25,8 @@ def paths(tmp_path):
         github_token_folder=tmp_path / "nedsnodes",
         claude_json=tmp_path / ".claude.json",
         nn_gdocs_bin_folder=tmp_path / "nn-gdocs-venv" / "bin",
+        github_app_folder=tmp_path / "github-apps",
+        github_app_state_folder=tmp_path / "github-app-state",
     )
     paths.worktree("nn-trial").mkdir(parents=True)
     paths.instructions_folder.mkdir()
@@ -482,3 +484,92 @@ def test_inside_tmux_puts_the_nn_gdocs_bin_folder_first_on_path_when_it_exists(p
         "nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun()
     )
     assert calls[-1]["PATH"] == f"{paths.nn_gdocs_bin_folder}:/bin"
+
+
+def give_nn_trial_an_app(paths, switched=True):
+    paths.github_app_folder.mkdir()
+    for suffix in (".pem", ".json"):
+        (paths.github_app_folder / f"nn-trial{suffix}").write_text("x")
+    config = {"folder_id": "F", "scratchpad_id": "S", "agents": {"nn-trial": {"github_account": "mac-claude", "github_app": switched}}}
+    (paths.instructions_folder / "nn-agents.json").write_text(json.dumps(config))
+
+
+def test_an_agent_not_switched_to_its_app_keeps_the_family_git_author(paths, monkeypatch):
+    give_nn_trial_an_app(paths, switched=False)
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", lambda *args, **options: pytest.fail("not switched"))
+    run = RecordingRun()
+    start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert [command for command in run.commands if command[0] == "git"]
+
+
+def test_a_switched_agent_without_its_app_key_starts_nothing(paths):
+    give_nn_trial_an_app(paths)
+    (paths.github_app_folder / "nn-trial.pem").unlink()
+    run = RecordingRun()
+    with pytest.raises(NamedAgentStartError, match="lacks nn-trial.pem or nn-trial.json"):
+        start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert not [command for command in run.commands if "new-session" in command]
+
+
+def test_an_agent_with_an_app_key_gets_the_app_instead_of_the_family_git_author(paths, monkeypatch):
+    give_nn_trial_an_app(paths)
+    prepared = []
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", lambda *args, **options: prepared.append(args[:2]) or True)
+    run = RecordingRun()
+    result = start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert prepared == [("nn-trial", "nn-trial")] and result.git_author_written is True
+    assert not [command for command in run.commands if command[0] == "git"]  # no worktree git author as mac-claude
+
+
+def test_a_failed_app_setup_starts_nothing(paths, monkeypatch):
+    give_nn_trial_an_app(paths)
+
+    def fail(*_args, **_options):
+        raise named_agent_start.NamedAgentGitHubAppError("couldn't mint a token for the GitHub App nn-trial: no key.")
+
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", fail)
+    run = RecordingRun()
+    with pytest.raises(NamedAgentStartError, match=r"no key\. No shim, bot user or preset was written \(at most a cached token\) and no agent was started\."):
+        start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
+    assert not [command for command in run.commands if "new-session" in command]
+
+
+def test_inside_tmux_an_app_session_gets_no_token_and_checks_the_app(paths):
+    give_nn_trial_an_app(paths)
+    identity = paths.github_app_state_folder / "nn-trial" / "identity.json"
+    identity.parent.mkdir(parents=True)
+    identity.write_text(json.dumps({"role": "nn-trial", "bot_user_id": 7}))
+    calls = []
+    exec_named_agent_claude(
+        "nn-trial", "mac-claude", paths, environment={"PATH": "/bin"}, execvpe=lambda file, args, env: calls.append((args, env)), run=RecordingRun()
+    )
+    [(args, env)] = calls
+    assert "GH_TOKEN" not in env and env["NN_GITHUB_APP"] == "nn-trial" and env["GIT_AUTHOR_NAME"] == "nn-trial[bot]"
+    assert env["PATH"].startswith(str(paths.github_app_state_folder / "nn-trial" / "bin"))
+    assert "- gh api installation/repositories: not checked" in args[-1] and "gh api user" not in args[-1]
+
+
+def test_inside_tmux_an_app_without_a_recorded_bot_user_falls_back_to_the_token(paths, capsys):
+    give_nn_trial_an_app(paths)
+    calls = []
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun())
+    assert calls[0]["GH_TOKEN"] == "github_pat_secret" and "NN_GITHUB_APP" not in calls[0]
+    assert "nn-trial's App nn-trial has no recorded bot user, so this session uses mac-claude's token" in capsys.readouterr().err
+
+
+def test_inside_tmux_a_switch_that_broke_after_start_falls_back_to_the_token(paths, capsys):
+    give_nn_trial_an_app(paths)
+    (paths.github_app_folder / "nn-trial.pem").unlink()  # removed between the outer start and the run inside tmux
+    calls = []
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda file, args, env: calls.append(env), run=RecordingRun())
+    assert calls[0]["GH_TOKEN"] == "github_pat_secret" and "NN_GITHUB_APP" not in calls[0]
+    assert "lacks nn-trial.pem or nn-trial.json" in capsys.readouterr().err
+
+
+def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, capsys):
+    give_nn_trial_an_app(paths)
+    monkeypatch.setattr(named_agent_start, "prepare_named_agent_github_app", lambda *args, **options: True)
+    main(["nn-trial", "mac-claude", "--dry-run"], paths=paths, run=RecordingRun())
+    out = json.loads(capsys.readouterr().out)
+    assert out["planned_actions"][0] == "write nn-trial's gh shim and record nn-trial's bot user"
+    assert out["github_app_role"] == "nn-trial"
