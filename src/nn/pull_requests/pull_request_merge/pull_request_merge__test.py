@@ -27,32 +27,61 @@ def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
     }
 
 
-def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR"):
-    return {"user": {"login": login}, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association}
+BOT = "nn-review1[bot]"
+
+
+def marker(sha=HEAD, base="main", verdict="approve"):
+    return f"<!-- pull_request_mini_agent_review sha={sha} base={base} verdict={verdict} -->"
+
+
+def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR", body=None):
+    user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
+    if login.endswith("[bot]"):
+        association = "NONE"  # GitHub gives an App's review no repo association
+        body = f"**Mini-agent first review.**\n\n{marker(commit)}" if body is None else body
+    return {"user": user, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association, "body": body or ""}
 
 
 def check(name="lint-and-test", status="completed", conclusion="success"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
-def test_approved_by_another_account_with_green_checks_is_ready():
-    assert find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [check()]) == []
+def test_approved_by_the_review_app_with_green_checks_is_ready():
+    assert find_merge_blockers(pr(), [review(BOT, "APPROVED")], [check()]) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (f"ok\n{marker(base='agent-ops-manager/stack-base')}", "approval was made against agent-ops-manager/stack-base, not the current base main"),
+        ("ok, no marker", "approval has no readable marker"),
+        (f"quoted {marker()} in the summary\n_footer_", "approval has no readable marker"),
+        (f"ok\n{marker(sha='c' * 40)}", "naming another commit or verdict"),
+        (f"ok\n{marker(verdict='request_changes')}", "naming another commit or verdict"),
+    ],
+)
+def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expected):
+    """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
+    blockers = find_merge_blockers(pr(), [review(BOT, "APPROVED", body=body)], [check()])
+    assert len(blockers) == 1 and expected in blockers[0] and "run pull_request_mini_agent_review" in blockers[0]
 
 
 @pytest.mark.parametrize(
     "the_pr, reviews, checks, expected",
     [
-        (pr(state="closed"), [review("ubuntu-claude", "APPROVED")], [check()], "PR is closed, not open"),
-        (pr(draft=True), [review("ubuntu-claude", "APPROVED")], [check()], "PR is a draft"),
-        (pr(), [], [check()], "no approval from an account other than the author (mac-claude)"),
-        (pr(), [review("mac-claude", "APPROVED")], [check()], "no approval from an account other than the author"),
-        (pr(), [review("ubuntu-claude", "APPROVED", commit="b" * 40)], [check()], "is for an older commit"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [], "no status checks ran"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [check(status="in_progress", conclusion=None)], "is still in_progress"),
-        (pr(), [review("ubuntu-claude", "APPROVED")], [check(conclusion="failure")], "concluded failure"),
+        (pr(state="closed"), [review(BOT, "APPROVED")], [check()], "PR is closed, not open"),
+        (pr(draft=True), [review(BOT, "APPROVED")], [check()], "PR is a draft"),
+        (pr(), [], [check()], "no approval from nn-review1[bot]"),
+        (pr(), [review("mac-claude", "APPROVED")], [check()], "no approval from nn-review1[bot]"),
+        (pr(), [review("nn-agy", "APPROVED")], [check()], "no approval from nn-review1[bot]"),
+        (pr(), [review(BOT, "APPROVED"), review(BOT, "DISMISSED", at="2026-12-08T11:00:00Z")], [check()], "review was dismissed"),
+        (pr(), [review(BOT, "APPROVED", commit="b" * 40)], [check()], "is for an older commit"),
+        (pr(), [review(BOT, "APPROVED")], [], "no status checks ran"),
+        (pr(), [review(BOT, "APPROVED")], [check(status="in_progress", conclusion=None)], "is still in_progress"),
+        (pr(), [review(BOT, "APPROVED")], [check(conclusion="failure")], "concluded failure"),
         (
             pr(),
-            [review("ubuntu-claude", "APPROVED"), review("mac-codex", "CHANGES_REQUESTED")],
+            [review(BOT, "APPROVED"), review("mac-codex", "CHANGES_REQUESTED")],
             [check()],
             "mac-codex requested changes",
         ),
@@ -65,19 +94,19 @@ def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
 
 def test_a_later_approval_replaces_an_earlier_change_request():
     reviews = [
-        review("ubuntu-claude", "CHANGES_REQUESTED", at="2026-12-08T09:00:00Z"),
-        review("ubuntu-claude", "APPROVED", at="2026-12-08T10:00:00Z"),
+        review(BOT, "CHANGES_REQUESTED", at="2026-12-08T09:00:00Z"),
+        review(BOT, "APPROVED", at="2026-12-08T10:00:00Z"),
     ]
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
 def test_comment_only_reviews_neither_approve_nor_block():
-    reviews = [review("ubuntu-claude", "APPROVED"), review("ubuntu-claude", "COMMENTED", at="2026-12-08T11:00:00Z")]
+    reviews = [review(BOT, "APPROVED"), review(BOT, "COMMENTED", at="2026-12-08T11:00:00Z")]
     assert find_merge_blockers(pr(), reviews, [check()]) == []
 
 
 def test_repo_without_ci_can_skip_the_checks_requirement():
-    assert find_merge_blockers(pr(), [review("ubuntu-claude", "APPROVED")], [], checks_required=False) == []
+    assert find_merge_blockers(pr(), [review(BOT, "APPROVED")], [], checks_required=False) == []
 
 
 class FakeGh:
@@ -91,10 +120,12 @@ class FakeGh:
             f"repos/{REPO}/git/refs/heads/claude/topic": {},
         }
         self.calls = []
+        self.envs = []
         self.fail_on = fail_on
         self.error = error or GhError("HTTP 405")
 
     def __call__(self, args, env):
+        self.envs.append(env)
         path = next(a for a in args if a.startswith("repos/"))
         self.calls.append((args, env.get("GH_TOKEN")))
         if self.fail_on and self.fail_on in path:
@@ -103,7 +134,7 @@ class FakeGh:
 
 
 def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert result.merged_sha == "c" * 40
@@ -121,7 +152,7 @@ def test_blocked_pr_is_not_merged():
 
 
 def test_branch_from_a_fork_is_not_deleted():
-    gh = FakeGh(pr(head_repo="someone/NN"), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo="someone/NN"), [review(BOT, "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -129,14 +160,14 @@ def test_branch_from_a_fork_is_not_deleted():
 
 
 def test_merge_refused_by_github_is_an_error():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge")
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="/merge")
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "error"
     assert "HTTP 405" in result.reasons[0]
 
 
 def test_failed_branch_delete_keeps_the_merge_and_says_so():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="git/refs")
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="git/refs")
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -148,10 +179,14 @@ def test_failed_branch_delete_keeps_the_merge_and_says_so():
 EXIT_CODE_FOR_OUTPUT_STATE = {"merged": 0, "blocked": 1, "error": 2}
 
 
-def run_cli(capsys, argv, gh=None):
+def refuse_to_mint(role):
+    raise AssertionError(f"a test tried to mint a real token for {role}")
+
+
+def run_cli(capsys, argv, gh=None, mint_token=refuse_to_mint):
     """Run the CLI and check the contract every call keeps: one JSON object on stdout whose
     output_state agrees with the exit code, and every stderr line starting with the tool's name."""
-    code = node.run_pull_request_merge_cli(argv, gh=gh)
+    code = node.run_pull_request_merge_cli(argv, gh=gh, mint_token=mint_token)
     captured = capsys.readouterr()
     output = json.loads(captured.out)
     assert code == EXIT_CODE_FOR_OUTPUT_STATE[output["output_state"]]
@@ -184,12 +219,12 @@ def test_cli_blocked_exits_1_with_the_reasons_in_json_and_a_summary_on_stderr(to
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=FakeGh(pr(), [], [check()]))
     assert code == 1
     assert output["output_state"] == "blocked" and output["changed"] is False
-    assert "no approval from an account other than the author" in output["reasons"][0]
+    assert "no approval from nn-review1[bot]" in output["reasons"][0]
     assert err.startswith("pull_request_merge: blocked: no approval")
 
 
 def test_cli_merged_exits_0_with_nothing_on_stderr(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 0
     assert output["output_state"] == "merged" and output["changed"] is True and output["dry_run"] is False
@@ -198,14 +233,14 @@ def test_cli_merged_exits_0_with_nothing_on_stderr(token_file, capsys):
 
 
 def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="git/refs")
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="git/refs")
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 0 and output["warnings"]
     assert err.startswith("pull_request_merge: warning: merged, but the branch wasn't deleted")
 
 
 def test_cli_refused_merge_is_an_error_on_stdout_and_stderr(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge")
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="/merge")
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and "HTTP 405" in output["reasons"][0]
     assert output["changed"] is False
@@ -213,7 +248,7 @@ def test_cli_refused_merge_is_an_error_on_stdout_and_stderr(token_file, capsys):
 
 
 def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/merge", error=GhTimeoutError("timed out"))
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="/merge", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2
     assert output["changed"] is None
@@ -223,14 +258,14 @@ def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_f
 
 
 def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and output["changed"] is False
     assert "may already have happened" not in output["reasons"][0]
 
 
 def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(token_file, capsys):
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file, "--dry-run"], gh=gh)
     assert code == 0
     assert output["output_state"] == "merged"
@@ -245,7 +280,7 @@ def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(tok
 
 
 def test_dry_run_of_a_blocked_pr_exits_1_like_the_real_run(token_file, capsys):
-    gh = FakeGh(pr(draft=True), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(draft=True), [review(BOT, "APPROVED")], [check()])
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file, "--dry-run"], gh=gh)
     assert code == 1
     assert output["dry_run"] is True and output["changed"] is False and output["planned_actions"] == []
@@ -253,7 +288,7 @@ def test_dry_run_of_a_blocked_pr_exits_1_like_the_real_run(token_file, capsys):
 
 
 def test_dry_run_of_a_fork_pr_plans_no_branch_delete():
-    gh = FakeGh(pr(head_repo="someone/NN"), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo="someone/NN"), [review(BOT, "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", dry_run=True, gh=gh)
     assert result.planned_actions == [f"squash-merge PR 7 in {REPO} at head {HEAD}"]
 
@@ -290,7 +325,7 @@ def test_run_gh_turns_a_timeout_into_gh_timeout_error(monkeypatch):
 
 
 def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypatch):
-    responses = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()]).responses
+    responses = FakeGh(pr(), [review(BOT, "APPROVED")], [check()]).responses
 
     def fake_run(command, **options):
         path = next(a for a in command if a.startswith("repos/"))
@@ -328,11 +363,54 @@ def test_usage_error_prints_nothing_on_stdout_and_exits_2(argv, capsys):
 
 def test_an_outsiders_approval_does_not_count():
     blockers = find_merge_blockers(pr(), [review("passerby", "APPROVED", association="NONE")], [check()])
-    assert any("no approval from an account other than the author" in b for b in blockers)
+    assert any("no approval from nn-review1[bot]" in b for b in blockers)
+
+
+def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
+    impostor = {**review(BOT, "APPROVED"), "user": {"login": BOT, "type": "User"}}
+    assert any("no approval from nn-review1[bot]" in b for b in find_merge_blockers(pr(), [impostor], [check()]))
+
+
+def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
+    reviews = [review(BOT, "CHANGES_REQUESTED", commit="b" * 40, at="2026-12-08T09:00:00Z")]
+    assert any(f"{BOT} requested changes" in b for b in find_merge_blockers(pr(), reviews, [check()]))
+    reviews.append(review(BOT, "APPROVED", at="2026-12-08T10:00:00Z"))
+    assert find_merge_blockers(pr(), reviews, [check()]) == []
+
+
+def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys):
+    minted = []
+
+    def mint(role):
+        minted.append(role)
+        return node.GitHubToken(role=role, token="token-of-nn-merge", expires_at="", permissions={}, repository_selection="all", repositories=None)
+
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh, mint_token=mint)
+    assert code == 0 and output["output_state"] == "merged" and minted == ["nn-merge"]
+    assert {call_env["GH_TOKEN"] for call_env in gh.envs} == {"token-of-nn-merge"}
+    assert "token-of-nn-merge" not in json.dumps(output)
+
+
+def test_cli_app_mint_failure_is_an_error_and_calls_no_gh(capsys):
+    def mint(role):
+        raise node.GitHubTokenMintError(f"no key for {role}")
+
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    code, output, err = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh, mint_token=mint)
+    assert code == 2 and "can't mint a token for the GitHub App nn-merge: no key for nn-merge" in output["reasons"][0]
+    assert gh.envs == [] and err.startswith("pull_request_merge: error:")
+
+
+@pytest.mark.parametrize("argv", [[REPO, "7"], [REPO, "7", "--app", "nn-merge", "--token-file", "x"]])
+def test_cli_needs_exactly_one_of_app_or_token_file(argv, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        node.run_pull_request_merge_cli(argv)
+    assert exit_info.value.code == 2 and capsys.readouterr().out == ""
 
 
 def test_pr_from_a_deleted_fork_merges_without_deleting_a_branch():
-    gh = FakeGh(pr(head_repo=None), [review("ubuntu-claude", "APPROVED")], [check()])
+    gh = FakeGh(pr(head_repo=None), [review(BOT, "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
@@ -373,7 +451,7 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
 )
 def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected):
     files = [".github/workflows/ci.yml", "src/nn/pull_requests/pull_request_merge/__main__.py"]
-    gh = FakeGh({**pr(), "changed_files": 2}, [review("ubuntu-claude", "APPROVED"), *owner_reviews], [check()])
+    gh = FakeGh({**pr(), "changed_files": 2}, [review(BOT, "APPROVED"), *owner_reviews], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "moved.yml", "previous_filename": files[0]}], [{"filename": files[1]}]]
 
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
@@ -388,7 +466,7 @@ def test_gate_changes_require_nedlerns_current_approval(owner_reviews, expected)
 
 @pytest.mark.parametrize("current_pr", [{**pr(), "changed_files": 2}, {**pr(), "head": {"sha": "b" * 40}}])
 def test_unknown_gate_files_prevent_merge(current_pr):
-    fake = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()])
+    fake = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
 
     def gh(args, env):
         response = fake(args, env)
@@ -405,10 +483,43 @@ def test_unknown_gate_files_prevent_merge(current_pr):
 
 
 def test_failed_changed_file_lookup_prevents_merge():
-    gh = FakeGh(pr(), [review("ubuntu-claude", "APPROVED")], [check()], fail_on="/files?")
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="/files?")
 
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
 
     assert result.output_state == "error"
     assert "/files?" in result.reasons[0]
     assert not any("PUT" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".agents/skills/merge/SKILL.md",
+        "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+        "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json",
+        "src/nn/mini_agents/mini_agent_start/mini_agent_start.py",
+        "src/nn/github_tokens/github_token_mint/github_token_mint.py",
+    ],
+)
+def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
+    # nn-review1's approval is the only one that counts, so weakening the reviewer needs nedlern's approval too.
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
+    assert result.output_state == "blocked" and "nedlern must approve head" in result.reasons[0] and path in result.reasons[0]
+
+
+def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
+    # A change to anything the merge or review tool runs needs nedlern's approval, so this list must stay complete.
+    code = (
+        "import sys, pathlib\n"
+        "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
+        "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
+        "for m in list(sys.modules.values()):\n"
+        "    f = getattr(m, '__file__', None)\n"
+        "    if f and pathlib.Path(f).resolve().is_relative_to(src): print(pathlib.Path(f).resolve().relative_to(src.parent).as_posix())\n"
+    )
+    done = subprocess.run([sys.executable, "-P", "-c", code], capture_output=True, text=True, check=True, timeout=60)
+    imported = done.stdout.split()
+    assert imported and all(path.startswith(node.GATE_FILE_PREFIXES) for path in imported), [p for p in imported if not p.startswith(node.GATE_FILE_PREFIXES)]
