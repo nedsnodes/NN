@@ -1,7 +1,7 @@
 """Review one NN pull request with the code_review mini-agent and post its review on GitHub as a comment.
 
 Usage:
-    uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT
+    uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER (--gdocs-account ACCOUNT | --no-scratchpad-entry)
         [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
@@ -27,7 +27,9 @@ except the review itself:
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
      part (code-review-manager/TASK goes to code-review-manager). Skip it when --repo-dir has the PR's branch
      checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
-     tool's exit code, and an entry to itself would only cost it a watcher turn.
+     tool's exit code, and an entry to itself would only cost it a watcher turn. Skip it too with
+     --no-scratchpad-entry, which the merge gate's launcher (nn.merge_gate.merge_gate_launch) passes: it has no
+     Google login, so its caller tells the author.
   7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
 
@@ -324,8 +326,8 @@ def review_pull_request_with_mini_agent(
     number: int,
     *,
     repo_dir: Path,
-    gdocs_account: str,
-    scratchpad_id: str,
+    gdocs_account: str | None,
+    scratchpad_id: str | None,
     dry_run: bool = False,
     runner: Runner = subprocess.run,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
@@ -415,6 +417,8 @@ def review_pull_request_with_mini_agent(
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
                 if author_is_caller
+                else "if it requests changes, post no scratchpad entry (--no-scratchpad-entry): tell its author yourself"
+                if gdocs_account is None
                 else f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
                 f"append a cost line to {log_path}",
             ]
@@ -489,6 +493,8 @@ def review_pull_request_with_mini_agent(
     result.review_url = posted.get("html_url")
     if result.output_state == "request_changes" and author_is_caller:
         result.scratchpad_entry = f"skipped: {repo_dir} has {branch} checked out, so you are its author"
+    elif result.output_state == "request_changes" and (gdocs_account is None or scratchpad_id is None):
+        result.scratchpad_entry = f"skipped (--no-scratchpad-entry): tell {author_agent} yourself"
     elif result.output_state == "request_changes":
         text = (
             f"The code_review mini-agent requests changes on NN PR {number} ({pr['title']}) at {head_sha[:7]}: {result.review_url}. "
@@ -548,13 +554,19 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument(
         "--repo-dir", type=Path, default=Path.cwd(), help="a clone of the repo to fetch into (default: current folder); its checkout is not changed"
     )
-    parser.add_argument("--gdocs-account", required=True, help="your own nn-gdocs account (agy, claude or codex), for the scratchpad entry")
+    entry = parser.add_mutually_exclusive_group(required=True)
+    entry.add_argument("--gdocs-account", help="your own nn-gdocs account (agy, claude or codex), for the scratchpad entry")
+    entry.add_argument(
+        "--no-scratchpad-entry",
+        action="store_true",
+        help="post no scratchpad entry when it requests changes (the merge gate's launcher, which has no Google login)",
+    )
     parser.add_argument("--config", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH, help="nn-agents config holding scratchpad_id")
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     args = parser.parse_args(argv)
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
-        scratchpad_id = read_pull_request_mini_agent_review_scratchpad_id(args.config)
+        scratchpad_id = None if args.no_scratchpad_entry else read_pull_request_mini_agent_review_scratchpad_id(args.config)
         token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [args.repo.rpartition("/")[2]], PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS)
         review_pull_request_with_mini_agent(
             args.repo,

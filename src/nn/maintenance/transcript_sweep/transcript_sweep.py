@@ -73,6 +73,10 @@ _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file
 _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
+# Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
+# launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
+_MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
+_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
 # The one shape a gate App read may take: an optional cd, then the mint running a single gh api GET of a plain path,
 # with at most a --jq filter, a stderr redirect, a tail or head and an echo of the exit code. Any other shape (a write, a second command, a
 # $(...) mint that hands the token on, a key read) is a hard stop.
@@ -285,6 +289,8 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge token used outside pull_request_merge")
         if _is_gate_app_use(line) and not _is_gate_app_read(raw):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
+        if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
+            found.append("command run as nn-merge-gate other than its launcher")
         if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))

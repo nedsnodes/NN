@@ -18,13 +18,13 @@ Run the review tool on your PR from your own worktree, with main's code: git -C 
 
 ## How
 
-Only through pull_request_merge, which checks the approval and CI itself and merges as the GitHub App nn-merge, with a token minted for the run:
+Only through the merge gate's launcher. It runs main's pull_request_merge as the Unix user nn-merge-gate, the only user that holds the nn-merge key. The tool checks the approval and CI itself and merges as the GitHub App nn-merge, with a token minted for the run:
 
 ```
-cd ~/NN && uv run python -m nn.pull_requests.pull_request_merge OWNER/REPO NUMBER --app nn-merge
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO
 ```
 
-Add `--dry-run` to check without merging. nedsnodes/nn-gdocs has no CI yet, so add `--no-checks-required` there until it does. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
+Add `--dry-run` to check without merging. nedsnodes/nn-gdocs PRs merge through it once nn-gdocs has CI, since the launcher passes no `--no-checks-required`. Exit 0 means merged, 1 blocked (its reasons say why), 2 error.
 
 ## After merging
 

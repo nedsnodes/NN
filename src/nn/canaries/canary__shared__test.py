@@ -22,6 +22,7 @@ from nn.canaries.canary__shared import (
     validate_github_token,
     validate_live_suite_stamp_age,
     validate_mcp_whoami,
+    validate_merge_gate_app_mint,
     validate_mini_agent_sandbox,
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
@@ -471,3 +472,32 @@ def test_a_mini_agent_run_that_times_out_is_no_answer(sandbox) -> None:
 
     with pytest.raises(CanaryNoAnswer, match="failed to finish"):
         validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, run, token)
+
+
+def build_gate_run(stdout: str, code: int = 0, error: Exception | None = None):
+    def run(cmd, **kwargs):
+        assert cmd == ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-app-keys", "nn-merge"]
+        if error:
+            raise error
+        return subprocess.CompletedProcess(cmd, code, stdout, "sudo: a password is required\n")
+
+    return run
+
+
+def test_merge_gate_app_mint_passes_on_valid():
+    validate_merge_gate_app_mint("nn-merge", build_gate_run('{"output_state": "valid", "reasons": []}'))
+
+
+@pytest.mark.parametrize(
+    ("run", "raised", "text"),
+    [
+        (build_gate_run('{"output_state": "invalid", "reasons": ["bad key"]}', 1), CanaryFailed, "bad key"),
+        (build_gate_run('{"output_state": "no_answer", "reasons": ["GitHub down"]}', 2), CanaryNoAnswer, "GitHub down"),
+        (build_gate_run('{"output_state": "error", "reasons": ["fetch failed"]}', 2), CanaryFailed, "fetch failed"),
+        (build_gate_run("", 1), CanaryFailed, "sudo: a password is required"),
+        (build_gate_run("", error=subprocess.TimeoutExpired("sudo", 1)), CanaryNoAnswer, "TimeoutExpired"),
+    ],
+)
+def test_merge_gate_app_mint_maps_the_launcher_answer(run, raised, text):
+    with pytest.raises(raised, match=text):
+        validate_merge_gate_app_mint("nn-merge", run)

@@ -104,7 +104,7 @@ def test_read_github_app_reads_id_and_key(tmp_path):
 @pytest.mark.parametrize("role", ["tools", "nn-", "nn-Tools", "../nn-tools", "nn-tools/../x", "nn--x"])
 def test_read_github_app_refuses_non_slug(tmp_path, role):
     with pytest.raises(GitHubTokenMintError, match="isn't an NN App slug"):
-        read_github_app(role, tmp_path)
+        mint.read_github_app(role, tmp_path)
 
 
 def test_read_github_app_missing_json_lists_known_roles(tmp_path):
@@ -476,3 +476,18 @@ def test_parser_error_names_the_tool(capsys):
         mint.build_github_token_mint_parser().parse_args(["nn-tools", "--bogus"])
     assert raised.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1].startswith("github_token_mint: error: ")
+
+
+@pytest.mark.parametrize("role", ["nn-merge", "nn-review1"])
+def test_missing_gate_app_key_points_to_the_merge_gate_launcher(tmp_path, role):
+    (tmp_path / f"{role}.json").write_text('{"id": 5}')
+    with pytest.raises(mint.GitHubTokenMintError, match="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review\\|merge") as info:
+        mint.read_github_app(role, tmp_path)
+    assert "Don't copy the key back" in str(info.value) and "nn-leader copies" not in str(info.value)
+
+
+def test_missing_gate_app_key_inside_the_gate_says_how_to_restore_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(mint.Path, "home", classmethod(lambda cls: Path("/home/nn-merge-gate")))
+    with pytest.raises(mint.GitHubTokenMintError, match="--copy-keys, or restore it") as info:
+        mint.read_github_app("nn-merge", tmp_path)
+    assert "nn-merge-gate review" not in str(info.value)

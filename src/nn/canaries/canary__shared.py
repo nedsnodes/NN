@@ -20,15 +20,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
-from nn.pull_requests.pull_request_merge.pull_request_merge import PULL_REQUEST_MERGE_TOKEN_PERMISSIONS
-from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
+from nn.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
 
-# The merge gate's GitHub Apps and what each needs on NN: what its tool's token asks for, and for nn-review1 also
-# Contents: write, without which GitHub's review rule ignores its approval (whatever its narrowed token holds).
-CANARY_GITHUB_APP_PERMISSIONS = {
-    "nn-merge": PULL_REQUEST_MERGE_TOKEN_PERMISSIONS,
-    "nn-review1": {**PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS, "contents": "write"},
-}
+# The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
+CANARY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 CANARY_GH_TIMEOUT_S = 60
@@ -79,6 +74,31 @@ def validate_github_app_mint(role: str, mint: Callable[..., object]) -> None:
         raise CanaryNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {error}") from None
     except GitHubTokenMintError as error:
         raise CanaryFailed(f"the GitHub App {role} can't mint a token with {CANARY_GITHUB_APP_PERMISSIONS[role]} on NN: {error}") from None
+
+
+def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
+    """Ask the merge gate's launcher (the Unix user nn-merge-gate holds the two keys) to mint role's token, as
+    validate_github_app_mint does in-process before merge_gate_install moves the keys. Its JSON answer gives the
+    verdict; a launcher that won't run (sudo refused, no JSON) is a failure, since agents can't review or merge."""
+    cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-app-keys", role]
+    try:
+        completed = run(cmd, capture_output=True, text=True, timeout=CANARY_GH_TIMEOUT_S * 3)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CanaryNoAnswer(f"the merge gate's launcher didn't finish for {role}: {type(error).__name__}") from None
+    try:
+        answer = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        answer = None
+    if not isinstance(answer, dict):
+        stderr = completed.stderr.strip().splitlines()
+        raise CanaryFailed(f"the merge gate's launcher gave no JSON for {role} (exit {completed.returncode}: {stderr[-1] if stderr else 'no message'})")
+    reasons = "; ".join(str(reason) for reason in answer.get("reasons", [])) or "no reason given"
+    state = answer.get("output_state")
+    if state == "valid":
+        return
+    if state == "no_answer":
+        raise CanaryNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {reasons}")
+    raise CanaryFailed(f"the merge gate can't mint {role}'s token ({state}): {reasons}")
 
 
 def validate_github_token(account: str, token_file: Path, run: Runner, now: datetime) -> None:
