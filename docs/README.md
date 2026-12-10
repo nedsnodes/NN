@@ -34,7 +34,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Glossary\_\_hld](./glossary__hld.md) | Why and how NN builds its glossaries: single-definition rule, which glossary a term goes in, entry format |
 | [NN Naming Rules](./naming-rules.md) | Global grep/glob-unique naming rules (files, dirs, symbols, branches, PRs, \_\_subtypes, $states, #tags, GHIs) |
 | [NN Tags\_\_glossary](./tags__glossary.md) | Lowercase #kebab-case tag syntax, JSON stripping rules, and core NN 2.0 tags |
-| [NN Weak Names](./weak-names.md) | #placeholder log of ambiguous/conflicting names to batch-clean later |
+| [NN Weak Names](./weak-names.md) | Log of ambiguous or conflicting names to batch-clean later |
 
 ## Reviews, Workflows & Multi-Agent Operations
 
