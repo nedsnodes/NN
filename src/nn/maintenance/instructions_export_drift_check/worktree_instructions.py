@@ -55,7 +55,10 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
         try:
             common_dir = _git(run, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
         except _GitError as error:
-            unchecked.append(f"{worktree} (not a git worktree: {error})")
+            if (worktree / ".git").exists():  # a real worktree git can't read (broken gitdir, dubious ownership, timeout)
+                errors.append(f"{worktree} ({error})")
+            else:
+                unchecked.append(f"{worktree} (not a git worktree: {error})")
             continue
         try:
             if common_dir not in fetched:

@@ -505,3 +505,29 @@ def test_post_new_without_apply_is_not_a_dry_run(tmp_path, capsys):
     assert (code, out["dry_run"], out["changed"], len(out["posted"])) == (1, False, True, 2)
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), [], capsys)
     assert (out["dry_run"], out["changed"]) == (True, False)
+
+
+def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
+    broken = tmp_path / "NN-worktrees" / "broken"
+    broken.mkdir(parents=True)
+    (broken / ".git").write_text("gitdir: /nowhere/.git/worktrees/broken\n")
+    findings, unchecked, errors = find_behind_worktrees(tmp_path / "NN-worktrees", subprocess.run, MAIN_CHANGED)
+    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "broken (git rev-parse exited" in errors[0]
+
+
+def test_post_new_posts_check_errors_once(tmp_path, capsys):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+
+    paths = _post_paths(tmp_path)
+
+    def masters(repo_root, masters_paths, docs_account, run):
+        raise PlainTextMastersError("pending suggestions")
+
+    for posts in (1, 0):
+        fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+        code, _out = _run(paths, fake, ["--apply", "--post-new"], capsys, masters_check=masters)
+        assert code == 2 and len(_posts(fake)) == posts
+    first = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    paths.seen_file.unlink()
+    _run(paths, first, ["--apply", "--post-new"], capsys, masters_check=masters)
+    assert "Check error: plain_text_masters_export --check failed" in _posts(first)[0][-1]

@@ -339,10 +339,13 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 
 def post_new_findings(result: dict[str, Any], paths: DriftPaths, docs_account: str, run: Runner, now: datetime) -> list[str]:
-    """Post findings not seen within SEEN_KEEP (and not fixed by --apply) to maintenance-manager; return their keys."""
+    """Post findings not seen within SEEN_KEEP (and not fixed by --apply), and the check's own errors, to
+    maintenance-manager; return their keys."""
     seen = read_seen(paths.seen_file, now)
-    pairs = [(finding, reason) for finding, reason in zip(result["findings"], result["reasons"], strict=False) if finding.get("file") not in result["fixed"]]
-    new = [(finding_key(finding), reason) for finding, reason in pairs if finding_key(finding) not in seen]
+    findings = result["findings"]
+    keyed = [(finding_key(finding), reason) for finding, reason in zip(findings, result["reasons"], strict=False) if finding.get("file") not in result["fixed"]]
+    keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(findings) :]]
+    new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
         lines = [f"New instructions drift ({len(new)}); route each to its owner:"] + [f"- {reason}" for _, reason in new]
         config = json.loads(paths.config.read_text(encoding="utf-8"))
