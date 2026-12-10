@@ -16,7 +16,7 @@ except the review itself:
      from the code_review recipe's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
      first), so a PR can't change its own reviewer's rules, PRs in other repos (nedsnodes/nn-gdocs) get NN's rules,
      and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
-     refuses to run unless its own code and brief match origin/main.
+     refuses to run unless the NN code it runs from (src/nn) matches origin/main.
   4. Run the mini-agent (NN Mini-Agent__hld) with the brief in pull_request_mini_agent_review__prompt.md, and check
      its answer against the answer shape before acting on it.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
@@ -86,12 +86,9 @@ PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
 PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
-# This tool's verdict gates merging, so it posts only when its own code and brief are main's: a PR can't review itself
-# with an edited reviewer by running the tool from its own branch.
-PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES = {
-    "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review.py": Path(__file__),
-    "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md": PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
-}
+# This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
+# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer.
+PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
 HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -218,6 +215,24 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, mo
     return "\n".join(lines)
 
 
+def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: Path, ref: str) -> None:
+    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref."""
+    source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
+    try:
+        proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PullRequestMiniAgentReviewError(f"could not compare {nn_dir}/{source} with {ref}: {exc}; nothing was run or posted") from exc
+    untracked = run_command(runner, ["git", "-C", str(nn_dir), "ls-files", "--others", "--exclude-standard", "--", source]).stdout.strip()
+    if proc.returncode not in (0, 1):
+        raise PullRequestMiniAgentReviewError(f"could not compare {nn_dir}/{source} with {ref}: {proc.stderr.strip()[:300]}; nothing was run or posted")
+    if proc.returncode == 1 or untracked:
+        raise PullRequestMiniAgentReviewError(
+            f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
+            "posted. Run it with main's code from your worktree: git -C ~/NN pull --ff-only, then uv run --project ~/NN python -m "
+            "nn.pull_requests.pull_request_mini_agent_review NUMBER --gdocs-account ACCOUNT"
+        )
+
+
 def find_pull_request_author_agent(branch: str) -> str:
     """The named agent that owns a branch AGENT/TASK; nn-leader when the branch has no agent prefix."""
     prefix = branch.split("/", 1)[0]
@@ -322,15 +337,7 @@ def review_pull_request_with_mini_agent(
                 f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
                 "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
             ) from exc
-        own_dir = Path(tmp) / "own"
-        own_dir.mkdir()
-        extract_git_tree(runner, nn_dir, pack_ref, own_dir, list(PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES))
-        differing = [rel for rel, local in PULL_REQUEST_MINI_AGENT_REVIEW_OWN_FILES.items() if (own_dir / rel).read_bytes() != local.read_bytes()]
-        if differing:
-            raise PullRequestMiniAgentReviewError(
-                f"this copy of the tool differs from {pack_ref} ({', '.join(differing)}), and its verdict gates merging; nothing was run "
-                f"or posted. Run it from an up-to-date checkout of main: cd ~/NN && git pull --ff-only, then run this again there"
-            )
+        check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, pack_ref)
         extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
         try:
             recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)

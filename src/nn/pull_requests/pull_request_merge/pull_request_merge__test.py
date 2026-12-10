@@ -469,3 +469,21 @@ def test_failed_changed_file_lookup_prevents_merge():
     assert result.output_state == "error"
     assert "/files?" in result.reasons[0]
     assert not any("PUT" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".agents/skills/merge/SKILL.md",
+        "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+        "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json",
+        "src/nn/mini_agents/mini_agent_start/mini_agent_start.py",
+        "src/nn/github_tokens/github_token_mint/github_token_mint.py",
+    ],
+)
+def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
+    # nn-review1's approval is the only one that counts, so weakening the reviewer needs nedlern's approval too.
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
+    assert result.output_state == "blocked" and "nedlern must approve head" in result.reasons[0] and path in result.reasons[0]

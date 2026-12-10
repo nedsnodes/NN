@@ -41,7 +41,17 @@ from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, Gi
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
-GATE_FILE_PREFIXES = (".github/", "src/nn/pull_requests/pull_request_merge/")
+# Changes here need nedlern's approval too: the merge tool, CI, the merge skill, and the review tool whose approval is
+# the only one that counts, with the mini-agent runner, recipe and token minter it depends on.
+GATE_FILE_PREFIXES = (
+    ".github/",
+    ".agents/skills/merge/",
+    "src/nn/pull_requests/pull_request_merge/",
+    "src/nn/pull_requests/pull_request_mini_agent_review/",
+    "src/nn/mini_agents/code_review/",
+    "src/nn/mini_agents/mini_agent_start/",
+    "src/nn/github_tokens/",
+)
 # The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
