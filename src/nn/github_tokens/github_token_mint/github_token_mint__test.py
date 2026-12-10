@@ -464,3 +464,10 @@ def test_cli_parses_permissions_and_repositories(tmp_path):
 def test_module_run_directly_points_at_the_package():
     completed = subprocess.run([sys.executable, mint.__file__], check=False, capture_output=True, text=True, env={**os.environ, "PYTHONSAFEPATH": "1"})
     assert completed.returncode == 2 and "Run the package instead: uv run --project ~/NN python -m nn.github_tokens.github_token_mint" in completed.stderr
+
+
+def test_parser_error_names_the_tool(capsys):
+    with pytest.raises(SystemExit) as raised:
+        mint.build_github_token_mint_parser().parse_args(["nn-tools", "--bogus"])
+    assert raised.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1].startswith("github_token_mint: error: ")

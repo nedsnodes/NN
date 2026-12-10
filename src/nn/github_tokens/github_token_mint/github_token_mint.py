@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.agent_sessions.agent_session_fork import GITHUB_CREDENTIAL_VARIABLES
+from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 
 GITHUB_TOKEN_MINT_TOOL_NAME = "github_token_mint"
 GITHUB_TOKEN_MINT_COMMAND = "uv run --project ~/NN python -m nn.github_tokens.github_token_mint"
@@ -349,7 +349,7 @@ def parse_permissions(text: str) -> dict[str, str]:
 
 def build_github_token_mint_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=GITHUB_TOKEN_MINT_COMMAND,
+        prog=GITHUB_TOKEN_MINT_TOOL_NAME,
         usage=f"{GITHUB_TOKEN_MINT_COMMAND} ROLE [--repos R,...] [--permissions NAME=LEVEL,...] [--cache-file PATH] [-- COMMAND ...]",
         description=(
             "Mint a one-hour GitHub App installation token for ROLE and run COMMAND (everything after --) with it as GH_TOKEN (any other GitHub token "
