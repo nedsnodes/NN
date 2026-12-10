@@ -321,7 +321,8 @@ def test_a_compacted_fresh_build_fails_loudly_without_rebuilding_in_a_loop(paths
     assert refresh(paths, run) == 2
     assert "passes its auto-compact window" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
     assert ask(paths, run, "Which exit codes?") == 2
-    assert "search the docs yourself" in last_json(capsys)["reasons"][0].lower() and len(run.calls) == 1
+    reason = last_json(capsys)["reasons"][0]
+    assert "passes its auto-compact window" in reason and "search the docs yourself" in reason.lower() and len(run.calls) == 1
 
 
 def test_a_compacted_fresh_build_recovers_when_the_corpus_changes(paths, capsys):
