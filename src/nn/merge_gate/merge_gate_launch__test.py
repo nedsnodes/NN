@@ -199,3 +199,20 @@ def test_failed_uv_sync_removes_the_worktree_it_added(tmp_path, capsys):
     removes = [c for c, _ in runner.calls if c[3:5] == ["worktree", "remove"]]
     assert len(removes) == 1
     assert "couldn't uv sync" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_unreadable_claude_login_is_an_error(tmp_path, capsys):
+    token = tmp_path / launch.MERGE_GATE_CLAUDE_TOKEN_FILE
+    token.parent.mkdir(parents=True)
+    token.write_text("oauth")
+    token.chmod(0)  # unreadable
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
+    assert runner.calls == []
+    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_failed_worktree_removal_warns_but_keeps_the_tools_exit_code(tmp_path, capsys):
+    runner = FakeRunner(fail_on="remove")
+    assert run(tmp_path, ["merge", "5"], runner) == 0
+    assert "merge_gate_launch: warning: couldn't remove" in capsys.readouterr().err

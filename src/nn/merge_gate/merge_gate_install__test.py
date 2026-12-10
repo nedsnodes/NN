@@ -272,3 +272,35 @@ def test_cli_refuses_a_root_caller(capsys, monkeypatch):
     monkeypatch.setenv("SUDO_USER", "root")
     assert install.run_merge_gate_install_cli([]) == 2
     assert "SUDO_USER" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_visudo_that_cannot_run_installs_nothing(tmp_path):
+    def runner(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    installer = build_installer(tmp_path, FakeSystem())
+    installer.runner = runner
+    with pytest.raises(install.MergeGateInstallError, match="couldn't run visudo -cf: TimeoutExpired; nothing was installed"):
+        installer.install_sudoers()
+    assert list((tmp_path / "sudoers.d").iterdir()) == []
+
+
+def test_missing_binary_to_copy_is_an_error(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem(), user_present=True)
+    (tmp_path / "caller" / ".local" / "bin" / "claude").unlink()
+    with pytest.raises(install.MergeGateInstallError, match="agentuser has no claude in ~/.local/bin to copy"):
+        installer.install()
+
+
+def test_copy_that_does_not_match_stops_and_keeps_the_original(tmp_path):
+    def corrupting(cmd, **kwargs):
+        done = FakeSystem()(cmd, **kwargs)
+        if cmd[0] == "install" and "-d" not in cmd:
+            Path(cmd[-1]).write_text("corrupted")
+        return done
+
+    installer = build_installer(tmp_path, FakeSystem())
+    installer.runner = corrupting
+    with pytest.raises(install.MergeGateInstallError, match="doesn't match .* after copying; the original is untouched"):
+        installer.copy_keys()
+    assert (install.find_merge_gate_key_folder(tmp_path / "caller") / "nn-merge.pem").read_text() == "secret nn-merge.pem"
