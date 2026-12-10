@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
+from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -138,7 +139,20 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
     approvers = [login for login, review in latest.items() if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head]
-    if REVIEW_APPROVER_LOGIN not in approvers:
+    if REVIEW_APPROVER_LOGIN in approvers:
+        # The approval covers the diff against the base it names; a retargeted PR (a stacked PR moved onto main)
+        # brings in commits it never saw, though its head is unchanged.
+        marker = parse_pull_request_mini_agent_review_marker(latest[REVIEW_APPROVER_LOGIN].get("body"))
+        base = pr["base"]["ref"]
+        if marker is None:
+            problem = "has no readable marker on its last line"
+        elif marker[1] != base:
+            problem = f"was made against {marker[1]}, not the current base {base}"
+        elif marker != (head, base, "approve"):
+            problem = "has a marker naming another commit or verdict"
+        if marker != (head, base, "approve"):
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval {problem}: run pull_request_mini_agent_review on the head {head[:7]}")
+    else:
         review = latest.get(REVIEW_APPROVER_LOGIN)
         if review is not None and review["state"] == "APPROVED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}")

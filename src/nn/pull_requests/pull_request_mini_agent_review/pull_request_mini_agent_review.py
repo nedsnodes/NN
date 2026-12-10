@@ -21,8 +21,9 @@ except the review itself:
      its answer against the answer shape before acting on it.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
      or REQUEST_CHANGES. pull_request_merge counts only nn-review1[bot]'s approval of the head commit (the user,
-     2026-12-10), so this verdict is the one that lets a PR merge. Its body ends with a marker naming the commit and
-     verdict, which step 1 reads.
+     2026-12-10), so this verdict is the one that lets a PR merge. Its body's last line is a marker naming the
+     commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
+     retargeted PR has a new diff, so it needs a new review.
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
      part (code-review-manager/TASK goes to code-review-manager). Skip it when --repo-dir has the PR's branch
      checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
@@ -92,7 +93,10 @@ PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 # (AGENTS.md and the runbooks it lists) are deliberately not gate files: the pack always comes from origin/main, so a PR
 # can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
 PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
-PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(r"<!-- pull_request_mini_agent_review sha=([0-9a-f]{40}) verdict=(approve|request_changes) -->")
+PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX = "<!-- pull_request_mini_agent_review sha="
+PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
+    re.escape(PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) base=(\S+) verdict=(approve|request_changes) -->"
+)
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
 HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -145,8 +149,18 @@ def run_command(
     return proc
 
 
-def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str) -> str | None:
-    """The verdict of this tool's latest standing review of head_sha, from its body marker, or None if there is none.
+def parse_pull_request_mini_agent_review_marker(body: str | None) -> tuple[str, str, str] | None:
+    """(sha, base, verdict) from the marker on a review body's last line, or None if that line isn't one.
+
+    Only the last line counts: the tool always writes the marker there, after the mini-agent's text, so a marker
+    the PR's text talked the mini-agent into quoting can't stand in for it."""
+    lines = (body or "").rstrip().splitlines()
+    match = PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN.fullmatch(lines[-1].strip()) if lines else None
+    return (match[1], match[2], match[3]) if match else None
+
+
+def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
+    """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none.
 
     Only nn-review1[bot]'s approvals and change requests count: a marker in anyone else's review, in a comment, or in a
     dismissed review would otherwise stop the tool from posting the approval pull_request_merge needs."""
@@ -157,9 +171,9 @@ def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: s
             continue
         if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
             continue
-        for sha, found in PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN.findall(review.get("body") or ""):
-            if sha == head_sha:
-                verdict = found
+        marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
+        if marker and marker[:2] == (head_sha, base_ref):
+            verdict = marker[2]
     return verdict
 
 
@@ -190,7 +204,7 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
     return problems
 
 
-def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, model: str, scrub: list[str]) -> str:
+def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) removed."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
 
@@ -214,7 +228,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, *, mo
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
         f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit is the one pull_request_merge counts._"
     )
-    lines.append(f"<!-- pull_request_mini_agent_review sha={head_sha} verdict={answer['output_state']} -->")
+    lines.append(f"{PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)
 
 
@@ -330,10 +344,10 @@ def review_pull_request_with_mini_agent(
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
-    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha)
+    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref)
     if prior:
         result.output_state = prior
-        result.reasons.append(f"head {head_sha[:7]} already has this tool's review ({prior}); push a new commit to review again")
+        result.reasons.append(f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}); push a new commit to review again")
         return result
 
     base = f"origin/{base_ref}"
@@ -436,7 +450,7 @@ def review_pull_request_with_mini_agent(
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, model=recipe.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer, head_sha, base_ref, model=recipe.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review

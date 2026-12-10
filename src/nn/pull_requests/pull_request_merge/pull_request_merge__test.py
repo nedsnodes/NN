@@ -30,11 +30,16 @@ def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
 BOT = "nn-review1[bot]"
 
 
-def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR"):
+def marker(sha=HEAD, base="main", verdict="approve"):
+    return f"<!-- pull_request_mini_agent_review sha={sha} base={base} verdict={verdict} -->"
+
+
+def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR", body=None):
     user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
     if login.endswith("[bot]"):
         association = "NONE"  # GitHub gives an App's review no repo association
-    return {"user": user, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association}
+        body = f"**Mini-agent first review.**\n\n{marker(commit)}" if body is None else body
+    return {"user": user, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association, "body": body or ""}
 
 
 def check(name="lint-and-test", status="completed", conclusion="success"):
@@ -43,6 +48,22 @@ def check(name="lint-and-test", status="completed", conclusion="success"):
 
 def test_approved_by_the_review_app_with_green_checks_is_ready():
     assert find_merge_blockers(pr(), [review(BOT, "APPROVED")], [check()]) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (f"ok\n{marker(base='agent-ops-manager/stack-base')}", "approval was made against agent-ops-manager/stack-base, not the current base main"),
+        ("ok, no marker", "approval has no readable marker"),
+        (f"quoted {marker()} in the summary\n_footer_", "approval has no readable marker"),
+        (f"ok\n{marker(sha='c' * 40)}", "naming another commit or verdict"),
+        (f"ok\n{marker(verdict='request_changes')}", "naming another commit or verdict"),
+    ],
+)
+def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expected):
+    """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
+    blockers = find_merge_blockers(pr(), [review(BOT, "APPROVED", body=body)], [check()])
+    assert len(blockers) == 1 and expected in blockers[0] and "run pull_request_mini_agent_review" in blockers[0]
 
 
 @pytest.mark.parametrize(
