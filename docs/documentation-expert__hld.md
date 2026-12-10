@@ -1,4 +1,4 @@
-Index: [NN Documentation\_\_hld](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Documentation\_\_hld](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Experiments\_\_hld](./experiments__hld.md)
 
@@ -124,13 +124,13 @@ The model is Opus 5.5, chosen by that test (section 8). It answered every graded
 
 ## 9. How Agents Use It
 
-- AGENTS.md gets one row in its router table: "Before you search the docs for a rule or a definition, ask documentation-expert: uv run --project \~/NN python -m nn.documentation\_expert.documentation\_expert\_ask "QUESTION"". It is proposed as a Suggested Edit on its source doc.
+- AGENTS.md has one row in its router table, sending an agent that is about to look up a rule, a definition or where something is written to documentation-expert first, with the command above, the one-question rule and the meaning of exits 1 and 2.
 - A skill comes only if one line proves not to be enough.
 - The expert answers from the docs. It never decides a question the docs leave open; that is the owning agent's or the user's to decide.
 
 ## 10. Other System Experts
 
-The user plans "similar systems experts" for other systems. Each is the same machinery with three inputs:
+The user plans "similar systems experts" for other systems (#aspirational: none is built yet). Each is the same machinery with three inputs:
 
 1. A corpus: a list of globs on origin/main, for example src/nn/gdocs/\*\* and its HLD for a gdocs expert.
 2. A system prompt naming the system and its boundaries.

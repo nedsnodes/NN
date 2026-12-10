@@ -1,10 +1,10 @@
-Index: [NN Home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Naming Rules](./naming-rules.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Enforcement Ladder](./enforcement-ladder.md)
+Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Naming Rules](./naming-rules.md) · NN Code Review\_\_runbook
 
 ---
 
-Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), names ([NN Naming Rules](./naming-rules.md)), and which rung a rule belongs on ([NN Enforcement Ladder](./enforcement-ladder.md)).
+Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), and names (NN Naming Rules).
 
 ## 1. Tool or meta-tool
 

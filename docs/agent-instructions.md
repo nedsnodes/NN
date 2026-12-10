@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Agents Roster](./named-agents-roster.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)
 
@@ -25,12 +25,12 @@ A task file survives context compaction because the agent can re-read it, and ed
 ## 3. Rules That Apply to All Kinds
 
 - Write for a fresh reader: an instruction must not depend on context the agent will not have (see [NN Goals](./goals.md) › NN Principles).
-- Prefer enforcement over prose: if an instruction is a do-or-don't rule that keeps being broken, move it up the [NN Enforcement Ladder](./enforcement-ladder.md).
+- Prefer enforcement over prose: if an instruction is a do-or-don't rule that keeps being broken, enforce it in code instead (structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose).
 - Opening briefs to another agent get a fast cold-read (see [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)).
 
 ## 4. Keep AGENTS.md Lean
 
-- Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a meta-tool node or a DIC hook (see [NN Enforcement Ladder](./enforcement-ladder.md)). [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).
+- Everything in AGENTS.md (and CLAUDE.md) is loaded on every turn, so every line has a permanent token cost. Keep only the bare minimum of always-on invariants, plus a short router table of the form "Before you do X, read Y". Rules leave AGENTS.md as they are mechanized, one step at a time: a router row becomes a skill, and a skill becomes a meta-tool node or a DIC hook. [NN Glossary](./glossary.md) and [NN Naming Rules](./naming-rules.md) are fundamental enough to be always-on, as a one-line pointer rather than copied content. An instruction file drafted in Google Docs gets an extra scrub when it is exported to Git: no header, no #aspirational parts, no designer-only text (see [NN Documentation\_\_hld](./documentation__hld.md) › Exporting Instruction Files).
 - \## 5. Every Instruction Has a Google Doc Master
 - The user, 2026-12-08: "if there are local Claudes or per named agent instructions or prompts or whatever, those should all be GDocs that I can review. I think they can all be editable. I will, if I need to check them, I can check them at my leisure, and if I decide I want to change them from edit to suggest, I will do that, but they can all start off as editable."
 - The user, 2026-12-09: "All agent initial instruction files should be gdocs in the gdoc graph that we all can read." So each master is linked from this section, not only named.
@@ -40,5 +40,5 @@ A task file survives context compaction because the agent can re-read it, and ed
 - ned-box's \~/.claude/CLAUDE.md: NN ned-box Claude CLAUDE.md\_\_instructions (Drive only).
 - agy's \~/.gemini/config/GEMINI.md, which Antigravity loads at start together with \~/.gemini/config/AGENTS.md (a symlink to the Mac's \~/NN/AGENTS.md, so its master is the AGENTS.md line below; agy checked both on 2026-12-09): NN agy GEMINI.md\_\_instructions (Drive only).
 - The Mac's \~/.codex/AGENTS.md (codex): NN Mac Codex AGENTS.md\_\_instructions (Drive only).
-- AGENTS.md: [NN AGENTS.md (Draft)](../AGENTS.md) (#suggest, exported to Git).
-- Still in Git only, to be mirrored or exported from Drive next: the \_\_prompt.md files (pull\_request\_mini\_agent\_review, public\_name\_vetting) and the skills in \~/NN/.claude/skills and \~/NN/.agents/skills.
+- AGENTS.md: [NN AGENTS.md](../AGENTS.md) (#suggest, exported to Git).
+- The mini-agent prompts and skills have plain-text masters: below the doc's header rule is the file's exact source, not formatted text, because Markdown import and export would break a skill's YAML front matter and code fences. plain\_text\_masters\_export writes them into the repo (accepted text only), and the change reaches main through a reviewed PR; a merge skill change also needs the user's GitHub approval. Masters: NN merge SKILL.md\_\_instructions (Drive only), NN cold-read SKILL.md\_\_instructions (Drive only), NN pull\_request\_mini\_agent\_review\_\_prompt (Drive only), NN public\_name\_vetting\_\_prompt (Drive only), NN cold\_read\_\_answer\_format\_\_prompt (Drive only), NN cold\_read\_\_defect\_hunt\_\_prompt (Drive only), NN cold\_read\_\_fast\_clarify\_\_prompt (Drive only) and NN failed\_calls\_digest\_\_prompt (Drive only). Only the experiments/cold\_read\_prompt\_ab arm prompts stay in Git, as a finished experiment's fixed inputs.

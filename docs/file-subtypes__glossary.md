@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
+**Index:** [NN Home](./README.md) *(exports to `docs/file-subtypes__glossary.md` in Git)* · `Owner: documentation-manager` · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: 2026-12-04 · `#last-full-review`: 2026-12-04 **Related:** [NN Glossary\_\_hld](./glossary__hld.md) · [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)
 
 ---
 

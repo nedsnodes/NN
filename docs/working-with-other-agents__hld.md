@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/working-with-other-agents\_\_hld.md) · Owner: tools-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/working-with-other-agents\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Code Review\_\_runbook](./code-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Named Agents Roster](./named-agents-roster.md) · [NN Setup Checklist](./setup-checklist.md)
 

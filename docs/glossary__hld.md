@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/glossary\_\_hld.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/glossary\_\_hld.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Builds: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Skills List](./skills-list.md) · [NN Tools List](./tools-list.md)
 
@@ -48,7 +48,7 @@ When it is unclear which system a term belongs to, propose one and say why. Put 
 
 - Name the term by [NN Naming Rules](./naming-rules.md), so it is unique for grep and clear to a fresh reader. Put a weak or conflicting name on [NN Weak Names](./weak-names.md).
 - 30/60 rule (user, 2026-12-09): if a term's complete definition or rule fits in under 60 words, it may sit in the glossary. Otherwise the entry gives a correct summary of under 30 words, not an oversimplified one, and ends "See \<link\>" to the page that holds the full rule. Build on other defined terms where that helps, but never define two terms in terms of each other. A glossary defines terms; rules longer than that belong in an HLD or runbook.
-- When no page holds a term's full rule yet, write that page (or a section of an HLD) first; never cut the only copy down to a summary. Examples of such pages: [NN Root Cause](./root-cause.md), [NN Enforcement Ladder](./enforcement-ladder.md), [NN Citations](./citations.md), NN Agent Instructions.
+- When no page holds a term's full rule yet, write that page (or a section of an HLD) first; never cut the only copy down to a summary. Examples of such pages: [NN Root Cause](./root-cause.md), [NN Citations](./citations.md), NN Agent Instructions.
 - Alternate names go in parentheses after the term, and appear nowhere else.
 
 ## Gotchas

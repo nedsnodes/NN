@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/project-and-agent-state\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/project-and-agent-state\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Skills List](./skills-list.md) · [NN Documentation\_\_hld](./documentation__hld.md)
 
@@ -18,7 +18,7 @@ The user, 2026-12-08: "if I stop this agent and then brought up a new agent, I c
 
 ## 3. The Checkpoint Doc
 
-Each named agent keeps one checkpoint doc, a Drive working doc named "NN AGENT-NAME\_\_checkpoint" (for example "NN claude\_\_checkpoint"); named\_agent\_create creates it with the agent (Status: parked, cursor at the newest scratchpad entry). The agent saves a checkpoint by rewriting the doc (never appending): at the end of each round of work, before a compaction, before a handoff, and when its context passes about half the window. It opens with a freshness line (Last updated: YYYY-MM-DD HH:MM PST · Session: HARNESS/SESSION-ID · Context: about N tokens), so a restoring agent knows how stale the checkpoint is. Then it holds these sections, in this order, and stays under about two pages:
+Each named agent keeps one checkpoint doc, a Drive working doc named "NN AGENT-NAME\_\_checkpoint" (for example "NN claude\_\_checkpoint"); named\_agent\_create creates it with the agent (Status: parked, cursor at the newest scratchpad entry). The agent saves a checkpoint by rewriting the doc (never appending): at the end of each round of work, before a compaction, before a handoff, and when its context passes 33% of the window (90% for -expert agents), which named\_agent\_context\_handoff\_hook reminds it of. It opens with a freshness line (Last updated: YYYY-MM-DD HH:MM PST · Session: HARNESS/SESSION-ID · Context: about N tokens), so a restoring agent knows how stale the checkpoint is. Then it holds these sections, in this order, and stays under about two pages:
 
 1. What the human wants now, in one paragraph.
 2. Active threads: each with its status, its next step and who it's waiting on.
@@ -68,7 +68,7 @@ The user, 2026-12-08: memories "typically really need to be part of project stat
 
 Rule: a harness memory (Claude Code's memory files; agy's Knowledge Items under \~/.gemini/antigravity/knowledge/ and its global GEMINI.md and rules under \~/.gemini/; or any harness's equivalent) never holds project knowledge. When an agent learns something worth keeping, it suggests it into the project doc where a naive agent would look, so the human vets it; the memory keeps at most a one-line pointer to that doc. A rule about how the human likes to work belongs in AGENTS.md, where every agent sees it, not in one agent's memory.
 
-Evidence from claude's own memories on 2026-12-08: of 7 memory files, 5 held rulings or facts that no project doc stated, and one contradicted AGENTS.md. The memory said agents may merge when agy and claude agree (The user's 2026-12-04 ruling); AGENTS.md said "never merge unilaterally". Four are now suggested into their home docs (NN AGENTS.md (Draft) holds two of them, plus NN Naming Rules and NN Working with Other Agents\_\_hld); the fifth, the per-agent GitHub accounts, waits on the user's ruling.
+Evidence from claude's own memories on 2026-12-08: of 7 memory files, 5 held rulings or facts that no project doc stated, and one contradicted AGENTS.md. The memory said agents may merge when agy and claude agree (The user's 2026-12-04 ruling); AGENTS.md said "never merge unilaterally". Four are now suggested into their home docs (NN AGENTS.md holds two of them, plus NN Naming Rules and NN Working with Other Agents\_\_hld); the fifth, the per-agent GitHub accounts, waits on the user's ruling.
 
 Mechanism (#aspirational): a memory-audit meta-tool compares each memory file with project state, proposes a suggestion for anything not yet there, and flags memories that contradict a doc.
 
@@ -82,4 +82,4 @@ Mechanism (#aspirational): a meta-tool that reads the harness task list when the
 
 ## 8. Open Questions
 
-Open question (#open-question): should a /handoff skill write the doc (NN Skills List has one), and should a hook remind the agent to save a checkpoint? Proposed design (#aspirational): checkpoint docs live in Drive, as working docs. The user can read and comment on them there, and they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo. Saving a checkpoint rewrites the whole doc, which needs a replace-all write in nn-gdocs, or the content bridge (NN Google Docs Content Bridge\_\_hld).
+Settled: checkpoint docs live in Drive, as working docs, and named\_agent\_context\_handoff\_hook reminds a named agent to hand off once its context passes 33%. The user can read and comment on them there, and they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo. Saving a checkpoint rewrites the whole doc with nn-gdocs replace-all, or later with the content bridge (NN Google Docs Content Bridge\_\_hld). Open question (#open-question): should a /handoff skill write the doc (NN Skills List has one)?

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Experiments\_\_hld](./experiments__hld.md) · [NN Agent Tasks\_\_hld](./agent-tasks__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md)
 

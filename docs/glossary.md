@@ -104,7 +104,7 @@ Project-terms shared across systems.
 
 | Term | Meaning in NN |
 | --- | --- |
-| cold-read | A prose review by a genuinely fresh session that catches missing context, undefined terms, contradictions and broken paths. Policy: [NN Prose Review\_\_runbook](./prose-review__runbook.md). Mechanics: [NN How to Do a Cold Read](./prose-review__runbook.md). The /cold-read skill will automate it. |
+| cold-read | A prose review by a genuinely fresh session that catches missing context, undefined terms, contradictions and broken paths. Policy: [NN Prose Review\_\_runbook](./prose-review__runbook.md). The /cold-read skill will automate it. |
 | cold-read-cell | In the /cold-read skill, a step executed by one warm-agent reviewer processing its agent-instructions. |
 | cold-read-record | The folder holding a cold-read run's reports. |
 | cold-read-target | The documents being cold-read. |

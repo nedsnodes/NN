@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/agent-tasks\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/agent-tasks\_\_hld.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Goals](./goals.md) · [NN Glossary](./glossary.md) · [NN User Tasks\_\_runbook](./user-tasks__runbook.md) · [NN Experiments\_\_hld](./experiments__hld.md) · [NN Test Systems\_\_hld](./test-systems__hld.md) · [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Root Cause](./root-cause.md)
 
@@ -42,7 +42,7 @@ Every task moves through these $states in order. Any state can end in $agent\_ta
 
 Vetting comes after testing because nothing can be judged good or bad until it actually works; many tasks fail the ratio during testing and never need vetting at all.
 
-Small, obviously cheap tasks skip stages, so the gate never costs more than it saves. A task may go straight from $agent\_task\_priced to $agent\_task\_done, relying on the normal review, when all three hold: it is reversible from Git or Drive history; its cost line is small and its benefit is plain on reading (a typo, a broken link, a one-line rule clarification); and a test would cost more than being wrong. A task with nothing to measure skips $agent\_task\_tested and $agent\_task\_vetted. Pricing is never skipped, but for these tasks it is one line. Hard stops (defined in NN AGENTS.md (Draft)) still wait for the user at any state.
+Small, obviously cheap tasks skip stages, so the gate never costs more than it saves. A task may go straight from $agent\_task\_priced to $agent\_task\_done, relying on the normal review, when all three hold: it is reversible from Git or Drive history; its cost line is small and its benefit is plain on reading (a typo, a broken link, a one-line rule clarification); and a test would cost more than being wrong. A task with nothing to measure skips $agent\_task\_tested and $agent\_task\_vetted. Pricing is never skipped, but for these tasks it is one line. Hard stops (defined in NN AGENTS.md) still wait for the user at any state.
 
 ## 4. Prioritization
 

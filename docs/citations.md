@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Naming Rules](./naming-rules.md)
 
@@ -41,7 +41,7 @@ Line numbers drift with every edit, so prefer the nearest section heading or anc
 - Code, step 2 (resolve): look each one up (gh for PR and GHI titles and URLs, git log for a commit's subject line, the Drive API for a doc's title) and rewrite it in the format in section 2.
 - Prompt, only when code can't decide: which repo a bare #123 belongs to, whether a hex string is really a commit, and whether a number is a citation at all ("3 docs" is not).
 - Code, step 3 (verify): run step 1 again on the rewritten text and report $pass (the text had no bare citations), $fixed (every bare citation was rewritten, so a hook replaces the text and the agent sees the diff) or $needs\_human (something it couldn't identify for certain).
-- Where it runs: in each CLI's pre-send or pre-tool hook (Claude Code, Codex and agy), and as a CI check on PR titles, PR bodies and commit messages. That is rung 3 of the NN Enforcement Ladder: a block that hands the agent the corrected text.
+- Where it runs: in each CLI's pre-send or pre-tool hook (Claude Code, Codex and agy), and as a CI check on PR titles, PR bodies and commit messages. That is a block that hands the agent the corrected text.
 - Why build it first: it's small, every agent needs it today (agents still slip into bare numbers), and it exercises the whole meta-tool pattern, including a CPC step (code, then a prompt, then code) that returns one schema-checked $state. Its tests come straight from real slips.
 
 Reference (obsolete v1, for history only): ID-type in the [nedsnodes glossary](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-glossary.md)

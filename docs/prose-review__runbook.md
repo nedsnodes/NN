@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) (this doc exports to docs/prose-review\_\_runbook.md) · Owner: prose-review-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Tags\_\_glossary](./tags__glossary.md) *(Pure prose playbook for now; convert to a meta-tool once settled.)*
+**Index:** [NN Home](./README.md) (this doc exports to docs/prose-review\_\_runbook.md) · Owner: prose-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Tags\_\_glossary](./tags__glossary.md) *(Pure prose playbook for now; convert to a meta-tool once settled.)*
 
 ---
 

@@ -1,10 +1,10 @@
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/github-identities-and-permissions.md`)* · `Owner: security-manager` · `Status: #placeholder · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Named Agents Roster](./named-agents-roster.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN Setup Checklist](./setup-checklist.md) · [Enforcement Ladder](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-enforcement-ladder.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/github-identities-and-permissions.md`)* · `Owner: security-manager` · `Status: #aspirational · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Named Agents Roster](./named-agents-roster.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN Setup Checklist](./setup-checklist.md)
 
 ---
 
-## 1. Security Model: [Rung 1](./enforcement-ladder.md) Separation of Duties
+## 1. Security Model: Separation of Duties
 
-GitHub prevents an account from approving its own PR. Assigning separate GitHub accounts per host/tool enforces **separation of duties (author vs. reviewer vs. merger)** at [Rung 1](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-enforcement-ladder.md) (external platform controls), rather than relying on prompt rules alone.
+GitHub prevents an account from approving its own PR. Assigning separate GitHub accounts per host/tool enforces **separation of duties (author vs. reviewer vs.** merger) through external platform controls, rather than relying on prompt rules alone.
 
 **Critical GitHub permission boundary (roles alone are NOT enough):**
 
