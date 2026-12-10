@@ -2,13 +2,10 @@
   "files": {
     "docs/README.md": {
       "applied_suggestion_ids": [
-        "suggest.5zug2ce4u3zg",
-        "suggest.8g2wkzkoy1ga",
-        "suggest.cjr4ud3nhtxl",
+        "suggest.86k3dyhefo6a",
+        "suggest.hdml2vhpbl8u",
         "suggest.nb9kcxnz1lyo",
-        "suggest.pmcyhm7lajw4",
-        "suggest.rixaovrx5ww8",
-        "suggest.uoswaknf758d"
+        "suggest.pmcyhm7lajw4"
       ]
     },
     "docs/agent-instructions.md": {
@@ -52,16 +49,10 @@
     },
     "docs/documentation__hld.md": {
       "applied_suggestion_ids": [
-        "suggest.5kw9148rfgg",
         "suggest.a42tktayl5hy",
-        "suggest.l06k4znjfa8r",
         "suggest.l5gzz4kywlab",
-        "suggest.ljjehv1i5we7",
         "suggest.md9nezcpddtx"
       ]
-    },
-    "docs/enforcement-ladder.md": {
-      "applied_suggestion_ids": []
     },
     "docs/experiments__hld.md": {
       "applied_suggestion_ids": [
@@ -101,7 +92,6 @@
         "suggest.5vvld39emamk",
         "suggest.9bjxcbjltwdo",
         "suggest.9j0pzlhvduke",
-        "suggest.a8ngfkgvq0ot",
         "suggest.apuja9h0o54d",
         "suggest.ay06mf833znb",
         "suggest.bietg49hwqhe",
@@ -124,6 +114,7 @@
         "suggest.r01siuzhxy5g",
         "suggest.rqleawavfsm6",
         "suggest.u3h5z3b4lii6",
+        "suggest.ujj5f8wjz5q3",
         "suggest.uxeisg1kraq4",
         "suggest.veikcz4xmwra",
         "suggest.vfu6np8iztoy",
@@ -136,6 +127,7 @@
     },
     "docs/goals.md": {
       "applied_suggestion_ids": [
+        "suggest.3jiacok1nol7",
         "suggest.54massyko2o1",
         "suggest.6akhylok3rpa",
         "suggest.ji1dt17op839",
@@ -147,10 +139,15 @@
     },
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
+        "suggest.36bal1gwsh67",
         "suggest.36k5pgblsijz",
+        "suggest.9d85hw86muzx",
         "suggest.c1430m6raxvp",
         "suggest.etmmb62n9ot7",
-        "suggest.oerq3wcvb7ld"
+        "suggest.igcbd0kpzdmn",
+        "suggest.nun35epbysov",
+        "suggest.oerq3wcvb7ld",
+        "suggest.swqb3a72c4i"
       ]
     },
     "docs/machine-setup.md": {
@@ -176,6 +173,7 @@
     },
     "docs/named-agent-lifecycle__hld.md": {
       "applied_suggestion_ids": [
+        "suggest.79olvkg4w33c",
         "suggest.7imtaqq0sb51",
         "suggest.c3o6zutnwfei",
         "suggest.ckc599uh63c5",
@@ -245,7 +243,12 @@
     },
     "docs/python-tooling-and-pre-tool-hooks.md": {
       "applied_suggestion_ids": [
-        "suggest.eqw4eun6nnzx"
+        "suggest.2j4xi0f83b7a",
+        "suggest.5nw69qavh3i7",
+        "suggest.eqw4eun6nnzx",
+        "suggest.q6h9jrxie2j0",
+        "suggest.srr4te5f337g",
+        "suggest.x5xb1kzdvwef"
       ]
     },
     "docs/root-cause.md": {
@@ -265,37 +268,9 @@
     },
     "docs/tags__glossary.md": {
       "applied_suggestion_ids": [
-        "suggest.12gc1i6jh37a",
-        "suggest.1oquajhnlx7s",
-        "suggest.2qfnka74b6sc",
-        "suggest.341291pncv1r",
-        "suggest.5h0axp3jatrh",
-        "suggest.6m2l81iujols",
-        "suggest.72fh83gvi69b",
-        "suggest.8d7lv3hamkff",
-        "suggest.8edrqqxuf15j",
-        "suggest.8x7nfdrwystc",
-        "suggest.a633r9dt3l49",
         "suggest.bfrgqcka0rhu",
-        "suggest.e3fh37c0gteu",
-        "suggest.g8ppzen6iny4",
-        "suggest.gp30h2ow7sn8",
-        "suggest.hiaubkyn2z64",
-        "suggest.hkz74zff7hb",
-        "suggest.lh2v6i92vkz7",
-        "suggest.mewhstt6ixqr",
-        "suggest.nc0w92qe1dow",
-        "suggest.p0gzfnc1fzpd",
-        "suggest.pfgi3f6y83nt",
-        "suggest.priblbhedflx",
-        "suggest.s3f8jupuwmey",
-        "suggest.tym1lwetp4lz",
-        "suggest.ucmshsqjzlfc",
-        "suggest.v1yytoitzupq",
-        "suggest.w5xghwq9t50n",
-        "suggest.weuvwcx5xl9",
-        "suggest.ywlg8e5v28b9",
-        "suggest.z4575s86qc88"
+        "suggest.m3o1flrpuv02",
+        "suggest.nc0w92qe1dow"
       ]
     },
     "docs/test-systems__hld.md": {

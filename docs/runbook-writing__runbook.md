@@ -1,6 +1,6 @@
-Index: [NN Documentation\_\_hld](./documentation__hld.md) (this doc exports to docs/runbook-writing\_\_runbook.md) · Owner: documentation-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Documentation\_\_hld](./documentation__hld.md) (this doc exports to docs/runbook-writing\_\_runbook.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) · [NN Enforcement Ladder](./enforcement-ladder.md) · [NN Naming Rules](./naming-rules.md)
+Related: [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) · [NN Naming Rules](./naming-rules.md)
 
 ---
 
@@ -16,7 +16,7 @@ A runbook is the numbered steps for one repeated task, read by whoever does that
 4. Give each step its why in a few words (what goes wrong if it's skipped), so the reader can handle a case the steps didn't foresee. The system itself (what it is, its parts, alternatives considered) belongs in its HLD: the HLD is the what; the runbook is the how, when and why of one task. Leave history out of both. The parent HLD is the one whose Builds: line names the system the task belongs to (for a PR, the HLD for GitHub workflow). If there is none yet, use NN Documentation\_\_hld as the parent and say on the scratchpad that the HLD is missing.
 5. End with a Gotchas section: one line per mistake someone actually made on this task, with its fix. In a new runbook, list only mistakes you have seen; if there are none, write "None recorded yet."
 6. Test it cold: give a mini-agent only the runbook and a short description of a real situation, and ask what it would do at each step. Where it would do something the runbook didn't intend, reword the runbook and test again, with a new mini-agent each round. (A mini-agent has only the context its job needs, and none of yours; see NN Mini-Agent\_\_hld.) It passes when the mini-agent would take the intended action at every step.
-7. Link it both ways: add it to its HLD's list of runbooks and name the HLD as its parent in its header; when most agents do the task at least weekly, add a row to the "Before you do X, read Y" table in NN AGENTS.md (Draft), the Google Doc that exports to the repo's AGENTS.md.
+7. Link it both ways: add it to its HLD's list of runbooks and name the HLD as its parent in its header; when most agents do the task at least weekly, add a row to the "Before you do X, read Y" table in NN AGENTS.md, the Google Doc that exports to the repo's AGENTS.md.
 
 ## Keeping It Tuned
 

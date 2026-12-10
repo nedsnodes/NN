@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/agent-memory\_\_hld.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/agent-memory\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Enforcement Ladder](./enforcement-ladder.md) · [NN Agent Instructions](./agent-instructions.md) · [NN Skills List](./skills-list.md) · [NN Merge\_\_hld](./merge__hld.md) · [NN AGENTS.md (Draft)](../AGENTS.md)
+Related: NN Project and Agent State\_\_hld · [NN Agent Instructions](./agent-instructions.md) · [NN Skills List](./skills-list.md) · [NN Merge\_\_hld](./merge__hld.md) · [NN AGENTS.md](../AGENTS.md)
 
 ---
 
@@ -21,7 +21,7 @@ It fails NN in six ways:
 3. Per harness. Only Claude reads it. agy (Gemini) and Codex never see Claude's memories, and they keep their own stores that Claude never sees.
 4. No review. A memory is not a doc and not a PR. Nobody cold-reads it and no reviewer from another model family checks it. It goes stale silently.
 5. No trigger rule. The index loads at session start, but the body of a memory is read only if the agent thinks to open it at the right moment. Nothing puts it in front of the agent when the rule matters.
-6. No DIC. Nothing detects when a memory's rule is broken, instructs the agent, or corrects the action (DIC, Detect-Instruct-Correct, in [NN Glossary](./glossary.md)). A memory is rung 6 (text) on the [NN Enforcement Ladder](./enforcement-ladder.md), and a weaker rung 6 than AGENTS.md, because only one harness on one machine sees it.
+6. No DIC. Nothing detects when a memory's rule is broken, instructs the agent, or corrects the action (DIC, Detect-Instruct-Correct, in [NN Glossary](./glossary.md)). A memory is prose alone, the weakest kind of enforcement, and weaker prose than AGENTS.md, because only one harness on one machine sees it.
 
 Evidence found on 2026-12-08:
 
@@ -33,7 +33,7 @@ Evidence found on 2026-12-08:
 
 ## 2. Target (#aspirational)
 
-Every durable rule lives where the user can see and edit it, and is enforced on the strongest practical rung of the [NN Enforcement Ladder](./enforcement-ladder.md): the cheapest place that actually works. The homes, from most to least preferred:
+Every durable rule lives where the user can see and edit it, and is enforced in the strongest practical way (structure or a hook beats a line of prose): the cheapest place that actually works. The homes, from most to least preferred:
 
 | **Home** | **Use it for** | **Rung** | **Who sees it** |
 | --- | --- | --- | --- |

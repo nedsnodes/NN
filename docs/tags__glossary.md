@@ -1,8 +1,10 @@
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/tags__glossary.md`)* · **Owner:** `documentation-manager` · Status: #placeholder · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/tags__glossary.md`)* · **Owner:** `documentation-manager` · Status: #live · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending **Related:** [NN Naming Rules](./naming-rules.md) · [NN Glossary](./glossary.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md)
 
 ---
 
-## Tag & State Syntax Rules (NN 2.0)
+Tags help agents or tools run, or find things that need attention. Their use cases are broad and flexible. anywhere helpful, in comments in code or in documents.
+
+## Tag & State Syntax Rules
 
 - **Tags use lowercase `#kebab-case`** (e.g., `#root-cause`, `#last-fast-review`) with **no closing `#`** (unlike v1 `#tag#`). Never place a `#tag` at column 0 of a line in Markdown (collides with `#`  headings).
 - **Output states use `$snake_case`** (different from kebab-case `#tags` so states map cleanly to Python identifiers): prose `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`.
@@ -10,25 +12,25 @@
   - Strip `#` from tags in JSON keys and values (e.g., `#root-cause` → `"root-cause"`).
   - Strip `$` from node output states in JSON keys and values (e.g., prose `$needs_human` → JSON `"output_state": "needs_human"`).
 - A tag that takes a value is written \<#tag\>: \<value\> in prose (e.g., `#last-fast-review: 2026-12-04`, `#last-fast-review: pending`, `#revisit-after: 2026-12-15`, `#reason: waiting on ruleset`) and "\<tag\>": "\<value\>" in JSON.
-- Tags are defined here, not in [NN Glossary](./glossary.md), which defines NN's other terms. The tables below give each tag's syntax, placement and definition.
+- Tags are defined here, not in [N](./glossary.md). The tables below give each tag's syntax, placement and definition.
 
 ## 1. Core NN 2.0 Tags (Active)
 
 | **Tag** | **Placement & Definition** |
 | --- | --- |
-| **#aspirational** | **Doc header status tag (or inline on an unbuilt section of a #live doc). The doc or section is a real NN 2.0 design for something not yet built or enforced. Agents treat it as the goal and check what exists today before relying on any part of it. Only the user promotes a page to #aspirational.** |
-| **#blocked-by** | **Tag on a step or task: #blocked-by: \<NN-citation\>. Names what must happen before this step or task can go ahead, as an NN-citation a reader can open in one step. Pair it with a #blocking on the blocker, each naming the other, and remove both when the blocker is done; a sync checker keeps them matched.** |
-| **#blocking** | **Tag on a step or task: #blocking: \<NN-citations\>. The reverse of #blocked-by: names, as NN-citations, the steps or tasks waiting on this one. Kept cross-linked with their #blocked-by tags, and removed with them when this one is done.** |
-| **#edit** | **Doc header edit-mode tag (default when omitted; status tags don't change it). The default edit mode, also on a page with no tag: agents make direct, targeted edits. Status tags (#notes, #placeholder, #aspirational, #live) say how mature a doc is, not who may change it. Only the user changes a page to #suggest. See NN Google Docs\_\_runbook §1.** |
-| `#live` | Doc header status tag (doc status only, never a table row status). The doc describes the system as it runs today, so readers can rely on it as current fact. Only the user promotes a page to #live. |
-| `#last-fast-review` | Doc header review-date tag: #last-fast-review: YYYY-MM-DD or pending. When the doc last had a fast cold-read: one model's review, the default for everyday #live and #aspirational docs. The reviewer sets it after applying the review's fixes; a #notes or #placeholder doc stays pending until promoted. A date before #last-edit means the review is stale. See NN Prose Review\_\_runbook. |
-| `#last-full-review` | Doc header review-date tag: #last-full-review: YYYY-MM-DD or pending. When the doc last had a full cold-read, by 2 or more independent model families, for core or multi-doc specs. Set and read like #last-fast-review. See NN Prose Review\_\_runbook. |
-| `#last-edit` | Doc header date tag: #last-edit: YYYY-MM-DD. The day the doc's content last changed. Every doc carries it. A #last-fast-review or #last-full-review dated before it is stale. |
-| `#notes` | Doc header status tag (step before #placeholder). Raw, unsorted material (quotes, ideas, findings) collected for a future page; the step before #placeholder. Readers skip it. The same material can instead sit under a Notes heading at the end of any page, which readers also skip. |
-| `#open-question` | Inline tag placed before an undecided point in prose. Marks a design decision that isn't settled, so nobody reads it as decided: write #open-question just before the point and say what is open. It stays in its own doc; one that needs the user is also copied into NN User Tasks. |
-| `#placeholder` | `Doc header status tag (review dates stay pending until promoted). A rough draft nobody relies on: agents don't follow its rules, and nothing in it counts as #live or #aspirational. It follows #notes once the page has a draft body whose first line says what it covers and what it doesn't. The user promotes it.` |
-| `#revisit-after` | Tag on a temporary rule or deferral: #revisit-after: \<date or milestone\>. Marks an item to look at again once a date passes or a condition is met. Any agent that sees it, or a maintenance job, checks it: if not met yet, add #last-checked: \<date\>; if met, replace the tag with #ready-to-go. |
-| `#suggest` | Doc header edit-mode tag (Suggested Edits only). Agents change the page only through Suggested Edits and comments. A suggestion becomes part of the doc the moment the user accepts it; there is no other approval step. Only the user sets a page to #suggest. See NN Google Docs\_\_runbook §1. |
+| **#aspirational** | GDocs headers are marked either #placeholder, #notes, #aspirational or #live. #aspirational is used to indicate entire documents or individual items are not #live, but are more than brief #placeholders or rough #notes. #aspirational documents may have some live items, which should be marked #live, but doing that in all documents is #aspirational. Users or agents can promote #notes to #aspirational as they see fit. |
+| **#blocked-by \<what\>** | Indicates a step or task that is blocked, and what item or items is blocking it. Where possible use #blocked-by: \<NN-citation\>. Where possible each blocking item that the block-by refers to has a #blocking link back that names what item(s) it is blocking.  That is blocked-by and blocking should cross link. |
+| **#blocking \<what\>** | Indicates a step or task that is blocking another item, and which item or items it is blocking. Where possible use #blocking: \<NN-citation\>. Where possible each blocked item that the blocking refers to has a #blocked-by link back that names what item(s) it is blocked-by.  That is blocked-by and blocking should cross link. |
+| **#edit** | GDocs headers are marked either #edit or #suggest. When a gdoc is reviewed by an agent, if the document is marked #suggest, the agent can use GDocs suggestions to indicate what changes they would make, or add comments. If the document is marked #edit or unmarked, the agents can make edits to the document, or suggest changes, or add comments as they think is best. |
+| `#live` | GDocs headers are marked live when the items they describe are live on Main. If a few items in a #live document are not yet on main, those items should be marked #aspirational or #placeholder. |
+| `#last-fast-review <date>` | GDocs headers list the date of their last fast review \<YYYY-MM-DD\> or “pending” The reviewer sets the date after its review is completed. |
+| `#last-full-review <date>` | GDocs headers list the date of their last full review \<YYYY-MM-DD\> or “pending” The reviewer sets the date after its review is completed. |
+| `#last-user-edit <date>` | GDocs headers list the date of their last user edit \<YYYY-MM-DD\> or “pending” |
+| `#notes` | GDocs headers or items use #notes to indicate that the entire documents or individual items are just raw notes. |
+| `#open-question <question>` | Tag placed before an undecided item. write #open-question just before the item. |
+| `#placeholder` | GDocs headers or items use #notes to indicate that the entire documents or individual items are #placeholders, very brief description of what is intended. |
+| `#revisit-after <what>` | Tag on a temporary rule or deferral: #revisit-after: \<date or milestone\>. Marks an item to look at again once a date passes or a condition is met. Any agent that sees it, or a maintenance job, checks it: if not met yet, add #last-checked: \<date\>; if met, replace the tag with #ready-to-go. |
+| `#suggest` | GDocs headers are marked either #edit or #suggest. When a gdoc is reviewed by an agent, if the document is marked #suggest, the agent can use GDocs suggestions to indicate what changes they would make, or add comments. If the document is marked #edit or unmarked, the agents can make edits to the document, or suggest changes, or add comments as they think is best. . |
 
 ## 2. Legacy v1 Tag that might be useful to NN, but NN only uses #hashtag not #hashtag#
 
@@ -41,11 +43,9 @@
 
 ## 3. Review & Fix Tags
 
-Tags reviewers and PR descriptions use to say what kind of fix a change is. How these kinds of fix differ, and how to find a root cause: [NN Root Cause](./root-cause.md).
-
 | Tag | Placement & Definition |
 | --- | --- |
-| #follow-up | Review tag in a PR description or review (paired with a GHI or PR link). Records non-blocking work deferred from the change, so it isn't lost: link the GitHub Issue (GHI) or PR that will do it. Every #root-cause-not-fixed line carries one, linking the work that will fix the root cause. |
+| #follow-up \<when\> | Review tag in a PR … Tags items that should be followed up in documents, code, PRs, GHIs, wherever. If there is a clear rule when to follow up (typicall after one or more other items are on main or complete state that in the \<when\> field.  Every #root-cause-not-fixed line carries a #follow\_up, which might as as simple as “when cause determined” or whatever we can say that explains when follow up is possible. needed or useful. |
 | #hack | Review tag on a design section or code (paired with a \*\_\_hack.py file; not a defect fix). A commercially reasonable shortcut that states in its header what it does, what it misses and how it fails; is not NN-costly, or saves more than it costs; and fails loudly. Reviewers don't replace it with a costlier alternative. |
 | #paranoia | Review tag used to decline a suggested guard, check, retry, or fallback (not placed on code). Declines a suggested check, guard, validation, retry or fallback that fails the 2-condition guard rule: mark the suggestion #paranoia and don't add the guard. |
 | #point-fix | Fix-kind tag in a PR description or review. The change fixes only the case in front of you, not its cause (unlike #workaround, the case is fixed). Only to stop an active outage, or to repair what a #root-cause fix left broken, such as bad data. Name the root cause, or say none was found. See NN Root Cause. |

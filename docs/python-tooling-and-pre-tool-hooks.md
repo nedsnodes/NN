@@ -1,14 +1,14 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · **Status:** `#placeholder · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md (Draft)](../AGENTS.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) · [NN Enforcement Ladder](./enforcement-ladder.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../AGENTS.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md)
 
 ---
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the** [**NN Enforcement Ladder**](./enforcement-ladder.md) **and the 2-condition guard rule in** [**NN Glossary**](./glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](./tool-writing__runbook.md).
+**Per the 2-condition guard rule in** [**NN Glossary**](./glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](./tool-writing__runbook.md).
 
-**Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md (Draft)](../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
+**Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 
 ## 1. Standard Commands (`nedsnodes/NN`)
 

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Agent Instructions](./agent-instructions.md) · [NN Goals](./goals.md) · [NN Tools List](./tools-list.md)
 
@@ -60,7 +60,7 @@ The warm-start pilots are the first instance of this harness; this HLD generaliz
 
 Run record (agreed by agy and claude, 2026-12-08): one JSON object per run, one per line, in a JSONL file. Fields: harness (claude-code, codex or agy), model, effort, variant (A or B, plus a short name), task\_id, run\_index, started\_at, wall\_s, turns, status (ok, timed\_out or error) and error; tokens {input\_uncached, cache\_write, cache\_read, output, reasoning (null when the log doesn't report it)}; context {filled\_start, filled\_end, filled\_peak, window, compactions}; quality {measure, value}; source\_log (the path of the log the numbers were read from); optional cost\_usd, prereq\_sha256 and inter\_call\_elapsed\_s (the warm-start fields). Code lives in src/nn/efficiency/: run\_record\_\_shared.py, claude\_log\_read.py, codex\_log\_read.py, agy\_log\_read.py, ab\_benchmark\_run.py and efficiency\_report.py. Each harness's log reader fills tokens and context its own way (see section 3); the runner fills the rest.
 
-## 5. Acceptance Criteria
+## 5. Acceptance Criteria (#aspirational)
 
 Any change that adds to what agents load or carry (AGENTS.md, CLAUDE.md, a skill, a prompt, an MCP tool, a hook's output) states its always-on footprint change in the PR. If it changes how agents work on a task, the PR also carries an A/B result from the harness: quality, tokens spent, and context growth against the current version. A change that grows context must buy at least as much in quality or later savings.
 

@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Project and Agent State\_\_hld](./project-and-agent-state__hld.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md)
 
@@ -24,8 +24,8 @@ Why not fork: a fork only saves tokens when the provider caches the parent's pre
 | **CLI** | **Context pack** | **Task brief** |
 | --- | --- | --- |
 | claude | --system-prompt-file PACK-FILE (tools off, or a read-only allow-list) | on stdin |
-| codex | at the start of the prompt, in an empty temp git repo (so it loads no repo AGENTS.md) | after the pack, in the same prompt |
-| agy | at the start of the prompt (Gemini caches identical leading text automatically) | after the pack |
+| codex | at the start of the prompt, in an empty temp git repo (so it loads no repo AGENTS.md) (#aspirational: mini\_agent\_start runs only claude today) | after the pack, in the same prompt |
+| agy | at the start of the prompt (Gemini caches identical leading text automatically) (#aspirational) | after the pack |
 
 ## 4. What It Returns
 

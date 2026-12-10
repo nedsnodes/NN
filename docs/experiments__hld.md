@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Goals](./goals.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Peer Agents\_\_hld](./peer-agents__hld.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md)
 

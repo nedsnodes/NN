@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) · Owner: maintenance-manager · Status: #placeholder · #edit · #last-edit: 2026-12-09
+Index: [NN Home](./README.md) · Owner: maintenance-manager · Status: #live · #edit · #last-edit: 2026-12-10
 
 Related: [NN Agents Roster](./named-agents-roster.md) · [NN Test Systems\_\_hld](./test-systems__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 

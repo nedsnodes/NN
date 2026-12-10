@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/root-cause.md) · Owner: code-review-manager · Status: #placeholder · #edit · #last-edit: 2026-12-07 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/root-cause.md) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Code Review\_\_runbook](./code-review__runbook.md)
 
@@ -27,7 +27,7 @@ NN's rule: always fix the root cause. Fix only the case in front of you (a point
 2. Name the violated expectation, and the doc, contract or test that defines it.
 3. Walk the chain backwards. For each cause ask "why could this happen?" until you reach the earliest unsupported assumption, missing rule, or missing check.
 4. Look for siblings: where else does the same cause act? A root-cause fix covers them too.
-5. Choose where the fix goes, as high on the [NN Enforcement Ladder](./enforcement-ladder.md) as is practical (structure or default beats a block, a block beats a reminder, and any of those beats a line of prose).
+5. Choose where the fix goes, as high as is practical (structure or default beats a block, a block beats a reminder, and any of those beats a line of prose).
 6. Write a test that fails before the fix and passes after it.
 
 ## 4. Root-Cause Report

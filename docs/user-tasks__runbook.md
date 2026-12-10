@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #placeholder · #edit · #last-edit: 2026-12-09 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
 
 Related: NN User Tasks (Drive only) · [NN Runbook Writing\_\_runbook](./runbook-writing__runbook.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md)
 
@@ -18,7 +18,7 @@ Why: the user thinks in topics, so related items sit together; the most importan
 
 1\. Header: NN User Tasks is a working doc, kept in Drive only and never exported to Git. Its header line is "Index: NN Working Docs · Owner: nn-leader · #edit (Drive only; never exported to Git) · #last-edit: DATE". The user and nn-leader both edit it directly.
 
-2\. Top of the doc, three short lines: when it was refreshed (from the system clock); how to answer, including the answer words (A = approve our recommendation; yes, no, done, later, or free text) and that "in chat" means nn-leader's chat; and the "all yes" line (see §4).
+2\. Top of the doc, two short lines: when it was refreshed (from the system clock) and how the doc is grouped; then "A = Approved. How this doc is kept up to date: NN User Tasks\_\_runbook." (the user's wording, 2026-12-10). Any other words on an Answer line are the user's answer too.
 
 3\. Topics as Heading 2, numbered, most important first; keep about five, and add or merge topics as the work changes. Within a topic, order by importance: what blocks the most work first. Items that need care because they're irreversible or touch security go near the top of their topic, never below a long list.
 
@@ -30,7 +30,7 @@ Why: the user thinks in topics, so related items sit together; the most importan
 
 Why: the user reads many items in one sitting; a fixed shape lets them jump straight to the ask and the recommendation.
 
-1\. A bold title that starts with its kind: "Task:" (something only he can do: his hands, his credentials or his accounts), "Question:" (a ruling only he can make), or "Suggestion:" (a hard-stop action we recommend, which waits for his yes).
+1\. A bold title that starts with its kind: "Task:" (something only the user can do: their hands, credentials or accounts), "Question:" (a ruling only the user can make), or "Suggestion:" (a hard-stop action we recommend, which waits for his yes).
 
 2\. At most three short sentences, about 60 words, self-contained: what it is and why it matters, what it unblocks or costs, and "Recommendation: …". A Task's recommendation can be "No decision needed; do it when convenient." Detail goes in a linked doc. Costs: give every cost or saving that lasts as dollars per day, averaged over the project's 1,000 days (for example "saves about $4/day"), never per use or for today's development alone; the user (2026-12-08): "I don't care about today's cost or the cost of development. I only care about the long-term costs."
 
@@ -54,19 +54,17 @@ Why: dense blocks are slow to cold-read; whitespace shows where one item ends.
 
 4\. Paragraph styles can't be written as Markdown. Until NN Tools List's user-tasks formatter exists, nn-leader applies them with a GoogleDocsClient.batch\_update script (updateParagraphStyle and updateTextStyle).
 
-## 4. Answers and "all yes"
+## 4. Answers
 
-1\. The user answers on an item's Answer line or by commenting on it. For a Task, "done" means they did it; nn-leader verifies it where possible (the PR merged, the file exists) before deleting the item. Act only on a settled answer, so you never act on half a sentence: an answer is settled once the user has typed in an Answer line further down the doc (so the answer they're on, and the blank below it, are never touched). The last answer they type is never settled just by quiet: once the doc has been quiet for ten minutes, nn-leader comments on it, "Is this the last one; are you done?", and acts after he says done (The user's rule, 2026-12-08). The watcher (nn-gdocs human-edits-watch, run under Monitor with --settle-seconds 600) applies the same rule. Comments are settled at once, since he submits them explicitly. Never edit the item he is working on, or the item just above it.
+1\. The user answers on an item's Answer line or by commenting on it. For a Task, "done" means they did it; nn-leader verifies it where possible (the PR merged, the file exists) before deleting the item. Act only on a settled answer, so you never act on half a sentence: an answer is settled once the user has typed in an Answer line further down the doc (so the answer they're on, and the blank below it, are never touched). The last answer they type is never settled just by quiet: once the doc has been quiet for ten minutes, nn-leader comments on it, "Is this the last one; are you done?", and acts after they say done (The user's rule, 2026-12-08). The watcher (nn-gdocs human-edits-watch, run under Monitor with --settle-seconds 600) applies the same rule. Comments are settled at once, since the user submits them explicitly. Never edit the item the user is working on, or the item just above it.
 
-2\. The "all yes" line accepts the recommendation of every Question and Suggestion listed at the refresh time it states, and the line says how many items that is. It never covers a Task, nor any item marked "(answer separately)", which every irreversible or security item is.
+2\. There is no "all yes" line (the user removed it, 2026-12-10). Items marked "(answer separately)", which every irreversible or security item is, still need their own answer.
 
-3\. After acting on "all yes", nn-leader logs the item titles it covered on the scratchpad and clears the line before adding new items.
-
-4\. When the user answers: post their exact words and the date on the scratchpad, write the resulting rule cleanly (without quotes or dates) in the doc named in "Records in", act on it, and relay it to the other agents. Delete the item only when its follow-up is tracked somewhere durable (a PR, an issue or a doc edit); until then, mark the title "(in progress: LINK)". If the user commented on the item, reply on their thread ("Done: …") instead of resolving it.
+3\. When the user answers: post their exact words and the date on the scratchpad, write the resulting rule cleanly (without quotes or dates) in the doc named in "Records in", act on it, and relay it to the other agents. Delete the item only when its follow-up is tracked somewhere durable (a PR, an issue or a doc edit); until then, mark the title "(in progress: LINK)". If the user commented on the item, reply on their thread ("Done: …") instead of resolving it.
 
 ## 5. Steps
 
-1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops are defined in [NN AGENTS.md (Draft)](../AGENTS.md) (pending the user's acceptance there): unrestorable deletes, force-push or history rewrite on a shared branch, secrets or scopes, merge-gate changes, and new spend over $20/day. Everything else: do it, then report it in the digest. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
+1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops are defined in [NN AGENTS.md](../AGENTS.md) (pending the user's acceptance there): unrestorable deletes, force-push or history rewrite on a shared branch, secrets or scopes, merge-gate changes, and new spend over $20/day. Everything else: do it, then report it in the digest. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not blocked (else mark "After:"), and not already listed.
 
 2\. Write it in the item format, under its topic, at the position its importance earns.
 

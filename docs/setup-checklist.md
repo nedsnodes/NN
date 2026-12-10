@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) `(this doc exports to docs/setup-checklist.md) · Owner: nn-setup-manager` · `Status: #placeholder · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
+**Index:** [NN Home](./README.md) `(this doc exports to docs/setup-checklist.md) · Owner: nn-setup-manager` · `Status: #live · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
 ---
 

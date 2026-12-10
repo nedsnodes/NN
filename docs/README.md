@@ -16,9 +16,9 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 
 | **Document** | **Summary** |
 | --- | --- |
-| NN User Tasks (Drive only) | **The user's digest: what agents did and the few things that need them (hard stops, things only they can do). Kept by nn-leader. See** [**NN User Tasks\_\_runbook**](./user-tasks__runbook.md)**. Drive-only: left out of the Git export.** |
+| NN User Tasks (Drive only) | The user's digest:  A list of the documents the user needs to review suggestions on, plus any other items the system needs the user input on.  what agents did and the few things that need them (hard stops, things only they can do). Kept by nn-leader. See [NN User Tasks\_\_runbook](./user-tasks__runbook.md). Drive-only: left out of the Git export. |
 | [What is NedsNodes (NN)](../README.md) | SDLC 2.0 overview (AI + BI/CPC + CI + HI) and why NN rebuilds SDLC as modular state machines |
-| [NN AGENTS.md (Draft)](../AGENTS.md) | Concise standing agent rules destined for \~/NN/AGENTS.md (shrinks as ruff/CI take over) |
+| [NN AGENTS.md](../AGENTS.md) | Concise standing agent rules destined for \~/NN/AGENTS.md (shrinks as ruff/CI take over) |
 | [NN Glossary](./glossary.md) | Canonical NN 2.0 terms (meta-tools, CPC, nodes, $states, cold-read, guard rules, hack) |
 | [NN Goals](./goals.md) | One-page agent summary of NN's goals and principles; read it first |
 
@@ -29,7 +29,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Agents Roster](./named-agents-roster.md) | Mutable roster of long-lived named agents, areas of responsibility, and GitHub identities |
 | [NN Citations](./citations.md) | How to cite GHIs, PRs, commits, files, docs and rulings so a reader can find them in one step |
 | [NN Directory Structure](./directory-structure.md) | Checkout layout (\~/NN, \~/NN-worktrees/), src/nn/\<system\>/\<node\>/ package layout, co-located tests |
-| [NN Enforcement Ladder](./enforcement-ladder.md) | The six rungs for enforcing a rule, from impossible-by-structure down to prose alone |
+|  |  |
 | [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) | Canonical \_\_\<subtype\> suffixes for Python, meta-tool, and Markdown files |
 | [NN Glossary\_\_hld](./glossary__hld.md) | Why and how NN builds its glossaries: single-definition rule, which glossary a term goes in, entry format |
 | [NN Naming Rules](./naming-rules.md) | Global grep/glob-unique naming rules (files, dirs, symbols, branches, PRs, \_\_subtypes, $states, #tags, GHIs) |

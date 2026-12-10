@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · Owner: `prose-review-manager` · Status: `#placeholder · #edit` · `#last-edit: 2026-12-09` · `#last-fast-review: pending` · `#last-full-review: pending`
+Index: [NN Home](./README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · `Owner: prose-review-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10` · `#last-fast-review: pending` · `#last-full-review: pending`
 
-Related: [NN How to Do a Cold Read](./prose-review__runbook.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
 ---
 
