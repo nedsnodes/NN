@@ -1,0 +1,416 @@
+"""Review a pull request with three model families at once, in observe mode. Plain code around the reviewers.
+
+Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-5 at high effort, via
+claude), Sol 6.2 (gpt-6.2-sol at high effort, via codex exec) and Gemini Neon High
+(gemini-4-neon-high, via agy) each review the PR's head commit in parallel, with the
+same brief as pull_request_mini_agent_review (its prompt and the code_review recipe's
+context pack). This tool only observes: it mints no token, posts nothing to GitHub or
+the scratchpad, and can't affect a merge. It prints what each family found, which
+findings only that family found, and appends one JSON line per reviewer to
+~/.local/state/nn-agents/code-review/pull_request_review.jsonl, so the families can be
+compared before any of them gates a merge.
+
+Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local
+checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
+Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
+$HOME, /tmp and /run hidden, a cleared environment and a private CODEX_HOME holding
+only a copy of its auth.json; agy runs headless with reads allowed only inside the
+review folder, so any other read is refused (and ends its run).
+
+Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
+one reviewer answered, "too_large" (exit 1) when the diff is over the brief's cap,
+"error" (exit 2) when none answered or the PR couldn't be read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from nn.mini_agents.mini_agent_start.mini_agent_start import (
+    MiniAgentStartError,
+    build_mini_agent_context_pack,
+    build_mini_agent_env,
+    parse_mini_agent_answer,
+    read_mini_agent_recipe,
+)
+from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
+    PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
+    PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
+    PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    validate_pull_request_mini_agent_review_answer,
+)
+
+PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
+PULL_REQUEST_REVIEW_COMMAND = "uv run --project ~/NN python -m nn.pull_requests.pull_request_review"
+PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
+PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
+PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
+GH_TIMEOUT_S = 120
+# Two findings from different families are the same finding when they name the same file and lines this close (or both no line).
+SAME_FINDING_LINE_DISTANCE = 5
+EXIT_CODES = {"observed": 0, "too_large": 1}
+ANSWER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["output_state", "summary", "findings"],
+    "properties": {
+        "output_state": {"type": "string", "enum": ["approve", "request_changes"]},
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["severity", "file", "line", "summary"],
+                "properties": {
+                    "severity": {"type": "string", "enum": list(PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES)},
+                    "file": {"type": "string"},
+                    "line": {"type": ["integer", "null"]},
+                    "summary": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+AGY_BRIEF_PROMPT = (
+    "Read ../pack.md (your standing context) and ../brief.md (your task), both beside this folder, then do exactly what the brief says. "
+    "Read nothing outside this folder except those two files."
+)
+# DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
+RESOLVER_FOLDER = Path("/run/systemd/resolve")
+
+# runner(argv, stdin_text, env, cwd, timeout_s) -> (exit code or None on timeout, stdout, stderr)
+ReviewerRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
+GhRunner = Callable[[list[str]], bytes]
+
+
+class PullRequestReviewError(RuntimeError):
+    """The PR couldn't be read or the review couldn't be set up; the message says what to do."""
+
+
+@dataclass(frozen=True)
+class Reviewer:
+    family: str  # claude, gpt or gemini
+    label: str
+    model: str
+
+
+REVIEWERS = (
+    Reviewer("claude", "Opus High", "claude-opus-5-5"),
+    Reviewer("gpt", "Sol 6.2", "gpt-6.2-sol"),
+    Reviewer("gemini", "Gemini Neon High", "gemini-4-neon-high"),
+)
+
+
+@dataclass
+class ReviewerOutcome:
+    family: str
+    model: str
+    output_state: str = "error"  # approve, request_changes, timeout or error
+    wall_s: float = 0.0
+    cost_usd: float | None = None
+    summary: str | None = None
+    findings: list[dict] = field(default_factory=list)
+    unique_findings: list[int] = field(default_factory=list)  # indexes into findings that no other family reported
+    problems: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PullRequestReviewResult:
+    output_state: str
+    repo: str
+    number: int
+    head_sha: str | None = None
+    reviewers: list[ReviewerOutcome] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+def run_gh(args: list[str]) -> bytes:
+    """Run gh and return its raw stdout; raise PullRequestReviewError on failure."""
+    try:
+        done = subprocess.run(["gh", *args], check=False, capture_output=True, timeout=GH_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {exc}") from exc
+    if done.returncode != 0:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {lines[-1] if lines else 'no output'}")
+    return done.stdout
+
+
+def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Path, timeout_s: float) -> tuple[int | None, str, str]:
+    """Run one reviewer in its own process group; on timeout kill the group and return None as the exit code."""
+    with subprocess.Popen(
+        argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+    ) as proc:
+        try:
+            out, err = proc.communicate(stdin_text, timeout=max(timeout_s, 1))
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, err = proc.communicate()
+            return None, out, err
+        return proc.returncode, out, err
+
+
+def extract_tarball(data: bytes, dest: Path) -> None:
+    """Extract GitHub's tarball of a commit into dest, dropping its top-level folder; the data filter refuses links out and absolute paths."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        members = []
+        for member in archive.getmembers():
+            _, _, inner = member.name.partition("/")
+            if inner:
+                member.name = inner
+                members.append(member)
+        archive.extractall(dest, members=members, filter="data")
+
+
+def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
+    """The same brief pull_request_mini_agent_review sends, from its prompt file."""
+    diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for item in files)
+    return PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
+        number=pr["number"],
+        repo=repo,
+        title=pr["title"],
+        description=(pr.get("body") or "").strip() or "(none)",
+        branch=pr["head"]["ref"],
+        head_sha=pr["head"]["sha"],
+        base_ref=pr["base"]["ref"],
+        files_changed=pr.get("changed_files"),
+        additions=pr.get("additions"),
+        deletions=pr.get("deletions"),
+        diff_stat=diff_stat,
+        diff=diff.rstrip(),
+    )
+
+
+def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
+    """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/ (the cwd), pack.md, brief.md and schema.json."""
+    tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
+    schema = review_dir / "schema.json"
+    env = build_mini_agent_env(environ)
+    if reviewer.family == "claude":
+        argv = ["claude", "-p", "--safe-mode", "--restricted", "--output-format", "json", "--model", reviewer.model, "--effort", "high"]
+        argv += ["--system-prompt-file", str(pack), "--json-schema", schema.read_text(encoding="utf-8")]
+        argv += [
+            "--tools",
+            "Read,Grep,Glob",
+            "--allowedTools",
+            "Read,Grep,Glob",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--permission-mode",
+            "dontAsk",
+        ]
+        return argv, brief.read_text(encoding="utf-8"), env
+    if reviewer.family == "gpt":
+        codex_home = review_dir / "codex-home"
+        codex_home.mkdir(mode=0o700)
+        shutil.copy2(Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json", codex_home / "auth.json")
+        home = str(Path.home())
+        jail = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run", "--dev", "/dev", "--proc", "/proc"]
+        if RESOLVER_FOLDER.is_dir():
+            jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
+        jail += ["--ro-bind", str(review_dir), str(review_dir), "--bind", str(codex_home), str(codex_home), "--chdir", str(tree)]
+        jail += ["--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
+        jail += ["--die-with-parent", "--new-session"]
+        argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
+        argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--output-schema", str(schema)]
+        argv += ["-o", str(codex_home / "answer.json"), "-"]
+        return argv, pack.read_text(encoding="utf-8") + "\n\n" + brief.read_text(encoding="utf-8"), env
+    allowed = f"{review_dir}/**"
+    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"]}}
+    argv = ["agy", "-p", AGY_BRIEF_PROMPT, "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
+    argv += ["--output-format", "json", "--json-schema", str(schema)]
+    return argv, "", env
+
+
+def unwrap_json(value: object) -> object:
+    """Decode a value that is JSON text, as many times as it is (agy can return its answer double-encoded)."""
+    while isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return value
+
+
+def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, float | None]:
+    """Return the reviewer's answer object (or None) and its cost in USD when the CLI reports one."""
+    if reviewer.family == "gpt":
+        answer_file = review_dir / "codex-home" / "answer.json"
+        text = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
+        answer = unwrap_json(text)
+        return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), None
+    lines = [line for line in stdout.splitlines() if line.startswith("{")]
+    if not lines:
+        return None, None
+    try:
+        envelope = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return None, None
+    cost = envelope.get("total_cost_usd") if reviewer.family == "claude" else None
+    answer = unwrap_json(envelope.get("structured_output"))
+    if isinstance(answer, dict) and "output_state" not in answer and len(answer) == 1:
+        answer = unwrap_json(next(iter(answer.values())))
+    if not isinstance(answer, dict):
+        answer = parse_mini_agent_answer(str(envelope.get("result") or envelope.get("response") or ""))
+    return answer, cost
+
+
+def mark_unique_findings(outcomes: list[ReviewerOutcome]) -> None:
+    """Set each outcome's unique_findings: findings no other family reported on the same file within SAME_FINDING_LINE_DISTANCE lines."""
+
+    def same(a: dict, b: dict) -> bool:
+        if a["file"] != b["file"]:
+            return False
+        if a["line"] is None or b["line"] is None:
+            return a["line"] is None and b["line"] is None
+        return abs(a["line"] - b["line"]) <= SAME_FINDING_LINE_DISTANCE
+
+    for outcome in outcomes:
+        others = [finding for other in outcomes if other is not outcome for finding in other.findings]
+        outcome.unique_findings = [i for i, finding in enumerate(outcome.findings) if not any(same(finding, o) for o in others)]
+
+
+def review_pull_request(
+    repo: str,
+    number: int,
+    *,
+    reviewers: tuple[Reviewer, ...] = REVIEWERS,
+    nn_dir: Path = PULL_REQUEST_REVIEW_NN_DIR,
+    timeout_s: float = PULL_REQUEST_REVIEW_TIMEOUT_S,
+    gh: GhRunner = run_gh,
+    runner: ReviewerRunner = run_reviewer,
+    log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
+    environ: dict[str, str] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> PullRequestReviewResult:
+    """Run every reviewer on the PR's head commit in parallel and report what each found."""
+    result = PullRequestReviewResult(output_state="error", repo=repo, number=number)
+    pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    head = result.head_sha = pr["head"]["sha"]
+    diff = gh(["api", f"repos/{repo}/pulls/{number}", "-H", "Accept: application/vnd.github.diff"]).decode("utf-8", "replace")
+    if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
+        result.output_state = "too_large"
+        result.reasons.append(f"the diff is over the brief's {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap; nothing was reviewed")
+        return result
+    pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
+    files = [item for page in pages for item in page]
+    try:
+        pack = build_mini_agent_context_pack(read_mini_agent_recipe(nn_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH), nn_dir)
+    except MiniAgentStartError as exc:
+        raise PullRequestReviewError(f"can't build the reviewers' context pack from {nn_dir}: {exc}") from exc
+    with tempfile.TemporaryDirectory(prefix="nn-pull-request-review-") as folder:
+        workspace = Path(folder)
+        tarball = gh(["api", f"repos/{repo}/tarball/{head}"])
+        started_at = datetime.now(UTC).isoformat(timespec="seconds")
+        jobs = []
+        for reviewer in reviewers:
+            review_dir = workspace / reviewer.family
+            (review_dir / "tree").mkdir(parents=True)
+            extract_tarball(tarball, review_dir / "tree")
+            (review_dir / "pack.md").write_text(pack.text, encoding="utf-8")
+            (review_dir / "brief.md").write_text(build_brief(pr, repo, diff, files), encoding="utf-8")
+            (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
+            jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
+        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock)
+    mark_unique_findings([o for o in outcomes if o.output_state in ("approve", "request_changes")])
+    result.reviewers = outcomes
+    answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
+    result.output_state = "observed" if answered else "error"
+    if not answered:
+        result.reasons.append("no reviewer gave a usable answer; see each reviewer's problems")
+    append_pull_request_review_log(log_path, result, started_at)
+    return result
+
+
+def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float]) -> list[ReviewerOutcome]:
+    """Run each (reviewer, review_dir, argv, stdin, env) job in its own thread; return their outcomes in job order."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def run_one(job: tuple) -> ReviewerOutcome:
+        reviewer, review_dir, argv, stdin_text, env = job
+        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        start = clock()
+        try:
+            code, out, err = runner(argv, stdin_text, env, review_dir / "tree", timeout_s)
+        except OSError as exc:
+            outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
+            return outcome
+        outcome.wall_s = round(clock() - start, 1)
+        if code is None:
+            outcome.output_state = "timeout"
+            outcome.problems.append(f"no answer within {timeout_s:.0f} s")
+            return outcome
+        answer, outcome.cost_usd = parse_reviewer_answer(reviewer, out, review_dir)
+        problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
+        if problems:
+            tail = (err or out).strip().splitlines()[-3:]
+            outcome.problems = [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
+            return outcome
+        outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
+        outcome.findings = [{key: finding[key] for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
+        return outcome
+
+    with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:
+        return list(pool.map(run_one, jobs))
+
+
+def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResult, started_at: str) -> None:
+    """Append one JSON line per reviewer: when, which PR and head, the family's verdict, time, cost and finding counts."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as log:
+        for outcome in result.reviewers:
+            line = {
+                "at": started_at,
+                "tool": PULL_REQUEST_REVIEW_TOOL_NAME,
+                "repo": result.repo,
+                "number": result.number,
+                "head_sha": result.head_sha,
+                **asdict(outcome),
+            }
+            log.write(json.dumps(line) + "\n")
+
+
+def run_pull_request_review_cli(argv: list[str] | None = None, review: Callable[..., PullRequestReviewResult] = review_pull_request) -> int:
+    parser = argparse.ArgumentParser(
+        prog=PULL_REQUEST_REVIEW_COMMAND,
+        description="Exit 0 if at least one reviewer answered, 1 if the diff is too large, 2 on error. Observe mode: posts nothing.",
+    )
+    parser.add_argument("number", type=int, help="PR number")
+    parser.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
+    parser.add_argument("--families", default=",".join(r.family for r in REVIEWERS), help="comma-separated subset of claude,gpt,gemini")
+    parser.add_argument("--timeout-s", type=float, default=PULL_REQUEST_REVIEW_TIMEOUT_S, help="per-reviewer limit in seconds (default 1200)")
+    parser.add_argument("--nn-dir", type=Path, default=PULL_REQUEST_REVIEW_NN_DIR, help="the NN checkout the context pack comes from (default ~/NN)")
+    args = parser.parse_args(argv)
+    chosen = tuple(r for r in REVIEWERS if r.family in args.families.split(","))
+    if not chosen or len(chosen) != len(set(args.families.split(","))):
+        parser.error(f"--families must name some of {', '.join(r.family for r in REVIEWERS)}")
+    try:
+        result = review(args.repo, args.number, reviewers=chosen, nn_dir=args.nn_dir, timeout_s=args.timeout_s)
+    except (PullRequestReviewError, json.JSONDecodeError, KeyError, OSError) as exc:
+        result = PullRequestReviewResult("error", args.repo, args.number, reasons=[str(exc)])
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        result = PullRequestReviewResult("error", args.repo, args.number, reasons=[f"unexpected {type(exc).__name__}: {exc}"])
+    if result.output_state != "observed":
+        print(f"{PULL_REQUEST_REVIEW_TOOL_NAME}: {result.output_state}: {'; '.join(result.reasons)}", file=sys.stderr)
+    json.dump(result.to_json(), sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return EXIT_CODES.get(result.output_state, 2)

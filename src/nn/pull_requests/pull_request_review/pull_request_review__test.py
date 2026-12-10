@@ -1,0 +1,237 @@
+import io
+import json
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from nn.pull_requests.pull_request_review import pull_request_review as node
+from nn.pull_requests.pull_request_review.pull_request_review import (
+    REVIEWERS,
+    PullRequestReviewError,
+    PullRequestReviewResult,
+    ReviewerOutcome,
+    build_reviewer_command,
+    extract_tarball,
+    mark_unique_findings,
+    parse_reviewer_answer,
+    review_pull_request,
+    run_pull_request_review_cli,
+    run_reviewer,
+)
+
+REPO = "nedsnodes/NN"
+HEAD = "c" * 40
+NN_DIR = Path(__file__).resolve().parents[4]
+
+
+def tarball(files: dict[str, str], top: str = "nedsnodes-NN-ccccccc") -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+PR = {
+    "number": 7,
+    "title": "Add x",
+    "body": "Adds x.",
+    "head": {"sha": HEAD, "ref": "claude/x"},
+    "base": {"ref": "main"},
+    "changed_files": 1,
+    "additions": 2,
+    "deletions": 0,
+}
+
+
+def fake_gh(diff="diff --git a/x.py b/x.py\n+x = 1\n"):
+    def gh(args):
+        path = args[1] if args[0] == "api" and not args[1].startswith("--") else args[3]
+        if "tarball" in path:
+            return tarball({"x.py": "x = 1\n", "README.md": "hi\n"})
+        if path.endswith("/files?per_page=100"):
+            return json.dumps([[{"filename": "x.py", "additions": 2, "deletions": 0}]]).encode()
+        if "-H" in args:
+            return diff.encode()
+        return json.dumps(PR).encode()
+
+    return gh
+
+
+def answer(state="approve", findings=()):
+    return {"output_state": state, "summary": "Looks fine.", "findings": list(findings)}
+
+
+def finding(file="x.py", line=1, severity="important"):
+    return {"severity": severity, "file": file, "line": line, "summary": f"problem at {file}:{line}"}
+
+
+def fake_runner(answers: dict, seen: list | None = None):
+    """answers maps family -> answer dict, 'timeout', or raw stdout text."""
+
+    def runner(argv, stdin_text, env, cwd, timeout_s):
+        family = "gpt" if "codex" in argv else "claude" if argv[0] == "claude" else "gemini"
+        if seen is not None:
+            seen.append({"family": family, "argv": argv, "stdin": stdin_text, "cwd": cwd, "env": env, "tree": sorted(p.name for p in cwd.iterdir())})
+        given = answers.get(family)
+        if given == "timeout":
+            return None, "", ""
+        if isinstance(given, str):
+            return 1, given, "boom"
+        if family == "gpt":
+            Path(argv[argv.index("-o") + 1]).write_text(json.dumps(given))
+            return 0, "tokens used\n100", ""
+        if family == "claude":
+            return 0, json.dumps({"structured_output": given, "total_cost_usd": 0.5}), ""
+        return 0, json.dumps({"status": "SUCCESS", "structured_output": {"answer": json.dumps(given)}}), ""
+
+    return runner
+
+
+@pytest.fixture
+def codex_home(tmp_path):
+    home = tmp_path / "codex"
+    home.mkdir()
+    (home / "auth.json").write_text("{}")
+    return {"CODEX_HOME": str(home), "PATH": "/usr/bin", "GH_TOKEN": "secret"}
+
+
+def review(tmp_path, environ, answers, seen=None, **kwargs):
+    return review_pull_request(
+        REPO, 7, nn_dir=NN_DIR, gh=kwargs.pop("gh", fake_gh()), runner=fake_runner(answers, seen), log_path=tmp_path / "log.jsonl", environ=environ, **kwargs
+    )
+
+
+def test_all_three_families_review_the_head_tree_and_unique_findings_are_marked(tmp_path, codex_home):
+    seen = []
+    answers = {
+        "claude": answer("request_changes", [finding(line=10), finding(file="y.py", line=None)]),
+        "gpt": answer("request_changes", [finding(line=13)]),
+        "gemini": answer(),
+    }
+    result = review(tmp_path, codex_home, answers, seen)
+    assert result.output_state == "observed" and result.head_sha == HEAD
+    by_family = {o.family: o for o in result.reviewers}
+    assert [o.family for o in result.reviewers] == ["claude", "gpt", "gemini"]
+    assert by_family["claude"].unique_findings == [1] and by_family["gpt"].unique_findings == [] and by_family["gemini"].findings == []
+    assert by_family["claude"].cost_usd == 0.5 and by_family["gemini"].output_state == "approve"
+    assert all(s["tree"] == ["README.md", "x.py"] and s["cwd"].name == "tree" for s in seen)
+    assert all("GH_TOKEN" not in s["env"] for s in seen)
+    claude_stdin = next(s["stdin"] for s in seen if s["family"] == "claude")
+    assert 'Review pull request 7 in nedsnodes/NN: "Add x"' in claude_stdin and "+x = 1" in claude_stdin and "x.py | +2 -0" in claude_stdin
+    lines = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()]
+    assert [line["family"] for line in lines] == ["claude", "gpt", "gemini"] and all(line["head_sha"] == HEAD for line in lines)
+
+
+def test_a_timeout_or_bad_answer_is_reported_per_reviewer_and_the_rest_still_count(tmp_path, codex_home):
+    answers = {"claude": "timeout", "gpt": {"output_state": "maybe", "summary": "", "findings": []}, "gemini": answer()}
+    result = review(tmp_path, codex_home, answers)
+    by_family = {o.family: o for o in result.reviewers}
+    assert result.output_state == "observed"
+    assert by_family["claude"].output_state == "timeout" and "no answer within 1200 s" in by_family["claude"].problems[0]
+    assert by_family["gpt"].output_state == "error" and any("output_state must be" in p for p in by_family["gpt"].problems)
+
+
+def test_no_usable_answer_is_an_error_and_is_still_logged(tmp_path, codex_home):
+    result = review(tmp_path, codex_home, {"claude": "not json", "gpt": "timeout", "gemini": "not json"})
+    assert result.output_state == "error" and "no reviewer" in result.reasons[0]
+    assert len((tmp_path / "log.jsonl").read_text().splitlines()) == 3
+
+
+def test_a_diff_over_the_cap_reviews_nothing(tmp_path, codex_home):
+    big = "+" + "x" * (node.PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES + 1)
+    result = review(tmp_path, codex_home, {}, gh=fake_gh(diff=big))
+    assert result.output_state == "too_large" and not (tmp_path / "log.jsonl").exists()
+
+
+def test_a_missing_context_pack_file_is_an_error(tmp_path, codex_home):
+    with pytest.raises(PullRequestReviewError, match="context pack"):
+        review_pull_request(REPO, 7, nn_dir=tmp_path, gh=fake_gh(), runner=fake_runner({}), log_path=tmp_path / "l", environ=codex_home)
+
+
+def test_codex_runs_jailed_with_a_cleared_environment_and_only_its_auth(tmp_path, codex_home):
+    review_dir = tmp_path / "gpt"
+    (review_dir / "tree").mkdir(parents=True)
+    for name in ("pack.md", "brief.md", "schema.json"):
+        (review_dir / name).write_text("{}")
+    argv, stdin_text, _ = build_reviewer_command(REVIEWERS[1], review_dir, codex_home)
+    home = str(Path.home())
+    assert argv[0] == "bwrap" and ["--tmpfs", home] == argv[argv.index(home) - 1 : argv.index(home) + 1]
+    assert "--clearenv" in argv and ["--tmpfs", "/tmp"] == argv[4:6] and "--tmpfs" in argv and "/run" in argv
+    assert sorted(p.name for p in (review_dir / "codex-home").iterdir()) == ["auth.json"]
+    assert argv[-1] == "-" and "danger-full-access" in argv and stdin_text == "{}\n\n{}"
+
+
+def test_claude_and_agy_can_only_read(tmp_path, codex_home):
+    review_dir = tmp_path / "r"
+    review_dir.mkdir()
+    for name in ("pack.md", "brief.md", "schema.json"):
+        (review_dir / name).write_text("{}")
+    claude, _, _ = build_reviewer_command(REVIEWERS[0], review_dir, codex_home)
+    assert claude[claude.index("--tools") + 1] == "Read,Grep,Glob" and claude[claude.index("--permission-mode") + 1] == "dontAsk"
+    assert claude[claude.index("--effort") + 1] == "high"
+    agy, stdin_text, _ = build_reviewer_command(REVIEWERS[2], review_dir, codex_home)
+    allowed = json.loads(agy[agy.index("--settings") + 1])["permissions"]["allow"]
+    assert allowed == [f"read_file({review_dir}/**)", f"list_dir({review_dir}/**)", f"grep_search({review_dir}/**)"]
+    assert "--dangerously-skip-permissions" not in agy and stdin_text == ""
+
+
+def test_parse_reviewer_answer_unwraps_agy_double_encoding_and_falls_back_to_the_text(tmp_path):
+    wanted = answer()
+    gemini = REVIEWERS[2]
+    double = json.dumps({"structured_output": {"answer": json.dumps(json.dumps(wanted))}})
+    assert parse_reviewer_answer(gemini, "noise\n" + double, tmp_path) == (wanted, None)
+    in_text = json.dumps({"structured_output": None, "response": "```json\n" + json.dumps(wanted) + "\n```"})
+    assert parse_reviewer_answer(gemini, in_text, tmp_path) == (wanted, None)
+    assert parse_reviewer_answer(gemini, "", tmp_path) == (None, None)
+    assert parse_reviewer_answer(REVIEWERS[1], "", tmp_path) == (None, None)
+
+
+def test_unique_findings_match_on_file_and_nearby_lines():
+    a = ReviewerOutcome("claude", "m", findings=[finding(line=1), finding(line=None), finding(file="z.py", line=50)])
+    b = ReviewerOutcome("gpt", "m", findings=[finding(line=6), finding(line=None)])
+    c = ReviewerOutcome("gemini", "m", findings=[finding(file="z.py", line=56)])
+    mark_unique_findings([a, b, c])
+    # z.py:50 and z.py:56 are 6 lines apart, past SAME_FINDING_LINE_DISTANCE, so both stay unique.
+    assert a.unique_findings == [2] and b.unique_findings == [] and c.unique_findings == [0]
+
+
+def test_extract_tarball_drops_the_top_folder_and_refuses_paths_out(tmp_path):
+    extract_tarball(tarball({"a/b.py": "1"}), tmp_path / "ok")
+    assert (tmp_path / "ok" / "a" / "b.py").read_text() == "1"
+    with pytest.raises(tarfile.OutsideDestinationError):
+        extract_tarball(tarball({"../../evil.py": "1"}), tmp_path / "bad")
+    assert not (tmp_path / "evil.py").exists()
+
+
+def test_run_reviewer_returns_output_and_kills_on_timeout(tmp_path):
+    assert run_reviewer(["cat"], "hello", {"PATH": "/usr/bin:/bin"}, tmp_path, 5) == (0, "hello", "")
+    code, _, _ = run_reviewer(["sleep", "30"], "", {"PATH": "/usr/bin:/bin"}, tmp_path, 1)
+    assert code is None
+
+
+def test_cli_rejects_unknown_families_and_reports_errors_as_json(capsys):
+    with pytest.raises(SystemExit) as exited:
+        run_pull_request_review_cli(["7", "--families", "claude,llama"])
+    assert exited.value.code == 2
+
+    def failing(*args, **kwargs):
+        raise PullRequestReviewError("gh api failed: 404")
+
+    assert run_pull_request_review_cli(["7"], review=failing) == 2
+    assert json.loads(capsys.readouterr().out)["reasons"] == ["gh api failed: 404"]
+
+
+def test_cli_passes_the_chosen_families_and_exits_0_when_observed(capsys):
+    seen = {}
+
+    def fake(repo, number, *, reviewers, nn_dir, timeout_s):
+        seen.update(repo=repo, families=[r.family for r in reviewers], timeout_s=timeout_s)
+        return PullRequestReviewResult("observed", repo, number)
+
+    assert run_pull_request_review_cli(["7", "--repo", "nedsnodes/nn-gdocs", "--families", "gpt,gemini", "--timeout-s", "60"], review=fake) == 0
+    assert seen == {"repo": "nedsnodes/nn-gdocs", "families": ["gpt", "gemini"], "timeout_s": 60.0}
