@@ -17,7 +17,7 @@ def test_reserves_by_job_for_rolling_24_hours_and_leaves_refusals_out(tmp_path):
     result = tool.reserve_daily_spend("batch", Decimal("0.01"), Decimal(20), ledger_dir=tmp_path, now=now)
     assert result["output_state"] == "over_cap"
     assert "USD 20.01" in result["reasons"][0] and "USD 20 cap" in result["reasons"][0]
-    assert "Skip this run and tell nn-leader" in result["reasons"][0] and "entry-post" in result["reasons"][0]
+    assert "Skip this run and tell nn-leader" in result["reasons"][0] and "entry-post SCRATCHPAD-ID" in result["reasons"][0]
     assert len((tmp_path / "runs.jsonl").read_text().splitlines()) == 4
 
 

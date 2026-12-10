@@ -83,8 +83,8 @@ def reserve_daily_spend(
             result["output_state"] = "over_cap"
             result["reasons"].append(
                 f"Job {job} would spend USD {total} in 24 hours, exceeding the USD {cap_usd} cap, which suggests a runaway loop. "
-                "Skip this run and tell nn-leader: ~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude entry-post "
-                f'1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8 --from YOUR-NAME --to nn-leader "daily_spend_cap refused {job}: ..."'
+                "Skip this run and tell nn-leader: nn-gdocs --account YOUR-ACCOUNT entry-post SCRATCHPAD-ID --from YOUR-NAME "
+                f'--to nn-leader "daily_spend_cap refused {job}: ..." (SCRATCHPAD-ID is scratchpad_id in ~/.config/nn-agents/nn-agents.json)'
             )
             return result
 
