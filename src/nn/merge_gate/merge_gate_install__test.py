@@ -314,3 +314,13 @@ def test_dry_run_remove_original_keys_lists_removals_and_keeps_the_originals(tmp
     originals = install.find_merge_gate_key_folder(tmp_path / "caller")
     assert all((originals / name).exists() for name in KEYS)
     assert dry.done == [f"remove {originals / name} (all three copies match)" for name in KEYS] and dry.runner.calls == []
+
+
+def test_remove_original_keys_refuses_while_set_aside_copies_remain(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem())
+    installer.copy_keys()
+    originals = install.find_merge_gate_key_folder(tmp_path / "caller")
+    (originals / "nn-merge.pem").rename(originals / "nn-merge.pem.aside")
+    with pytest.raises(install.MergeGateInstallError, match="still holds nn-merge.pem.aside: give the set-aside keys their names back"):
+        installer.remove_original_keys()
+    assert (originals / "nn-merge.pem.aside").exists() and (originals / "nn-review1.pem").exists()

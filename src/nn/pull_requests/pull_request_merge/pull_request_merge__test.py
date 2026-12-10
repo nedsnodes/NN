@@ -508,6 +508,9 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json",
         "src/nn/mini_agents/mini_agent_start/mini_agent_start.py",
         "src/nn/github_tokens/github_token_mint/github_token_mint.py",
+        "src/nn/merge_gate/merge_gate_launch.py",
+        "pyproject.toml",
+        "uv.lock",
     ],
 )
 def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
