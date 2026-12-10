@@ -36,7 +36,7 @@ CORPUS_BYTES_PER_TOKEN = 2.5
 CORPUS_TOO_BIG = (
     "Claude Code compacted a fresh build of the whole corpus, so the corpus alone passes its auto-compact window and "
     "documentation-expert holds only a summary. documentation-manager must raise that window for the expert or shrink the corpus; "
-    "until then asks fail."
+    "until then asks fail. After the fix, run " + DOCUMENTATION_EXPERT_REFRESH_COMMAND + " --rebuild."
 )
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600

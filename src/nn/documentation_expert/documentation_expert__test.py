@@ -324,6 +324,29 @@ def test_a_compacted_fresh_build_fails_loudly_without_rebuilding_in_a_loop(paths
     assert "search the docs yourself" in last_json(capsys)["reasons"][0].lower() and len(run.calls) == 1
 
 
+def test_a_compacted_fresh_build_recovers_when_the_corpus_changes(paths, capsys):
+    run = FakeClaude(paths)
+    run.compact_builds = True
+    refresh(paths, run)
+    run.compact_builds = False
+    target = commit_corpus(paths.repo, {"docs/glossary.md": None}, "shrink the corpus")
+    capsys.readouterr()
+    assert refresh(paths, run) == 0
+    assert last_json(capsys)["action"] == "rebuild"
+    state = read_state(paths)
+    assert not state["compacted_at_build"] and state["corpus_commit"] == target
+
+
+def test_ask_refuses_a_compacted_warm_session(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    with paths.transcript("session-1").open("a") as transcript:
+        transcript.write(COMPACT_BOUNDARY_LINE + "\n")
+    capsys.readouterr()
+    assert ask(paths, run, "Which exit codes?") == 2
+    assert "compacted the warm session" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
+
+
 def test_has_compact_boundary_skips_a_torn_line(tmp_path):
     transcript = tmp_path / "t.jsonl"
     transcript.write_text('{"subtype": "compact_boundary"\n' + assistant_line("m") + "\n")

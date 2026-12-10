@@ -44,6 +44,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     build_claude_arguments,
     find_latest_corpus_commit,
     fingerprint_expert,
+    has_compact_boundary,
     hold_refresh_lock,
     list_changed_corpus_files,
     price_new_model_calls,
@@ -149,6 +150,10 @@ def ask_documentation_expert(
     if state.get("compacted_at_build"):
         raise DocumentationExpertError(f"{CORPUS_TOO_BIG} {SEARCH_YOURSELF}")
     source = paths.transcript(state["warm_session_id"])
+    if source.is_file() and has_compact_boundary(source):
+        raise DocumentationExpertError(
+            f"Claude Code compacted the warm session, so it holds only a summary of the docs; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}. {SEARCH_YOURSELF}"
+        )
     if not source.is_file():
         raise DocumentationExpertError(
             f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again. " + SEARCH_YOURSELF
