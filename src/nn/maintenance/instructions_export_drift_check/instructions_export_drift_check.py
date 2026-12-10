@@ -195,29 +195,34 @@ def check_instructions_export_drift(
             if apply and machine == "ned-box":
                 write_atomically_keeping_previous(copy, expected)
                 fixed.append(str(copy))
+    masters_error = None
     try:
         masters = masters_check(paths.nn_main_checkout, MastersPaths(home=paths.home), docs_account, run)
-    except PlainTextMastersError as error:
-        done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
-        raise DriftCheckError(f"plain_text_masters_export --check failed: {error}{done}") from error
-    findings.extend({"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(paths.nn_main_checkout / relative)} for relative in masters["files"])
+        findings.extend(
+            {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(paths.nn_main_checkout / relative)} for relative in masters["files"]
+        )
+    except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
+        masters_error = f"plain_text_masters_export --check failed, so the prompt and skill files went unchecked: {error}"
+    reasons = [_finding_reason(finding, apply) for finding in findings] + ([masters_error] if masters_error else [])
     return {
-        "output_state": "drift" if findings else "clean",
+        "output_state": "error" if masters_error else "drift" if findings else "clean",
         "dry_run": not apply,
         "changed": bool(fixed),
         "checked_agents": checked,
         "unchecked": unchecked,
         "findings": findings,
         "fixed": fixed,
-        "reasons": [_finding_reason(finding, apply) for finding in findings],
+        "reasons": reasons,
     }
 
 
 def _finding_reason(finding: dict[str, Any], apply: bool) -> str:
     if finding["kind"] == "plain_text_master_drift":
         return (
-            f"{finding['file']} differs from its plain-text master; if the master is newer, run "
-            "'uv run python -m nn.gdocs.plain_text_masters_export' in a worktree and open a PR (never with --apply here)"
+            f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
+            "the master is newer, run 'uv run python -m nn.gdocs.plain_text_masters_export' in a worktree and open a PR; if "
+            "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
+            "--apply never touches it"
         )
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
@@ -268,6 +273,9 @@ def run_instructions_export_drift_check_cli(
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
         return 2
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["output_state"] == "error":
+        sys.stderr.write(f"{_TOOL_NAME}: {result['reasons'][-1]}\n")
+        return 2
     return 1 if result["findings"] else 0
 
 
