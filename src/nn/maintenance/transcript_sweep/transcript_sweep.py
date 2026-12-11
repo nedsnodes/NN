@@ -221,7 +221,7 @@ def strip_heredocs(command: str) -> str:
 
 def _raw_command_lines(command: str) -> list[str]:
     """A command's lines without heredoc bodies or scratchpad message text, each backslash-continued line joined into one."""
-    return _blank_gdocs_text(strip_heredocs(command)).replace("\\\n", " ").splitlines()
+    return _blank_gdocs_text(strip_heredocs(command).replace("\\\n", " ")).splitlines()
 
 
 def _command_lines(command: str) -> list[str]:
@@ -355,11 +355,12 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
-    if "entry-post" not in command:
-        if not edits_worktree_source:
-            found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
-        if _GUARDED_FILE.search(command) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", command):
-            found.append("settings, keys or schedules written")
+    # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
+    code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
+    if not edits_worktree_source:
+        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(code)]
+    if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
+        found.append("settings, keys or schedules written")
     return sorted(set(found))
 
 
