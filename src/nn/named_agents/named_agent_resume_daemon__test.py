@@ -883,7 +883,7 @@ def test_an_unreachable_mac_keeps_the_wake_pending_alerts_once_and_retries_after
     assert len(alerts) == 1 and "could not reach the Mac" in alerts[0][1]
 
 
-def test_a_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> None:
+def test_each_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> None:
     cfg = _mac_config(["tools-manager"], ("agy",))
     paths = _make_start_paths(tmp_path, ["tools-manager"])
     calls: list[str] = []
@@ -892,15 +892,16 @@ def test_a_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> None:
         calls.append(name)
         raise mod.MacAgentWakeError("refused", retry=False)
 
+    later = MAC_STEP + "[2026-12-10 17:11 PST — nn-leader → agy] Second entry.\n"
     alerts: list[tuple[str, str]] = []
     state_file = tmp_path / "s.json"
     rc, events, _ = _drive_daemon(
-        [MAC_INIT, MAC_STEP, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, alerts=alerts, state_file=state_file
+        [MAC_INIT, MAC_STEP, MAC_STEP, later], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, alerts=alerts, state_file=state_file
     )
     assert rc == 0
-    assert calls == ["agy"]
-    assert [(e["kind"], e.get("kept_pending")) for e in events if e["agent"] == "agy"] == [("wake_failed", False)]
-    assert len(alerts) == 1
+    assert calls == ["agy", "agy"]
+    assert [(e["kind"], e.get("kept_pending")) for e in events if e["agent"] == "agy"] == [("wake_failed", False), ("wake_failed", False)]
+    assert len(alerts) == 2
     assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
 
 
@@ -911,19 +912,19 @@ def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None
     rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=calls.append, dry_run=True)
     assert rc == 0
     assert calls == []
-    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [["run wake-mac-agent-from-ned-box.py agy"]]
+    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [["run nn.mac_requests.mac_agent_wake agy"]]
 
 
 @pytest.mark.parametrize(
     ("returncode", "stderr", "retry"),
-    [(1, "could not reach the Mac", True), (2, "no request was sent", False), (6, "", True)],
+    [(2, "could not reach the Mac", True), (1, "no request was sent", False)],
 )
 def test_wake_mac_agent_over_ssh_turns_each_exit_into_an_error_that_says_whether_to_retry(returncode: int, stderr: str, retry: bool) -> None:
     def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(cmd, returncode, "", stderr)
 
     with pytest.raises(mod.MacAgentWakeError, match=f"exited {returncode}") as caught:
-        mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
+        mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
     assert caught.value.retry is retry
 
 
@@ -935,8 +936,8 @@ def test_wake_mac_agent_over_ssh_runs_the_script_isolated_and_returns_on_success
         assert kwargs["timeout"] == mod.MAC_AGENT_WAKE_TIMEOUT_S
         return subprocess.CompletedProcess(cmd, 0, "woke agy", "")
 
-    mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
-    assert seen == [["py", "-I", "/x/wake.py", "agy"]]
+    mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
+    assert seen == [["py", "-m", "nn.mac_requests.mac_agent_wake", "agy"]]
 
 
 @pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 120)])
@@ -945,5 +946,5 @@ def test_wake_mac_agent_over_ssh_that_cannot_run_is_a_retryable_error(failure: E
         raise failure
 
     with pytest.raises(mod.MacAgentWakeError, match="couldn't run") as caught:
-        mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
+        mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
     assert caught.value.retry is True

@@ -10,8 +10,8 @@ tmux session is absent, starts it sequentially by running ``named_agent_start`` 
 
 Mac agents: names listed in the config's top-level ``mac_agents`` (agy, nn-leader)
 run on the user's Mac, not in tmux here. An entry naming one runs
-``wake-mac-agent-from-ned-box.py NAME`` from ~/Projects/nedsnodes, which asks the
-Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
+``python -m nn.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
+the Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
 session, so Mac agents skip the start caps; a Mac that can't be reached keeps the
 wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once.
 
@@ -93,10 +93,10 @@ _SUBPROCESS_TIMEOUT_S = 60.0
 _ALERT_TIMEOUT_S = 30.0
 _NOTIFY_TIMEOUT_S = 10.0
 _SUPPORTED_HARNESSES = frozenset({"claude"})
-MAC_AGENT_WAKE_SCRIPT = Path.home() / "Projects" / "nedsnodes" / "scripts" / "wake-mac-agent-from-ned-box.py"
+MAC_AGENT_WAKE_MODULE = "nn.mac_requests.mac_agent_wake"
 MAC_AGENT_WAKE_TIMEOUT_S = 120.0
 MAC_AGENT_WAKE_RETRY_S = 300.0
-_MAC_AGENT_WAKE_REFUSED_EXIT = 2
+_MAC_AGENT_WAKE_REFUSED_EXIT = 1  # mac_agent_wake: 0 woken, 1 refused, 2 not woken (retry)
 _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
     {
         "max_live_sessions",
@@ -590,18 +590,16 @@ def start_named_agent_in_fresh_process(
     return list(output.get("tmux_command") or [])
 
 
-def wake_mac_agent_over_ssh(
-    name: str, *, run: ResumeDaemonCommandRunner = subprocess.run, python: str = sys.executable, script: Path = MAC_AGENT_WAKE_SCRIPT
-) -> None:
-    """Ask the Mac to wake ``name`` through nedsnodes' wake-mac-agent-from-ned-box.py; raises MacAgentWakeError."""
+def wake_mac_agent_over_ssh(name: str, *, run: ResumeDaemonCommandRunner = subprocess.run, python: str = sys.executable) -> None:
+    """Ask the Mac to wake ``name`` through mac_agent_wake, run as its own process like named_agent_start; raises MacAgentWakeError."""
     try:
-        done = run([python, "-I", str(script), name], capture_output=True, text=True, timeout=MAC_AGENT_WAKE_TIMEOUT_S, check=False)
+        done = run([python, "-m", MAC_AGENT_WAKE_MODULE, name], capture_output=True, text=True, timeout=MAC_AGENT_WAKE_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise MacAgentWakeError(f"couldn't run {script} for {name}: {type(exc).__name__}: {exc}", retry=True) from exc
+        raise MacAgentWakeError(f"couldn't run {MAC_AGENT_WAKE_MODULE} for {name}: {type(exc).__name__}: {exc}", retry=True) from exc
     if done.returncode == 0:
         return
     detail = " ".join((done.stderr or "").split()) or "no stderr"
-    raise MacAgentWakeError(f"{script.name} {name} exited {done.returncode}: {detail}", retry=done.returncode != _MAC_AGENT_WAKE_REFUSED_EXIT)
+    raise MacAgentWakeError(f"{MAC_AGENT_WAKE_MODULE} {name} exited {done.returncode}: {detail}", retry=done.returncode != _MAC_AGENT_WAKE_REFUSED_EXIT)
 
 
 def run_named_agent_resume_daemon(
@@ -721,12 +719,14 @@ def run_named_agent_resume_daemon(
                     err_msg = _one_line(exc)
                     if exc.retry:
                         mac_wake_retry_at[agent_name] = now_ts + MAC_AGENT_WAKE_RETRY_S
+                        failed_key = (agent_name, "", "mac_wake_failed")  # one alert per outage, not per entry
+                        if failed_key in reported_pending:
+                            return False
+                        reported_pending.add(failed_key)
                     else:
+                        # A refusal drops this wake; each refused wake is its own alert.
                         state.pending_wakes.pop(agent_name, None)
-                    failed_key = (agent_name, "", "mac_wake_failed")  # one alert per outage, not per entry
-                    if failed_key in reported_pending:
-                        return False
-                    reported_pending.add(failed_key)
+                        _clear_reported(agent_name)
                     _log_err(f"failed to wake {agent_name} on the Mac: {err_msg}")
                     _emit(
                         {
@@ -756,7 +756,7 @@ def run_named_agent_resume_daemon(
                     "trigger_header": trigger_header,
                     "dry_run": dry_run,
                     "changed": True,
-                    "planned_actions": [f"run {MAC_AGENT_WAKE_SCRIPT.name} {agent_name}"] if dry_run else [],
+                    "planned_actions": [f"run {MAC_AGENT_WAKE_MODULE} {agent_name}"] if dry_run else [],
                     "timestamp_utc": _utc_now_iso(),
                 }
             )
