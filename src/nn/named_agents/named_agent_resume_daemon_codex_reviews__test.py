@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections import Counter
 from typing import IO, Any
 
@@ -21,6 +22,8 @@ class FakeProcess:
         self.stdout, self.output, self.exit_code = stdout, output, exit_code
         self.finished = False
         self.killed = False
+        self.terminated = False
+        self.ignores_term = False
 
     def finish(self) -> None:
         if self.output is not None:
@@ -30,11 +33,16 @@ class FakeProcess:
     def poll(self) -> int | None:
         return self.exit_code if self.finished else None
 
+    def terminate(self) -> None:
+        self.terminated = True
+
     def kill(self) -> None:
         self.killed = True
 
     def wait(self, timeout: float | None = None) -> int:
-        return -9
+        if self.ignores_term and not self.killed:
+            raise subprocess.TimeoutExpired("sudo", timeout or 0)
+        return -15
 
 
 class Harness:
@@ -154,9 +162,9 @@ def test_a_review_past_the_timeout_is_killed_and_retried():
     harness.reviews.queue_from_entries([entry("PR 151")])
     harness.reviews.tick(1000.0)
     harness.reviews.tick(1000.0 + codex.CODEX_REVIEW_TIMEOUT_S - 1)
-    assert not harness.processes[0].killed
+    assert not harness.processes[0].terminated
     harness.reviews.tick(1000.0 + codex.CODEX_REVIEW_TIMEOUT_S)
-    assert harness.processes[0].killed and harness.queue[0].attempts == 1
+    assert harness.processes[0].terminated and not harness.processes[0].killed and harness.queue[0].attempts == 1
     harness.run_one(1000.0 + codex.CODEX_REVIEW_TIMEOUT_S + codex.CODEX_REVIEW_RETRY_S)
     assert harness.queue == [] and ": approve." in harness.posts[0][1]
 
@@ -228,7 +236,16 @@ def test_stop_kills_the_running_review_and_keeps_it_queued():
     harness.reviews.queue_from_entries([entry("PR 1")])
     harness.reviews.tick(1000.0)
     harness.reviews.stop()
-    assert harness.processes[0].killed and len(harness.queue) == 1
+    assert harness.processes[0].terminated and len(harness.queue) == 1
+
+
+def test_a_review_that_ignores_sigterm_is_killed_without_raising():
+    harness = Harness([("approve", 0), ("approve", 0)])
+    harness.reviews.queue_from_entries([entry("PR 1")])
+    harness.reviews.tick(1000.0)
+    harness.processes[0].ignores_term = True
+    harness.reviews.tick(1000.0 + codex.CODEX_REVIEW_TIMEOUT_S)
+    assert harness.processes[0].killed and harness.queue[0].attempts == 1
 
 
 def test_the_persisted_queue_round_trips_and_bad_shapes_are_refused():

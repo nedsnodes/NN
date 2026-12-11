@@ -35,6 +35,7 @@ CODEX_REVIEW_MAX_PER_DAY = 20
 CODEX_REVIEW_MAX_ATTEMPTS = 3
 CODEX_REVIEW_RETRY_S = 300.0
 CODEX_REVIEW_TIMEOUT_S = 1200.0
+CODEX_REVIEW_STOP_WAIT_S = 30.0
 CODEX_REVIEW_FINAL_STATES = frozenset({"approve", "request_changes", "already_reviewed", "not_open", "too_large"})
 _ONE_DAY_S = 86400.0
 
@@ -108,6 +109,7 @@ def find_fresh_scratchpad_entries(text: str, seen_header_counts: Counter[str]) -
 
 class CodexReviewProcess(Protocol):
     def poll(self) -> int | None: ...
+    def terminate(self) -> None: ...
     def kill(self) -> None: ...
     def wait(self, timeout: float | None = None) -> int: ...
 
@@ -118,6 +120,19 @@ CodexReviewSpawner = Callable[[list[str], IO[str], IO[str]], CodexReviewProcess]
 
 def spawn_codex_review(command: list[str], stdout: IO[str], stderr: IO[str]) -> CodexReviewProcess:
     return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, text=True)
+
+
+def stop_codex_review_process(process: CodexReviewProcess) -> None:
+    """SIGTERM first, which sudo relays to the launcher it runs as nn-merge-gate (a SIGKILL would stop sudo alone and
+    leave the review running); SIGKILL sudo if it hasn't exited after CODEX_REVIEW_STOP_WAIT_S. Never raises."""
+    try:
+        process.terminate()
+        process.wait(timeout=CODEX_REVIEW_STOP_WAIT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+        except OSError:
+            pass
 
 
 @dataclass
@@ -235,8 +250,7 @@ class CodexReviews:
         self._running = None
         try:
             if exit_code is None:
-                running.process.kill()
-                running.process.wait(timeout=30)
+                stop_codex_review_process(running.process)
                 self._retry_or_give_up(running.request, now, f"the review ran past {CODEX_REVIEW_TIMEOUT_S:g}s and was stopped")
                 return True
             running.stdout.seek(0)
@@ -313,7 +327,7 @@ class CodexReviews:
     def stop(self) -> None:
         """Stop the running review when the daemon exits; the request stays queued, so the next daemon reruns it."""
         if self._running is not None:
-            self._running.process.kill()
+            stop_codex_review_process(self._running.process)
             self._running.stdout.close()
             self._running.stderr.close()
             self._running = None

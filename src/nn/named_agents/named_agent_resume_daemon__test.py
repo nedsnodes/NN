@@ -1188,11 +1188,14 @@ class _FakeCodexReviewProcess:
         self.done = True  # finishes by the next tick
         return None
 
+    def terminate(self) -> None:
+        self.killed = True
+
     def kill(self) -> None:
         self.killed = True
 
     def wait(self, timeout: float | None = None) -> int:
-        return -9
+        return -15
 
 
 def _codex_config(agents: list[str]) -> ResumeDaemonConfig:
