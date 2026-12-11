@@ -39,6 +39,7 @@ import os
 import pwd
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
@@ -159,7 +160,9 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
     clone = home / "NN"
     runs = home / "runs"
     runs.mkdir(exist_ok=True)
-    worktree = runs / f"run-{os.getpid()}"
+    # A unique, empty folder (git worktree add accepts one): a killed run leaves its run-* folder behind, and a name
+    # built from the PID would collide with it when a later run gets the same PID.
+    worktree = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
     with (home / ".merge_gate_fetch.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         run_merge_gate_setup_step(runner, ["git", "-C", str(clone), "worktree", "prune"], env, f"prune old worktrees in {clone}")

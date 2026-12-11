@@ -125,8 +125,8 @@ class MergeGateInstaller:
     def run(self, cmd: list[str], what: str, as_gate: bool = False) -> None:
         if as_gate:
             cmd = ["runuser", "-u", MERGE_GATE_USER, "--", *cmd]
-        self.done.append(what)
         if self.dry_run:
+            self.done.append(what)  # with --dry-run, done lists the planned steps
             return
         try:
             completed = self.runner(cmd, capture_output=True, text=True, timeout=MERGE_GATE_INSTALL_STEP_TIMEOUT_S, check=False)
@@ -135,6 +135,7 @@ class MergeGateInstaller:
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "").strip().splitlines()
             raise MergeGateInstallError(f"couldn't {what} (exit {completed.returncode}: {detail[-1] if detail else 'no message'})")
+        self.done.append(what)  # only once it succeeded, so a failed run never reports its failing step as done
 
     def copy_file(self, source: Path, target: Path, owner: str, mode: str) -> None:
         if not is_merge_gate_file_same(source, target):
@@ -163,8 +164,9 @@ class MergeGateInstaller:
         text = build_merge_gate_sudoers_text(self.caller, self.launcher_path)
         if self.sudoers_path.is_file() and self.sudoers_path.read_text(encoding="utf-8") == text:
             return
-        self.done.append(f"write {self.sudoers_path} (0440) after visudo -cf passes")
+        what = f"write {self.sudoers_path} (0440) after visudo -cf passes"
         if self.dry_run:
+            self.done.append(what)
             return
         with tempfile.NamedTemporaryFile("w", prefix=f"{MERGE_GATE_USER}.", dir=self.sudoers_path.parent, delete=False) as tmp:
             tmp.write(text)
@@ -180,6 +182,7 @@ class MergeGateInstaller:
             os.replace(staged, self.sudoers_path)
         finally:
             staged.unlink(missing_ok=True)
+        self.done.append(what)
 
     def find_key_copies(self) -> list[tuple[Path, str]]:
         """Where the keys go, with each copy's owner: the gate's working copy and two sealed backups."""
@@ -225,9 +228,9 @@ class MergeGateInstaller:
                     raise MergeGateInstallError(f"{target / name} doesn't match {source / name}; nothing was removed")
         for name in MERGE_GATE_KEY_FILES:
             if (source / name).is_file():
-                self.done.append(f"remove {source / name} (all three copies match)")
                 if not self.dry_run:
                     (source / name).unlink()
+                self.done.append(f"remove {source / name} (all three copies match)")
 
 
 def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = subprocess.run) -> int:
