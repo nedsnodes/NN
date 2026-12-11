@@ -138,8 +138,8 @@ from pathlib import Path
 
 _ned_box_home_specification = importlib.util.spec_from_file_location(
     "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools" / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
+)
 ned_box_home_path_constants = importlib.util.module_from_spec(_ned_box_home_specification)
 _ned_box_home_specification.loader.exec_module(ned_box_home_path_constants)
 
@@ -148,8 +148,11 @@ REQUEST_VERB = "open-window"
 AGENT_SEAT_WINDOW_VERB = "open-agent-seat-window"
 _agent_seat_name_specification = importlib.util.spec_from_file_location(
     "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py")
+    Path(__file__).resolve().parents[1]
+    / "nn-systems"
+    / "general-tools"
+    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py",
+)
 _agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_specification)
 _agent_seat_name_specification.loader.exec_module(_agent_seat_name)
 AGENT_SEAT_NAME_PATTERN = _agent_seat_name.AGENT_SEAT_NAME_PATTERN
@@ -190,8 +193,7 @@ class RequestRefused(Exception):
 def window_command_words(request):
     """The words to run on ned-box, from one request; raises RequestRefused."""
     if request is None:
-        raise RequestRefused(
-            "no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+        raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
     if len(request) > MAXIMUM_REQUEST_LENGTH:
         raise RequestRefused(f"the request is {len(request)} characters, over the limit of {MAXIMUM_REQUEST_LENGTH}")
     if request == "":
@@ -214,7 +216,8 @@ def window_command_words(request):
         if not SAFE_WORD_PATTERN.fullmatch(word):
             raise RequestRefused(
                 f"word {position} holds a character outside letters, digits and _ . / : = @ % + , - "
-                "(quotes, spaces, shell syntax and control characters cannot pass safely through iTerm and ned-box's shell)")
+                "(quotes, spaces, shell syntax and control characters cannot pass safely through iTerm and ned-box's shell)"
+            )
     return command_words
 
 
@@ -225,18 +228,14 @@ def window_command(command_words):
 def agent_seat_window_seat_name(request):
     """The agent-seat an open-agent-seat-window request names; raises RequestRefused."""
     if request is None:
-        raise RequestRefused(
-            "no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+        raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
     words = request.split(" ")
     if words[0] != AGENT_SEAT_WINDOW_VERB:
         raise RequestRefused(f"the request does not start with the verb {AGENT_SEAT_WINDOW_VERB!r}")
     if len(words) != 2:
-        raise RequestRefused(
-            f"{AGENT_SEAT_WINDOW_VERB} takes exactly one agent-seat name, and the request has {len(words) - 1} words after the verb")
+        raise RequestRefused(f"{AGENT_SEAT_WINDOW_VERB} takes exactly one agent-seat name, and the request has {len(words) - 1} words after the verb")
     if not AGENT_SEAT_NAME_PATTERN.fullmatch(words[1]) or len(words[1]) > AGENT_SEAT_NAME_MAXIMUM_LENGTH:
-        raise RequestRefused(
-            "the agent-seat name is empty, over 64 characters, starts with '-', "
-            "or holds a character other than letters, digits, _ and -")
+        raise RequestRefused("the agent-seat name is empty, over 64 characters, starts with '-', or holds a character other than letters, digits, _ and -")
     return words[1]
 
 
@@ -267,8 +266,7 @@ def open_in_browser_request_html_page_path_check(request, ned_box_home=NED_BOX_H
 def ned_box_file_path_in_request(request, verb, ned_box_home):
     """The one absolute ned-box path a `<verb> <path>` request names; raises RequestRefused."""
     if request is None:
-        raise RequestRefused(
-            "no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+        raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
     if len(request) > MAXIMUM_REQUEST_LENGTH:
         raise RequestRefused(f"the request is {len(request)} characters, over the limit of {MAXIMUM_REQUEST_LENGTH}")
     words = request.split(" ")
@@ -284,11 +282,12 @@ def ned_box_file_path_in_request(request, verb, ned_box_home):
     if not SAFE_WORD_PATTERN.fullmatch(path):
         raise RequestRefused(
             "the path holds a character outside letters, digits and _ . / : = @ % + , - "
-            "(spaces, quotes and control characters cannot pass through ssh as one word)")
+            "(spaces, quotes and control characters cannot pass through ssh as one word)"
+        )
     home_prefix = ned_box_home.rstrip("/") + "/"
     if not path.startswith(home_prefix):
         raise RequestRefused(f"the path is not under {home_prefix}, the only place the Mac can see on ned-box")
-    components = path[len(home_prefix):].split("/")
+    components = path[len(home_prefix) :].split("/")
     if any(component in ("", ".", "..") for component in components):
         raise RequestRefused("the path has an empty, '.' or '..' component, or ends in '/'; give the file's plain absolute path")
     return path
@@ -301,7 +300,7 @@ def ned_box_file_on_mac(ned_box_path, ned_box_home=NED_BOX_HOME, mount=MAC_MOUNT
     `within`, a directory under it, when one is given."""
     if not os.path.ismount(mount):
         raise RequestRefused(f"{mount}, the Mac's mount of ned-box's home, is not mounted; the Mac must mount ned-box's home there")
-    relative = ned_box_path[len(ned_box_home.rstrip("/")) + 1:]
+    relative = ned_box_path[len(ned_box_home.rstrip("/")) + 1 :]
     mac_path = os.path.join(mount, relative)
     if not os.path.lexists(mac_path):
         raise RequestRefused(f"there is no {mac_path} on the Mac, which is {ned_box_path} on ned-box")
@@ -334,7 +333,10 @@ def open_in_typora(request):
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: Typora was not opened, because {refusal}.", file=sys.stderr)
-        print(f"To open a file in Typora, run on ned-box: scripts/open-file-in-typora-on-mac-from-ned-box-hack.py <path of a file under {ned_box_home}/>", file=sys.stderr)
+        print(
+            f"To open a file in Typora, run on ned-box: scripts/open-file-in-typora-on-mac-from-ned-box-hack.py <path of a file under {ned_box_home}/>",
+            file=sys.stderr,
+        )
         print("If you already ran that with an existing file, tell the user this reason and the file you wanted shown.", file=sys.stderr)
         if log_error:
             print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
@@ -345,11 +347,14 @@ def open_in_typora(request):
         print("Every file ned-box opens on the Mac is logged first, so none opens unlogged. Tell the user this error.", file=sys.stderr)
         return EXIT_LOG_UNWRITABLE
     open_program = os.environ.get("NEDSNODES_MAC_OPEN_PROGRAM") or DEFAULT_OPEN_PROGRAM
-    result = subprocess.run([open_program, "-a", TYPORA_APPLICATION, mac_path], capture_output=True, text=True)
+    result = subprocess.run([open_program, "-a", TYPORA_APPLICATION, mac_path], check=False, capture_output=True, text=True)
     if result.returncode != 0:
         log_error = append_to_request_log(f"open-failed-{result.returncode}", request)
         print(f"{PROGRAM}: open exited {result.returncode}, so Typora may not have opened {mac_path}: {result.stderr.strip()}", file=sys.stderr)
-        print("Whatever the error, tell the user this error and the file you wanted shown; if it says Typora cannot be found, add that Typora is not installed on the Mac.", file=sys.stderr)
+        print(
+            "Whatever the error, tell the user this error and the file you wanted shown; if it says Typora cannot be found, add that Typora is not installed on the Mac.",
+            file=sys.stderr,
+        )
         if log_error:
             print(f"The failure could not be added to the request log {REQUEST_LOG_PATH}: {log_error}", file=sys.stderr)
         return EXIT_OPENER_FAILED
@@ -365,24 +370,30 @@ def open_in_browser(request):
     ned_box_home = os.environ.get("NEDSNODES_NED_BOX_HOME") or NED_BOX_HOME
     mount = os.environ.get("NEDSNODES_MAC_NED_BOX_HOME_MOUNT") or MAC_MOUNT_OF_NED_BOX_HOME
     try:
-        mac_path = ned_box_file_on_mac(open_in_browser_request_html_page_path_check(request, ned_box_home), ned_box_home, mount,
-                                       within=LOG_STORE_DIRECTORY_NAME)
+        mac_path = ned_box_file_on_mac(
+            open_in_browser_request_html_page_path_check(request, ned_box_home), ned_box_home, mount, within=LOG_STORE_DIRECTORY_NAME
+        )
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: the page was not opened, because {refusal}.", file=sys.stderr)
-        print(f"To open a page in the Mac's browser, run on ned-box: scripts/open-html-page-in-mac-browser-from-ned-box.py "
-              f"<path of a .html file under {ned_box_home}/{LOG_STORE_DIRECTORY_NAME}/>", file=sys.stderr)
+        print(
+            f"To open a page in the Mac's browser, run on ned-box: scripts/open-html-page-in-mac-browser-from-ned-box.py "
+            f"<path of a .html file under {ned_box_home}/{LOG_STORE_DIRECTORY_NAME}/>",
+            file=sys.stderr,
+        )
         print("If you already ran that with an existing page, tell the user this reason and the page you wanted shown.", file=sys.stderr)
         if log_error:
             print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
         return EXIT_REFUSED
     log_error = append_to_request_log("accepted", request)
     if log_error:
-        print(f"{PROGRAM}: the page was not opened, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
+        print(
+            f"{PROGRAM}: the page was not opened, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr
+        )
         print("Every page ned-box opens on the Mac is logged first, so none opens unlogged. Tell the user this error.", file=sys.stderr)
         return EXIT_LOG_UNWRITABLE
     open_program = os.environ.get("NEDSNODES_MAC_OPEN_PROGRAM") or DEFAULT_OPEN_PROGRAM
-    result = subprocess.run([open_program, mac_path], capture_output=True, text=True)
+    result = subprocess.run([open_program, mac_path], check=False, capture_output=True, text=True)
     if result.returncode != 0:
         log_error = append_to_request_log(f"open-failed-{result.returncode}", request)
         print(f"{PROGRAM}: open exited {result.returncode}, so the browser may not have opened {mac_path}: {result.stderr.strip()}", file=sys.stderr)
@@ -401,10 +412,8 @@ def open_in_browser(request):
 def agent_seat_task_lists_read(request):
     if request != AGENT_SEAT_TASK_LISTS_READ_VERB:
         log_error = append_to_request_log("refused", request)
-        print(f"{PROGRAM}: the task lists were not sent, because {AGENT_SEAT_TASK_LISTS_READ_VERB} takes no words after it.",
-              file=sys.stderr)
-        print(f"Send the request {AGENT_SEAT_TASK_LISTS_READ_VERB} alone; on ned-box, scripts/seat-task-list-read-hack.py sends it.",
-              file=sys.stderr)
+        print(f"{PROGRAM}: the task lists were not sent, because {AGENT_SEAT_TASK_LISTS_READ_VERB} takes no words after it.", file=sys.stderr)
+        print(f"Send the request {AGENT_SEAT_TASK_LISTS_READ_VERB} alone; on ned-box, scripts/seat-task-list-read-hack.py sends it.", file=sys.stderr)
         if log_error:
             print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
         return EXIT_REFUSED
@@ -418,25 +427,33 @@ def agent_seat_task_lists_read(request):
         return EXIT_NO_TASK_STORE
     log_error = append_to_request_log("accepted", request)
     if log_error:
-        print(f"{PROGRAM}: the task lists were not sent, because the request could not be added to the request log "
-              f"{REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
+        print(
+            f"{PROGRAM}: the task lists were not sent, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.",
+            file=sys.stderr,
+        )
         print("Every request ned-box makes of the Mac is logged first. Tell the user this error.", file=sys.stderr)
         return EXIT_LOG_UNWRITABLE
     sys.stdout.flush()
-    result = subprocess.run(["tar", "-C", str(store), "-cf", "-", "."], stdout=sys.stdout.buffer, stderr=subprocess.PIPE,
-                            env={**os.environ, "COPYFILE_DISABLE": "1"})
+    result = subprocess.run(
+        ["tar", "-C", str(store), "-cf", "-", "."], check=False, stdout=sys.stdout.buffer, stderr=subprocess.PIPE, env={**os.environ, "COPYFILE_DISABLE": "1"}
+    )
     if result.returncode != 0:
         log_error = append_to_request_log(f"tar-failed-{result.returncode}", request)
-        print(f"{PROGRAM}: tar exited {result.returncode}, so the archive of {store} may be incomplete: "
-              f"{result.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
+        print(
+            f"{PROGRAM}: tar exited {result.returncode}, so the archive of {store} may be incomplete: {result.stderr.decode('utf-8', 'replace').strip()}",
+            file=sys.stderr,
+        )
         print("Run the read again; if it fails twice, tell the user this error.", file=sys.stderr)
         if log_error:
             print(f"The failure could not be added to the request log {REQUEST_LOG_PATH}: {log_error}", file=sys.stderr)
         return EXIT_TAR_FAILED
     log_error = append_to_request_log("sent", request)
     if log_error:
-        print(f"{PROGRAM}: the task lists were sent, but the outcome could not be added to the request log "
-              f"{REQUEST_LOG_PATH}: {log_error}. Tell the user this error.", file=sys.stderr)
+        print(
+            f"{PROGRAM}: the task lists were sent, but the outcome could not be added to the request log "
+            f"{REQUEST_LOG_PATH}: {log_error}. Tell the user this error.",
+            file=sys.stderr,
+        )
     return EXIT_OPENED
 
 
@@ -461,8 +478,10 @@ def main():
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: no window was opened, because {refusal}.", file=sys.stderr)
         if request is not None and request.split(" ")[0] == AGENT_SEAT_WINDOW_VERB:
-            print("To open an agent-seat's window, run on ned-box: scripts/open-mac-window-from-ned-box.py --agent-seat <seat>, "
-                  "naming one agent-seat.", file=sys.stderr)
+            print(
+                "To open an agent-seat's window, run on ned-box: scripts/open-mac-window-from-ned-box.py --agent-seat <seat>, naming one agent-seat.",
+                file=sys.stderr,
+            )
         else:
             print(f"Send a request of the form: {REQUEST_VERB} <word> [<word> ...], each word made of letters, digits and _ . / : = @ % + , -", file=sys.stderr)
             print("To open an agent-seat's window instead, run on ned-box: scripts/open-mac-window-from-ned-box.py --agent-seat <seat>", file=sys.stderr)
@@ -478,8 +497,7 @@ def main():
         print("Every window ned-box opens on the Mac is logged first, so none opens unlogged. Tell the user this error.", file=sys.stderr)
         return EXIT_LOG_UNWRITABLE
     opener = os.environ.get("NEDSNODES_MAC_WINDOW_OPENER") or str(DEFAULT_WINDOW_OPENER)
-    result = subprocess.run(["/bin/sh", opener, *command],
-                            capture_output=True, text=True)
+    result = subprocess.run(["/bin/sh", opener, *command], check=False, capture_output=True, text=True)
     if result.returncode != 0:
         log_error = append_to_request_log(f"opener-failed-{result.returncode}", request)
         print(f"{PROGRAM}: the window opener exited {result.returncode}, so no window may have opened: {result.stderr.strip()}", file=sys.stderr)
