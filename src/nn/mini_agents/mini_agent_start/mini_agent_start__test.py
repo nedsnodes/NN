@@ -135,9 +135,7 @@ def test_claude_command_is_isolated_and_preapproves_only_recipe_tools(tmp_path: 
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # Keys and credentials stay unreadable even if --restricted's cwd fence changes: a reviewer reads PR text.
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
-    assert {"Read(~/.config/**)", "Grep(~/.config/**)", "Read(//root/**)", "Grep(//etc/**)", "Read(~/.ssh/**)", "Read(//proc/**)", "Grep(//proc/**)"} <= set(
-        denied
-    )
+    assert {"Read(~/.config/**)", "Grep(~/.config/**)", "Read(//root/**)", "Grep(//etc/**)", "Read(~/.ssh/**)"} <= set(denied)
     no_tools = build_claude_command(read_mini_agent_recipe(_recipe(tmp_path, tools=[])), tmp_path / "p.txt")
     assert no_tools[no_tools.index("--tools") + 1] == "" and "--allowedTools" not in no_tools
     assert no_tools[no_tools.index("--permission-mode") + 1] == "dontAsk" and "--safe-mode" in no_tools

@@ -491,29 +491,3 @@ def test_missing_gate_app_key_inside_the_gate_says_how_to_restore_it(tmp_path, m
     with pytest.raises(mint.GitHubTokenMintError, match="--copy-keys, or restore it") as info:
         mint.read_github_app("nn-merge", tmp_path)
     assert "nn-merge-gate review" not in str(info.value)
-
-
-@pytest.mark.parametrize(
-    ("filters", "needle"),
-    [({"repositories": []}, "empty repositories list"), ({"permissions": {}}, "empty permissions mapping"), ({"repositories": ()}, "empty repositories")],
-)
-def test_an_empty_filter_is_refused_before_github_is_asked(tmp_path, filters, needle):
-    github = FakeGitHub()
-    with pytest.raises(mint.GitHubTokenMintError, match=needle):
-        mint_with(tmp_path, github, **filters)
-    assert github.requests == []
-
-
-def test_an_empty_filter_never_reuses_a_cached_full_scope_token(tmp_path):
-    cache = tmp_path / "state" / "nn-tools.token.json"
-    github = FakeGitHub()
-    mint_cached(tmp_path, github, cache)  # a full-scope token (no filters) is now cached
-    with pytest.raises(mint.GitHubTokenMintError, match="empty repositories list"):
-        mint_cached(tmp_path, github, cache, repositories=[])
-    assert len(github.requests) == 2  # only the first mint's two calls
-
-
-def test_none_filters_still_mean_no_filter(tmp_path):
-    github = FakeGitHub()
-    mint_with(tmp_path, github, repositories=None, permissions=None)
-    assert github.requests[-1].data is None

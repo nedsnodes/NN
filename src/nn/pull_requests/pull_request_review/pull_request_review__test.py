@@ -14,6 +14,7 @@ from nn.pull_requests.pull_request_review.pull_request_review import (
     build_reviewer_command,
     extract_tarball,
     mark_unique_findings,
+    parse_codex_usage,
     parse_reviewer_answer,
     review_pull_request,
     run_pull_request_review_cli,
@@ -84,10 +85,11 @@ def fake_runner(answers: dict, seen: list | None = None):
             return 1, given, "boom"
         if family == "gpt":
             Path(argv[argv.index("-o") + 1]).write_text(json.dumps(given))
-            return 0, "tokens used\n100", ""
+            turn = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 7}})
+            return 0, f'{{"type":"turn.started"}}\n{turn}\n{turn}', ""
         if family == "claude":
-            return 0, json.dumps({"structured_output": given, "total_cost_usd": 0.5}), ""
-        return 0, json.dumps({"status": "SUCCESS", "structured_output": {"answer": json.dumps(given)}}), ""
+            return 0, json.dumps({"structured_output": given, "total_cost_usd": 0.5, "usage": {"input_tokens": 3}}), ""
+        return 0, json.dumps({"status": "SUCCESS", "structured_output": {"answer": json.dumps(given)}, "usage": {"total_tokens": 9}}), ""
 
     return runner
 
@@ -119,12 +121,14 @@ def test_all_three_families_review_the_head_tree_and_unique_findings_are_marked(
     assert [o.family for o in result.reviewers] == ["claude", "gpt", "gemini"]
     assert by_family["claude"].unique_findings == [1] and by_family["gpt"].unique_findings == [] and by_family["gemini"].findings == []
     assert by_family["claude"].cost_usd == 0.5 and by_family["gemini"].output_state == "approve"
+    assert by_family["gpt"].usage == {"input_tokens": 200, "output_tokens": 14} and by_family["gemini"].usage == {"total_tokens": 9}
     assert all(s["tree"] == ["README.md", "x.py"] and s["cwd"].name == "tree" for s in seen)
     assert all("GH_TOKEN" not in s["env"] for s in seen)
     claude_stdin = next(s["stdin"] for s in seen if s["family"] == "claude")
     assert 'Review pull request 7 in nedsnodes/NN: "Add x"' in claude_stdin and "+x = 1" in claude_stdin and "x.py | +2 -0" in claude_stdin
     lines = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()]
     assert [line["family"] for line in lines] == ["claude", "gpt", "gemini"] and all(line["head_sha"] == HEAD for line in lines)
+    assert [line["usage"] for line in lines] == [{"input_tokens": 3}, {"input_tokens": 200, "output_tokens": 14}, {"total_tokens": 9}]
 
 
 def test_a_timeout_or_bad_answer_is_reported_per_reviewer_and_the_rest_still_count(tmp_path, codex_home):
@@ -163,7 +167,7 @@ def test_codex_runs_jailed_with_a_cleared_environment_and_only_its_auth(tmp_path
     assert argv[0] == "bwrap" and ["--tmpfs", home] == argv[argv.index(home) - 1 : argv.index(home) + 1]
     assert "--clearenv" in argv and ["--tmpfs", "/tmp"] == argv[4:6] and "--tmpfs" in argv and "/run" in argv
     assert sorted(p.name for p in (review_dir / "codex-home").iterdir()) == ["auth.json"]
-    assert argv[-1] == "-" and "danger-full-access" in argv and stdin_text == "{}\n\n{}"
+    assert argv[-1] == "-" and "danger-full-access" in argv and "--json" in argv and stdin_text == "{}\n\n{}"
 
 
 def test_claude_and_agy_can_only_read(tmp_path, codex_home):
@@ -175,8 +179,9 @@ def test_claude_and_agy_can_only_read(tmp_path, codex_home):
     assert claude[claude.index("--tools") + 1] == "Read,Grep,Glob" and claude[claude.index("--permission-mode") + 1] == "dontAsk"
     assert claude[claude.index("--effort") + 1] == "high"
     agy, stdin_text, _ = build_reviewer_command(REVIEWERS[2], review_dir, codex_home)
-    allowed = json.loads(agy[agy.index("--settings") + 1])["permissions"]["allow"]
-    assert allowed == [f"read_file({review_dir}/**)", f"list_dir({review_dir}/**)", f"grep_search({review_dir}/**)"]
+    permissions = json.loads(agy[agy.index("--settings") + 1])["permissions"]
+    assert permissions["allow"] == [f"read_file({review_dir}/**)", f"list_dir({review_dir}/**)", f"grep_search({review_dir}/**)"]
+    assert permissions["deny"] == ["command(*)"]
     assert "--dangerously-skip-permissions" not in agy and stdin_text == ""
 
 
@@ -184,11 +189,17 @@ def test_parse_reviewer_answer_unwraps_agy_double_encoding_and_falls_back_to_the
     wanted = answer()
     gemini = REVIEWERS[2]
     double = json.dumps({"structured_output": {"answer": json.dumps(json.dumps(wanted))}})
-    assert parse_reviewer_answer(gemini, "noise\n" + double, tmp_path) == (wanted, None)
+    assert parse_reviewer_answer(gemini, "noise\n" + double, tmp_path) == (wanted, None, None)
     in_text = json.dumps({"structured_output": None, "response": "```json\n" + json.dumps(wanted) + "\n```"})
-    assert parse_reviewer_answer(gemini, in_text, tmp_path) == (wanted, None)
-    assert parse_reviewer_answer(gemini, "", tmp_path) == (None, None)
-    assert parse_reviewer_answer(REVIEWERS[1], "", tmp_path) == (None, None)
+    assert parse_reviewer_answer(gemini, in_text, tmp_path) == (wanted, None, None)
+    assert parse_reviewer_answer(gemini, "", tmp_path) == (None, None, None)
+    assert parse_reviewer_answer(REVIEWERS[1], "", tmp_path) == (None, None, None)
+
+
+def test_codex_usage_sums_its_turns_and_skips_other_output():
+    turn = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5, "output_tokens": 2}})
+    assert parse_codex_usage(f'not json\n{{"type":"turn.started"}}\n{turn}\n{turn}') == {"input_tokens": 10, "output_tokens": 4}
+    assert parse_codex_usage("tokens used\n100") is None
 
 
 def test_unique_findings_match_on_file_and_nearby_lines():
