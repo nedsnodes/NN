@@ -948,3 +948,24 @@ def test_wake_mac_agent_over_ssh_that_cannot_run_is_a_retryable_error(failure: E
     with pytest.raises(mod.MacAgentWakeError, match="couldn't run") as caught:
         mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
     assert caught.value.retry is True
+
+
+def test_a_pending_mac_wake_saved_by_one_daemon_is_retried_by_the_next(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    state_file = tmp_path / "s.json"
+
+    def unreachable(name: str) -> None:
+        raise mod.MacAgentWakeError("could not reach the Mac", retry=True)
+
+    rc, _, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=unreachable, state_file=state_file)
+    assert rc == 0
+    saved = json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]
+    assert list(saved) == ["agy"] and "17:10" in saved["agy"]
+
+    woken: list[str] = []
+    rc, events, _ = _drive_daemon([MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=woken.append, state_file=state_file, once=True)
+    assert rc == 0
+    assert woken == ["agy"]
+    assert [(e["kind"], e.get("machine")) for e in events if e.get("agent") == "agy"] == [("woke", "mac")]
+    assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
