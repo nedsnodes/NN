@@ -129,7 +129,8 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     if pr.get("draft"):
         blockers.append("PR is a draft")
     head = pr["head"]["sha"]
-    author = pr["user"]["login"]
+    # GitHub gives "user": null for a deleted account, on the PR and on its reviews.
+    author = None if pr["user"] is None else pr["user"]["login"]
 
     if checks_required and not checks:
         blockers.append("no status checks ran on the head commit")
@@ -144,12 +145,15 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         # On a public repo anyone can leave a review; only people with access count, and NN's own Apps: the review
         # tool's and each named agent's (nn-NAME[bot]), whose reviews GitHub marks NONE. Only an App installed on the
         # repo can review, and only the user installs Apps; a bot's login ends in [bot], which no user account can have.
-        login = review["user"]["login"]
-        is_nn_app = login.startswith("nn-") and login.endswith("[bot]") and review["user"].get("type") == "Bot"
+        user = review["user"]
+        if user is None:
+            continue  # A deleted account's review neither approves nor blocks.
+        login = user["login"]
+        is_nn_app = login.startswith("nn-") and login.endswith("[bot]") and user.get("type") == "Bot"
         if not is_nn_app and review.get("author_association") not in TRUSTED_REVIEWERS:
             continue
         if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[review["user"]["login"]] = review
+            latest[login] = review
     for login, review in latest.items():
         if review["state"] == "CHANGES_REQUESTED":
             blockers.append(f"{login} requested changes")
