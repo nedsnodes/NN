@@ -55,6 +55,8 @@ _EXIT_BY_STATE = {"woken": EXIT_WOKEN, "refused": EXIT_REFUSED, "not_woken": EXI
 def ssh_command(request: str, destination: str, ssh_program: str = "ssh") -> list[str]:
     return [
         ssh_program,
+        "-F",
+        "none",  # no ssh_config, so no other IdentityFile can log in outside the forced command
         "-i",
         str(MAC_SIDE_ACTION_KEY),
         "-o",

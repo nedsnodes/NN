@@ -52,7 +52,7 @@ def test_a_wake_travels_as_one_argument_and_the_mac_writes_that_agents_file(tmp_
     assert (code, result["output_state"], result["agent"]) == (0, "woken", agent), err
     sent = json.loads(record.read_text(encoding="utf-8"))
     assert sent[-3:] == ["--", DESTINATION, f"wake {agent}"]
-    assert sent[1].endswith("/.ssh/id_ed25519_mac_side_action") and "BatchMode=yes" in sent and "IdentitiesOnly=yes" in sent
+    assert sent[3].endswith("/.ssh/id_ed25519_mac_side_action") and "BatchMode=yes" in sent and "IdentitiesOnly=yes" in sent and sent[0:2] == ["-F", "none"]
     assert [path.name for path in (tmp_path / ".local/state/nn-agents/wake").iterdir()] == [agent]
     assert any(f"woke {agent}" in reason for reason in result["reasons"])
 
