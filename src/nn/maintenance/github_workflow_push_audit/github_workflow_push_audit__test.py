@@ -342,12 +342,13 @@ def test_post_new_posts_each_flag_once_and_a_failed_post_is_retried(tmp_path, ca
     assert [call for call in github.calls if call[0] != "gh"] == [] and _out(capsys)["posted"] == []
 
 
-def test_a_corrupt_seen_file_exits_2_naming_it(tmp_path, capsys):
+@pytest.mark.parametrize(("text", "problem"), [("[]", "is not a JSON object"), ('{"half', "is not valid JSON")])
+def test_a_corrupt_seen_file_exits_2_naming_it(tmp_path, capsys, text, problem):
     paths = _paths(tmp_path)
     paths.seen_file.parent.mkdir(parents=True)
-    paths.seen_file.write_text("[]")
+    paths.seen_file.write_text(text)
     assert _run(paths, _GitHub(), ["--post-new"]) == 2
-    assert str(paths.seen_file) in _out(capsys)["reasons"][-1]
+    assert f"{paths.seen_file} {problem}" in _out(capsys)["reasons"][-1]
 
 
 def test_usage_error_exits_2():

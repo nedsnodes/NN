@@ -340,8 +340,10 @@ def _check_instructions_export_drift(
     for repo, root in paths.main_checkouts.items():
         try:
             masters = masters_check(repo, root, MastersPaths(home=paths.home), docs_account, run)
+            digests = masters.get("master_digests", {})
             findings.extend(
-                {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": repo, "file": str(root / relative)} for relative in masters["files"]
+                {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": repo, "file": str(root / relative), "doc_digest": digests.get(relative, "")}
+                for relative in masters["files"]
             )
         except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
             errors.append(f"plain_text_masters_export --check --repo {repo} failed, so {repo}'s plain-text master files went unchecked: {error}")
@@ -423,7 +425,10 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
     """Posted finding keys and when each was posted, dropping those older than SEEN_KEEP."""
     if not path.exists():
         return {}
-    seen = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise DriftCheckError(f"{path} is not valid JSON ({error}); delete it to start fresh (open findings are then posted once more)") from error
     if not isinstance(seen, dict):
         raise DriftCheckError(f"{path} is not a JSON object; delete it to start fresh (open findings are then posted once more)")
     return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}

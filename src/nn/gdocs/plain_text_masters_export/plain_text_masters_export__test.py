@@ -86,6 +86,7 @@ def test_check_reports_a_differing_file_and_writes_nothing(setup, capsys):
     fake = _NnGdocs(_reads({PROMPT: _read("New prompt text.")}))
     code, out = _run(setup, fake, ["--check"], capsys)
     assert (code, out["output_state"], out["files"], out["changed"]) == (1, "differs", [PROMPT], False)
+    assert list(out["master_digests"]) == [PROMPT] and len(out["master_digests"][PROMPT]) == 12
     assert (repo / PROMPT).read_text() == _source(PROMPT)
 
 

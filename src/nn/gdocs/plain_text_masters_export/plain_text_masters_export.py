@@ -21,6 +21,7 @@ The merge skill is a merge-gate file, so its PR also needs an approval from anot
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -187,6 +188,8 @@ def export_plain_text_masters(
         "dry_run": check or dry_run,
         "changed": bool(differing) and not check,
         "files": differing,
+        # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
+        "master_digests": {relative: hashlib.sha256(staged[relative].encode()).hexdigest()[:12] for relative in differing},
         "gate_approval_required": bool(needs_gate),
         "reasons": reasons,
     }
