@@ -57,7 +57,7 @@ Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.
 
 ## Gotchas
 
-- No API request inserts a horizontal line. Creating a doc from Markdown (gdocs\_create) turns a --- line into one; on an existing doc, add it by hand or have a browser-driving agent do it.
+- No API request inserts a horizontal line. Creating a doc from Markdown (gdocs\_create) turns a --- line into one; on an existing doc, add it by hand or have a browser-driving agent do it (NN Browser Use\_\_runbook).
 - Creating a doc from Markdown silently drops text in angle brackets, such as \<agent\>/\<task\>. After creating a doc, check every placeholder and restore any that are missing with a plain-text edit.
 - Adjacent suggestions from the same account merge into one suggestion, so the human must accept or reject them together. Keep apart any changes the human should judge separately.
 - A comment can't be anchored on text inside a pending suggested deletion. Anchor it on nearby text.
