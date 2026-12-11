@@ -1,0 +1,10 @@
+{
+  "system_glossaries": [],
+  "companion_lists": [
+    "docs/tags__glossary.md",
+    "docs/file-subtypes__glossary.md",
+    "docs/tools-list.md",
+    "docs/skills-list.md"
+  ],
+  "weak_names": "docs/weak-names.md"
+}
