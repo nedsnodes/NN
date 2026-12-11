@@ -220,21 +220,42 @@ def test_tree_change_rules(before, after, problem):
 def test_a_truncated_tree_is_an_error_never_clean(tmp_path, capsys):
     github = _GitHub(activity=_push_only(GDOCS_PUSH))
     github.commits[f"nedsnodes/nn-gdocs@{GDOCS_PUSH[2]}"]["truncated"] = True
-    assert _run(_paths(tmp_path), github) == 2
+    assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github) == 2
     out = _out(capsys)
-    assert out["output_state"] == "error" and "too big for one read (truncated)" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0]
+    assert (out["output_state"], out["flags"], out["checked_pushes"]) == ("error", [], [])
+    assert "too big for one read (truncated)" in out["reasons"][0] and "nothing there was judged clean" in out["reasons"][0]
 
 
-def test_an_unreadable_github_exits_2_and_is_posted_once(tmp_path, capsys):
+def test_an_unreadable_repo_is_a_check_error_that_keeps_the_other_repos_flags(tmp_path, capsys):
     paths = _paths(tmp_path)
-    github = _GitHub(fail="repos/nedsnodes/nn-canary/activity")
+    github = _GitHub(fail="repos/nedsnodes/nn-gdocs/git/commits")
     assert _run(paths, github, ["--post-new"]) == 2
     out = _out(capsys)
-    assert "HTTP 502" in out["reasons"][0] and len(out["posted"]) == 1
+    assert out["output_state"] == "error" and out["checked_pushes"] == ["nedsnodes/NN@35496ae"]
+    assert [f["kind"] for f in out["flags"]] == ["nn_tools_activity_unexpected"] * 4  # nn-gdocs's log line isn't called unmatched
+    assert out["reasons"][-1].startswith("nedsnodes/nn-gdocs: gh api repos/nedsnodes/nn-gdocs/git/commits/") and "went unchecked" in out["reasons"][-1]
+    (post,) = [call for call in github.calls if call[0] != "gh"]
+    assert "(5 new)" in post[-1] and "Check error: nedsnodes/nn-gdocs" in post[-1]
+    assert (out["dry_run"], out["changed"], len(out["posted"])) == (False, True, 5)
+
+
+def test_without_post_new_it_is_a_dry_run_that_changes_nothing(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    assert _run(paths, _GitHub()) == 1
+    out = _out(capsys)
+    assert (out["dry_run"], out["changed"], "posted" in out) == (True, False, False) and not paths.seen_file.exists()
+
+
+def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    github = _GitHub(fail="orgs/")
+    assert _run(paths, github, ["--post-new"]) == 2
+    out = _out(capsys)
+    assert "HTTP 502" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0] and len(out["posted"]) == 1
     (post,) = [call for call in github.calls if call[0] != "gh"]
     assert post[3:10] == ["entry-post", "PAD", "--from", "github-workflow-push-audit", "--to", "maintenance-manager,code-review-manager", post[9]]
     assert "Check error:" in post[-1]
-    github = _GitHub(fail="repos/nedsnodes/nn-canary/activity")
+    github = _GitHub(fail="orgs/")
     _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1))
     assert [call for call in github.calls if call[0] != "gh"] == [] and _out(capsys)["posted"] == []
 
