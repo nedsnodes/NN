@@ -202,7 +202,8 @@ def test_nn_gdocs_failure_exits_2(setup, capsys, command):
 def test_nn_gdocs_timeout_exits_2(setup, capsys):
     code, out = _run(setup, _NnGdocs(_reads(), raise_on="read"), [], capsys)
     assert code == 2 and "nn-gdocs read failed: TimeoutExpired" in out["reasons"][0]
-    assert "reading the master NN cold-read SKILL.md__instructions" in out["reasons"][0]
+    first_title = min(PLAIN_TEXT_MASTERS, key=PLAIN_TEXT_MASTERS.__getitem__)  # masters are read in file-path order
+    assert f"reading the master {first_title}" in out["reasons"][0]
 
 
 def test_nn_gdocs_non_json_output_exits_2(setup, capsys):
