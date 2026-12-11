@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(exports to `docs/machine-setup.md` in Git)* · `Owner: nn-setup-manager` · `Status: #live · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Setup Checklist](./setup-checklist.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Directory Structure](./directory-structure.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
+**Index:** [NN Home](./README.md) *(exports to `docs/machine-setup.md` in Git)* · `Owner: nn-setup-manager` · `Status: #live · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Setup Checklist](./setup-checklist.md) · [NN Browser Use\_\_runbook](./browser-use__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Directory Structure](./directory-structure.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
 ---
 
@@ -8,7 +8,7 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 
 | **Machine** | **OS** | **Role in NN** | **Named Agents Hosted** |
 | --- | --- | --- | --- |
-| **Mac** | macOS | Human workstation, interactive UI/browser work, Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | Interactive agy, Claude Code, and Codex sessions (agy is not installed on ned-box; named agent roster is maintained exclusively in NN Agents Roster) |
+| **Mac** | macOS | Human workstation, interactive UI/browser work (Brave; see [NN Browser Use\_\_runbook](./browser-use__runbook.md)), Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | Interactive agy, Claude Code, and Codex sessions (agy is not installed on ned-box; named agent roster is maintained exclusively in NN Agents Roster) |
 | **`ned-box`** | Ubuntu Linux | ned-box is NN's dedicated always-on headless Ubuntu Linux server on the local LAN hosting long-lived named managers, experts, and automated merge/CI workers | `Always-on named managers and experts from NN Agents Roster (plus automated Codex reviewers via ubuntu-codex and approved merges via ned-review-merge)` |
 
 - **SSH alias prerequisite:** Configure a `Host ned-box` entry in `~/.ssh/config` on the Mac (with key-based auth) so `ssh ned-box` works non-interactively.

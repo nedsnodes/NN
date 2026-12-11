@@ -61,6 +61,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/mini_agents/mini_agent_start/",
     "src/nn/github_tokens/",
     "src/nn/merge_gate/",
+    # The Mac's ssh forced command: what ned-box may make the user's Mac do.
+    "src/nn/mac_requests/",
     # What the launcher's uv sync installs, as the user holding both App keys.
     "pyproject.toml",
     "uv.lock",

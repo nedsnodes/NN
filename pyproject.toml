@@ -37,3 +37,7 @@ extend-select = ["TID251"]
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "sys.path.insert".msg = "Don't mutate sys.path; import through the src/nn package and run with uv run (see NN Python Tooling & Pre-Tool Hooks)."
 "sys.path.append".msg = "Don't mutate sys.path; import through the src/nn package and run with uv run (see NN Python Tooling & Pre-Tool Hooks)."
+
+[tool.ruff.lint.per-file-ignores]
+# sshd runs this with the Mac's own python3, outside uv, which may predate datetime.UTC (3.11).
+"src/nn/mac_requests/mac_request_from_ned_box_forced_command.py" = ["UP017"]

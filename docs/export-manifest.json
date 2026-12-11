@@ -3,6 +3,7 @@
     "docs/README.md": {
       "applied_suggestion_ids": [
         "suggest.86k3dyhefo6a",
+        "suggest.atqwsmnp2ygb",
         "suggest.ez5i8sx4sjyr",
         "suggest.gnl9rsxsze3n",
         "suggest.hdml2vhpbl8u",
@@ -29,6 +30,9 @@
         "suggest.6a2vgm6oxjc2",
         "suggest.9l7nie8k54tz"
       ]
+    },
+    "docs/browser-use__runbook.md": {
+      "applied_suggestion_ids": []
     },
     "docs/citations.md": {
       "applied_suggestion_ids": []
@@ -157,7 +161,8 @@
         "suggest.etmmb62n9ot7",
         "suggest.igcbd0kpzdmn",
         "suggest.nun35epbysov",
-        "suggest.oerq3wcvb7ld"
+        "suggest.oerq3wcvb7ld",
+        "suggest.xn3an6u428u2"
       ]
     },
     "docs/machine-setup.md": {

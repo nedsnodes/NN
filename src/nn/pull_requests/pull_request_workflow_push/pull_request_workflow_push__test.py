@@ -22,8 +22,18 @@ REPO = "nedsnodes/NN"
 BRANCH = "claude/ci"
 
 
+SESSION_IDENTITY = {
+    "GIT_AUTHOR_NAME": "session-agent[bot]",
+    "GIT_AUTHOR_EMAIL": "session@example.com",
+    "GIT_COMMITTER_NAME": "session-agent[bot]",
+    "GIT_COMMITTER_EMAIL": "session@example.com",
+}
+
+
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    """Run git as the fixture's configured user, whatever GIT_* variables the session running the tests sets."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
 
 @pytest.fixture
@@ -97,6 +107,18 @@ def test_push_moves_only_the_staged_workflows_onto_the_reviewed_head(origin, tmp
     assert ready == [{"checks_required": True, "dry_run": True}]
     logged = json.loads((tmp_path / "log.jsonl").read_text())
     assert logged["output_state"] == "pushed" and logged["pushed_head"] == new
+
+
+def test_a_session_s_git_variables_do_not_change_the_pushed_commit(origin, tmp_path, ready, monkeypatch):
+    for key, value in SESSION_IDENTITY.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "session.git"))
+    bare, _ = origin
+    result = run(origin, tmp_path)
+    assert result.output_state == "pushed" and result.changed is True, result.reasons
+    who = "nn-claude <1+nn-claude@users.noreply.github.com>"
+    assert git(bare, "log", "-1", "--format=%an <%ae>%n%cn <%ce>", result.pushed_head).splitlines() == [who, who]
+    assert not (tmp_path / "session.git").exists()
 
 
 def test_dry_run_builds_the_commit_but_pushes_and_logs_nothing(origin, tmp_path, ready):
