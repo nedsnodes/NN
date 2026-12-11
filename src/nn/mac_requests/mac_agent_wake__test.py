@@ -29,7 +29,7 @@ def _stub_ssh(tmp_path: Path, body: str = "exit 0", play_sshd: bool = False) -> 
     return stub, record
 
 
-def _run(arguments: list[str], monkeypatch: pytest.MonkeyPatch, stub: Path, config: object = None) -> tuple[int, dict | None, str]:
+def _run(arguments: list[str], monkeypatch: pytest.MonkeyPatch, stub: Path, config: object = None, key_present: bool = True) -> tuple[int, dict | None, str]:
     """Return (exit code, the JSON result or None when stdout is empty, stderr). CONFIG None writes a good one."""
     config_path = stub.parent / "nn-agents.json"
     if config is None:
@@ -39,6 +39,10 @@ def _run(arguments: list[str], monkeypatch: pytest.MonkeyPatch, stub: Path, conf
     elif config is not False:
         config_path.write_text(json.dumps(config), encoding="utf-8")
     monkeypatch.setattr(mac_agent_wake, "AGENTS_CONFIG_PATH", config_path)
+    key = stub.parent / "id_ed25519_mac_side_action"
+    if not key.exists() and key_present:
+        key.write_text("a private key\n")
+    monkeypatch.setattr(mac_agent_wake, "MAC_SIDE_ACTION_KEY", key)
     monkeypatch.setenv("NN_MAC_SSH_PROGRAM", str(stub))
     out, err = io.StringIO(), io.StringIO()
     code = mac_agent_wake.main(arguments, out=out, err=err)
@@ -52,7 +56,7 @@ def test_a_wake_travels_as_one_argument_and_the_mac_writes_that_agents_file(tmp_
     assert (code, result["output_state"], result["agent"]) == (0, "woken", agent), err
     sent = json.loads(record.read_text(encoding="utf-8"))
     assert sent[-3:] == ["--", DESTINATION, f"wake {agent}"]
-    assert sent[3].endswith("/.ssh/id_ed25519_mac_side_action") and "BatchMode=yes" in sent and "IdentitiesOnly=yes" in sent and sent[0:2] == ["-F", "none"]
+    assert sent[3].endswith("/id_ed25519_mac_side_action") and "BatchMode=yes" in sent and "IdentitiesOnly=yes" in sent and sent[0:2] == ["-F", "none"]
     assert [path.name for path in (tmp_path / ".local/state/nn-agents/wake").iterdir()] == [agent]
     assert any(f"woke {agent}" in reason for reason in result["reasons"])
 
@@ -145,3 +149,17 @@ def test_a_refused_name_is_refused_before_the_config_is_read(tmp_path: Path, mon
     stub, record = _stub_ssh(tmp_path)
     code, result, _ = _run(["codex"], monkeypatch, stub, False)
     assert (code, result["output_state"], record.exists()) == (1, "refused", False)
+
+
+def test_a_missing_wake_key_sends_nothing_since_ssh_would_fall_back_to_default_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub, record = _stub_ssh(tmp_path)
+    code, result, _ = _run(["agy"], monkeypatch, stub, key_present=False)
+    assert (code, result["output_state"], record.exists()) == (2, "error", False)
+    assert "is missing" in result["reasons"][0]
+
+
+def test_an_unknown_host_key_says_to_check_its_fingerprint_on_the_mac_not_to_accept_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub, _ = _stub_ssh(tmp_path, "echo 'Host key verification failed.' >&2; exit 255")
+    _, result, _ = _run(["agy"], monkeypatch, stub)
+    text = " ".join(result["reasons"])
+    assert "fingerprint" in text and "accept-new" not in text

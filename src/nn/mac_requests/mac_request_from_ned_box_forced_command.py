@@ -70,7 +70,8 @@ class RequestRefused(Exception):
 
 
 def utc_stamp():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Microseconds, so two wakes within one second still change a wake file's content.
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def wake_agent_name(request):

@@ -80,7 +80,9 @@ def connection_failure_reasons(stderr: str, destination: str, agent: str) -> lis
     if "Host key verification failed" in stderr:
         return [
             f"ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {agent} was not woken.",
-            f"Tell nn-leader; the one-time fix, on ned-box, is: ssh -o StrictHostKeyChecking=accept-new {destination} true (the Mac then refuses 'true', as expected).",
+            "Tell nn-leader: read the Mac's host key fingerprint on the Mac itself (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub).",
+            f"Add it to ned-box's ~/.ssh/known_hosts only if it matches the one ssh shows for {destination}.",
+            "A host key that changed may mean another machine answers at that name.",
         ]
     return [
         f"Couldn't reach the Mac at {destination}, so {agent} was not woken: {stderr.strip() or 'ssh exited 255'}.",
@@ -116,6 +118,9 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
         destination = read_mac_ssh_destination(AGENTS_CONFIG_PATH)
     except MacSshDestinationMissing as missing:
         return {**result, "output_state": "error", "reasons": [f"No request was sent, because {missing}; tell nn-leader."]}
+    if not MAC_SIDE_ACTION_KEY.is_file():
+        # Without its -i file, ssh falls back to the default keys, which could log in outside the forced command.
+        return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing; tell nn-leader."]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
         done = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)

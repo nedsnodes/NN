@@ -35,7 +35,7 @@ def test_a_wake_writes_only_that_agents_file_with_the_utc_time_after_logging_it(
     assert result.returncode == forced_command.EXIT_WOKEN, result.stderr
     assert list(woken) == [agent]
     assert result.stdout.splitlines()[-1] == f"{forced_command.WAKE_ACK} {agent}"
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n", woken[agent])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z\n", woken[agent])
     assert f" accepted 'wake {agent}'" in log and log.index(" accepted ") < log.index(" woken ")
 
 
