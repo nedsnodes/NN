@@ -6,6 +6,7 @@ Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder and 
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-instructions-drift-check.plist
 It rewrites the Mac's drifted instruction copies daily at 07:20 local time, before the Mac's 10-minute push to
 mac-state and ned-box's 07:45 check, which reports whatever this job didn't fix. It never posts (only ned-box reports).
+--frozen keeps uv from rewriting uv.lock in ~/NN, the read-only checkout pulled with --ff-only.
 -->
 <plist version="1.0">
 <dict>
@@ -15,6 +16,7 @@ mac-state and ned-box's 07:45 check, which reports whatever this job didn't fix.
   <array>
     <string>__UV__</string>
     <string>run</string>
+    <string>--frozen</string>
     <string>--project</string>
     <string>__HOME__/NN</string>
     <string>python</string>

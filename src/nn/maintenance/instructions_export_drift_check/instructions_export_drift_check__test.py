@@ -740,7 +740,7 @@ def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
     job = plistlib.loads(text.replace("__HOME__", "/home/u").replace("__UV__", "/home/u/.local/bin/uv").encode())
     assert job["Label"] == "com.nedsnodes.nn-instructions-drift-check"
     assert job["ProgramArguments"] == [
-        "/home/u/.local/bin/uv", "run", "--project", "/home/u/NN", "python", "-m", "nn.maintenance.instructions_export_drift_check", "--apply",
+        "/home/u/.local/bin/uv", "run", "--frozen", "--project", "/home/u/NN", "python", "-m", "nn.maintenance.instructions_export_drift_check", "--apply",
     ]  # fmt: skip
     assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 20}  # before ned-box's 07:45 run and the Mac's 10-minute push
     assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job
