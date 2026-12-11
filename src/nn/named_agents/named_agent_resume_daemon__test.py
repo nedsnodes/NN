@@ -1072,11 +1072,30 @@ class _BrokenTmux(_FakeTmuxRunner):
 def test_a_broken_tmux_does_not_hold_up_a_wake_on_the_mac(tmp_path: Path) -> None:
     cfg = _mac_config(["tools-manager"], ("agy",))
     paths = _make_start_paths(tmp_path, ["tools-manager"])
-    only_mac = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → agy] Only for agy.\n"
+    both = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → agy, tools-manager] For both.\n"
+    state_file = tmp_path / "s.json"
     woken: list[str] = []
-    rc, events, _ = _drive_daemon([MAC_INIT, only_mac], config=cfg, paths=paths, tmux=_BrokenTmux(), wake_mac=woken.append)
-    assert rc == 0 and woken == ["agy"]
+    _rc, events, _ = _drive_daemon([MAC_INIT, both], config=cfg, paths=paths, tmux=_BrokenTmux(), wake_mac=woken.append, state_file=state_file)
+    assert woken == ["agy"]
     assert [(e["kind"], e["agent"]) for e in events if e.get("machine") == "mac"] == [("woke", "agy")]
+    assert not [e for e in events if e.get("kind") == "woke" and e.get("agent") == "tools-manager"]
+    assert list(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]) == ["tools-manager"]
+
+
+def test_each_mac_wake_is_saved_before_the_next_ssh_call(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    state_file = tmp_path / "s.json"
+    pending_seen_by_second_call: list[list[str]] = []
+
+    def wake_mac(name: str) -> None:
+        if state_file.exists() and name != "agy":
+            pending_seen_by_second_call.append(sorted(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
+
+    entry = MAC_INIT + "[2026-12-10 17:10 PST — tools-manager → agy, nn-leader] For both Mac agents.\n"
+    rc, _, _ = _drive_daemon([MAC_INIT, entry], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, state_file=state_file)
+    assert rc == 0
+    assert pending_seen_by_second_call == [["nn-leader"]]
 
 
 def test_the_alert_carries_mac_agent_wakes_json_reasons_over_its_stderr() -> None:

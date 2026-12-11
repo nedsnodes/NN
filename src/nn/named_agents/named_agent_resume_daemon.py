@@ -771,8 +771,10 @@ def run_named_agent_resume_daemon(
                     return True
             state.pending_wakes.pop(agent_name, None)
             mac_wake_retry_at.pop(agent_name, None)
-            _clear_reported(agent_name)
             reported_pending.discard(_MAC_OUTAGE_KEY)  # the Mac answered, so the outage is over
+            if not dry_run:
+                # Saved at once, so a daemon restarted during the next ssh call doesn't wake this agent again.
+                _save_resume_daemon_state(state_file, config.scratchpad_id, state)
             _emit(
                 {
                     "kind": "woke",
@@ -794,10 +796,13 @@ def run_named_agent_resume_daemon(
                 return False
 
             # Mac wakes first, and apart from tmux: a tmux failure here must not hold up a wake on the Mac.
-            for agent_name in [name for name in state.pending_wakes if name in config.mac_agents]:
+            mac_pending = [name for name in state.pending_wakes if name in config.mac_agents]
+            for agent_name in mac_pending:
                 emitted_any = _wake_mac_agent(agent_name, state.pending_wakes[agent_name], now_ts) or emitted_any
             if not any(name not in config.mac_agents for name in state.pending_wakes):
                 return emitted_any
+            if mac_pending:
+                now_ts = wall_time()  # each ssh call can take a minute, so local start times use the clock as it is now
 
             # Count currently live managed sessions once, then increment as we start agents sequentially.
             live_sessions: set[str] = set()
