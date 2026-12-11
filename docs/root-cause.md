@@ -36,9 +36,9 @@ A root-cause report (in a GHI, PR description or review) states: what was observ
 
 In a PR description, a #root-cause line names the cause the change removes. If the root cause stays, say why on a #root-cause-not-fixed line with a #follow-up link to the GHI or PR that will fix it.
 
-## 5. Asking the Human for a Ruling
+## 5. Asking the User for a Ruling
 
-When a bug, or a question about what the code should do, needs the human's decision, the agent team does the analysis first so the human only has to choose. The agents agree on the request among themselves before it reaches the human. A ruling request states:
+When a bug, or a question about what the code should do, needs the user's decision, the agent team does the analysis first so the user only has to choose. The agents agree on the request among themselves before it reaches the user. This format is for real behavior trade-offs and bugs; a typo or a fix the rules already settle needs no ruling. A ruling request states:
 
 1\. The problem, with evidence (an NN citation) and its root cause, if known.
 
@@ -48,9 +48,9 @@ When a bug, or a question about what the code should do, needs the human's decis
 
 4\. The options, each with its cost and benefit as an expected NN-cost: always "do nothing" and "fix as recommended", plus any creative or bold alternative worth weighing. If more than one option is recommended, rank them.
 
-5\. The recommendation, in one sentence the human can answer with yes or no.
+5\. The recommendation, in one sentence the user can answer with yes or no.
 
-Expected NN-cost counts human attention first (the most expensive resource), then agent tokens and time, then the risk of the NN-costly outcomes defined in NN Glossary. Open ruling requests are collected in one Drive working doc for the human, NN Review Queue. Record each answer as a user-ruling (the human's exact words and the date) in the doc it changes.
+Expected NN-cost counts the user's attention first (the most expensive resource), then agent tokens and time, then the risk of the NN-costly outcomes defined in NN Glossary. Open ruling requests are collected in one Drive working doc for the user, NN Review Queue. Record each answer as a user-ruling (the user's exact words and the date) in the doc it changes.
 
 ## Gotchas
 
