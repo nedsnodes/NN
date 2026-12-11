@@ -13,8 +13,10 @@ the Mac admits for that forced command only. This program checks the request
 with the forced command's own function first, so a request the Mac would
 refuse is refused here, with the same reason, before any connection is made.
 
-Exit status: 0 woken; 2 refused or bad usage; 1 not woken (the Mac could not be
-reached, didn't answer in time, or couldn't write the file).
+It prints one JSON object whose output_state is woken (exit 0), refused (exit 1:
+ned-box or the Mac refused the request), not_woken (exit 2: the Mac couldn't be
+reached, didn't answer in time, or couldn't write the file) or error (exit 2),
+with the reasons in a reasons list.
 
 NN_MAC_SSH_DESTINATION overrides the Mac's address and NN_MAC_SSH_PROGRAM the ssh
 program: the seams the tests use.
@@ -22,6 +24,7 @@ program: the seams the tests use.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -39,8 +42,9 @@ SSH_EXIT_CONNECTION_FAILED = 255
 SSH_TIMEOUT_SECONDS = 60.0
 
 EXIT_WOKEN = 0
-EXIT_NOT_WOKEN = 1
-EXIT_USAGE_OR_REFUSED = 2
+EXIT_REFUSED = 1
+EXIT_NOT_WOKEN = 2
+_EXIT_BY_STATE = {"woken": EXIT_WOKEN, "refused": EXIT_REFUSED, "not_woken": EXIT_NOT_WOKEN, "error": EXIT_NOT_WOKEN}
 
 
 def ssh_command(request: str, destination: str, ssh_program: str = "ssh") -> list[str]:
@@ -60,49 +64,50 @@ def ssh_command(request: str, destination: str, ssh_program: str = "ssh") -> lis
     ]
 
 
-def connection_failure_lines(stderr: str, destination: str, agent: str) -> list[str]:
+def connection_failure_reasons(stderr: str, destination: str, agent: str) -> list[str]:
     if "Permission denied" in stderr:
         return [
-            f"{PROGRAM}: the Mac refused the key {MAC_SIDE_ACTION_KEY}, so {agent} was not woken.",
+            f"The Mac refused the key {MAC_SIDE_ACTION_KEY}, so {agent} was not woken.",
             "Tell nn-leader: the Mac's ~/.ssh/authorized_keys line for this key is missing or changed.",
         ]
     if "Host key verification failed" in stderr:
         return [
-            f"{PROGRAM}: ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {agent} was not woken.",
+            f"ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {agent} was not woken.",
             f"Tell nn-leader; the one-time fix, on ned-box, is: ssh -o StrictHostKeyChecking=accept-new {destination} true (the Mac then refuses 'true', as expected).",
         ]
     return [
-        f"{PROGRAM}: couldn't reach the Mac at {destination}, so {agent} was not woken: {stderr.strip() or 'ssh exited 255'}.",
+        f"Couldn't reach the Mac at {destination}, so {agent} was not woken: {stderr.strip() or 'ssh exited 255'}.",
         f"The Mac may be asleep or off the network; {agent} must be told by hand to read the scratchpad.",
     ]
 
 
-def wake_mac_agent(agent: str, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
+def wake_mac_agent(agent: str) -> dict[str, object]:
+    """Send one wake; return the JSON result, whose output_state is woken, refused or not_woken."""
     request = f"{forced_command.WAKE_VERB} {agent}"
+    result: dict[str, object] = {"output_state": "not_woken", "agent": agent, "request": request, "reasons": []}
     try:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
-        print(f"{PROGRAM}: no request was sent, because {refusal}.", file=err)
-        return EXIT_USAGE_OR_REFUSED
+        return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
     destination = os.environ.get("NN_MAC_SSH_DESTINATION") or DEFAULT_MAC_SSH_DESTINATION
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
-        result = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)
+        done = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        print(f"{PROGRAM}: ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {agent} may not have been woken.", file=err)
-        return EXIT_NOT_WOKEN
+        return {
+            **result,
+            "reasons": [f"ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {agent} may not have been woken."],
+        }
     except OSError as error:
-        print(f"{PROGRAM}: couldn't run {ssh_program}, so {agent} was not woken: {error}.", file=err)
-        return EXIT_NOT_WOKEN
-    if result.returncode == SSH_EXIT_CONNECTION_FAILED:
-        for line in connection_failure_lines(result.stderr, destination, agent):
-            print(line, file=err)
-        return EXIT_NOT_WOKEN
-    out.write(result.stdout)
-    err.write(result.stderr)
-    if result.returncode == forced_command.EXIT_REFUSED:
-        return EXIT_USAGE_OR_REFUSED
-    return EXIT_WOKEN if result.returncode == 0 else EXIT_NOT_WOKEN
+        return {**result, "reasons": [f"Couldn't run {ssh_program}, so {agent} was not woken: {error}."]}
+    if done.returncode == SSH_EXIT_CONNECTION_FAILED:
+        return {**result, "reasons": connection_failure_reasons(done.stderr, destination, agent)}
+    mac_said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    if done.returncode == 0:
+        return {**result, "output_state": "woken", "reasons": mac_said}
+    if done.returncode == forced_command.EXIT_REFUSED:
+        return {**result, "output_state": "refused", "reasons": mac_said}
+    return {**result, "reasons": [f"The Mac's forced command exited {done.returncode}.", *mac_said]}
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
@@ -111,9 +116,16 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         print(__doc__, file=out)
         return 0
     if len(arguments) != 1:
-        print(f"usage: {PROGRAM} AGENT, naming one of {', '.join(forced_command.WAKE_AGENT_NAMES)}", file=err)
-        return EXIT_USAGE_OR_REFUSED
-    return wake_mac_agent(arguments[0], out=out, err=err)
+        print(f"{PROGRAM}: usage: {PROGRAM} AGENT, naming one of {', '.join(forced_command.WAKE_AGENT_NAMES)}", file=err)
+        return EXIT_NOT_WOKEN
+    try:
+        result = wake_mac_agent(arguments[0])
+    except Exception as exc:  # noqa: BLE001 - top-level CLI boundary (NN Tool Writing__runbook §3)
+        result = {"output_state": "error", "agent": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
+    if result["output_state"] != "woken":
+        print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
+    print(json.dumps(result, ensure_ascii=False), file=out)
+    return _EXIT_BY_STATE[str(result["output_state"])]
 
 
 if __name__ == "__main__":
