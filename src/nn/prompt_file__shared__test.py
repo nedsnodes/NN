@@ -4,9 +4,11 @@ import pytest
 
 from nn.documentation_expert import documentation_expert_shared as expert
 from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
+from nn.mini_agents.cold_read_change_list_write import cold_read_change_list_write as cold_read
 from nn.mini_agents.mini_agent_start import mini_agent_start
 from nn.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.pull_requests.pull_request_review import pull_request_review
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
@@ -22,7 +24,14 @@ REAL_PROMPT_FILES = {
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
     expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
+    cold_read.COLD_READ_ZERO_CONTEXT_PACK_FILE: {},
+    pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
 }
+
+
+@pytest.mark.parametrize("path", cold_read.COLD_READ_ZERO_CONTEXT_READERS.values(), ids=lambda path: path.name)
+def test_each_zero_context_reader_prompt_has_a_master(path):
+    assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))

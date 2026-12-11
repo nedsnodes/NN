@@ -243,3 +243,11 @@ def test_the_brief_fences_the_description_and_diff_beyond_their_own_backticks():
     pr = {**PR, "body": "Run:\n```\nx\n```"}
     brief = build_brief(pr, REPO, "diff --git a/r.md b/r.md\n ```\n+y\n", [])
     assert "````text\nRun:\n```\nx\n```\n````" in brief and "````diff\ndiff --git" in brief and brief.rstrip().endswith("````")
+
+
+def test_an_unusable_agy_prompt_file_is_a_review_error_naming_it(tmp_path, codex_home, monkeypatch):
+    review_dir = tmp_path / "r"
+    review_dir.mkdir()
+    monkeypatch.setattr(node, "AGY_BRIEF_PROMPT_FILE", tmp_path / "missing__prompt.md")
+    with pytest.raises(node.PullRequestReviewError, match="missing__prompt.md"):
+        build_reviewer_command(REVIEWERS[2], review_dir, codex_home)

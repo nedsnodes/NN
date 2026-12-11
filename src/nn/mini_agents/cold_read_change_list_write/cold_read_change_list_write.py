@@ -13,8 +13,8 @@ change-list-apply; findings whose spans overlap are merged into one comment, and
 from the text or occurs more than once are listed under unplaced instead.
 
 By default each reader gets the Minimal-Context pack (the recipe's files: AGENTS.md, NN Glossary, NN Naming Rules).
---zero-context gives it no pack: the reader sees only the doc's text, and its prompt has the sentences about standing
-context swapped for ones that say it has none (COLD_READ_ZERO_CONTEXT_SWAPS). Use it for docs that must work for an
+--zero-context gives it no pack: the reader sees only the doc's text, and gets its zero-context prompt, which says it
+has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as the pack's own docs.
 
 Each reader's whole report is also written next to the change list, as OUT-STEM__READER__report.md, after the doc's
@@ -51,6 +51,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_recipe,
     run_mini_agent_job,
 )
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -62,40 +63,13 @@ COLD_READ_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__prompt.md",
 }
-COLD_READ_ZERO_CONTEXT_SWAPS = {
-    "fast-clarify": (
-        (
-            (
-                "Before the document, read your standing context (AGENTS.md, the NN Glossary and NN Naming Rules): everyone who acts on the "
-                "document has read them. Your context is deliberately minimal — that standing context and the document under review. Nothing "
-                "else. Report findings only about the document under review, not about your standing context."
-            ),
-            (
-                "You have no standing context: no repo, no glossary and no other docs. Your context is deliberately minimal — the document "
-                "under review. Nothing else."
-            ),
-        ),
-        ("that neither the NN Glossary nor plain English gives them", "that plain English does not give them"),
-    ),
-    "defect-hunt": (
-        (
-            (
-                "your standing context (AGENTS.md, the NN Glossary and NN Naming Rules), which you read before the document, and the document "
-                "under review. Nothing else. Report findings only about the document under review, not about your standing context."
-            ),
-            "the document under review, with no repo, no glossary and no other docs. Nothing else.",
-        ),
-        ("neither the target document nor your standing context provide", "the target document does not provide"),
-        (
-            "duplicates or conflicts with a definition in AGENTS.md or the NN Glossary — quote both definitions",
-            "it also defines elsewhere with a different meaning — quote both definitions",
-        ),
-    ),
+# --zero-context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
+# so a change to a reader's prompt needs the same change to its zero-context prompt (prose-review-manager owns both).
+COLD_READ_ZERO_CONTEXT_READERS = {
+    "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__zero_context__prompt.md",
+    "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
 }
-COLD_READ_ZERO_CONTEXT_PACK_TEXT = (
-    "You are a mini-agent of kind cold-read. You have no standing context: no repo, no glossary and no other docs. "
-    "Your task brief follows as the user message.\n"
-)
+COLD_READ_ZERO_CONTEXT_PACK_FILE = COLD_READ_DIR / "cold_read__zero_context_pack__prompt.md"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*\[(\"])")
@@ -157,27 +131,28 @@ def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
     return f"the anchor occurs {count} times"
 
 
-def zero_context_prompt(reader: str, prompt: str) -> str:
-    """The reader's prompt with each standing-context sentence swapped; a swap that no longer matches is an error, never skipped."""
-    for old, new in COLD_READ_ZERO_CONTEXT_SWAPS[reader]:
-        if prompt.count(old) != 1:
-            raise ColdReadChangeListWriteError(
-                f"--zero-context: the {reader} prompt no longer holds this text exactly once: {old[:60]!r}...; "
-                "update COLD_READ_ZERO_CONTEXT_SWAPS to match the prompt (prose-review-manager owns both)"
-            )
-        prompt = prompt.replace(old, new)
+def read_zero_context_prompt(reader: str) -> str:
+    """The reader's zero-context prompt, read like its standing-context prompt (no fields); an unusable file is an error naming it."""
+    path = COLD_READ_ZERO_CONTEXT_READERS[reader]
+    try:
+        prompt = path.read_text(encoding="utf-8").rstrip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ColdReadChangeListWriteError(f"--zero-context: can't read {path}: {exc}; restore it from main or re-export its master") from exc
+    if not prompt:
+        raise ColdReadChangeListWriteError(f"--zero-context: {path} is empty; restore it from main or re-export its master")
     return prompt
 
 
 def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
-    text = COLD_READ_ZERO_CONTEXT_PACK_TEXT
+    try:
+        text = read_prompt_file(COLD_READ_ZERO_CONTEXT_PACK_FILE) + "\n"
+    except PromptFileError as exc:
+        raise ColdReadChangeListWriteError(str(exc)) from exc
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
 def build_cold_read_brief(reader: str, target: ColdReadTarget, *, zero_context: bool = False) -> str:
-    prompt = COLD_READ_READERS[reader].read_text(encoding="utf-8").rstrip()
-    if zero_context:
-        prompt = zero_context_prompt(reader, prompt)
+    prompt = read_zero_context_prompt(reader) if zero_context else COLD_READ_READERS[reader].read_text(encoding="utf-8").rstrip()
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
     answer_format = COLD_READ_ANSWER_FORMAT_FILE.read_text(encoding="utf-8").rstrip()
     return f"{prompt}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
