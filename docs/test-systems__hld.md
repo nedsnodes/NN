@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) · (this doc exports to docs/test-systems\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) · (this doc exports to docs/test-systems\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-11 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Merge\_\_hld](./merge__hld.md) · [NN Experiments\_\_hld](./experiments__hld.md) · [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md)
 
@@ -153,7 +153,7 @@ Only what needs macOS:
 
 - The macOS notification in named\_agent\_park (osascript). Its logic is unit-tested in CI with platform set to darwin; the real notification is checked by hand on the Mac when that code changes.
 - named\_agent\_start's Mac path (the Mac's tmux, claude and paths), used for Mac-only agents such as mac-manager. Checked by hand when the launcher changes, by starting a -trial agent on the Mac.
-- Anything that needs a browser or a desktop app.
+- Anything that needs a browser or a desktop app (browser work follows [NN Browser Use\_\_runbook](./browser-use__runbook.md)).
 
 Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. This replaces the older line in [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) that places test agents on the Mac.
 

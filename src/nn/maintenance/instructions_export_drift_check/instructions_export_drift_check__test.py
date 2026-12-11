@@ -225,6 +225,20 @@ def test_drifted_mac_tool_level_copy_says_to_export_only_the_body(tmp_path, caps
     assert str(copy) in reason and "NN Mac Codex AGENTS.md__instructions" in reason and "below its first horizontal rule" in reason
 
 
+def test_ned_box_codex_agents_md_is_rewritten_from_the_body_while_the_mac_copy_is_only_reported(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    mac_copy = paths.mac_folder / "codex-AGENTS.md"
+    mac_copy.write_text("old\n")
+    (tmp_path / ".codex").mkdir()
+    copy = tmp_path / ".codex" / "AGENTS.md"
+    copy.write_text("old\n")
+    doc = "Index: NN Agent Instructions\n\n---\n\nUse uv run.\n"
+    fake = _NnGdocs([{"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"}], {"cx": doc})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, [str(copy)])
+    assert copy.read_text() == "Use uv run.\n" and mac_copy.read_text() == "old\n"
+
+
 def test_tool_level_doc_without_a_header_rule_exits_2_without_rewriting(tmp_path, capsys):
     paths = _paths(tmp_path)
     (tmp_path / ".claude").mkdir()

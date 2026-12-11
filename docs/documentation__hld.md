@@ -85,9 +85,9 @@ When a page has traps a reader would otherwise fall into, end it with a Gotchas 
 
 ## 10. Exporting Instruction Files: The Extra Scrub
 
-Some exported Markdown files are functional: agents load them and follow them as instructions. These include AGENTS.md, CLAUDE.md, SKILL.md files and \_\_prompt.md files. They are on the code track (see NN Prose vs Code), so on top of the usual link rewrite and privacy grep, their export adds a scrub:
+Some exported Markdown files are functional: agents load them and follow them as instructions. These include AGENTS.md, CLAUDE.md, SKILL.md files and \_\_prompt.md files. They are on the code track (see NN Prose Code Data\_\_hld), so on top of the usual link rewrite and privacy grep, their export adds a scrub:
 
-Drop the header block and the Related line. In their place, put one line naming the source doc by title.
+Drop the header block and the Related line. In their place, put one line naming the source doc by title. Keep a SKILL.md file's YAML front matter (name and description), which skill discovery needs.
 
 Drop every #aspirational part. An agent reading an instruction file follows everything in it as if it were real.
 
@@ -95,9 +95,9 @@ Drop text whose only reader is a human designer: history, open questions and lon
 
 Replace Google Docs links with links to the exported docs/\*.md files, and never link a Drive-only working doc.
 
-Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; see NN Agent Instructions › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
+Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see NN Agent Instructions › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. Until docs-to-Git publishing is a command (an open question in NN Prose vs Code), an agent does the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.gdocs.docs\_export) exports AGENTS.md with accepted text only and checks the result with --verify-gate; an agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 

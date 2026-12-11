@@ -17,6 +17,7 @@ Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`
 | `__cli.py` | Command-line entrypoint (`argparse` / `uv run python -m ...`) | `nn_gdocs__cli.py` |
 | `__hack.py` | Intentional best-effort component (not a workaround; see hack in NN Glossary) isolated in its own file—no non-`__hack` file may contain hack code. Must meet the hack conditions defined in [NN Glossary](./glossary.md) (the only definition of those conditions) | `smb_lock__hack.py` |
 | `__main__.py` | Python standard package entrypoint (`python -m <pkg>`); double underscores on both sides (Python built-in exception to NN `__<subtype>`) | `nn_gdocs/__main__.py` |
+| `__mini_agent_recipe.json` | A mini-agent's recipe: its kind, its default model, the ordered files its context-pack is built from, the Claude Code built-in tools it may use without asking, and its timeout in seconds; read by mini\_agent\_start (see NN Mini-Agent\_\_hld) | `code_review__mini_agent_recipe.json` |
 | `__shared.py` | Shared helper library imported by sibling modules inside the same subsystem | `review_loop__shared.py` |
 | `__test.py` | Unit or integration test file co-located beside its node under src/nn/\<system\>/\<node\>/ and discovered by default uv run pytest (testpaths = \["src"\], --import-mode=importlib; top-level tests/ is reserved for tests that don't fit in one system) | `doc_id_validator__test.py` |
 
@@ -26,7 +27,7 @@ Use a **double underscore (`__`)** to mark a file's mechanical subtype so `grep`
 | --- | --- | --- |
 | `__instructions.md` | Standing role instructions loaded for a named agent (see [NN Named Agents Roster](./named-agents-roster.md)) | `pr-reviewer__instructions.md` |
 | `__checkpoint` | A named agent's checkpoint doc: its saved state, which it rewrites to save a checkpoint and reads first on every start, whether after a wake, a hand-off or a crash. A Google Doc in Drive only, never exported to Git; named\_agent\_create creates it (see NN Project and Agent State\_\_hld §3) | `NN nn-leader__checkpoint` |
-| `__prompt.md` | Prompt template for a mini-agent step, read by a meta-tool at runtime (Code track in [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)) | `pr_reviewer__prompt.md` |
+| `__prompt.md` | Prompt text that code reads at runtime: a mini-agent step's prompt, or a named agent's or expert's prompt text, such as a first prompt or a system prompt. Its master is a Google Doc (Code track in [NN Prose Code Data\_\_hld](./prose-code-data__hld.md)) | `pr_reviewer__prompt.md` |
 | `__schema.json` | JSON Schema validating structured input/output of a meta-tool node (node output states like `$pass`/`$fail` are serialized without `$` in JSON—see [NN Glossary](./glossary.md)) | `pr_reviewer__schema.json` |
 | `__state_machine.json` | Executable JSON state-machine definition wiring typed Python nodes and mini-agent prompts | `code_review__state_machine.json` |
 

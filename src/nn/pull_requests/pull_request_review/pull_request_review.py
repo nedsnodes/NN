@@ -123,7 +123,8 @@ class ReviewerOutcome:
     model: str
     output_state: str = "error"  # approve, request_changes, timeout or error
     wall_s: float = 0.0
-    cost_usd: float | None = None
+    cost_usd: float | None = None  # only claude reports a price; codex and agy run on flat-rate plans
+    usage: dict | None = None  # the CLI's own token counts, the quota a flat-rate plan spends
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
     unique_findings: list[int] = field(default_factory=list)  # indexes into findings that no other family reported
@@ -234,11 +235,13 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         jail += ["--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
         jail += ["--die-with-parent", "--new-session"]
         argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
-        argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--output-schema", str(schema)]
+        argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
         return argv, pack.read_text(encoding="utf-8") + "\n\n" + brief.read_text(encoding="utf-8"), env
     allowed = f"{review_dir}/**"
-    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"]}}
+    # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
+    # instead tells the model the tool is refused, and it goes on reading.
+    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": ["command(*)"]}}
     try:
         agy_prompt = read_prompt_file(AGY_BRIEF_PROMPT_FILE)
     except PromptFileError as exc:
@@ -258,27 +261,43 @@ def unwrap_json(value: object) -> object:
     return value
 
 
-def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, float | None]:
-    """Return the reviewer's answer object (or None) and its cost in USD when the CLI reports one."""
+def parse_codex_usage(stdout: str) -> dict | None:
+    """Sum the token counts of every turn.completed event in codex exec --json output (None if it reported none)."""
+    usage: dict[str, int] = {}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
+            for key, count in event["usage"].items():
+                if isinstance(count, int):
+                    usage[key] = usage.get(key, 0) + count
+    return usage or None
+
+
+def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, float | None, dict | None]:
+    """Return the reviewer's answer object (or None), its cost in USD when the CLI reports one, and its token usage."""
     if reviewer.family == "gpt":
         answer_file = review_dir / "codex-home" / "answer.json"
         text = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
         answer = unwrap_json(text)
-        return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), None
+        return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), None, parse_codex_usage(stdout)
     lines = [line for line in stdout.splitlines() if line.startswith("{")]
     if not lines:
-        return None, None
+        return None, None, None
     try:
         envelope = json.loads(lines[-1])
     except json.JSONDecodeError:
-        return None, None
+        return None, None, None
     cost = envelope.get("total_cost_usd") if reviewer.family == "claude" else None
+    usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else None
     answer = unwrap_json(envelope.get("structured_output"))
     if isinstance(answer, dict) and "output_state" not in answer and len(answer) == 1:
         answer = unwrap_json(next(iter(answer.values())))
     if not isinstance(answer, dict):
         answer = parse_mini_agent_answer(str(envelope.get("result") or envelope.get("response") or ""))
-    return answer, cost
+    return answer, cost, usage
 
 
 def mark_unique_findings(outcomes: list[ReviewerOutcome]) -> None:
@@ -366,7 +385,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
             outcome.output_state = "timeout"
             outcome.problems.append(f"no answer within {timeout_s:.0f} s")
             return outcome
-        answer, outcome.cost_usd = parse_reviewer_answer(reviewer, out, review_dir)
+        answer, outcome.cost_usd, outcome.usage = parse_reviewer_answer(reviewer, out, review_dir)
         problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
         if problems:
             tail = (err or out).strip().splitlines()[-3:]

@@ -3,6 +3,7 @@
     "docs/README.md": {
       "applied_suggestion_ids": [
         "suggest.86k3dyhefo6a",
+        "suggest.atqwsmnp2ygb",
         "suggest.ez5i8sx4sjyr",
         "suggest.gnl9rsxsze3n",
         "suggest.hdml2vhpbl8u",
@@ -17,6 +18,9 @@
     "docs/agent-memory__hld.md": {
       "applied_suggestion_ids": []
     },
+    "docs/agent-messaging__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/agent-reincarnation__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -27,13 +31,22 @@
         "suggest.9l7nie8k54tz"
       ]
     },
+    "docs/browser-use__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/citations.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/code-review-and-release__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/code-review__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/code-review__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/dic__best-practices.md": {
       "applied_suggestion_ids": []
     },
     "docs/directory-structure.md": {
@@ -51,11 +64,7 @@
       "applied_suggestion_ids": []
     },
     "docs/documentation__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.a42tktayl5hy",
-        "suggest.l5gzz4kywlab",
-        "suggest.md9nezcpddtx"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/experiments__hld.md": {
       "applied_suggestion_ids": [
@@ -63,12 +72,7 @@
       ]
     },
     "docs/file-subtypes__glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.5ekh8sienlyl",
-        "suggest.sfkvew5pm7zi",
-        "suggest.uv8d0vd4yuii",
-        "suggest.xmrxnpgyjlap"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/git-and-github-rules.md": {
       "applied_suggestion_ids": []
@@ -157,7 +161,8 @@
         "suggest.etmmb62n9ot7",
         "suggest.igcbd0kpzdmn",
         "suggest.nun35epbysov",
-        "suggest.oerq3wcvb7ld"
+        "suggest.oerq3wcvb7ld",
+        "suggest.xn3an6u428u2"
       ]
     },
     "docs/machine-setup.md": {
@@ -171,6 +176,9 @@
       "applied_suggestion_ids": []
     },
     "docs/merge__hld.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/meta-tool-plans__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/meta-tools__hld.md": {
@@ -190,7 +198,9 @@
         "suggest.dl8x6bwjgh2x",
         "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
+        "suggest.h8llcs9xl74k",
         "suggest.n9c7fcfnz1y",
+        "suggest.ym915e7i8mjy",
         "suggest.z5ic2miprepe"
       ]
     },
@@ -245,9 +255,7 @@
       "applied_suggestion_ids": []
     },
     "docs/prose-code-data__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.kzk9tipl3pwr"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/prose-review__runbook.md": {
       "applied_suggestion_ids": []
@@ -265,7 +273,6 @@
     },
     "docs/root-cause.md": {
       "applied_suggestion_ids": [
-        "suggest.eansk8qds1uf",
         "suggest.hzy4p3pzottr"
       ]
     },
@@ -299,9 +306,7 @@
       "applied_suggestion_ids": []
     },
     "docs/tools-list.md": {
-      "applied_suggestion_ids": [
-        "suggest.ks5djqoujjt"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/user-tasks__runbook.md": {
       "applied_suggestion_ids": []
@@ -313,9 +318,7 @@
       "applied_suggestion_ids": []
     },
     "docs/working-with-other-agents__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.v20tw6pl767b"
-      ]
+      "applied_suggestion_ids": []
     }
   },
   "pending_suggestions_mode": {
