@@ -1422,3 +1422,38 @@ def test_a_second_instance_is_refused_by_the_lock_before_it_reads_the_state(tmp_
                 tmux=_FakeTmuxRunner(),
                 state_file=state_file,
             )
+
+
+def test_a_corrupt_state_file_releases_the_lock_so_the_next_run_can_take_it(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_text("not json", encoding="utf-8")
+    kwargs = {"config": _make_config(["agent-a"]), "paths": _make_start_paths(tmp_path, ["agent-a"]), "tmux": _FakeTmuxRunner(), "state_file": state_file}
+    with pytest.raises(NamedAgentResumeDaemonError, match="Corrupt state file"):
+        _drive_daemon(["[2026-12-10 17:00 PST — nn-leader → x] y\n"], **kwargs)
+    with (tmp_path / "state.json.lock").open("w", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the failed run kept it
+
+
+def test_a_shared_mac_failure_stays_alerted_for_the_agent_still_failing(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    alerts: list[tuple[str, str]] = []
+    calls: list[str] = []
+
+    def wake_mac(name: str) -> None:
+        calls.append(name)
+        if name == "agy" or len(calls) <= 2:  # both fail the same way once; then only agy keeps failing
+            raise mod.MacAgentWakeError(f"Couldn't reach the Mac, so {name} was not woken", retry=True)
+
+    retry = mod.MAC_AGENT_WAKE_RETRY_S
+    step = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader] Both.\n"
+    rc, _, _ = _drive_daemon(
+        [MAC_INIT, step, step, step],
+        config=cfg,
+        paths=paths,
+        tmux=_FakeTmuxRunner(),
+        times=[970.0, 1000.0, 1000.0 + retry + 1, 1000.0 + 2 * retry + 2],
+        wake_mac=wake_mac,
+        alerts=alerts,
+    )
+    assert rc == 0 and calls[:4] == ["agy", "nn-leader", "agy", "nn-leader"] and len(alerts) == 1

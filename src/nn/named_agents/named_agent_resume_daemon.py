@@ -863,10 +863,12 @@ def run_named_agent_resume_daemon(
                     return True
             state.pending_wakes.pop(agent_name, None)
             mac_wake_retry_at.pop(agent_name, None)
-            # The Mac woke this agent, so every failure this agent had is over (an unreachable Mac included). A failure
-            # only another agent had, such as its own wake file being unwritable, stays alerted.
-            for reason in [reason for reason, agents in mac_failures.items() if agent_name in agents]:
-                del mac_failures[reason]
+            # The Mac woke this agent, so every failure it had is over for it. A failure that another agent still has,
+            # such as its own wake file being unwritable, stays recorded and doesn't alert again on that agent's retry.
+            for reason, agents in list(mac_failures.items()):
+                agents.discard(agent_name)
+                if not agents:
+                    del mac_failures[reason]
             if not dry_run:
                 # Saved at once, so a daemon restarted during the next ssh call doesn't wake this agent again.
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
@@ -1254,7 +1256,7 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
         description=(
             "Watch the NN scratchpad and wake parked named agents on this machine via named_agent_start "
             "under concurrency, cooldown, hourly, and daily start caps. Exit 0 on clean --once, "
-            "2 on config/state/daily-cap/runtime errors, 130 on Ctrl-C."
+            "2 on config/state/runtime errors, 130 on Ctrl-C."
         ),
     )
     parser.add_argument(
