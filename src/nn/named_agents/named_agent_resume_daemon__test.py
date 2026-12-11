@@ -24,7 +24,7 @@ from nn.named_agents.named_agent_resume_daemon import (
     run_named_agent_resume_daemon,
     run_named_agent_resume_daemon_cli,
 )
-from nn.named_agents.named_agent_start import NamedAgentStartPaths
+from nn.named_agents.named_agent_start import NamedAgentStartPaths, start_named_agent
 
 # named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
 GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
@@ -68,6 +68,15 @@ def _make_config(
         max_starts_per_day_total=max_daily,
         cooldown_seconds=cooldown,
     )
+
+
+def _in_process_start(paths: NamedAgentStartPaths, run: Any) -> Any:
+    """The daemon's starter, run in this process against the test's paths and fake tmux."""
+
+    def start(name: str, github_account: str, *, dry_run: bool) -> list[str]:
+        return start_named_agent(name, github_account, paths, run=run, dry_run=dry_run).tmux_command
+
+    return start
 
 
 class _FakeTmuxRunner:
@@ -134,7 +143,7 @@ def _drive_daemon(
         rc = run_named_agent_resume_daemon(
             config=config,
             read_scratchpad=fake_read,
-            paths=paths,
+            start=_in_process_start(paths, tmux),
             run=tmux,
             alert=lambda title, msg: recorded_alerts.append((title, msg)),
             interval=1.0,
@@ -428,12 +437,13 @@ def test_state_save_error_inside_poll_loop_exits_immediately_and_startup_error_s
     def _sleep(_dt: float) -> None:
         idx[0] += 1
 
+    disk_full_tmux = _FakeTmuxRunner()
     with pytest.raises(mod._StateSaveError, match="no space left on device"):
         run_named_agent_resume_daemon(
             config=cfg,
             read_scratchpad=lambda: texts[idx[0]],
-            paths=paths,
-            run=_FakeTmuxRunner(),
+            start=_in_process_start(paths, disk_full_tmux),
+            run=disk_full_tmux,
             interval=1.0,
             state_file=state_disk_full,
             out=out_buf,
@@ -723,3 +733,86 @@ def test_config_validation_reader_errors_top_level_exception_and_cli_entry(tmp_p
 
     with pytest.raises(NamedAgentResumeDaemonError, match="tmux is not on PATH"):
         mod._tmux_session_exists("agent-a", run=_no_tmux)
+
+
+def _start_output_runner(stdout: str, returncode: int = 0, stderr: str = "", calls: list | None = None) -> Any:
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if calls is not None:
+            calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+    return run
+
+
+def test_fresh_process_start_runs_named_agent_start_as_its_own_process_and_returns_its_tmux_command():
+    calls: list = []
+    started = json.dumps({"output_state": "started", "tmux_command": ["tmux", "new-session", "-s", "trial-manager"]})
+    run = _start_output_runner(started, calls=calls)
+    assert mod.start_named_agent_in_fresh_process("trial-manager", "nn-claude", dry_run=True, run=run, python="/py") == [
+        "tmux",
+        "new-session",
+        "-s",
+        "trial-manager",
+    ]
+    assert calls[0][0] == ["/py", "-m", "nn.named_agents.named_agent_start", "trial-manager", "nn-claude", "--dry-run"]
+    assert calls[0][1]["timeout"] == mod.NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "stderr", "error", "needle"),
+    [
+        (
+            json.dumps({"output_state": "already_running", "reasons": ["tmux session x is already running"]}),
+            1,
+            "",
+            mod.NamedAgentAlreadyRunningError,
+            "already running",
+        ),
+        (json.dumps({"output_state": "error", "reasons": ["no token file"]}), 2, "", mod.NamedAgentStartError, "no token file"),
+        (json.dumps({"output_state": "error"}), 2, "", mod.NamedAgentStartError, "exited 2"),
+        ("Traceback ...", 1, "ModuleNotFoundError: No module named nn\n", mod.NamedAgentStartError, "without its JSON output .ModuleNotFoundError"),
+        ("[]", 2, "", mod.NamedAgentStartError, "without its JSON output .no stderr"),
+    ],
+)
+def test_fresh_process_start_turns_each_outcome_into_the_daemons_errors(stdout, returncode, stderr, error, needle):
+    with pytest.raises(error, match=needle):
+        mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=_start_output_runner(stdout, returncode, stderr))
+
+
+@pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 180)])
+def test_fresh_process_start_that_cannot_run_is_a_start_error(failure):
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        raise failure
+
+    with pytest.raises(mod.NamedAgentStartError, match="couldn't run named_agent_start for x"):
+        mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=run)
+
+
+def test_daemon_wakes_through_a_fresh_named_agent_start_process_by_default(tmp_path: Path):
+    """Without an injected starter, a wake runs python -m nn.named_agents.named_agent_start, never the imported code."""
+    tmux = _FakeTmuxRunner()
+    starts: list[list[str]] = []
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if cmd[1:3] == ["-m", "nn.named_agents.named_agent_start"]:
+            starts.append(cmd)
+            tmux.sessions.add(cmd[3])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "started", "tmux_command": ["tmux", "new-session"]}), "")
+        return tmux(cmd, **kwargs)
+
+    cfg = ResumeDaemonConfig(
+        scratchpad_id="SCRATCH", nn_gdocs_account="claude", agents={"trial-manager": ManagedAgentSpec(name="trial-manager", github_account="nn-claude")}
+    )
+    seed = "[2026-12-10 10:00 PST — nn-leader → trial-manager] old"
+    wake = seed + "\n[2026-12-10 10:05 PST — nn-leader → trial-manager] new work"
+    out_buf = io.StringIO()
+    texts = iter([seed, wake])
+    state_file = tmp_path / "state.json"
+    run_named_agent_resume_daemon(
+        config=cfg, read_scratchpad=lambda: next(texts), run=run, once=True, state_file=state_file, out=out_buf, err=io.StringIO(), python="/py"
+    )
+    run_named_agent_resume_daemon(
+        config=cfg, read_scratchpad=lambda: next(texts), run=run, once=True, state_file=state_file, out=out_buf, err=io.StringIO(), python="/py"
+    )
+    assert starts == [["/py", "-m", "nn.named_agents.named_agent_start", "trial-manager", "nn-claude"]]
+    assert '"kind": "woke"' in out_buf.getvalue()
