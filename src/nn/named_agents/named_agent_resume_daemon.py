@@ -8,6 +8,13 @@ polls the scratchpad via ``nn-gdocs``, and whenever a new addressed dated entry
 tmux session is absent, starts it sequentially by running ``named_agent_start`` as its own process
 (so each wake uses the code on disk now, not the code the daemon started with).
 
+Mac agents: names listed in the config's top-level ``mac_agents`` (agy, nn-leader)
+run on the user's Mac, not in tmux here. An entry naming one runs
+``wake-mac-agent-from-ned-box.py NAME`` from ~/Projects/nedsnodes, which asks the
+Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
+session, so Mac agents skip the start caps; a Mac that can't be reached keeps the
+wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once.
+
 Interlocks with ``named_agent_park``:
   - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
     after ``NAME-park`` exits, pops it if ``NAME`` is live or starts ``NAME``
@@ -86,6 +93,10 @@ _SUBPROCESS_TIMEOUT_S = 60.0
 _ALERT_TIMEOUT_S = 30.0
 _NOTIFY_TIMEOUT_S = 10.0
 _SUPPORTED_HARNESSES = frozenset({"claude"})
+MAC_AGENT_WAKE_SCRIPT = Path.home() / "Projects" / "nedsnodes" / "scripts" / "wake-mac-agent-from-ned-box.py"
+MAC_AGENT_WAKE_TIMEOUT_S = 120.0
+MAC_AGENT_WAKE_RETRY_S = 300.0
+_MAC_AGENT_WAKE_REFUSED_EXIT = 2
 _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
     {
         "max_live_sessions",
@@ -116,6 +127,18 @@ class NamedAgentResumeDaemonError(Exception):
     """Configuration, state-file, or runtime error in the resume daemon (exit 2)."""
 
 
+class MacAgentWakeError(Exception):
+    """A Mac agent's wake didn't happen; ``retry`` is False when the Mac refused the request, so trying again can't help."""
+
+    def __init__(self, message: str, *, retry: bool) -> None:
+        super().__init__(message)
+        self.retry = retry
+
+
+# (name) -> None; raises MacAgentWakeError.
+MacAgentWaker = Callable[[str], None]
+
+
 class _DailyCapHaltedError(Exception):
     """Internal signal that the daily start cap was hit and the daemon must halt cleanly."""
 
@@ -136,6 +159,7 @@ class ResumeDaemonConfig:
     scratchpad_id: str
     nn_gdocs_account: str
     agents: dict[str, ManagedAgentSpec]
+    mac_agents: tuple[str, ...] = ()
     max_live_sessions: int = DEFAULT_MAX_LIVE_SESSIONS
     max_starts_per_hour_per_agent: int = DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT
     max_starts_per_hour_total: int = DEFAULT_MAX_STARTS_PER_HOUR_TOTAL
@@ -236,6 +260,20 @@ def load_named_agent_resume_daemon_config(
             raise NamedAgentResumeDaemonError(f"Config file {path}: agents[{name!r}].github_app must be true or false.")
         agents[name] = ManagedAgentSpec(name=name, github_account=gh_acct, harness=harness)
 
+    raw_mac_agents = raw.get("mac_agents", [])
+    if not isinstance(raw_mac_agents, list) or not all(isinstance(item, str) for item in raw_mac_agents):
+        raise NamedAgentResumeDaemonError(f"Config file {path}: 'mac_agents' must be a list of agent names.")
+    mac_agents: list[str] = []
+    for raw_name in raw_mac_agents:
+        try:
+            name = check_named_agent_start_argument(raw_name.strip())
+        except ValueError as exc:
+            raise NamedAgentResumeDaemonError(f"Config file {path}: invalid mac_agents name {raw_name!r}: {exc}") from exc
+        if name.lower() in seen_lower:
+            raise NamedAgentResumeDaemonError(f"Config file {path}: mac_agents name {name!r} is already listed, in agents or mac_agents.")
+        seen_lower[name.lower()] = name
+        mac_agents.append(name)
+
     limits = raw.get("resume_daemon")
     if limits is None:
         limits = {}
@@ -264,6 +302,7 @@ def load_named_agent_resume_daemon_config(
         scratchpad_id=scratchpad_id,
         nn_gdocs_account=nn_gdocs_account,
         agents=agents,
+        mac_agents=tuple(mac_agents),
         max_live_sessions=max_live,
         max_starts_per_hour_per_agent=max_per_agent,
         max_starts_per_hour_total=max_total,
@@ -504,7 +543,7 @@ def _extract_new_entries(entries: list[ScratchpadAddressedEntry], seen_counts: C
 
 def _collect_wake_candidates(
     entries: list[ScratchpadAddressedEntry],
-    managed_by_lower: dict[str, ManagedAgentSpec],
+    wakeable_by_lower: dict[str, str],
 ) -> dict[str, str]:
     """Return ``{agent_name: latest_trigger_header}`` for eligible managed recipients."""
     candidates: dict[str, str] = {}
@@ -517,9 +556,9 @@ def _collect_wake_candidates(
             rec_low = raw_recipient.lower()
             if rec_low == sender_low:
                 continue
-            spec = managed_by_lower.get(rec_low)
-            if spec is not None:
-                candidates[spec.name] = entry.header
+            name = wakeable_by_lower.get(rec_low)
+            if name is not None:
+                candidates[name] = entry.header
     return candidates
 
 
@@ -551,6 +590,20 @@ def start_named_agent_in_fresh_process(
     return list(output.get("tmux_command") or [])
 
 
+def wake_mac_agent_over_ssh(
+    name: str, *, run: ResumeDaemonCommandRunner = subprocess.run, python: str = sys.executable, script: Path = MAC_AGENT_WAKE_SCRIPT
+) -> None:
+    """Ask the Mac to wake ``name`` through nedsnodes' wake-mac-agent-from-ned-box.py; raises MacAgentWakeError."""
+    try:
+        done = run([python, "-I", str(script), name], capture_output=True, text=True, timeout=MAC_AGENT_WAKE_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise MacAgentWakeError(f"couldn't run {script} for {name}: {type(exc).__name__}: {exc}", retry=True) from exc
+    if done.returncode == 0:
+        return
+    detail = " ".join((done.stderr or "").split()) or "no stderr"
+    raise MacAgentWakeError(f"{script.name} {name} exited {done.returncode}: {detail}", retry=done.returncode != _MAC_AGENT_WAKE_REFUSED_EXIT)
+
+
 def run_named_agent_resume_daemon(
     *,
     config: ResumeDaemonConfig,
@@ -558,6 +611,7 @@ def run_named_agent_resume_daemon(
     start: NamedAgentStarter | None = None,
     run: ResumeDaemonCommandRunner = subprocess.run,
     alert: ResumeDaemonAlerter | None = None,
+    wake_mac: MacAgentWaker | None = None,
     python: str = sys.executable,
     interval: float = DEFAULT_POLL_INTERVAL_S,
     alert_after_errors: int = DEFAULT_ALERT_AFTER_ERRORS,
@@ -585,7 +639,13 @@ def run_named_agent_resume_daemon(
         def start(name: str, github_account: str, *, dry_run: bool) -> list[str]:
             return start_named_agent_in_fresh_process(name, github_account, dry_run=dry_run, run=run, python=python)
 
-    managed_by_lower = {name.lower(): spec for name, spec in config.agents.items()}
+    if wake_mac is None:
+
+        def wake_mac(name: str) -> None:
+            wake_mac_agent_over_ssh(name, run=run, python=python)
+
+    wakeable_by_lower = {name.lower(): name for name in [*config.agents, *config.mac_agents]}
+    mac_wake_retry_at: dict[str, float] = {}
 
     def _emit(event: dict[str, Any]) -> None:
         print(json.dumps(event, ensure_ascii=False), file=out, flush=True)
@@ -646,9 +706,61 @@ def run_named_agent_resume_daemon(
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
         else:
             fresh_on_startup = _extract_new_entries(init_entries, state.seen_header_counts)
-            startup_candidates = _collect_wake_candidates(fresh_on_startup, managed_by_lower)
+            startup_candidates = _collect_wake_candidates(fresh_on_startup, wakeable_by_lower)
             state.seen_header_counts = Counter(e.header for e in init_entries)
             state.pending_wakes.update(startup_candidates)
+
+        def _wake_mac_agent(agent_name: str, trigger_header: str, now_ts: float) -> bool:
+            """Wake one Mac agent, keeping the wake pending for a retry when the Mac can't be reached; return whether it emitted."""
+            if now_ts < mac_wake_retry_at.get(agent_name, 0.0):
+                return False
+            if not dry_run:
+                try:
+                    wake_mac(agent_name)
+                except MacAgentWakeError as exc:
+                    err_msg = _one_line(exc)
+                    if exc.retry:
+                        mac_wake_retry_at[agent_name] = now_ts + MAC_AGENT_WAKE_RETRY_S
+                    else:
+                        state.pending_wakes.pop(agent_name, None)
+                    failed_key = (agent_name, "", "mac_wake_failed")  # one alert per outage, not per entry
+                    if failed_key in reported_pending:
+                        return False
+                    reported_pending.add(failed_key)
+                    _log_err(f"failed to wake {agent_name} on the Mac: {err_msg}")
+                    _emit(
+                        {
+                            "kind": "wake_failed",
+                            "output_state": "error",
+                            "agent": agent_name,
+                            "machine": "mac",
+                            "kept_pending": exc.retry,
+                            "trigger_header": trigger_header,
+                            "reasons": [err_msg],
+                            "dry_run": dry_run,
+                            "timestamp_utc": _utc_now_iso(),
+                        }
+                    )
+                    retry_note = f" Retrying every {MAC_AGENT_WAKE_RETRY_S:g}s while the entry is pending." if exc.retry else ""
+                    _send_alert(f"Resume daemon failed to wake {agent_name} on the Mac", err_msg + retry_note)
+                    return True
+            state.pending_wakes.pop(agent_name, None)
+            mac_wake_retry_at.pop(agent_name, None)
+            _clear_reported(agent_name)
+            _emit(
+                {
+                    "kind": "woke",
+                    "output_state": "ok",
+                    "agent": agent_name,
+                    "machine": "mac",
+                    "trigger_header": trigger_header,
+                    "dry_run": dry_run,
+                    "changed": True,
+                    "planned_actions": [f"run {MAC_AGENT_WAKE_SCRIPT.name} {agent_name}"] if dry_run else [],
+                    "timestamp_utc": _utc_now_iso(),
+                }
+            )
+            return True
 
         def _process_pending_wakes(now_ts: float) -> bool:
             emitted_any = False
@@ -665,6 +777,9 @@ def run_named_agent_resume_daemon(
 
             for agent_name in list(state.pending_wakes):
                 trigger_header = state.pending_wakes[agent_name]
+                if agent_name in config.mac_agents:
+                    emitted_any = _wake_mac_agent(agent_name, trigger_header, now_ts) or emitted_any
+                    continue
                 spec = config.agents.get(agent_name)
                 if spec is None:
                     state.pending_wakes.pop(agent_name, None)
@@ -937,7 +1052,7 @@ def run_named_agent_resume_daemon(
                 text = read_scratchpad()
                 entries = parse_scratchpad_addressed_entries(text)
                 fresh = _extract_new_entries(entries, state.seen_header_counts)
-                new_candidates = _collect_wake_candidates(fresh, managed_by_lower)
+                new_candidates = _collect_wake_candidates(fresh, wakeable_by_lower)
                 new_counts = Counter(e.header for e in entries)
                 counts_changed = new_counts != state.seen_header_counts
                 state.seen_header_counts = new_counts

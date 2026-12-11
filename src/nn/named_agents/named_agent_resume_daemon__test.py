@@ -114,6 +114,7 @@ def _drive_daemon(
     dry_run: bool = False,
     alert_after_errors: int = 3,
     alerts: list[tuple[str, str]] | None = None,
+    wake_mac: Any | None = None,
 ) -> tuple[int, list[dict[str, Any]], str]:
     idx = [0]
     clock_idx = [0]
@@ -146,6 +147,7 @@ def _drive_daemon(
             start=_in_process_start(paths, tmux),
             run=tmux,
             alert=lambda title, msg: recorded_alerts.append((title, msg)),
+            wake_mac=wake_mac,
             interval=1.0,
             alert_after_errors=alert_after_errors,
             once=once,
@@ -816,3 +818,132 @@ def test_daemon_wakes_through_a_fresh_named_agent_start_process_by_default(tmp_p
     )
     assert starts == [["/py", "-m", "nn.named_agents.named_agent_start", "trial-manager", "nn-claude"]]
     assert '"kind": "woke"' in out_buf.getvalue()
+
+
+def _mac_config(agents: list[str], mac_agents: tuple[str, ...]) -> ResumeDaemonConfig:
+    base = _make_config(agents)
+    return ResumeDaemonConfig(scratchpad_id=base.scratchpad_id, nn_gdocs_account=base.nn_gdocs_account, agents=base.agents, mac_agents=mac_agents)
+
+
+MAC_INIT = "[2026-12-10 17:00 PST — nn-leader → agy] Historical entry.\n"
+MAC_STEP = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader, tools-manager] Real entry.\n"
+
+
+def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "nn-agents.json"
+    base = {"scratchpad_id": "DOC", "agents": {"tools-manager": {"github_account": "nn-claude"}}}
+    cfg_path.write_text(json.dumps({**base, "mac_agents": ["agy", "nn-leader"]}), encoding="utf-8")
+    assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ("agy", "nn-leader")
+    cfg_path.write_text(json.dumps(base), encoding="utf-8")
+    assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ()
+    for mac_agents, match in [
+        ("agy", "must be a list"),
+        ([1], "must be a list"),
+        (["bad name!"], "invalid mac_agents name"),
+        (["Tools-Manager"], "already listed"),
+        (["agy", "AGY"], "already listed"),
+    ]:
+        cfg_path.write_text(json.dumps({**base, "mac_agents": mac_agents}), encoding="utf-8")
+        with pytest.raises(NamedAgentResumeDaemonError, match=match):
+            load_named_agent_resume_daemon_config(cfg_path)
+
+
+def test_an_entry_naming_mac_agents_wakes_each_over_ssh_and_starts_no_tmux_session_for_them(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    tmux = _FakeTmuxRunner()
+    woken: list[str] = []
+    rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=tmux, wake_mac=woken.append, state_file=tmp_path / "s.json")
+    assert rc == 0
+    assert sorted(woken) == ["agy", "nn-leader"]
+    assert tmux.started_order == ["tools-manager"]
+    assert sorted((e["agent"], e.get("machine")) for e in events if e["kind"] == "woke") == [("agy", "mac"), ("nn-leader", "mac"), ("tools-manager", None)]
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["pending_wakes"] == {}
+
+
+def test_an_unreachable_mac_keeps_the_wake_pending_alerts_once_and_retries_after_the_wait(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    calls: list[str] = []
+
+    def wake_mac(name: str) -> None:
+        calls.append(name)
+        if len(calls) == 1:
+            raise mod.MacAgentWakeError("could not reach the Mac", retry=True)
+
+    later = MAC_STEP + "[2026-12-10 17:11 PST — nn-leader → agy] Second entry while the Mac is away.\n"
+    times = [1000.0, 1030.0, 1060.0, 1090.0, 1030.0 + mod.MAC_AGENT_WAKE_RETRY_S, 2000.0, 2000.0]
+    alerts: list[tuple[str, str]] = []
+    rc, events, _ = _drive_daemon(
+        [MAC_INIT, MAC_STEP, later, later, later], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, times=times, alerts=alerts
+    )
+    assert rc == 0
+    assert calls == ["agy", "agy"]
+    assert [(e["kind"], e.get("kept_pending")) for e in events if e["agent"] == "agy"] == [("wake_failed", True), ("woke", None)]
+    assert len(alerts) == 1 and "could not reach the Mac" in alerts[0][1]
+
+
+def test_a_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    calls: list[str] = []
+
+    def wake_mac(name: str) -> None:
+        calls.append(name)
+        raise mod.MacAgentWakeError("refused", retry=False)
+
+    alerts: list[tuple[str, str]] = []
+    state_file = tmp_path / "s.json"
+    rc, events, _ = _drive_daemon(
+        [MAC_INIT, MAC_STEP, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, alerts=alerts, state_file=state_file
+    )
+    assert rc == 0
+    assert calls == ["agy"]
+    assert [(e["kind"], e.get("kept_pending")) for e in events if e["agent"] == "agy"] == [("wake_failed", False)]
+    assert len(alerts) == 1
+    assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
+
+
+def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    calls: list[str] = []
+    rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=calls.append, dry_run=True)
+    assert rc == 0
+    assert calls == []
+    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [["run wake-mac-agent-from-ned-box.py agy"]]
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "retry"),
+    [(1, "could not reach the Mac", True), (2, "no request was sent", False), (6, "", True)],
+)
+def test_wake_mac_agent_over_ssh_turns_each_exit_into_an_error_that_says_whether_to_retry(returncode: int, stderr: str, retry: bool) -> None:
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(cmd, returncode, "", stderr)
+
+    with pytest.raises(mod.MacAgentWakeError, match=f"exited {returncode}") as caught:
+        mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
+    assert caught.value.retry is retry
+
+
+def test_wake_mac_agent_over_ssh_runs_the_script_isolated_and_returns_on_success() -> None:
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        seen.append(cmd)
+        assert kwargs["timeout"] == mod.MAC_AGENT_WAKE_TIMEOUT_S
+        return subprocess.CompletedProcess(cmd, 0, "woke agy", "")
+
+    mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
+    assert seen == [["py", "-I", "/x/wake.py", "agy"]]
+
+
+@pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 120)])
+def test_wake_mac_agent_over_ssh_that_cannot_run_is_a_retryable_error(failure: Exception) -> None:
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        raise failure
+
+    with pytest.raises(mod.MacAgentWakeError, match="couldn't run") as caught:
+        mod.wake_mac_agent_over_ssh("agy", run=run, python="py", script=Path("/x/wake.py"))
+    assert caught.value.retry is True
