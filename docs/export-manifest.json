@@ -30,10 +30,16 @@
     "docs/citations.md": {
       "applied_suggestion_ids": []
     },
+    "docs/code-review-and-release__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/code-review__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/code-review__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "docs/dic__best-practices.md": {
       "applied_suggestion_ids": []
     },
     "docs/directory-structure.md": {
@@ -51,11 +57,7 @@
       "applied_suggestion_ids": []
     },
     "docs/documentation__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.a42tktayl5hy",
-        "suggest.l5gzz4kywlab",
-        "suggest.md9nezcpddtx"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/experiments__hld.md": {
       "applied_suggestion_ids": [
@@ -63,12 +65,7 @@
       ]
     },
     "docs/file-subtypes__glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.5ekh8sienlyl",
-        "suggest.sfkvew5pm7zi",
-        "suggest.uv8d0vd4yuii",
-        "suggest.xmrxnpgyjlap"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/git-and-github-rules.md": {
       "applied_suggestion_ids": []
@@ -173,6 +170,9 @@
     "docs/merge__hld.md": {
       "applied_suggestion_ids": []
     },
+    "docs/meta-tool-plans__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/meta-tools__hld.md": {
       "applied_suggestion_ids": []
     },
@@ -190,7 +190,9 @@
         "suggest.dl8x6bwjgh2x",
         "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
+        "suggest.h8llcs9xl74k",
         "suggest.n9c7fcfnz1y",
+        "suggest.ym915e7i8mjy",
         "suggest.z5ic2miprepe"
       ]
     },
@@ -245,9 +247,7 @@
       "applied_suggestion_ids": []
     },
     "docs/prose-code-data__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.kzk9tipl3pwr"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/prose-review__runbook.md": {
       "applied_suggestion_ids": []

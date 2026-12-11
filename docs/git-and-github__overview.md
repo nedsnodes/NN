@@ -1,8 +1,8 @@
-Index: [NN Home](./README.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit (Drive only until documentation-manager adds it to the docs export) · #last-edit: 2026-12-10
+Index: [NN Home](./README.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit (this doc exports to docs/git-and-github\_\_overview.md) · #last-edit: 2026-12-10
 
 Children: [NN Merge\_\_hld](./merge__hld.md) · [NN Git & GitHub Rules](./git-and-github-rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
 
-Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) · [NN Code Review\_\_hld](./code-review__hld.md) · NN Code Review and Release\_\_hld (Drive only)
+Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) · [NN Code Review\_\_hld](./code-review__hld.md) · [NN Code Review and Release\_\_hld](./code-review-and-release__hld.md)
 
 ## 1. What This System Is
 
@@ -14,7 +14,7 @@ Owner: a gap. merge-manager is planned to own Git, GitHub and the merge system; 
 
 - An agent works in its own worktree on its own branch, opens a PR, and pushes fixes as new commits, never rewriting a pushed one.
 - The review tool approves or requests changes as the GitHub App nn-review1. Its approval of the head commit is the only approval that counts.
-- A PR that changes a gate file also needs an approval of the head from an agent of another model family: nn-agy or nn-codex.
+- A PR that changes a gate file also needs an approval of the head from an agent of another model family: nn-agy or nn-codex. Any other PR needs one only while an agent of another family than the author's is running, meaning it answers the author's review request within 30 minutes (NN Git & GitHub Rules).
 - Once CI is green, the author merges with pull\_request\_merge, which merges as the GitHub App nn-merge, pinned to the reviewed head.
 - No PR waits for the user, gate-file PRs included. Rulesets, App permissions, keys, secrets and token scopes are changed outside PRs, so they stay the user's hard stops.
 
@@ -41,4 +41,4 @@ The user, 2026-12-10: keep the GitHub rules, overview, best practices, design an
 
 - The review-and-merge Unix user on ned-box (agent-ops-manager is building it): the only holder on ned-box of the nn-review1 and nn-merge keys (the Mac keeps its copies, accepted by the user), reached through one narrow launcher.
 - The scheduled merge job, which takes over from authors running pull\_request\_merge by hand.
-- The three-family review panel (NN Code Review and Release\_\_hld). Once it posts as nn-review1, the gate files' separate second-family approval stops.
+- The three-family review panel (NN Code Review and Release\_\_hld). Once it posts as nn-review1, the separate other-family agent approval stops.
