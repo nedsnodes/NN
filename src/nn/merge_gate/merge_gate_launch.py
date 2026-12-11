@@ -1,10 +1,12 @@
 #!/usr/bin/python3 -I
 """The merge gate's launcher: the only command agents may run as the Unix user nn-merge-gate, which alone can read
-the private keys of the GitHub Apps nn-review1 (posts the review that lets a PR merge) and nn-merge (merges).
+the private keys of the GitHub Apps nn-review1 (posts the review that lets a PR merge) and nn-merge (merges), and
+the token of the GitHub user nn-codex (posts codex's review, which counts as the other model family's approval).
 
 Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
@@ -22,7 +24,8 @@ Each run:
      GH_HOST, whatever sudo passes) plus the gate's own claude login, CLAUDE_CODE_OAUTH_TOKEN read from
      MERGE_GATE_CLAUDE_TOKEN_FILE (merge_gate_install says how it is made): pull_request_mini_agent_review
      (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
-     --app nn-merge, or merge_gate_app_keys_validate. The tool's output and exit code pass through.
+     --app nn-merge, pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
+     codex login in ~/.codex), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
      A merge adds --no-checks-required only when the repo's origin/main, fetched for this run, has no file under
      .github/workflows/: a repo with no CI can merge, and once its CI lands every merge needs green checks again.
   5. Removes the worktree.
@@ -50,10 +53,12 @@ MERGE_GATE_COMMAND = f"sudo -n -u {MERGE_GATE_USER} {MERGE_GATE_LAUNCHER_PATH}"
 # The repos the gate reviews and merges, and the clone in the gate's home each is fetched into.
 MERGE_GATE_REPOS = {"nedsnodes/NN": "NN", "nedsnodes/nn-gdocs": "nn-gdocs"}
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
-MERGE_GATE_TIMEOUT_S = {"review": 3600, "merge": 600, "validate-app-keys": 300}
+MERGE_GATE_TIMEOUT_S = {"review": 3600, "merge": 600, "codex-review": 3600, "validate-app-keys": 300}
 MERGE_GATE_SETUP_TIMEOUT_S = 600
 # The gate's claude login (claude setup-token), relative to its home; review needs it, merge doesn't.
 MERGE_GATE_CLAUDE_TOKEN_FILE = Path(".config") / "nn-merge-gate" / "claude-oauth-token"
+# The GitHub user nn-codex's fine-grained token, relative to the gate's home; only codex-review reads it.
+MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
 MERGE_GATE_TOOL_NAME = "merge_gate_launch"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -82,10 +87,10 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         prog=MERGE_GATE_COMMAND,
         allow_abbrev=False,
         description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
-        "validate-app-keys: 0 valid, 1 invalid), or 2 on error. " + __doc__.split("\n\n")[0],
+        "codex-review: 0 approve, 1 changes requested or not reviewed; validate-app-keys: 0 valid, 1 invalid), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
-    for name, what in (("review", "review a PR as nn-review1"), ("merge", "merge a PR as nn-merge")):
+    for name, what in (("review", "review a PR as nn-review1"), ("merge", "merge a PR as nn-merge"), ("codex-review", "review a PR with codex as nn-codex")):
         p = sub.add_parser(name, help=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
         p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
@@ -113,6 +118,17 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             "--repo-dir",
             str(repo_dir),
             "--no-scratchpad-entry",
+            *dry_run,
+        ]
+    if args.subcommand == "codex-review":
+        return [
+            *python,
+            "nn.pull_requests.pull_request_codex_review",
+            str(args.number),
+            "--repo",
+            args.repo,
+            "--token-file",
+            str(home / MERGE_GATE_CODEX_TOKEN_FILE),
             *dry_run,
         ]
     if args.subcommand == "merge":
@@ -221,6 +237,13 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
     if args.subcommand == "review" and "CLAUDE_CODE_OAUTH_TOKEN" not in env:
         print_merge_gate_error(f"the gate has no claude login ({home / MERGE_GATE_CLAUDE_TOKEN_FILE} is missing); see merge_gate_install for how to make it")
         return 2
+    if args.subcommand == "codex-review":
+        missing = [str(home / path) for path in (MERGE_GATE_CODEX_TOKEN_FILE, Path(".codex") / "auth.json") if not (home / path).is_file()]
+        if missing:
+            print_merge_gate_error(
+                f"the gate can't review as nn-codex yet: {', '.join(missing)} is missing (the nn-codex token and the gate's own codex login); tell nn-leader"
+            )
+            return 2
     lock_dir = home / ".local" / "state" / "nn-merge-gate"
     worktree: Path | None = None
     try:
