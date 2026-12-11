@@ -17,6 +17,9 @@
     "docs/agent-memory__hld.md": {
       "applied_suggestion_ids": []
     },
+    "docs/agent-messaging__hld.md": {
+      "applied_suggestion_ids": []
+    },
     "docs/agent-reincarnation__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -265,7 +268,6 @@
     },
     "docs/root-cause.md": {
       "applied_suggestion_ids": [
-        "suggest.eansk8qds1uf",
         "suggest.hzy4p3pzottr"
       ]
     },
@@ -299,9 +301,7 @@
       "applied_suggestion_ids": []
     },
     "docs/tools-list.md": {
-      "applied_suggestion_ids": [
-        "suggest.ks5djqoujjt"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/user-tasks__runbook.md": {
       "applied_suggestion_ids": []
@@ -313,9 +313,7 @@
       "applied_suggestion_ids": []
     },
     "docs/working-with-other-agents__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.v20tw6pl767b"
-      ]
+      "applied_suggestion_ids": []
     }
   },
   "pending_suggestions_mode": {
