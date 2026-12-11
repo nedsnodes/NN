@@ -89,7 +89,8 @@ def test_an_approval_is_posted_as_approve_pinned_to_the_reviewed_head():
 def test_a_serious_finding_turns_an_approval_into_request_changes(severity):
     gh = FakeGh()
     result = tool.review_pull_request_with_codex(REPO, 7, gh, review=fake_review(findings=[finding(severity)]))
-    assert result.output_state == "request_changes" and "event=REQUEST_CHANGES" in gh.posts[0]
+    assert result.output_state == "request_changes" and "event=COMMENT" in gh.posts[0]
+    assert not any("REQUEST_CHANGES" in arg for arg in gh.posts[0])
 
 
 def test_dry_run_reviews_but_posts_nothing_and_returns_the_body():
@@ -111,6 +112,13 @@ def test_a_head_nn_codex_already_reviewed_is_not_reviewed_again():
     assert result.output_state == "already_reviewed" and review.calls == []
 
 
+@pytest.mark.parametrize("state", ["APPROVED", "COMMENTED", "CHANGES_REQUESTED"])
+def test_nn_codexs_comment_or_older_change_request_on_this_head_stops_a_rerun(state):
+    review = fake_review()
+    result = tool.review_pull_request_with_codex(REPO, 7, FakeGh(reviews=[standing_review(state=state)]), review=review)
+    assert result.output_state == "already_reviewed" and review.calls == []
+
+
 @pytest.mark.parametrize(
     "other",
     [
@@ -118,7 +126,7 @@ def test_a_head_nn_codex_already_reviewed_is_not_reviewed_again():
         standing_review(user_type="Bot"),
         standing_review(sha=MOVED),
         standing_review(base="release"),
-        standing_review(state="COMMENTED"),
+        standing_review(state="DISMISSED"),
         standing_review(last_line="the marker quoted mid-body, then more text"),
     ],
 )
