@@ -52,6 +52,9 @@ GATE_FILE_PREFIXES = (
     ".agents/skills/merge/",
     "src/nn/pull_requests/pull_request_merge/",
     "src/nn/pull_requests/pull_request_mini_agent_review/",
+    # Posts as nn-codex, whose approval counts as the other model family's, and the codex reviewer it runs.
+    "src/nn/pull_requests/pull_request_codex_review/",
+    "src/nn/pull_requests/pull_request_review/",
     # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
     "src/nn/pull_requests/pull_request_workflow_push/",
     "src/nn/mini_agents/code_review/",

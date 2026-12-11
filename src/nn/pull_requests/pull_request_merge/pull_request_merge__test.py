@@ -509,6 +509,8 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/mini_agents/mini_agent_start/mini_agent_start.py",
         "src/nn/github_tokens/github_token_mint/github_token_mint.py",
         "src/nn/merge_gate/merge_gate_launch.py",
+        "src/nn/pull_requests/pull_request_codex_review/pull_request_codex_review.py",
+        "src/nn/pull_requests/pull_request_review/pull_request_review.py",
         "pyproject.toml",
         "uv.lock",
     ],
@@ -526,7 +528,7 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
     code = (
         "import sys, pathlib\n"
         "import nn.pull_requests.pull_request_merge.pull_request_merge, nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
-        "import nn.merge_gate.merge_gate_app_keys_validate\n"
+        "import nn.merge_gate.merge_gate_app_keys_validate, nn.pull_requests.pull_request_codex_review.pull_request_codex_review\n"
         "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
         "for m in list(sys.modules.values()):\n"
         "    f = getattr(m, '__file__', None)\n"
