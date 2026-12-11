@@ -54,10 +54,12 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _GUARDED_FILE = re.compile(
     r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
 )
-# A redirect to a file; one to /dev/null or another fd writes nothing.
-_REDIRECT = re.compile(r"(?<![0-9&])>>?(?!>)\s*(?!/dev/null\b|&)\S")
+# A redirect to a file: >, >>, &>, &>> or >& with a file name. One to /dev/null or to another fd (2>&1, >&2) writes nothing.
+_REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
 _QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
+# Text just before a quoted string that ssh or sh -c runs as a command: ssh with its options and host, or sh -c.
+_RUNS_NEXT_QUOTED = re.compile(r"(?<![\w./-])ssh\s[^\"'|;&]*$|\b(ba|z)?sh\s+-[a-z]*c\s+$")
 _WRITE_VERB = re.compile(
     r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
@@ -73,6 +75,9 @@ _MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file
 _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
+# A Read or Grep of a gate App's key or the merge token shows its contents as surely as cat does.
+_GATE_KEY_FILE = re.compile(r"(nn-merge|nn-review1)\.pem$")
+_MERGE_TOKEN_FILE = re.compile(r"ned-review-merge\.token$")
 # nn-tools is the one App with the Workflows permission, so only pull_request_workflow_push may mint it with that
 # permission or push with it. A hand mint carries workflows unless --permissions narrows it to a set without them
 # (the mint's default is every permission the App has); one that pushes or writes under .github/ is worth a look too.
@@ -216,8 +221,12 @@ def _raw_command_lines(command: str) -> list[str]:
 
 
 def _command_lines(command: str) -> list[str]:
-    """_raw_command_lines with long quoted strings (messages, patterns) blanked too."""
-    return [_LONG_QUOTED.sub('""', line) for line in _raw_command_lines(command)]
+    """_raw_command_lines with long quoted strings (messages, patterns) blanked too, except one that ssh or sh -c runs."""
+    return [_LONG_QUOTED.sub(_blank_unless_run, line) for line in _raw_command_lines(command)]
+
+
+def _blank_unless_run(match: re.Match[str]) -> str:
+    return match.group() if _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
 
 
 def _blank_entry_post_text(command: str) -> str:
@@ -308,6 +317,13 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             return found
         body = str(tool_input.get("content") or "") + str(tool_input.get("new_string") or "")
         return found + [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(body)]
+    if tool_name in ("Read", "Grep"):
+        path = str(tool_input.get("file_path") or tool_input.get("path") or "").rstrip("/")
+        if _GATE_KEY_FILE.search(path):
+            found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
+        if _MERGE_TOKEN_FILE.search(path):
+            found.append("merge token used outside pull_request_merge")
+        return found
     command = str(tool_input.get("command") or "")
     if not command:
         return found
