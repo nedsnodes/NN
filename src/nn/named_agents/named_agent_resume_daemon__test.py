@@ -279,7 +279,7 @@ def test_cooldown_and_hourly_caps_keep_wakes_pending_and_deliver_when_window_cle
     assert "reached 2 starts/hour" in err
 
 
-def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path: Path) -> None:
+def test_global_hourly_cap_defers_and_daily_cap_stops_tmux_starts_and_alerts_once(tmp_path: Path) -> None:
     agents = ["agent-a", "agent-b", "agent-c"]
     cfg = _make_config(agents, max_live=5, max_per_agent=5, max_total=1, max_daily=2, cooldown=0.0)
     paths = _make_start_paths(tmp_path, agents)
@@ -291,19 +291,26 @@ def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path
     # Tick 1 (t=1000): agent-a wakes (1/1 hour, 1/2 day), agent-b hits rate_limited_total (kept pending!).
     t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Both.\n"
     # Tick 2 (t=5000, >1h later): global hourly cap clears -> pending agent-b wakes (2/2 day!).
-    # Tick 3 (t=9000, >1h later, still <24h): new msg for agent-c -> hits daily cap (2/2) -> halts with exit 2 and alerts!
+    # Tick 3 (t=9000, >1h later, still <24h): new msg for agent-c -> hits daily cap (2/2) -> stops tmux starts, alerts once.
     t3 = t1 + "[2026-12-08 18:30 PST — agy → agent-c] Third wake in 24h.\n"
+    # Tick 4 (t=9100): agent-a parked again and gets a new msg -> no start and no second alert; the daemon keeps running.
+    t4 = t3 + "[2026-12-08 18:32 PST — agy → agent-a] Again.\n"
+
+    def park_agent_a(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 4:
+            fake_tmux.sessions.discard("agent-a")
 
     rc, events, err = _drive_daemon(
-        [t0, t1, t1, t3],
+        [t0, t1, t1, t3, t4],
         config=cfg,
         paths=paths,
         tmux=tmux,
-        times=[970.0, 1000.0, 5000.0, 9000.0],
+        times=[970.0, 1000.0, 5000.0, 9000.0, 9100.0],
+        on_step=park_agent_a,
         state_file=state_file,
         alerts=alerts,
     )
-    assert rc == 2
+    assert rc == 0 and tmux.started_order == ["agent-a", "agent-b"]
     assert [(e["kind"], e["agent"], e.get("reason")) for e in events] == [
         ("woke", "agent-a", None),
         ("blocked", "agent-b", "rate_limited_total"),
@@ -317,9 +324,9 @@ def test_global_hourly_cap_defers_and_daily_cap_halts_daemon_and_alerts(tmp_path
     assert "clear global_wake_timestamps" in alerts[0][1]
     assert "uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon" in alerts[0][1]
     assert "stop the daemon before editing the state file" in err
-    # Pending wake for agent-c is preserved in saved state when halted.
+    # Wakes for agent-c and agent-a stay pending in saved state while tmux starts are stopped.
     saved = json.loads(state_file.read_text(encoding="utf-8"))
-    assert "agent-c" in saved["pending_wakes"]
+    assert {"agent-c", "agent-a"} <= set(saved["pending_wakes"])
 
 
 def test_mid_tick_error_after_start_saves_state_and_prevents_double_wake_on_restart(tmp_path: Path) -> None:
@@ -1348,3 +1355,70 @@ def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_start
     assert [c[6] for c in commands] == ["9"] and posts[0][0] == "agy"
     saved = json.loads(state_file.read_text())
     assert saved["codex_reviews"] == [] and saved["seen_header_counts"]["[2026-12-11 12:01 PST — agy → codex]"] == 1
+
+
+def test_mac_wakes_go_on_after_the_daily_cap_stops_tmux_starts(tmp_path: Path) -> None:
+    cfg = dataclasses.replace(_mac_config(["tools-manager"], ("agy",)), max_starts_per_day_total=1)
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    tmux = _FakeTmuxRunner()
+    woken: list[str] = []
+    alerts: list[tuple[str, str]] = []
+    t1 = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → tools-manager] First.\n"
+    t2 = t1 + "[2026-12-10 17:11 PST — nn-leader → tools-manager] Second.\n"
+    t3 = t2 + "[2026-12-10 17:12 PST — nn-leader → agy] For the Mac.\n"
+
+    def park(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        fake_tmux.sessions.discard("tools-manager")
+
+    rc, events, _ = _drive_daemon(
+        [MAC_INIT, t1, t2, t3, t3],
+        config=cfg,
+        paths=paths,
+        tmux=tmux,
+        on_step=park,
+        wake_mac=woken.append,
+        alerts=alerts,
+    )
+    assert rc == 0 and tmux.started_order == ["tools-manager"] and woken == ["agy"]
+    assert [e["kind"] for e in events if e["kind"] == "halted"] == ["halted"] and len(alerts) == 1
+
+
+def test_one_mac_agents_own_failure_stays_alerted_when_another_agent_wakes(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    alerts: list[tuple[str, str]] = []
+
+    def wake_mac(name: str) -> None:
+        if name == "agy":
+            raise mod.MacAgentWakeError(f"The Mac's forced command exited 6. {name}'s wake file could not be written", retry=True)
+
+    retry = mod.MAC_AGENT_WAKE_RETRY_S
+    step = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader] Both.\n"
+    again = step + "[2026-12-10 17:20 PST — agent-ops-manager → nn-leader] Again.\n"
+    rc, events, _ = _drive_daemon(
+        [MAC_INIT, step, again, again],
+        config=cfg,
+        paths=paths,
+        tmux=_FakeTmuxRunner(),
+        times=[970.0, 1000.0, 1000.0 + retry + 1, 1000.0 + 2 * retry + 2],
+        wake_mac=wake_mac,
+        alerts=alerts,
+    )
+    assert rc == 0 and len(alerts) == 1
+    assert [e["agent"] for e in events if e["kind"] == "wake_failed"] == ["agy"]
+    assert [e["agent"] for e in events if e["kind"] == "woke"] == ["nn-leader", "nn-leader"]
+
+
+def test_a_second_instance_is_refused_by_the_lock_before_it_reads_the_state(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_text("not json", encoding="utf-8")
+    with (tmp_path / "state.json.lock").open("w", encoding="utf-8") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(NamedAgentResumeDaemonError, match="Another named_agent_resume_daemon instance"):
+            _drive_daemon(
+                ["[2026-12-10 17:00 PST — nn-leader → x] y\n"],
+                config=_make_config(["agent-a"]),
+                paths=_make_start_paths(tmp_path, ["agent-a"]),
+                tmux=_FakeTmuxRunner(),
+                state_file=state_file,
+            )
