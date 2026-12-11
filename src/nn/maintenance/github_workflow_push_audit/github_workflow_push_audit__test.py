@@ -22,7 +22,31 @@ NOW = datetime(2026, 12, 11, 1, 0, tzinfo=UTC)
 
 def _marker_review(sha, state="DISMISSED", login="nn-review1[bot]", kind="Bot", verdict="approve"):
     body = f"Looks fine.\n<!-- pull_request_mini_agent_review sha={sha} base=main verdict={verdict} -->"
-    return {"user": {"login": login, "type": kind}, "state": state, "body": body}
+    return {
+        "id": 1,
+        "user": {"login": login, "type": kind},
+        "state": state,
+        "body": body,
+        "commit_id": sha,
+        "author_association": "NONE",
+        "submitted_at": "2026-12-10T23:34:24Z",
+    }
+
+
+def _agy_review(sha, state="DISMISSED", at="2026-12-10T23:37:19Z", review_id=2, login="nn-agy"):
+    return {
+        "id": review_id,
+        "user": {"login": login, "type": "User"},
+        "state": state,
+        "body": "",
+        "commit_id": sha,
+        "author_association": "MEMBER",
+        "submitted_at": at,
+    }
+
+
+def _dismissals(*review_ids, state="approved"):
+    return [{"event": "commented"}] + [{"event": "review_dismissed", "dismissed_review": {"review_id": i, "state": state}} for i in review_ids]
 
 
 class _GitHub:
@@ -32,10 +56,11 @@ class _GitHub:
         self.commits = json.loads(json.dumps(commits or FIXTURES["commits"]))
         self.activity = activity if activity is not None else FIXTURES["activity"]
         self.pulls = {
-            after: [{"number": n, "head": {"ref": ref, "repo": {"full_name": repo}}, "base": {"ref": "main"}}]
+            after: [{"number": n, "user": {"login": "nn-claude"}, "head": {"ref": ref, "repo": {"full_name": repo}}, "base": {"ref": "main"}}]
             for repo, _, after, n, ref in (NN_PUSH, GDOCS_PUSH)
         }
-        self.reviews = {(repo, n): [_marker_review(before)] for repo, before, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
+        self.reviews = {(repo, n): [_marker_review(before), _agy_review(before)] for repo, before, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
+        self.timeline = {(repo, n): _dismissals(1, 2) for repo, _, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
         self.fail, self.calls, self.post_returncode = fail, [], 0
 
     def __call__(self, argv, **kwargs):
@@ -61,6 +86,8 @@ class _GitHub:
             return {"truncated": commit.get("truncated", False), "tree": [{"path": p, "sha": s, "type": "blob"} for p, s in commit["blobs"].items()]}
         elif parts[3] == "commits":
             return self.pulls.get(parts[4], [])
+        elif parts[3] == "issues":
+            answer = self.timeline.get(("/".join(parts[1:3]), int(parts[4])), [])
         elif parts[3] == "pulls":
             answer = self.reviews.get(("/".join(parts[1:3]), int(parts[4])), [])
         else:
@@ -142,8 +169,8 @@ def test_a_log_line_with_no_push_on_github_is_flagged_only_inside_the_window(tmp
     out = _out(capsys)
     assert [(f["kind"], f["pull_request"]) for f in out["flags"]] == [("workflow_push_log_unmatched", 114)]
     assert "GitHub shows no such nn-tools push" in out["reasons"][0]
-    for age in (timedelta(minutes=5), timedelta(hours=30)):  # too new to show, or already out of the day read
-        assert _run(_paths(tmp_path / str(age.seconds), logged=(NN_PUSH,), at=NOW - age), _GitHub(activity={})) == 0
+    for age in (timedelta(minutes=5), timedelta(days=8)):  # too new to show, or already out of the week read
+        assert _run(_paths(tmp_path / str(age), logged=(NN_PUSH,), at=NOW - age), _GitHub(activity={})) == 0
         capsys.readouterr()
 
 
@@ -183,9 +210,49 @@ def test_a_push_to_a_branch_with_no_pr_is_unverified(tmp_path, capsys):
 )
 def test_a_push_without_nn_review1s_marker_approval_of_before_is_unverified(tmp_path, capsys, review):
     github = _GitHub(activity=_push_only(GDOCS_PUSH))
-    github.reviews = {("nedsnodes/nn-gdocs", 52): [review]}
+    github.reviews = {("nedsnodes/nn-gdocs", 52): [review, _agy_review(GDOCS_PUSH[1])]}
     assert _run(_paths(tmp_path), github) == 1
     assert "nn-review1[bot] never approved 7f9c987 on PR 52" in _out(capsys)["reasons"][0]
+
+
+AFTER_PUSH = "2026-12-10T23:40:00Z"  # _push_only's push is at 23:39:52Z
+
+
+@pytest.mark.parametrize(
+    ("agy_reviews", "dismissals"),
+    [
+        ([], _dismissals(1)),  # nn-review1 alone, as a hand push after only its review would be
+        ([_agy_review(GDOCS_PUSH[1])], _dismissals(1, 2, state="changes_requested")),  # dismissed from a change request
+        ([_agy_review(GDOCS_PUSH[1])], _dismissals(1)),  # dismissed, but the timeline doesn't say from what
+        ([_agy_review(GDOCS_PUSH[1], "APPROVED", at="2026-12-10T23:37:00Z"), _agy_review(GDOCS_PUSH[1], "CHANGES_REQUESTED", review_id=3)], []),
+        ([_agy_review("e" * 40, "APPROVED")], []),  # approves another commit
+        ([_agy_review(GDOCS_PUSH[1], "APPROVED", at=AFTER_PUSH)], []),  # only after the push
+        ([_agy_review(GDOCS_PUSH[1], "APPROVED", login="nn-claude")], []),  # not another model family
+        ([{**_agy_review(GDOCS_PUSH[1], "APPROVED"), "author_association": "NONE"}], []),  # an outside account named like the agent
+    ],
+)
+def test_a_push_without_another_model_familys_approval_of_before_is_unverified(tmp_path, capsys, agy_reviews, dismissals):
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    github.reviews = {("nedsnodes/nn-gdocs", 52): [_marker_review(GDOCS_PUSH[1]), *agy_reviews]}
+    github.timeline = {("nedsnodes/nn-gdocs", 52): dismissals}
+    assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github) == 1
+    out = _out(capsys)
+    assert [f["kind"] for f in out["flags"]] == ["nn_tools_push_unverified"]
+    assert "no approval of 7f9c987 from another model family (nn-agy or nn-codex) on PR 52" in out["reasons"][0]
+
+
+def test_the_pr_authors_own_approval_is_not_another_familys(tmp_path, capsys):
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    github.pulls[GDOCS_PUSH[2]][0]["user"]["login"] = "nn-agy"
+    assert _run(_paths(tmp_path), github) == 1
+    assert "from another model family" in _out(capsys)["reasons"][0]
+
+
+def test_a_standing_approval_passes_without_reading_the_timeline(tmp_path, capsys):
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    github.reviews = {("nedsnodes/nn-gdocs", 52): [_marker_review(GDOCS_PUSH[1]), _agy_review(GDOCS_PUSH[1], "APPROVED", login="nn-codex")]}
+    assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github) == 0
+    assert _out(capsys)["output_state"] == "clean" and not [c for c in github.calls if "/timeline" in c[-1]]
 
 
 def test_a_marker_approval_counts_whether_approved_or_dismissed():
