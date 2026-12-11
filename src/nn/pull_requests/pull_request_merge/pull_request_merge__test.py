@@ -544,3 +544,12 @@ def test_a_named_agents_app_can_block_but_never_approve_in_nn_review1s_place():
     assert "no approval from nn-review1[bot]" in find_merge_blockers(pr(), [review("nn-tools-manager[bot]", "APPROVED")], [check()])[0]
     # Some other App, or a User named like one, still doesn't count.
     assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), review("other-app[bot]", "CHANGES_REQUESTED")], [check()]) == []
+
+
+def test_a_deleted_accounts_review_neither_approves_nor_blocks():
+    ghost = review(BOT, "CHANGES_REQUESTED", at="2026-12-08T11:00:00Z") | {"user": None}
+    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), ghost], [check()]) == []
+
+
+def test_a_pr_by_a_deleted_account_is_still_judged():
+    assert find_merge_blockers(pr() | {"user": None}, [review(BOT, "APPROVED")], [check()]) == []
