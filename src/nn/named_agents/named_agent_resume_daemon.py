@@ -18,6 +18,11 @@ wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once per out
 mac_agent_wake reports in its JSON drops a wake. mac_agent_wake reads the Mac's ssh
 destination from the default config, so ``mac_agents`` is allowed only there.
 
+codex: with the config's top-level ``"codex_review": true``, an entry addressed to
+codex that names a PR runs codex's review of it through the merge gate's launcher,
+one at a time in the background, and posts the outcome to the entry's sender
+(named_agent_resume_daemon_codex_reviews).
+
 Interlocks with ``named_agent_park``:
   - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
     after ``NAME-park`` exits, pops it if ``NAME`` is live or starts ``NAME``
@@ -70,6 +75,17 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
+from nn.named_agents.named_agent_resume_daemon_codex_reviews import (
+    CODEX_REVIEW_RECIPIENT,
+    CODEX_REVIEW_SENDER,
+    CodexReviewRequest,
+    CodexReviews,
+    CodexReviewSpawner,
+    dump_codex_review_requests,
+    find_fresh_scratchpad_entries,
+    load_codex_review_requests,
+    spawn_codex_review,
+)
 from nn.named_agents.named_agent_start import (
     NAMED_AGENT_START_MODULE,
     NamedAgentAlreadyRunningError,
@@ -128,6 +144,8 @@ NamedAgentStarter = Callable[..., list[str]]
 NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
 ScratchpadTextReader = Callable[[], str]
 ResumeDaemonAlerter = Callable[[str, str], None]
+# (recipient, text) -> None; raises NamedAgentResumeDaemonError when the post fails.
+ScratchpadPoster = Callable[[str, str], None]
 
 
 class NamedAgentResumeDaemonError(Exception):
@@ -167,6 +185,7 @@ class ResumeDaemonConfig:
     nn_gdocs_account: str
     agents: dict[str, ManagedAgentSpec]
     mac_agents: tuple[str, ...] = ()
+    codex_review: bool = False
     max_live_sessions: int = DEFAULT_MAX_LIVE_SESSIONS
     max_starts_per_hour_per_agent: int = DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT
     max_starts_per_hour_total: int = DEFAULT_MAX_STARTS_PER_HOUR_TOTAL
@@ -187,6 +206,8 @@ class _ResumeDaemonState:
     wake_timestamps: dict[str, list[float]] = field(default_factory=dict)
     global_wake_timestamps: list[float] = field(default_factory=list)
     pending_wakes: dict[str, str] = field(default_factory=dict)
+    codex_reviews: list[CodexReviewRequest] = field(default_factory=list)
+    codex_review_timestamps: list[float] = field(default_factory=list)
 
 
 def _one_line(message: object) -> str:
@@ -290,6 +311,12 @@ def load_named_agent_resume_daemon_config(
         seen_lower[name.lower()] = name
         mac_agents.append(name)
 
+    codex_review = raw.get("codex_review", False)
+    if not isinstance(codex_review, bool):
+        raise NamedAgentResumeDaemonError(f"Config file {path}: 'codex_review' must be true or false.")
+    if codex_review and CODEX_REVIEW_RECIPIENT in seen_lower:
+        raise NamedAgentResumeDaemonError(f"Config file {path}: with codex_review, {CODEX_REVIEW_RECIPIENT!r} can't also be in agents or mac_agents.")
+
     limits = raw.get("resume_daemon")
     if limits is None:
         limits = {}
@@ -319,6 +346,7 @@ def load_named_agent_resume_daemon_config(
         nn_gdocs_account=nn_gdocs_account,
         agents=agents,
         mac_agents=tuple(mac_agents),
+        codex_review=codex_review,
         max_live_sessions=max_live,
         max_starts_per_hour_per_agent=max_per_agent,
         max_starts_per_hour_total=max_total,
@@ -435,6 +463,23 @@ def make_resume_daemon_alerter(
     return _alert
 
 
+def make_scratchpad_poster(
+    nn_gdocs_bin: str, account: str, scratchpad_id: str, *, sender: str, run: ResumeDaemonCommandRunner = subprocess.run
+) -> ScratchpadPoster:
+    """Create a callable that posts one entry from sender; it raises NamedAgentResumeDaemonError if the post fails."""
+
+    def _post(recipient: str, text: str) -> None:
+        cmd = [nn_gdocs_bin, "--account", account, "entry-post", scratchpad_id, "--from", sender, "--to", recipient, _one_line(text)]
+        try:
+            proc = run(cmd, capture_output=True, text=True, check=False, timeout=_ALERT_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise NamedAgentResumeDaemonError(f"nn-gdocs entry-post failed: {exc}") from exc
+        if proc.returncode != 0:
+            raise NamedAgentResumeDaemonError(f"nn-gdocs entry-post exited {proc.returncode}: {_one_line(proc.stderr or proc.stdout)[:200]}")
+
+    return _post
+
+
 def _tmux_session_exists(session_name: str, *, run: ResumeDaemonCommandRunner) -> bool:
     try:
         proc = run(["tmux", "has-session", "-t", f"={session_name}"], capture_output=True, text=True, check=False, timeout=15)
@@ -516,11 +561,21 @@ def _load_resume_daemon_state(state_file: Path, scratchpad_id: str) -> _ResumeDa
     if not isinstance(raw_pending, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw_pending.items()):
         raise _corrupt_state_error(state_file, "pending_wakes must map string -> string.")
 
+    try:
+        codex_reviews = load_codex_review_requests(raw.get("codex_reviews", []))
+    except (TypeError, ValueError) as exc:
+        raise _corrupt_state_error(state_file, f"{exc}.") from exc
+    raw_codex_ts = raw.get("codex_review_timestamps", [])
+    if not isinstance(raw_codex_ts, list) or not all(isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) for ts in raw_codex_ts):
+        raise _corrupt_state_error(state_file, "codex_review_timestamps must be a list of numbers.")
+
     return _ResumeDaemonState(
         seen_header_counts=Counter(raw_counts),
         wake_timestamps=wake_timestamps,
         global_wake_timestamps=global_wake_timestamps,
         pending_wakes=dict(raw_pending),
+        codex_reviews=codex_reviews,
+        codex_review_timestamps=[float(ts) for ts in raw_codex_ts],
     )
 
 
@@ -534,6 +589,8 @@ def _save_resume_daemon_state(state_file: Path | None, scratchpad_id: str, state
         "wake_timestamps": state.wake_timestamps,
         "global_wake_timestamps": state.global_wake_timestamps,
         "pending_wakes": state.pending_wakes,
+        "codex_reviews": dump_codex_review_requests(state.codex_reviews),
+        "codex_review_timestamps": state.codex_review_timestamps,
     }
     try:
         _write_json_atomically(state_file, payload)
@@ -637,6 +694,8 @@ def run_named_agent_resume_daemon(
     run: ResumeDaemonCommandRunner = subprocess.run,
     alert: ResumeDaemonAlerter | None = None,
     wake_mac: MacAgentWaker | None = None,
+    post_codex_review: ScratchpadPoster | None = None,
+    spawn_codex_review_process: CodexReviewSpawner = spawn_codex_review,
     python: str = sys.executable,
     interval: float = DEFAULT_POLL_INTERVAL_S,
     alert_after_errors: int = DEFAULT_ALERT_AFTER_ERRORS,
@@ -706,6 +765,27 @@ def run_named_agent_resume_daemon(
             ) from exc
 
     reported_pending: set[tuple[str, str, str]] = set()
+    codex: CodexReviews | None = None
+
+    def _make_codex_reviews(daemon_state: _ResumeDaemonState) -> CodexReviews | None:
+        if not config.codex_review:
+            return None
+
+        def _post(recipient: str, text: str) -> None:
+            if post_codex_review is None:
+                raise NamedAgentResumeDaemonError("no scratchpad poster for codex review results")
+            post_codex_review(recipient, text)
+
+        return CodexReviews(
+            queue=daemon_state.codex_reviews,
+            start_timestamps=daemon_state.codex_review_timestamps,
+            post=_post,
+            alert=_send_alert,
+            emit=lambda event: _emit({**event, "timestamp_utc": _utc_now_iso()}),
+            save=lambda: None if dry_run else _save_resume_daemon_state(state_file, config.scratchpad_id, daemon_state),
+            dry_run=dry_run,
+            spawn=spawn_codex_review_process,
+        )
 
     def _clear_reported(agent_name: str) -> None:
         reported_pending.difference_update({k for k in reported_pending if k[0] == agent_name})
@@ -722,16 +802,20 @@ def run_named_agent_resume_daemon(
             return 2
 
         init_entries = parse_scratchpad_addressed_entries(init_text)
+        codex = _make_codex_reviews(state) if state is not None else None
         seeded_fresh = False
         if state is None:
             # First run without a state file: seed current headers so historical entries never wake agents.
             seeded_fresh = True
             state = _ResumeDaemonState(seen_header_counts=Counter(e.header for e in init_entries))
+            codex = _make_codex_reviews(state)
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
         else:
             fresh_on_startup = _extract_new_entries(init_entries, state.seen_header_counts)
             startup_candidates = _collect_wake_candidates(fresh_on_startup, wakeable_by_lower)
+            if codex is not None:
+                codex.queue_from_entries(find_fresh_scratchpad_entries(init_text, state.seen_header_counts))
             state.seen_header_counts = Counter(e.header for e in init_entries)
             state.pending_wakes.update(startup_candidates)
 
@@ -1091,6 +1175,8 @@ def run_named_agent_resume_daemon(
                 text = read_scratchpad()
                 entries = parse_scratchpad_addressed_entries(text)
                 fresh = _extract_new_entries(entries, state.seen_header_counts)
+                if codex is not None:
+                    codex.queue_from_entries(find_fresh_scratchpad_entries(text, state.seen_header_counts))
                 new_candidates = _collect_wake_candidates(fresh, wakeable_by_lower)
                 new_counts = Counter(e.header for e in entries)
                 counts_changed = new_counts != state.seen_header_counts
@@ -1098,6 +1184,8 @@ def run_named_agent_resume_daemon(
                 prev_pending = dict(state.pending_wakes)
                 state.pending_wakes.update(new_candidates)
                 emitted_this_tick = _process_pending_wakes(now_ts)
+                if codex is not None:
+                    codex.tick(wall_time())
             except _DailyCapHaltedError:
                 if not dry_run:
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
@@ -1142,6 +1230,8 @@ def run_named_agent_resume_daemon(
             if not dry_run and (fresh or counts_changed or emitted_this_tick or state.pending_wakes != prev_pending):
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
     finally:
+        if codex is not None:
+            codex.stop()
         if lock_fh is not None:
             try:
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
@@ -1204,12 +1294,14 @@ def run_named_agent_resume_daemon_cli(
         nn_gdocs_bin = resolve_resume_daemon_nn_gdocs_bin(args.nn_gdocs_bin)
         reader = make_scratchpad_reader(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run)
         alerter = make_resume_daemon_alerter(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run, err=err)
+        codex_poster = make_scratchpad_poster(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, sender=CODEX_REVIEW_SENDER, run=run)
         effective_state_file = None if args.no_state_file else args.state_file
         return run_named_agent_resume_daemon(
             config=config,
             read_scratchpad=reader,
             run=run,
             alert=alerter,
+            post_codex_review=codex_poster,
             interval=args.interval,
             alert_after_errors=args.alert_after_errors,
             once=args.once,

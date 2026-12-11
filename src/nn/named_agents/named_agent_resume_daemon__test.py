@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import io
 import json
@@ -116,6 +117,7 @@ def _drive_daemon(
     alert_after_errors: int = 3,
     alerts: list[tuple[str, str]] | None = None,
     wake_mac: Any | None = None,
+    **extra: Any,
 ) -> tuple[int, list[dict[str, Any]], str]:
     idx = [0]
     clock_idx = [0]
@@ -158,6 +160,7 @@ def _drive_daemon(
             err=err_buf,
             sleep=fake_sleep,
             wall_time=lambda: time_seq[clock_idx[0]],
+            **extra,
         )
     except _Done:
         rc = 0
@@ -1171,3 +1174,141 @@ def test_the_real_mac_agent_wake_cli_drives_the_daemons_drop_or_retry(tmp_path: 
     with pytest.raises(mod.MacAgentWakeError) as caught:
         mod.wake_mac_agent_over_ssh("agy", run=run)
     assert caught.value.retry is retry
+
+
+class _FakeCodexReviewProcess:
+    def __init__(self, stdout: Any, output: str) -> None:
+        self.stdout, self.output, self.done, self.killed = stdout, output, False, False
+
+    def poll(self) -> int | None:
+        if self.done:
+            self.stdout.write(self.output)
+            self.output = ""
+            return 0
+        self.done = True  # finishes by the next tick
+        return None
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        return -9
+
+
+def _codex_config(agents: list[str]) -> ResumeDaemonConfig:
+    return dataclasses.replace(_make_config(agents), codex_review=True)
+
+
+def test_an_entry_to_codex_runs_its_review_and_posts_the_result_to_the_sender(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
+    tmux = _FakeTmuxRunner({"agent-ops-manager"})
+    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    asked = base + "\n[2026-12-11 12:01 PST — agent-ops-manager → codex] please review PR 151"
+    commands: list[list[str]] = []
+    processes: list[_FakeCodexReviewProcess] = []
+    posts: list[tuple[str, str]] = []
+
+    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
+        commands.append(command)
+        processes.append(_FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve", "review_url": "https://github.com/r/1"})))
+        return processes[-1]
+
+    state_file = tmp_path / "state.json"
+    rc, events, _ = _drive_daemon(
+        [base, asked, asked, asked],
+        config=_codex_config(["agent-ops-manager"]),
+        paths=paths,
+        tmux=tmux,
+        state_file=state_file,
+        post_codex_review=lambda to, text: posts.append((to, text)),
+        spawn_codex_review_process=spawn,
+    )
+    assert rc == 0
+    assert commands == [["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "codex-review", "151", "--repo", "nedsnodes/NN"]]
+    assert [to for to, _ in posts] == ["agent-ops-manager"] and "approve. codex APPROVED the head. https://github.com/r/1" in posts[0][1]
+    assert [e["kind"] for e in events if e["kind"].startswith("codex")] == ["codex_review_queued", "codex_review_started", "codex_review_done"]
+    assert json.loads(state_file.read_text())["codex_reviews"] == []
+
+
+def test_a_queued_codex_review_survives_a_restart_and_a_running_one_is_stopped_at_exit(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
+    tmux = _FakeTmuxRunner({"agent-ops-manager"})
+    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    asked = base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"
+    processes: list[_FakeCodexReviewProcess] = []
+
+    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
+        processes.append(_FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve"})))
+        processes[-1].poll = lambda: None  # never finishes
+        return processes[-1]
+
+    state_file = tmp_path / "state.json"
+    common = {"config": _codex_config(["agent-ops-manager"]), "paths": paths, "tmux": tmux, "state_file": state_file}
+    _drive_daemon([base, asked, asked], post_codex_review=lambda *_: None, spawn_codex_review_process=spawn, **common)
+    assert processes[0].killed
+    saved = json.loads(state_file.read_text())["codex_reviews"]
+    assert [(item["number"], item["requester"], item["attempts"]) for item in saved] == [(7, "agy", 1)]
+
+    reruns: list[list[str]] = []
+    posts: list[tuple[str, str]] = []
+
+    def spawn_done(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
+        reruns.append(command)
+        return _FakeCodexReviewProcess(stdout, json.dumps({"output_state": "already_reviewed", "reasons": ["nn-codex already reviewed it"]}))
+
+    _drive_daemon([asked, asked, asked, asked], post_codex_review=lambda to, text: posts.append((to, text)), spawn_codex_review_process=spawn_done, **common)
+    assert len(reruns) == 1 and posts[0][0] == "agy" and "already_reviewed. nn-codex already reviewed it" in posts[0][1]
+
+
+def test_without_codex_review_an_entry_to_codex_does_nothing(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
+    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+
+    def spawn(*_args: Any) -> Any:
+        raise AssertionError("no review should start")
+
+    rc, events, _ = _drive_daemon(
+        [base, base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"],
+        config=_make_config(["agent-ops-manager"]),
+        paths=paths,
+        tmux=_FakeTmuxRunner({"agent-ops-manager"}),
+        spawn_codex_review_process=spawn,
+    )
+    assert rc == 0 and not [e for e in events if e["kind"].startswith("codex")]
+
+
+def test_codex_review_config_and_state_are_checked(tmp_path: Path) -> None:
+    config_path = tmp_path / "nn-agents.json"
+    base = {"scratchpad_id": "DOC", "agents": {"agy": {"github_account": "nn-agy"}}}
+    config_path.write_text(json.dumps({**base, "codex_review": True}))
+    assert mod.load_named_agent_resume_daemon_config(config_path).codex_review is True
+    for bad, message in (
+        ({**base, "codex_review": "yes"}, "'codex_review' must be true or false"),
+        ({**base, "codex_review": True, "agents": {"codex": {"github_account": "nn-codex"}}}, "can't also be in agents"),
+    ):
+        config_path.write_text(json.dumps(bad))
+        with pytest.raises(NamedAgentResumeDaemonError, match=message):
+            mod.load_named_agent_resume_daemon_config(config_path)
+
+    state_file = tmp_path / "state.json"
+    good = {"version": 1, "scratchpad_id": "DOC", "codex_reviews": [], "codex_review_timestamps": [1.0]}
+    state_file.write_text(json.dumps(good))
+    assert mod._load_resume_daemon_state(state_file, "DOC").codex_review_timestamps == [1.0]
+    for bad in ({**good, "codex_reviews": [{"repo": "evil/x"}]}, {**good, "codex_review_timestamps": ["x"]}):
+        state_file.write_text(json.dumps(bad))
+        with pytest.raises(NamedAgentResumeDaemonError, match="Corrupt state file"):
+            mod._load_resume_daemon_state(state_file, "DOC")
+
+
+def test_the_scratchpad_poster_posts_as_its_sender_and_raises_on_failure() -> None:
+    calls: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0 if len(calls) == 1 else 1, "", "quota")
+
+    post = mod.make_scratchpad_poster("nn-gdocs", "claude", "DOC", sender="codex-review", run=run)
+    post("agy", "line one\nline two")
+    assert calls[0] == ["nn-gdocs", "--account", "claude", "entry-post", "DOC", "--from", "codex-review", "--to", "agy", "line one line two"]
+    with pytest.raises(NamedAgentResumeDaemonError, match="quota"):
+        post("agy", "again")
