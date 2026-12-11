@@ -58,6 +58,10 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN documentation_expert__refresh__prompt": "src/nn/documentation_expert/documentation_expert__refresh__prompt.md",
     "NN documentation_expert__refresh_deleted__prompt": "src/nn/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
     "NN mini_agent_start__prompt": "src/nn/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
+    "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/mini_agents/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
+    "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/mini_agents/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
+    "NN cold_read__zero_context_pack__prompt": "src/nn/mini_agents/cold_read/cold_read__zero_context_pack__prompt.md",
+    "NN pull_request_review__agy_brief__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__agy_brief__prompt.md",
 }
 NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN nn-gdocs MCP__instructions": "src/nn_gdocs/nn_gdocs_mcp__instructions.md",

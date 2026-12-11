@@ -47,6 +47,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     parse_mini_agent_answer,
     read_mini_agent_recipe,
 )
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
@@ -88,10 +89,8 @@ ANSWER_SCHEMA = {
         },
     },
 }
-AGY_BRIEF_PROMPT = (
-    "Read ../pack.md (your standing context) and ../brief.md (your task), both beside this folder, then do exactly what the brief says. "
-    "Read nothing outside this folder except those two files."
-)
+# agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
+AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 
@@ -240,7 +239,11 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         return argv, pack.read_text(encoding="utf-8") + "\n\n" + brief.read_text(encoding="utf-8"), env
     allowed = f"{review_dir}/**"
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"]}}
-    argv = ["agy", "-p", AGY_BRIEF_PROMPT, "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
+    try:
+        agy_prompt = read_prompt_file(AGY_BRIEF_PROMPT_FILE)
+    except PromptFileError as exc:
+        raise PullRequestReviewError(str(exc)) from exc
+    argv = ["agy", "-p", agy_prompt, "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
     argv += ["--output-format", "json", "--json-schema", str(schema)]
     return argv, "", env
 

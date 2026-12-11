@@ -4,19 +4,19 @@ from pathlib import Path
 
 import pytest
 
+from nn.mini_agents.cold_read_change_list_write import cold_read_change_list_write
 from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write import (
     COLD_READ_READERS,
-    COLD_READ_ZERO_CONTEXT_PACK_TEXT,
     ColdReadChangeListWriteError,
     ColdReadTarget,
     add_sentence_ids,
     build_change_list,
     build_cold_read_brief,
+    build_cold_read_zero_context_pack,
     clean_anchor,
     locate_anchor,
     run_cold_read_change_list_write_cli,
     visible_text_from_gdocs_read,
-    zero_context_prompt,
 )
 
 DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
@@ -267,9 +267,21 @@ def test_zero_context_brief_names_no_standing_context(reader):
     assert "Alpha beta gamma." in brief
 
 
-def test_zero_context_swap_that_no_longer_matches_is_an_error():
-    with pytest.raises(ColdReadChangeListWriteError, match="update COLD_READ_ZERO_CONTEXT_SWAPS"):
-        zero_context_prompt("defect-hunt", "a prompt that was rewritten")
+@pytest.mark.parametrize("content", [None, b" \n", b"\xff\xfe"])
+def test_an_unusable_zero_context_prompt_is_an_error_naming_it(tmp_path, monkeypatch, content):
+    path = tmp_path / "x__zero_context__prompt.md"
+    if content is not None:
+        path.write_bytes(content)
+    monkeypatch.setitem(cold_read_change_list_write.COLD_READ_ZERO_CONTEXT_READERS, "defect-hunt", path)
+    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
+    with pytest.raises(ColdReadChangeListWriteError, match="x__zero_context__prompt.md"):
+        build_cold_read_brief("defect-hunt", target, zero_context=True)
+
+
+def test_an_unusable_zero_context_pack_file_is_an_error_naming_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ZERO_CONTEXT_PACK_FILE", tmp_path / "missing__prompt.md")
+    with pytest.raises(ColdReadChangeListWriteError, match="missing__prompt.md"):
+        build_cold_read_zero_context_pack()
 
 
 def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, capsys):
@@ -282,7 +294,8 @@ def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, caps
 
     code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--zero-context"], job_runner=run)
     assert code == 1
-    assert packs == [COLD_READ_ZERO_CONTEXT_PACK_TEXT]
+    pack = "You are a mini-agent of kind cold-read. You have no standing context: no repo, no glossary and no other docs. "
+    assert packs == [pack + "Your task brief follows as the user message.\n"]
     assert json.loads(capsys.readouterr().out)["context"] == "zero"
     assert json.loads(out.read_text())[0]["text"] == "Cold read (fast-clarify, zero-context): unclear"
 
