@@ -11,6 +11,7 @@ from nn.mac_requests import mac_agent_wake
 from nn.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
 FORCED_COMMAND_PATH = Path(forced_command.__file__)
+DESTINATION = "login@mac.example"
 
 
 def _stub_ssh(tmp_path: Path, body: str = "exit 0", play_sshd: bool = False) -> tuple[Path, Path]:
@@ -28,10 +29,17 @@ def _stub_ssh(tmp_path: Path, body: str = "exit 0", play_sshd: bool = False) -> 
     return stub, record
 
 
-def _run(arguments: list[str], monkeypatch: pytest.MonkeyPatch, stub: Path) -> tuple[int, dict | None, str]:
-    """Return (exit code, the JSON result or None when stdout is empty, stderr)."""
+def _run(arguments: list[str], monkeypatch: pytest.MonkeyPatch, stub: Path, config: object = None) -> tuple[int, dict | None, str]:
+    """Return (exit code, the JSON result or None when stdout is empty, stderr). CONFIG None writes a good one."""
+    config_path = stub.parent / "nn-agents.json"
+    if config is None:
+        config = {"scratchpad_id": "x", "mac_ssh_destination": DESTINATION}
+    if isinstance(config, str):
+        config_path.write_text(config, encoding="utf-8")
+    elif config is not False:
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(mac_agent_wake, "AGENTS_CONFIG_PATH", config_path)
     monkeypatch.setenv("NN_MAC_SSH_PROGRAM", str(stub))
-    monkeypatch.delenv("NN_MAC_SSH_DESTINATION", raising=False)
     out, err = io.StringIO(), io.StringIO()
     code = mac_agent_wake.main(arguments, out=out, err=err)
     return code, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue()
@@ -43,7 +51,7 @@ def test_a_wake_travels_as_one_argument_and_the_mac_writes_that_agents_file(tmp_
     code, result, err = _run([agent], monkeypatch, stub)
     assert (code, result["output_state"], result["agent"]) == (0, "woken", agent), err
     sent = json.loads(record.read_text(encoding="utf-8"))
-    assert sent[-3:] == ["--", "el@edwards-macbook-air.local", f"wake {agent}"]
+    assert sent[-3:] == ["--", DESTINATION, f"wake {agent}"]
     assert sent[1].endswith("/.ssh/id_ed25519_mac_side_action") and "BatchMode=yes" in sent and "IdentitiesOnly=yes" in sent
     assert [path.name for path in (tmp_path / ".local/state/nn-agents/wake").iterdir()] == [agent]
     assert any(f"woke {agent}" in reason for reason in result["reasons"])
@@ -69,7 +77,7 @@ def test_a_name_the_mac_would_refuse_is_refused_here_and_nothing_is_sent(tmp_pat
     ("body", "code", "state", "needle"),
     [
         ("echo 'ssh: connect to host: No route to host' >&2; exit 255", 2, "not_woken", "Couldn't reach the Mac"),
-        ("echo 'el@mac: Permission denied (publickey).' >&2; exit 255", 2, "not_woken", "refused the key"),
+        ("echo 'login@mac: Permission denied (publickey).' >&2; exit 255", 2, "not_woken", "refused the key"),
         ("echo 'Host key verification failed.' >&2; exit 255", 2, "not_woken", "host key"),
         ("echo 'could not be written' >&2; exit 6", 2, "not_woken", "could not be written"),
         ("echo 'no agent was woken, because' >&2; exit 2", 1, "refused", "no agent was woken"),
@@ -107,3 +115,31 @@ def test_an_unexpected_exception_prints_an_error_result_and_exits_2(tmp_path: Pa
     code, result, err = _run(["agy"], monkeypatch, tmp_path / "unused")
     assert (code, result["output_state"]) == (2, "error")
     assert "RuntimeError" in result["reasons"][0] and err.startswith("mac_agent_wake: error: ")
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        False,
+        "{not json",
+        [],
+        {},
+        {"mac_ssh_destination": ""},
+        {"mac_ssh_destination": "mac.example"},
+        {"mac_ssh_destination": "-oProxyCommand=x@y"},
+        {"mac_ssh_destination": "a@b c"},
+        {"mac_ssh_destination": 7},
+    ],
+)
+def test_a_missing_or_bad_destination_sends_nothing_and_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: object) -> None:
+    stub, record = _stub_ssh(tmp_path)
+    code, result, err = _run(["agy"], monkeypatch, stub, config)
+    assert (code, result["output_state"], record.exists()) == (2, "error", False)
+    assert "No request was sent" in result["reasons"][0] and "nn-agents.json" in result["reasons"][0]
+    assert err.startswith("mac_agent_wake: error: ")
+
+
+def test_a_refused_name_is_refused_before_the_config_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub, record = _stub_ssh(tmp_path)
+    code, result, _ = _run(["codex"], monkeypatch, stub, False)
+    assert (code, result["output_state"], record.exists()) == (1, "refused", False)

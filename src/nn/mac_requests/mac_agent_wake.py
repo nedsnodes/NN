@@ -18,8 +18,10 @@ ned-box or the Mac refused the request), not_woken (exit 2: the Mac couldn't be
 reached, didn't answer in time, or couldn't write the file) or error (exit 2),
 with the reasons in a reasons list.
 
-NN_MAC_SSH_DESTINATION overrides the Mac's address and NN_MAC_SSH_PROGRAM the ssh
-program: the seams the tests use.
+The Mac's ssh destination (LOGIN@HOST) is the key "mac_ssh_destination" in
+~/.config/nn-agents/nn-agents.json on ned-box. It has no default, so NN's public
+code names no machine or login; when it is missing, nothing is sent and the
+result is error. NN_MAC_SSH_PROGRAM overrides the ssh program: the seam the tests use.
 """
 
 from __future__ import annotations
@@ -35,8 +37,9 @@ from typing import TextIO
 from nn.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
 PROGRAM = "mac_agent_wake"
-# By mDNS name: the router assigns the Mac its address by DHCP, and the address changes.
-DEFAULT_MAC_SSH_DESTINATION = "el@edwards-macbook-air.local"
+AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+# Give the Mac by mDNS name: the router assigns its address by DHCP, and the address changes.
+MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"
 MAC_SIDE_ACTION_KEY = Path.home() / ".ssh" / "id_ed25519_mac_side_action"
 SSH_EXIT_CONNECTION_FAILED = 255
 SSH_TIMEOUT_SECONDS = 60.0
@@ -81,6 +84,22 @@ def connection_failure_reasons(stderr: str, destination: str, agent: str) -> lis
     ]
 
 
+class MacSshDestinationMissing(Exception):
+    pass
+
+
+def read_mac_ssh_destination(config_path: Path) -> str:
+    """Return LOGIN@HOST from the ned-box config, or raise MacSshDestinationMissing saying what to fix."""
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise MacSshDestinationMissing(f"can't read {config_path} ({error})") from error
+    destination = config.get(MAC_SSH_DESTINATION_KEY) if isinstance(config, dict) else None
+    if not isinstance(destination, str) or "@" not in destination or destination.startswith("-") or any(c.isspace() for c in destination):
+        raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
+    return destination
+
+
 def wake_mac_agent(agent: str) -> dict[str, object]:
     """Send one wake; return the JSON result, whose output_state is woken, refused or not_woken."""
     request = f"{forced_command.WAKE_VERB} {agent}"
@@ -89,7 +108,10 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
         return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
-    destination = os.environ.get("NN_MAC_SSH_DESTINATION") or DEFAULT_MAC_SSH_DESTINATION
+    try:
+        destination = read_mac_ssh_destination(AGENTS_CONFIG_PATH)
+    except MacSshDestinationMissing as missing:
+        return {**result, "output_state": "error", "reasons": [f"No request was sent, because {missing}; tell nn-leader."]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
         done = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)
