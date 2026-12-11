@@ -547,8 +547,17 @@ def test_a_named_agents_app_can_block_but_never_approve_in_nn_review1s_place():
 
 
 def test_a_deleted_accounts_review_neither_approves_nor_blocks():
-    ghost = review(BOT, "CHANGES_REQUESTED", at="2026-12-08T11:00:00Z") | {"user": None}
-    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), ghost], [check()]) == []
+    ghost_block = review("someone", "CHANGES_REQUESTED", at="2026-12-08T11:00:00Z") | {"user": None}
+    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), ghost_block], [check()]) == []
+    blockers = find_merge_blockers(pr(), [review(BOT, "APPROVED") | {"user": None}], [check()])
+    assert any("no approval from" in b for b in blockers)
+
+
+def test_a_review_with_no_user_field_is_still_an_error():
+    malformed = review(BOT, "APPROVED")
+    del malformed["user"]
+    with pytest.raises(KeyError):
+        find_merge_blockers(pr(), [malformed], [check()])
 
 
 def test_a_pr_by_a_deleted_account_is_still_judged():
