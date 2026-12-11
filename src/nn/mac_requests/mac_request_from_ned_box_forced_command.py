@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Open an iTerm window, a Typora file or a browser page on this Mac, or send its agent-seat task lists, at ned-box's request.
+"""Open an iTerm window, a Typora file or a browser page on this Mac, send its agent-seat task lists, or wake a Mac agent, at ned-box's request.
 
-Usage: SSH_ORIGINAL_COMMAND='<request>' scripts/mac-request-from-ned-box-forced-command.py
+Usage: SSH_ORIGINAL_COMMAND='<request>' python3 -I ~/NN/src/nn/mac_requests/mac_request_from_ned_box_forced_command.py
+
+sshd runs this file with the Mac's own python3, outside uv, so it imports
+nothing but the standard library. The windows it opens still come from the
+Mac's nedsnodes clone: its opener and launch-claude-ubuntu are found under
+NEDSNODES_SCRIPTS_FOLDER, and every scripts/ path below names a file there.
 
 This program is the forced command of one line in the Mac's
 ~/.ssh/authorized_keys, the line that admits ned-box's key. sshd runs it in
@@ -113,6 +118,24 @@ THE FIFTH ACCEPTED SHAPE, the Mac's agent-seat task lists, read:
 
 So the most this verb can do is hand ned-box a copy of the Mac's task lists.
 
+THE SIXTH ACCEPTED SHAPE, a wake for an NN agent that runs on the Mac:
+
+    wake <agent>
+
+- The verb is exactly `wake`, followed by exactly one word, which must be one
+  of WAKE_AGENT_NAMES: `agy` or `nn-leader`.
+- The agent's wake file, WAKE_DIRECTORY_UNDER_HOME/<agent> under the Mac's
+  home, is rewritten with the current UTC time, so its modification time
+  changes. The agent's own session waits on that file and reads the
+  scratchpad when it changes. No word of the request reaches the file's
+  contents; the name only picks one of the fixed paths.
+- It needs nothing from the nedsnodes clone.
+- A failed write exits EXIT_WAKE_FAILED, so the caller can tell it from a
+  refusal.
+
+So the most this verb can do is rewrite one of two fixed files under the
+Mac's home with the time.
+
 Every request, accepted or refused, is appended to REQUEST_LOG_PATH, so the
 user can see what ned-box asked his Mac to do. An accepted request is logged
 before its window opens, and a request that cannot be logged opens no window:
@@ -128,7 +151,6 @@ use, so no test opens a real window or a real file. sshd does not pass
 a client's environment to a forced command, so ned-box cannot set them.
 """
 
-import importlib.util
 import os
 import re
 import subprocess
@@ -136,38 +158,25 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-_ned_box_home_specification = importlib.util.spec_from_file_location(
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools" / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
-)
-ned_box_home_path_constants = importlib.util.module_from_spec(_ned_box_home_specification)
-_ned_box_home_specification.loader.exec_module(ned_box_home_path_constants)
+NED_BOX_HOME = "/home/nedlern"
+MAC_MOUNT_OF_NED_BOX_HOME = "/Volumes/nedhome"
+NEDSNODES_SCRIPTS_FOLDER = Path.home() / "Projects" / "nedsnodes" / "scripts"
 
 PROGRAM = "mac-request-from-ned-box-forced-command"
 REQUEST_VERB = "open-window"
 AGENT_SEAT_WINDOW_VERB = "open-agent-seat-window"
-_agent_seat_name_specification = importlib.util.spec_from_file_location(
-    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common",
-    Path(__file__).resolve().parents[1]
-    / "nn-systems"
-    / "general-tools"
-    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py",
-)
-_agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_specification)
-_agent_seat_name_specification.loader.exec_module(_agent_seat_name)
-AGENT_SEAT_NAME_PATTERN = _agent_seat_name.AGENT_SEAT_NAME_PATTERN
+# launch-claude-ubuntu's own seat-name check; match with fullmatch, since `$` would let a trailing newline through.
+AGENT_SEAT_NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 AGENT_SEAT_NAME_MAXIMUM_LENGTH = 64
-LAUNCH_CLAUDE_UBUNTU_PATH = Path(__file__).with_name("launch-claude-ubuntu")
+LAUNCH_CLAUDE_UBUNTU_PATH = NEDSNODES_SCRIPTS_FOLDER / "launch-claude-ubuntu"
 SAFE_WORD_PATTERN = re.compile(r"[A-Za-z0-9_./:=@%+,-]+")
 MAXIMUM_WORD_COUNT = 32
 MAXIMUM_REQUEST_LENGTH = 2048
 NED_BOX_SSH_DESTINATION = "nedlern@ned-box"
-DEFAULT_WINDOW_OPENER = Path(__file__).with_name("open-iterm-window-running-command")
+DEFAULT_WINDOW_OPENER = NEDSNODES_SCRIPTS_FOLDER / "open-iterm-window-running-command"
 REQUEST_LOG_PATH = Path.home() / ".claude" / "mac-window-opened-for-ned-box.log"
 TYPORA_VERB = "open-in-typora"
 TYPORA_APPLICATION = "Typora"
-NED_BOX_HOME = ned_box_home_path_constants.NED_BOX_HOME
-MAC_MOUNT_OF_NED_BOX_HOME = ned_box_home_path_constants.MAC_MOUNT_OF_NED_BOX_HOME
 MAXIMUM_PATH_LENGTH = 1024
 # A word is often an absolute path on ned-box, such as a program in a worktree under .claude/worktrees.
 MAXIMUM_WORD_LENGTH = MAXIMUM_PATH_LENGTH
@@ -177,6 +186,9 @@ LOG_STORE_DIRECTORY_NAME = "nedsnodes-logs"
 BROWSER_PAGE_SUFFIX = ".html"
 AGENT_SEAT_TASK_LISTS_READ_VERB = "read-agent-seat-task-lists"
 TASK_STORE_UNDER_HOME = Path(".claude") / "tasks"
+WAKE_VERB = "wake"
+WAKE_AGENT_NAMES = ("agy", "nn-leader")
+WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
 
 EXIT_OPENED = 0
 EXIT_REFUSED = 2
@@ -184,6 +196,7 @@ EXIT_OPENER_FAILED = 1
 EXIT_LOG_UNWRITABLE = 3
 EXIT_NO_TASK_STORE = 4
 EXIT_TAR_FAILED = 5
+EXIT_WAKE_FAILED = 6
 
 
 class RequestRefused(Exception):
@@ -457,6 +470,57 @@ def agent_seat_task_lists_read(request):
     return EXIT_OPENED
 
 
+def wake_agent_name(request):
+    """The agent a wake request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
+    if request is None:
+        raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+    words = request.split(" ")
+    if words[0] != WAKE_VERB:
+        raise RequestRefused(f"the request does not start with the verb {WAKE_VERB!r}")
+    if len(words) != 2 or words[1] not in WAKE_AGENT_NAMES:
+        raise RequestRefused(f"{WAKE_VERB} takes exactly one agent name, one of {', '.join(WAKE_AGENT_NAMES)}")
+    return words[1]
+
+
+def wake(request):
+    try:
+        agent = wake_agent_name(request)
+    except RequestRefused as refusal:
+        log_error = append_to_request_log("refused", request)
+        print(f"{PROGRAM}: no agent was woken, because {refusal}.", file=sys.stderr)
+        print(
+            f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}; on ned-box, nn.mac_requests.mac_agent_wake sends it.",
+            file=sys.stderr,
+        )
+        if log_error:
+            print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
+        return EXIT_REFUSED
+    log_error = append_to_request_log("accepted", request)
+    if log_error:
+        print(f"{PROGRAM}: {agent} was not woken, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
+        print("Every request ned-box makes of the Mac is logged first. Tell the user this error.", file=sys.stderr)
+        return EXIT_LOG_UNWRITABLE
+    wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
+    try:
+        wake_file.parent.mkdir(parents=True, exist_ok=True)
+        wake_file.write_text(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+    except OSError as error:
+        log_error = append_to_request_log("wake-failed", request)
+        print(f"{PROGRAM}: {agent} was not woken, because its wake file {wake_file} could not be written: {error}.", file=sys.stderr)
+        print("Tell the user this error; the agent will not see new scratchpad entries until it is woken by hand.", file=sys.stderr)
+        if log_error:
+            print(f"The failure could not be added to the request log {REQUEST_LOG_PATH}: {log_error}", file=sys.stderr)
+        return EXIT_WAKE_FAILED
+    log_error = append_to_request_log("woken", request)
+    print(f"{PROGRAM}: woke {agent} on the Mac by rewriting {wake_file}")
+    if log_error:
+        print(
+            f"{PROGRAM}: {agent} was woken, but the outcome could not be added to the request log {REQUEST_LOG_PATH}: {log_error}. Tell the user this error.",
+            file=sys.stderr,
+        )
+    return EXIT_OPENED
+
+
 def main():
     # sshd passes a forced command no arguments, so only a person running it by hand reaches this.
     if sys.argv[1:] in (["--help"], ["-h"]):
@@ -465,6 +529,8 @@ def main():
     request = os.environ.get("SSH_ORIGINAL_COMMAND")
     if request is not None and request.split(" ")[0] == AGENT_SEAT_TASK_LISTS_READ_VERB:
         return agent_seat_task_lists_read(request)
+    if request is not None and request.split(" ")[0] == WAKE_VERB:
+        return wake(request)
     if request is not None and request.split(" ")[0] == TYPORA_VERB:
         return open_in_typora(request)
     if request is not None and request.split(" ")[0] == OPEN_IN_BROWSER_REQUEST_VERB:

@@ -1,11 +1,16 @@
-"""Tests for mac-request-from-ned-box-forced-command.py.
+"""Tests for mac_request_from_ned_box_forced_command.py.
 
 No test opens a real window: the opener is replaced by a stub that records its
 arguments (NEDSNODES_MAC_WINDOW_OPENER), or the real opener runs in its dry-run
 mode, which prints the AppleScript instead of running it. HOME points at a
 scratch directory, so the request log is written there.
 
-Run: python3 scripts/mac-request-from-ned-box-forced-command-test.py
+The cases that read or run the Mac's nedsnodes scripts (the real opener,
+launch-claude-ubuntu and launch-claude-mac) print SKIP when no nedsnodes clone
+is at ~/Projects/nedsnodes, as in CI.
+
+Run: uv run pytest src/nn/mac_requests/mac_request_from_ned_box_forced_command__test.py
+ or: uv run python src/nn/mac_requests/mac_request_from_ned_box_forced_command__test.py
 """
 
 import contextlib
@@ -21,12 +26,19 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-PROGRAM_PATH = Path(__file__).with_name("mac-request-from-ned-box-forced-command.py")
-REAL_OPENER = Path(__file__).with_name("open-iterm-window-running-command")
+PROGRAM_PATH = Path(__file__).with_name("mac_request_from_ned_box_forced_command.py")
 
 specification = importlib.util.spec_from_file_location("forced_command", PROGRAM_PATH)
 forced_command = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(forced_command)
+NEDSNODES_SCRIPTS = forced_command.NEDSNODES_SCRIPTS_FOLDER
+REAL_OPENER = forced_command.DEFAULT_WINDOW_OPENER
+HAS_NEDSNODES = NEDSNODES_SCRIPTS.is_dir()
+
+
+def skip_without_nedsnodes(case_name):
+    print(f"SKIP  [no nedsnodes clone at {NEDSNODES_SCRIPTS.parent}] {case_name}")
+
 
 failures = []
 
@@ -247,18 +259,21 @@ check(
     result.stderr,
 )
 
-result, opened, log = run_program("open-window tmux attach -t merge-lane-2", use_real_opener=True)
-check(
-    "through the real opener's dry run, the AppleScript runs ssh back to ned-box",
-    result.returncode == 0 and "open-iterm-window-running-command ssh -t -- nedlern@ned-box tmux attach -t merge-lane-2" in result.stdout,
-    result.stdout + result.stderr,
-)
+if HAS_NEDSNODES:
+    result, opened, log = run_program("open-window tmux attach -t merge-lane-2", use_real_opener=True)
+    check(
+        "through the real opener's dry run, the AppleScript runs ssh back to ned-box",
+        result.returncode == 0 and "open-iterm-window-running-command ssh -t -- nedlern@ned-box tmux attach -t merge-lane-2" in result.stdout,
+        result.stdout + result.stderr,
+    )
+else:
+    skip_without_nedsnodes("through the real opener's dry run, the AppleScript runs ssh back to ned-box")
 
 result, opened, log = run_program("open-agent-seat-window merge-lane-2")
 check("an open-agent-seat-window request exits 0", result.returncode == 0, result.stderr)
 check(
-    "an open-agent-seat-window request hands the opener this checkout's launch-claude-ubuntu and the seat",
-    opened == [str(PROGRAM_PATH.with_name("launch-claude-ubuntu")), "merge-lane-2"],
+    "an open-agent-seat-window request hands the opener the nedsnodes clone's launch-claude-ubuntu and the seat",
+    opened is not None and opened[0].endswith("/Projects/nedsnodes/scripts/launch-claude-ubuntu") and opened[1:] == ["merge-lane-2"],
     opened,
 )
 check(
@@ -306,7 +321,7 @@ def launcher_accepts_seat_name(name, bash_options=(), locale_environment=None, b
             **(locale_environment or {}),
         )
         result = subprocess.run(
-            [bash, *bash_options, str(PROGRAM_PATH.with_name("launch-claude-ubuntu")), name],
+            [bash, *bash_options, str(forced_command.LAUNCH_CLAUDE_UBUNTU_PATH), name],
             check=False,
             capture_output=True,
             text=True,
@@ -320,7 +335,7 @@ def launcher_accepts_seat_name(name, bash_options=(), locale_environment=None, b
     raise AssertionError(f"launch-claude-ubuntu {name!r} stopped at neither check: {result.stderr!r}")
 
 
-for name in ["merge-lane-2", "reboot_test", "_x", "9", "a.b", ".hidden", "-v", "-x", "a;b", "a b", "a/b", "x\n", "", "é"]:
+for name in ["merge-lane-2", "reboot_test", "_x", "9", "a.b", ".hidden", "-v", "-x", "a;b", "a b", "a/b", "x\n", "", "é"] if HAS_NEDSNODES else []:
     check(
         f"the shared agent-seat name pattern accepts {name!r} exactly when launch-claude-ubuntu does",
         bool(forced_command.AGENT_SEAT_NAME_PATTERN.fullmatch(name)) == launcher_accepts_seat_name(name),
@@ -346,6 +361,9 @@ def mac_bash_range_rules(bash="bash", installed_locales=None):
 
 
 def check_seat_names_under_mac_range_rules(bash="bash", label=""):
+    if not HAS_NEDSNODES:
+        skip_without_nedsnodes(f"seat names under the Mac's bash range rules{label}")
+        return
     rules = mac_bash_range_rules(bash)
     if isinstance(rules, str):
         print(f"SKIP  [this machine cannot run it] seat names under the Mac's bash range rules{label}: {rules}")
@@ -400,16 +418,19 @@ with tempfile.TemporaryDirectory() as no_option_directory:
 # launch-claude-mac keeps a twin of launch-claude-ubuntu's name checks; it cannot run past them
 # on this machine, so its patterns are compared with the tested launcher's, character for character.
 def launcher_name_check_patterns(launcher_name):
-    text = PROGRAM_PATH.with_name(launcher_name).read_text(encoding="utf-8")
+    text = (NEDSNODES_SCRIPTS / launcher_name).read_text(encoding="utf-8")
     return [line.split(")", 1)[0].strip() + ")" for line in text.splitlines() if line.strip().startswith("(*[!") and line.strip().endswith(";;")]
 
 
-check(
-    "launch-claude-mac's seat-name pattern is launch-claude-ubuntu's",
-    launcher_name_check_patterns("launch-claude-mac") == launcher_name_check_patterns("launch-claude-ubuntu")
-    and len(launcher_name_check_patterns("launch-claude-ubuntu")) == 1,
-    (launcher_name_check_patterns("launch-claude-mac"), launcher_name_check_patterns("launch-claude-ubuntu")),
-)
+if not HAS_NEDSNODES:
+    skip_without_nedsnodes("launch-claude-mac's seat-name pattern is launch-claude-ubuntu's")
+else:
+    check(
+        "launch-claude-mac's seat-name pattern is launch-claude-ubuntu's",
+        launcher_name_check_patterns("launch-claude-mac") == launcher_name_check_patterns("launch-claude-ubuntu")
+        and len(launcher_name_check_patterns("launch-claude-ubuntu")) == 1,
+        (launcher_name_check_patterns("launch-claude-mac"), launcher_name_check_patterns("launch-claude-ubuntu")),
+    )
 check(
     "a refused window request names the --agent-seat form too",
     "open-mac-window-from-ned-box.py --agent-seat <seat>" in run_program("open-windowx tmux")[0].stderr,
@@ -765,17 +786,100 @@ check(
     (result.returncode, result.stderr),
 )
 
-REPOSITORY_ROOT = PROGRAM_PATH.resolve().parent.parent
 named_script_paths = sorted(set(re.findall(r"scripts/[A-Za-z0-9._-]*[A-Za-z0-9]", PROGRAM_PATH.read_text())))
-missing_script_paths = [path for path in named_script_paths if not (REPOSITORY_ROOT / path).exists()]
+if HAS_NEDSNODES:
+    missing_script_paths = [path for path in named_script_paths if not (NEDSNODES_SCRIPTS.parent / path).exists()]
+    check(
+        "every scripts/ path the forced command names, in a hint or elsewhere, exists in the nedsnodes clone",
+        named_script_paths and not missing_script_paths,
+        missing_script_paths or "no scripts/ path found",
+    )
+else:
+    skip_without_nedsnodes("every scripts/ path the forced command names exists in the nedsnodes clone")
+
+
+def run_wake(request, wake_path_blocked=False, log_is_a_directory=False):
+    """Run the program as sshd would for a wake; return (result, log, {agent: wake file text})."""
+    scratch = Path(tempfile.mkdtemp(prefix="mac-wake-test-"))
+    wake_directory = scratch / ".local" / "state" / "nn-agents" / "wake"
+    if wake_path_blocked:
+        wake_directory.parent.mkdir(parents=True)
+        wake_directory.write_text("a file where the wake directory should be")
+    if log_is_a_directory:
+        (scratch / ".claude" / "mac-window-opened-for-ned-box.log").mkdir(parents=True)
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(scratch)}
+    if request is not None:
+        environment["SSH_ORIGINAL_COMMAND"] = request
+    result = subprocess.run([sys.executable, "-I", str(PROGRAM_PATH)], check=False, capture_output=True, text=True, env=environment)
+    log_path = scratch / ".claude" / "mac-window-opened-for-ned-box.log"
+    log = log_path.read_text() if log_path.is_file() else ""
+    woken = {path.name: path.read_text() for path in wake_directory.iterdir()} if wake_directory.is_dir() else {}
+    shutil.rmtree(scratch)
+    return result, log, woken
+
+
+for agent in forced_command.WAKE_AGENT_NAMES:
+    check(f"wake: the text check accepts {agent}", forced_command.wake_agent_name(f"wake {agent}") == agent)
+    result, log, woken = run_wake(f"wake {agent}")
+    check(
+        f"wake: 'wake {agent}' exits 0 and writes only that agent's wake file with a UTC time",
+        result.returncode == 0 and list(woken) == [agent] and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n", woken[agent]),
+        (result.returncode, result.stderr, woken),
+    )
+    check(
+        f"wake: 'wake {agent}' is logged as accepted before it is woken",
+        f" accepted 'wake {agent}'" in log and " woken " in log and log.index(" accepted ") < log.index(" woken "),
+        log,
+    )
+
+for request in [
+    "wake",
+    "wake ",
+    "wake agy nn-leader",
+    "wake agy ",
+    "wake  agy",
+    "wake codex",
+    "wake ../agy",
+    "wake AGY",
+    "wake agy\n",
+    "wake -agy",
+    "wake nn-leader;touch /tmp/x",
+    "wake .",
+]:
+    result, log, woken = run_wake(request)
+    check(
+        f"wake: {request!r} is refused, exits 2 and writes no wake file",
+        result.returncode == forced_command.EXIT_REFUSED and woken == {} and "no agent was woken" in result.stderr and " refused " in log,
+        (result.returncode, result.stderr, woken, log),
+    )
+
+result, log, woken = run_wake("wake agy", wake_path_blocked=True)
 check(
-    "every scripts/ path the forced command names, in a hint or elsewhere, exists in the repository",
-    named_script_paths and not missing_script_paths,
-    missing_script_paths or "no scripts/ path found",
+    "wake: a wake file that cannot be written exits with its own status, not the refusal's, and says why",
+    result.returncode == forced_command.EXIT_WAKE_FAILED and "could not be written" in result.stderr,
+    (result.returncode, result.stderr),
+)
+check("wake: the failed write is logged", "wake-failed" in log, log)
+
+result, log, woken = run_wake("wake agy", log_is_a_directory=True)
+check(
+    "wake: a wake that cannot be logged writes no wake file and exits 3",
+    result.returncode == forced_command.EXIT_LOG_UNWRITABLE and woken == {},
+    (result.returncode, result.stderr, woken),
 )
 
-print()
-if failures:
-    print(f"{len(failures)} case(s) failed")
-    sys.exit(1)
-print("all cases passed")
+result, log, woken = run_wake("wake agy")
+check("wake: needs no nedsnodes clone (HOME has none)", result.returncode == 0 and list(woken) == ["agy"], result.stderr)
+
+
+def test_every_case_passes():
+    """The cases above run when pytest imports this file; this reports the ones that failed."""
+    assert not failures, failures
+
+
+if __name__ == "__main__":
+    print()
+    if failures:
+        print(f"{len(failures)} case(s) failed")
+        sys.exit(1)
+    print("all cases passed")
