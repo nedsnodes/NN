@@ -5,7 +5,8 @@ One plain-code process per machine. Reads the shared machine config
 agent name to GitHub account/harness, and optional ``resume_daemon`` caps),
 polls the scratchpad via ``nn-gdocs``, and whenever a new addressed dated entry
 (``[YYYY-MM-DD HH:MM TZ — SENDER → RECIPIENTS]``) names a configured agent whose
-tmux session is absent, starts it sequentially via ``named_agent_start``.
+tmux session is absent, starts it sequentially by running ``named_agent_start`` as its own process
+(so each wake uses the code on disk now, not the code the daemon started with).
 
 Interlocks with ``named_agent_park``:
   - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
@@ -59,11 +60,10 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from nn.named_agents.named_agent_start import (
+    NAMED_AGENT_START_MODULE,
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
-    NamedAgentStartPaths,
     check_named_agent_start_argument,
-    start_named_agent,
 )
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
@@ -105,6 +105,9 @@ _SCRATCHPAD_HEADER_RE = re.compile(
 _RECIPIENT_ARROW_RE = re.compile(r"\s*(?:→|->)\s*")
 
 ResumeDaemonCommandRunner = Callable[..., subprocess.CompletedProcess]
+# (name, github_account, dry_run=...) -> the tmux command it ran; raises NamedAgentAlreadyRunningError or NamedAgentStartError.
+NamedAgentStarter = Callable[..., list[str]]
+NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
 ScratchpadTextReader = Callable[[], str]
 ResumeDaemonAlerter = Callable[[str, str], None]
 
@@ -520,11 +523,39 @@ def _collect_wake_candidates(
     return candidates
 
 
+def start_named_agent_in_fresh_process(
+    name: str, github_account: str, *, dry_run: bool, run: ResumeDaemonCommandRunner = subprocess.run, python: str = sys.executable
+) -> list[str]:
+    """Run named_agent_start as its own process and return its tmux command.
+
+    A fresh process imports the code on disk now, so each wake uses main's current named_agent_start. Importing it
+    into the daemon would keep the code from the daemon's own start until the daemon restarts: a merged start-path
+    change (such as an agent's GitHub App preparation) would then be skipped without any error.
+    """
+    command = [python, "-m", NAMED_AGENT_START_MODULE, name, github_account, *(["--dry-run"] if dry_run else [])]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise NamedAgentStartError(f"couldn't run named_agent_start for {name}: {type(exc).__name__}: {exc}") from exc
+    try:
+        output = json.loads(done.stdout)
+        state = output["output_state"]
+    except (json.JSONDecodeError, TypeError, KeyError):
+        detail = (done.stderr or "").strip().splitlines()[-1:] or ["no stderr"]
+        raise NamedAgentStartError(f"named_agent_start for {name} exited {done.returncode} without its JSON output ({detail[0]})") from None
+    reasons = "; ".join(str(reason) for reason in output.get("reasons") or []) or f"named_agent_start exited {done.returncode}"
+    if state == "already_running":
+        raise NamedAgentAlreadyRunningError(reasons)
+    if state != "started":
+        raise NamedAgentStartError(reasons)
+    return list(output.get("tmux_command") or [])
+
+
 def run_named_agent_resume_daemon(
     *,
     config: ResumeDaemonConfig,
     read_scratchpad: ScratchpadTextReader,
-    paths: NamedAgentStartPaths | None = None,
+    start: NamedAgentStarter | None = None,
     run: ResumeDaemonCommandRunner = subprocess.run,
     alert: ResumeDaemonAlerter | None = None,
     python: str = sys.executable,
@@ -549,7 +580,11 @@ def run_named_agent_resume_daemon(
     if alert_after_errors < 1:
         raise NamedAgentResumeDaemonError("--alert-after-errors must be >= 1.")
 
-    start_paths = paths or NamedAgentStartPaths()
+    if start is None:
+
+        def start(name: str, github_account: str, *, dry_run: bool) -> list[str]:
+            return start_named_agent_in_fresh_process(name, github_account, dry_run=dry_run, run=run, python=python)
+
     managed_by_lower = {name.lower(): spec for name, spec in config.agents.items()}
 
     def _emit(event: dict[str, Any]) -> None:
@@ -785,16 +820,9 @@ def run_named_agent_resume_daemon(
                         emitted_any = True
                     continue
 
-                # Start sequentially via named_agent_start (reusing all its validation and tmux launch).
+                # Start sequentially via named_agent_start in its own process (all its validation and tmux launch).
                 try:
-                    start_res = start_named_agent(
-                        spec.name,
-                        spec.github_account,
-                        start_paths,
-                        run=run,
-                        python=python,
-                        dry_run=dry_run,
-                    )
+                    tmux_command = start(spec.name, spec.github_account, dry_run=dry_run)
                 except NamedAgentAlreadyRunningError:
                     state.pending_wakes.pop(agent_name, None)
                     _clear_reported(agent_name)
@@ -837,7 +865,7 @@ def run_named_agent_resume_daemon(
                         "dry_run": dry_run,
                         "changed": True,
                         "planned_actions": [f"start tmux session {agent_name} via named_agent_start"] if dry_run else [],
-                        "tmux_command": start_res.tmux_command,
+                        "tmux_command": tmux_command,
                         "timestamp_utc": _utc_now_iso(),
                     }
                 )
