@@ -156,3 +156,13 @@ def test_settings_command_never_exits_2_when_the_script_is_missing(tmp_path):
         env={"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(tmp_path)},
     )
     assert done.returncode == 0
+
+
+def test_a_broken_reminder_file_fails_open_and_keeps_the_sessions_reminder(home, monkeypatch):
+    transcript = write_transcript(home, assistant(400_000))
+    monkeypatch.setattr(hook, "REMINDER_FILE", home / "missing__prompt.md")
+    assert run(home, transcript) == ""
+    state = home / ".local" / "state" / "nn-agents" / "context-handoff-hook"
+    assert "missing__prompt.md" in (state / "errors.log").read_text()
+    monkeypatch.undo()
+    assert "40% of the 1M window" in run(home, transcript)

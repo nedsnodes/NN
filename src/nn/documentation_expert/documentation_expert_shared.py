@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from nn.agent_sessions.agent_session_fork import AgentSessionForkPaths, build_fork_environment
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -49,14 +50,12 @@ MODEL_PRICES_PER_MILLION = {
     "claude-opus-5-5": (4.0, 20.0, 0.20, 8.0),
 }
 
-DOCUMENTATION_EXPERT_SYSTEM_PROMPT = (
-    "You are documentation-expert, NN's headless expert on its own documentation. You hold the whole NN documentation "
-    "corpus in context: AGENTS.md, README.md and every docs/*.md file on origin/main. Other agents ask you one question "
-    "at a time. Answer only from the corpus, never from general knowledge. When a later corpus update replaced a file, "
-    "answer only from its newest version. Cite the file path and the section heading each fact comes from, with a short "
-    "exact quote. If the corpus does not answer the question, use kind not-in-docs and say what is missing. If two places "
-    "in the corpus disagree, use kind docs-conflict, answer as best you can, and quote both in conflict. Be brief."
-)
+# The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
+# any change to it rebuilds the warm session (fingerprint_expert).
+DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
+DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -85,7 +84,7 @@ class SystemExpertConfig:
     name: str
     corpus_pathspecs: tuple[str, ...]
     corpus_excluded: tuple[str, ...]
-    system_prompt: str
+    system_prompt_file: Path
     answer_schema: dict
 
     def is_corpus_file(self, path: str) -> bool:
@@ -100,7 +99,7 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
     corpus_pathspecs=("AGENTS.md", "README.md", "docs/*.md"),
     corpus_excluded=("docs/export-manifest.json",),
-    system_prompt=DOCUMENTATION_EXPERT_SYSTEM_PROMPT,
+    system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     answer_schema=DOCUMENTATION_EXPERT_ANSWER_SCHEMA,
 )
 
@@ -167,13 +166,20 @@ class DocumentationExpertError(Exception):
     """An input or a called program was unusable; the message says what to do."""
 
 
+def read_documentation_expert_prompt(path: Path, **fields: object) -> str:
+    try:
+        return read_prompt_file(path, **fields)
+    except PromptFileError as error:
+        raise DocumentationExpertError(str(error)) from error
+
+
 def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
     """The flags the warm session and every fork of it share; any difference makes forks miss the prompt cache."""
     return [
         "--model",
         model,
         "--system-prompt",
-        config.system_prompt,
+        read_documentation_expert_prompt(config.system_prompt_file),
         "--tools",
         "",
         "--setting-sources",
@@ -281,22 +287,13 @@ def format_corpus_file(path: str, text: str, note: str = "") -> str:
 
 
 def build_warm_prompt(commit: str, files: Mapping[str, str]) -> str:
-    header = (
-        f"Below is the whole NN documentation corpus: AGENTS.md, README.md and every docs/*.md file on origin/main at commit {commit[:12]}. "
-        "Read all of it now. Later you will be asked questions about it, one per turn. Reply now with kind answered, "
-        'answer "ready" and no citations.'
-    )
+    header = read_documentation_expert_prompt(DOCUMENTATION_EXPERT_WARM_PROMPT_FILE, commit=commit[:12])
     return header + "".join(format_corpus_file(path, text) for path, text in files.items())
 
 
 def build_refresh_prompt(commit: str, changed: Mapping[str, str], deleted: Sequence[str]) -> str:
-    header = (
-        f"Corpus update: origin/main is now at commit {commit[:12]}. Each file below replaces, whole, the earlier version "
-        "you read; from now on answer only from the newest version of each file and cite it."
-    )
-    if deleted:
-        header += " These files were deleted, so never cite them again: " + ", ".join(deleted) + "."
-    header += ' Reply with kind answered, answer "refreshed" and no citations.'
+    deleted_note = " " + read_documentation_expert_prompt(DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE, paths=", ".join(deleted)) if deleted else ""
+    header = read_documentation_expert_prompt(DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE, commit=commit[:12], deleted=deleted_note)
     return header + "".join(format_corpus_file(path, text, " (replaces any earlier version)") for path, text in changed.items())
 
 

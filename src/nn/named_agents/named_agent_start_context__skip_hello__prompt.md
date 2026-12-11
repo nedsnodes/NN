@@ -1,0 +1,1 @@
+If the entries below need nothing from you and your checkpoint doc lists no work to do, skip the hello: save your cursor and park without posting, since a no-action entry wakes its recipients for nothing.

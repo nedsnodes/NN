@@ -66,6 +66,7 @@ GATE_FILE_PREFIXES = (
     "src/nn/pull_requests/__init__.py",
     "src/nn/mini_agents/__init__.py",
     "src/nn/claude_api_price__shared.py",
+    "src/nn/prompt_file__shared.py",
 )
 # The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"

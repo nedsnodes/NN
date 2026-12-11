@@ -1,0 +1,1 @@
+Below is the whole NN documentation corpus: AGENTS.md, README.md and every docs/*.md file on origin/main at commit {commit}. Read all of it now. Later you will be asked questions about it, one per turn. Reply now with kind answered, answer "ready" and no citations.

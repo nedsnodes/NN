@@ -63,15 +63,16 @@ from nn.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
     write_named_agent_worktree_git_author,
 )
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
 NAMED_AGENT_START_MODULE = "nn.named_agents.named_agent_start"
 NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START_MODULE}"
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
-NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE = "Start up as {name}."
-NAMED_AGENT_FIRST_PROMPT_PROVENANCE = "The text above this line came from named_agent_start's launch command; the user did not type it."
-NAMED_AGENT_FIRST_PROMPT_TEMPLATE = f"{NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE}\n\n{NAMED_AGENT_FIRST_PROMPT_PROVENANCE}"
+# The first prompt's opening line and its last line, which says the launch wrote it; masters in NN Agent Instructions.
+NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start__opening__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
@@ -124,8 +125,17 @@ class NamedAgentStartResult:
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
 
 
+def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
+    """(opening, provenance) of the first prompt, from their prompt files; NamedAgentStartError if either is unusable."""
+    try:
+        return read_prompt_file(NAMED_AGENT_FIRST_PROMPT_OPENING_FILE, name=name), read_prompt_file(NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE)
+    except PromptFileError as error:
+        raise NamedAgentStartError(str(error)) from error
+
+
 def build_named_agent_first_prompt(name: str) -> str:
-    return NAMED_AGENT_FIRST_PROMPT_TEMPLATE.format(name=name)
+    opening, provenance = read_named_agent_first_prompt_lines(name)
+    return f"{opening}\n\n{provenance}"
 
 
 def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None) -> list[str]:
@@ -197,6 +207,7 @@ def start_named_agent(
     and run, without writing or starting anything.
     """
     check_named_agent_start_inputs(name, account, paths)
+    read_named_agent_first_prompt_lines(name)  # a broken prompt file stops the launch here, before anything is written
     # "=NAME" asks tmux for an exact match, so "nn" doesn't match a session "nn-leader".
     try:
         has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
@@ -287,14 +298,15 @@ def exec_named_agent_claude(
     folder_id = read_nn_agents_folder_id(paths)
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
+    opening, provenance = read_named_agent_first_prompt_lines(name)
     first_prompt = build_named_agent_start_context_or_none(
         name,
         account,
         instructions_folder=paths.instructions_folder,
         nn_gdocs=paths.nn_gdocs_bin_folder / "nn-gdocs",
         environment=child_environment,
-        opening=NAMED_AGENT_FIRST_PROMPT_OPENING_TEMPLATE.format(name=name),
-        provenance=NAMED_AGENT_FIRST_PROMPT_PROVENANCE,
+        opening=opening,
+        provenance=provenance,
         run=run,
     )
     command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt)

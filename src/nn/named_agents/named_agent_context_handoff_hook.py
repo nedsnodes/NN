@@ -37,14 +37,9 @@ CONTEXT_WINDOW_TOKENS = 1_000_000
 HANDOFF_THRESHOLD = 0.33
 EXPERT_HANDOFF_THRESHOLD = 0.90
 TRANSCRIPT_TAIL_BYTES = 2_000_000
-REMINDER = (
-    "Context check (named_agent_context_handoff_hook): your context is at {percent}% of the "
-    "1M window, past the {threshold}% hand-off line. At your next stopping point (no subagent "
-    "running and no background task other than your scratchpad watcher), hand off per NN Agent "
-    'Reincarnation__runbook: rewrite your checkpoint doc with "0. First Actions on Waking", tell '
-    "the scratchpad, then run uv run --project ~/NN python -m nn.named_agents.named_agent_park {name} nn-claude --hand-off as your last act. "
-    "Finish or checkpoint the work in hand first; this is a reminder, not a forced stop."
-)
+# The reminder's text, with {percent}, {threshold} and {name}; its master is in NN Agent Instructions.
+# Read the same way as nn.prompt_file__shared.read_prompt_file, without importing it (see above).
+REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
 
 
 def named_agent_name_or_none(project_dir: Path, worktrees_folder: Path) -> str | None:
@@ -95,9 +90,15 @@ def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path
     threshold = handoff_threshold(name)
     if tokens is None or tokens / CONTEXT_WINDOW_TOKENS < threshold:
         return None
+    # Read before the marker is written, so a broken prompt file doesn't use up the session's one reminder.
+    reminder = (
+        REMINDER_FILE.read_text(encoding="utf-8")
+        .removesuffix("\n")
+        .format(percent=round(100 * tokens / CONTEXT_WINDOW_TOKENS), threshold=round(100 * threshold), name=name)
+    )
     state_folder.mkdir(parents=True, exist_ok=True)
     marker.write_text(f"{name} {tokens}\n")
-    return REMINDER.format(percent=round(100 * tokens / CONTEXT_WINDOW_TOKENS), threshold=round(100 * threshold), name=name)
+    return reminder
 
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None) -> int:
