@@ -852,6 +852,45 @@ def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, m
             load_named_agent_resume_daemon_config(cfg_path)
 
 
+def test_an_agent_in_both_agents_and_mac_agents_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_path = tmp_path / "nn-agents.json"
+    monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", cfg_path)
+    payload = {"scratchpad_id": "DOC", "agents": {"AGY": {"github_account": "nn-claude"}}, "mac_agents": ["agy"]}
+    cfg_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(NamedAgentResumeDaemonError, match="already listed"):
+        load_named_agent_resume_daemon_config(cfg_path)
+
+
+def test_a_wake_file_failure_and_an_unreachable_mac_each_alert(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+
+    def wake_mac(name: str) -> None:
+        if name == "agy":
+            raise mod.MacAgentWakeError(f"The Mac's forced command exited 6. {name}'s wake file could not be written", retry=True)
+        raise mod.MacAgentWakeError(f"Couldn't reach the Mac, so {name} was not woken", retry=True)
+
+    alerts: list[tuple[str, str]] = []
+    rc, _, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, alerts=alerts)
+    assert rc == 0 and len(alerts) == 2
+
+
+def test_a_refused_wake_is_saved_before_the_next_ssh_call(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    state_file = tmp_path / "s.json"
+    seen: list[list[str]] = []
+
+    def wake_mac(name: str) -> None:
+        if name == "agy":
+            raise mod.MacAgentWakeError("refused", retry=False)
+        seen.append(sorted(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
+
+    entry = MAC_INIT + "[2026-12-10 17:10 PST — tools-manager → agy, nn-leader] For both Mac agents.\n"
+    rc, _, _ = _drive_daemon([MAC_INIT, entry], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, state_file=state_file)
+    assert rc == 0 and seen == [["nn-leader"]]
+
+
 def test_mac_agents_are_refused_in_any_config_but_the_default_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", tmp_path / "nn-agents.json")
     other = tmp_path / "nn-agents__test.json"

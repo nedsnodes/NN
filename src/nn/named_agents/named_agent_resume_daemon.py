@@ -101,8 +101,9 @@ MAC_AGENT_WAKE_MODULE = "nn.mac_requests.mac_agent_wake"
 MAC_AGENT_WAKE_TIMEOUT_S = 120.0
 MAC_AGENT_WAKE_RETRY_S = 300.0
 _MAC_AGENT_WAKE_REFUSED_EXIT = 1  # mac_agent_wake: 0 woken, 1 refused, 2 not woken (retry)
-# The key of the one outage alert all Mac agents share: they wait on the same Mac.
-_MAC_OUTAGE_KEY = ("", "mac", "mac_wake_failed")
+# Outage alerts are keyed ("", "mac", REASON with the agent's name blanked): agents waiting on the same unreachable
+# Mac share one alert, while a different failure (one agent's wake file unwritable) gets its own.
+_MAC_OUTAGE_MACHINE = "mac"
 _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
     {
         "max_live_sessions",
@@ -745,13 +746,14 @@ def run_named_agent_resume_daemon(
                     err_msg = _one_line(exc)
                     if exc.retry:
                         mac_wake_retry_at[agent_name] = now_ts + MAC_AGENT_WAKE_RETRY_S
-                        if _MAC_OUTAGE_KEY in reported_pending:  # one alert per outage, not per entry or agent
+                        outage_key = ("", _MAC_OUTAGE_MACHINE, err_msg.replace(agent_name, "AGENT"))
+                        if outage_key in reported_pending:  # one alert per outage, not per entry or agent
                             return False
-                        reported_pending.add(_MAC_OUTAGE_KEY)
+                        reported_pending.add(outage_key)
                     else:
-                        # A refusal drops this wake; each refused wake is its own alert.
+                        # A refusal drops this wake, saved at once so a restart can't retry it; each refusal is its own alert.
                         state.pending_wakes.pop(agent_name, None)
-                        _clear_reported(agent_name)
+                        _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                     _log_err(f"failed to wake {agent_name} on the Mac: {err_msg}")
                     _emit(
                         {
@@ -771,7 +773,8 @@ def run_named_agent_resume_daemon(
                     return True
             state.pending_wakes.pop(agent_name, None)
             mac_wake_retry_at.pop(agent_name, None)
-            reported_pending.discard(_MAC_OUTAGE_KEY)  # the Mac answered, so the outage is over
+            # The Mac answered, so its outages are over.
+            reported_pending.difference_update({k for k in reported_pending if k[:2] == ("", _MAC_OUTAGE_MACHINE)})
             if not dry_run:
                 # Saved at once, so a daemon restarted during the next ssh call doesn't wake this agent again.
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
