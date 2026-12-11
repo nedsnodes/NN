@@ -174,50 +174,71 @@ def read_push_log(path: Path) -> list[dict[str, Any]]:
 
 
 def audit_github_workflow_pushes(paths: AuditPaths, run: Runner, now: datetime) -> dict[str, Any]:
-    """Flags for nn-tools activity on GitHub that isn't a reviewed pull_request_workflow_push; raises if GitHub can't be read."""
+    """Flags for nn-tools activity on GitHub that isn't a reviewed pull_request_workflow_push. A repository that can't be read
+    is a check error that keeps every other repository's flags; raises only if the repository list can't be read."""
     repos = sorted(repo["full_name"] for repo in run_gh_api(run, f"orgs/{ORGANIZATION}/repos?per_page=100", paginate=True))
     log = read_push_log(paths.push_log)
     logged = {(line["repo"], line["reviewed_head"], line["pushed_head"]) for line in log}
-    flags, checked = [], []
-    seen_pushes = set()
+    flags: list[dict[str, Any]] = []
+    checked: list[str] = []
+    errors: list[str] = []
+    seen_pushes: set[tuple[str, str, str]] = set()
+    unread: set[str] = set()
     for repo in repos:
-        activities = run_gh_api(
-            run, f"repos/{repo}/activity?per_page=100&time_period=day&actor={NN_TOOLS_ACTOR.replace('[', '%5B').replace(']', '%5D')}", paginate=True
-        )
-        for activity in sorted(activities, key=lambda a: a["timestamp"]):
-            base = {
-                "repo": repo,
-                "activity_id": activity["id"],
-                "ref": activity["ref"],
-                "before": activity["before"],
-                "after": activity["after"],
-                "at": activity["timestamp"],
-            }
-            if activity["activity_type"] != "push" or ZERO_SHA in (activity["before"], activity["after"]):
-                flags.append({**base, "kind": "nn_tools_activity_unexpected", "activity_type": activity["activity_type"]})
-                continue
-            number, problems = check_nn_tools_push(run, repo, activity)
-            key = (repo, activity["before"], activity["after"])
-            seen_pushes.add(key)
-            checked.append(f"{repo}@{activity['after'][:7]}")
-            if problems:
-                flags.append({**base, "kind": "nn_tools_push_unverified", "pull_request": number, "problems": problems})
-            elif key not in logged:
-                flags.append({**base, "kind": "nn_tools_push_unlogged", "pull_request": number})
+        try:
+            found, checked_here, seen_here = audit_repo_activity(run, repo, logged)
+        except GitHubWorkflowPushAuditError as error:
+            unread.add(repo)
+            errors.append(f"{repo}: {error}; its nn-tools activity went unchecked, so nothing there was judged clean. The next run retries")
+            continue
+        flags += found
+        checked += checked_here
+        seen_pushes |= seen_here
     for line in log:
         at = datetime.fromisoformat(line["at"])
         key = (line["repo"], line["reviewed_head"], line["pushed_head"])
-        if LOG_MATCH_DELAY < now - at < LOG_MATCH_WINDOW and line["repo"] in repos and key not in seen_pushes:
+        if LOG_MATCH_DELAY < now - at < LOG_MATCH_WINDOW and line["repo"] in set(repos) - unread and key not in seen_pushes:
             flags.append(
                 {"kind": "workflow_push_log_unmatched", "repo": line["repo"], "pull_request": line["number"], "after": line["pushed_head"], "at": line["at"]}
             )
     return {
-        "output_state": "flagged" if flags else "clean",
+        "output_state": "error" if errors else "flagged" if flags else "clean",
         "repos": repos,
         "checked_pushes": checked,
         "flags": flags,
-        "reasons": [describe_flag(f) for f in flags],
+        "reasons": [describe_flag(f) for f in flags] + errors,
     }
+
+
+def audit_repo_activity(run: Runner, repo: str, logged: set[tuple[str, str, str]]) -> tuple[list[dict[str, Any]], list[str], set[tuple[str, str, str]]]:
+    """One repository's flags, checked pushes and (repo, before, after) keys; a read failure raises, so none of it is judged clean."""
+    found: list[dict[str, Any]] = []
+    checked_here: list[str] = []
+    seen_here: set[tuple[str, str, str]] = set()
+    activities = run_gh_api(
+        run, f"repos/{repo}/activity?per_page=100&time_period=day&actor={NN_TOOLS_ACTOR.replace('[', '%5B').replace(']', '%5D')}", paginate=True
+    )
+    for activity in sorted(activities, key=lambda a: a["timestamp"]):
+        base = {
+            "repo": repo,
+            "activity_id": activity["id"],
+            "ref": activity["ref"],
+            "before": activity["before"],
+            "after": activity["after"],
+            "at": activity["timestamp"],
+        }
+        if activity["activity_type"] != "push" or ZERO_SHA in (activity["before"], activity["after"]):
+            found.append({**base, "kind": "nn_tools_activity_unexpected", "activity_type": activity["activity_type"]})
+            continue
+        number, problems = check_nn_tools_push(run, repo, activity)
+        key = (repo, activity["before"], activity["after"])
+        seen_here.add(key)
+        checked_here.append(f"{repo}@{activity['after'][:7]}")
+        if problems:
+            found.append({**base, "kind": "nn_tools_push_unverified", "pull_request": number, "problems": problems})
+        elif key not in logged:
+            found.append({**base, "kind": "nn_tools_push_unlogged", "pull_request": number})
+    return found, checked_here, seen_here
 
 
 def describe_flag(flag: dict[str, Any]) -> str:
@@ -301,9 +322,11 @@ def run_github_workflow_push_audit_cli(
         result = audit_github_workflow_pushes(paths, run, started)
     except Exception as exc:  # noqa: BLE001 -- an unreadable GitHub is posted under --post-new, so a failing timer is heard
         result = {"output_state": "error", "flags": [], "reasons": [f"{type(exc).__name__}: {exc}; nothing was judged clean. Rerun once gh api works."]}
+    result["dry_run"], result["changed"] = not args.post_new, False
     if args.post_new:
         try:
             result["posted"] = post_new_flags(result, paths, run, started)
+            result["changed"] = bool(result["posted"])
         except Exception as exc:  # noqa: BLE001 -- keep the audit's result in the output
             result["output_state"] = "error"
             result["reasons"].append(f"couldn't post new flags ({type(exc).__name__}: {exc}); the next run retries")
