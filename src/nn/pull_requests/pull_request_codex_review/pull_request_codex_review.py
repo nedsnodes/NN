@@ -13,8 +13,10 @@ gate files need, so this tool is a gate file itself. It:
      hidden, a private CODEX_HOME holding only a copy of auth.json, and GitHub's tarball of the head as its only
      tree. It gets the same brief and context pack as nn-review1.
   4. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
-  5. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE
-     or REQUEST_CHANGES pinned to the reviewed head, with a marker line naming that head, the base and the verdict.
+  5. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE,
+     or COMMENT when the verdict is request_changes, pinned to the reviewed head, with a marker line naming that
+     head, the base and the verdict. A merge never gates on codex's verdict, so codex never posts a change request:
+     its approval counts as the other family's, and its findings still appear on the PR.
 
 --dry-run does steps 1 to 5 except the post, and prints the review body it would post.
 
@@ -34,7 +36,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
-    PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
     validate_pull_request_mini_agent_review_answer,
@@ -59,6 +60,10 @@ PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX = "<!-- pull_request_codex_review sha="
 PULL_REQUEST_CODEX_REVIEW_MARKER_PATTERN = re.compile(
     re.escape(PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) base=(\S+) verdict=(approve|request_changes) -->"
 )
+# codex's request_changes posts as COMMENT, never REQUEST_CHANGES, so pull_request_merge never gates on codex's verdict.
+PULL_REQUEST_CODEX_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes": "COMMENT"}
+# The review states that stop a rerun; CHANGES_REQUESTED covers reviews posted before codex switched to COMMENT.
+PULL_REQUEST_CODEX_REVIEW_STANDING_STATES = ("APPROVED", "COMMENTED", "CHANGES_REQUESTED")
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "already_reviewed": 1, "not_open": 1, "too_large": 1, "head_moved": 1, "error": 2}
 
 GhRunner = Callable[[list[str]], bytes]
@@ -125,14 +130,14 @@ def parse_pull_request_codex_review_marker(body: str | None) -> tuple[str, str, 
 
 
 def find_pull_request_codex_review_verdict(reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
-    """The verdict of nn-codex's latest standing review of head_sha against base_ref, or None. Only the user nn-codex's approvals
-    and change requests count, so a marker quoted anywhere else can't stop the tool from posting."""
+    """The verdict of nn-codex's latest standing review of head_sha against base_ref, or None. Only the user nn-codex's approvals,
+    comments and change requests count, so a marker quoted anywhere else can't stop the tool from posting."""
     verdict = None
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         user = review.get("user") or {}
         if user.get("login") != PULL_REQUEST_CODEX_REVIEW_GITHUB_LOGIN or user.get("type") != "User":
             continue
-        if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
+        if review.get("state") not in PULL_REQUEST_CODEX_REVIEW_STANDING_STATES:
             continue
         marker = parse_pull_request_codex_review_marker(review.get("body"))
         if marker and marker[:2] == (head_sha, base_ref):
@@ -231,7 +236,7 @@ def review_pull_request_with_codex(
     if dry_run:
         result.output_state, result.body, result.changed = "planned", body, True
         return result
-    event = PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS[answer["output_state"]]
+    event = PULL_REQUEST_CODEX_REVIEW_EVENTS[answer["output_state"]]
     result.changed = None  # from here a failure may come after GitHub saved the review
     try:
         posted = json.loads(
