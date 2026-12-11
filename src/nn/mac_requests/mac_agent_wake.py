@@ -13,9 +13,11 @@ the Mac admits for that forced command only. This program checks the request
 with the forced command's own function first, so a request the Mac would
 refuse is refused here, with the same reason, before any connection is made.
 
-It prints one JSON object whose output_state is woken (exit 0), refused (exit 1:
-ned-box or the Mac refused the request), not_woken (exit 2: the Mac couldn't be
-reached, didn't answer in time, or couldn't write the file) or error (exit 2),
+It prints one JSON object whose output_state is woken (exit 0: the Mac printed
+its wake acknowledgement for that agent), refused (exit 1: ned-box or the Mac
+refused the request), not_woken (exit 2: the Mac couldn't be reached, didn't
+answer in time, couldn't write the file, or exited 0 without the
+acknowledgement) or error (exit 2),
 with the reasons in a reasons list.
 
 The Mac's ssh destination (LOGIN@HOST) is the key "mac_ssh_destination" in
@@ -126,7 +128,16 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
         return {**result, "reasons": connection_failure_reasons(done.stderr, destination, agent)}
     mac_said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
     if done.returncode == 0:
-        return {**result, "output_state": "woken", "reasons": mac_said}
+        if f"{forced_command.WAKE_ACK} {agent}" in done.stdout.splitlines():
+            return {**result, "output_state": "woken", "reasons": mac_said}
+        return {
+            **result,
+            "reasons": [
+                f"The Mac exited 0 but did not acknowledge waking {agent}, so it may not have been woken.",
+                "Tell nn-leader: the Mac's authorized_keys line for this key may not run NN's forced command.",
+                *mac_said,
+            ],
+        }
     if done.returncode == forced_command.EXIT_REFUSED:
         return {**result, "output_state": "refused", "reasons": mac_said}
     return {**result, "reasons": [f"The Mac's forced command exited {done.returncode}.", *mac_said]}

@@ -4,7 +4,8 @@
 Usage: SSH_ORIGINAL_COMMAND='<request>' /usr/bin/python3 -I ~/NN/src/nn/mac_requests/mac_request_from_ned_box_forced_command.py
 
 This program is the forced command of one line in the Mac's
-~/.ssh/authorized_keys, the line that admits ned-box's key. sshd runs it in
+~/.ssh/authorized_keys, the line that admits ned-box's key. That line also
+carries `restrict` (no forwarding, no pty) and `from=`. sshd runs it in
 place of whatever ned-box asked to run, and puts ned-box's request in
 SSH_ORIGINAL_COMMAND. The request is never handed to a shell. sshd runs it with
 the Mac's /usr/bin/python3 (3.9), outside uv, so it imports only the standard
@@ -21,6 +22,9 @@ THE ONE ACCEPTED SHAPE:
   changes. The agent's own session waits on that file and reads the
   scratchpad when it changes. No word of the request reaches the file's
   contents; the name only picks one of the fixed paths.
+- Once the file is written, stdout carries the line `WAKE_ACK <agent>`, so
+  ned-box can tell a real wake from an exit 0 by anything else (an old forced
+  command, or a key line without one).
 
 So the most this program can do is rewrite one of two fixed files under the
 Mac's home with the time.
@@ -30,8 +34,9 @@ user can see what ned-box asked his Mac to do. An accepted request is logged
 before the file is written, and a request that cannot be logged writes
 nothing.
 
-Exit status: 0 woken; 2 refused; 3 the request log could not be written; 6 the
-wake file could not be written.
+Exit status: 0 woken; 2 refused (even when the refusal could not be logged,
+which stderr then says); 3 an accepted request could not be logged, so nothing
+was written; 6 the wake file could not be written.
 """
 
 import os
@@ -44,6 +49,7 @@ REQUEST_LOG_PATH = Path.home() / ".claude" / "mac-window-opened-for-ned-box.log"
 WAKE_VERB = "wake"
 WAKE_AGENT_NAMES = ("agy", "nn-leader")
 WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
+WAKE_ACK = "nn-wake-ack"
 
 EXIT_WOKEN = 0
 EXIT_REFUSED = 2
@@ -118,6 +124,7 @@ def main():
         return EXIT_WAKE_FAILED
     log_error = append_to_request_log("woken", request)
     print(f"{PROGRAM}: woke {agent} on the Mac by rewriting {wake_file}")
+    print(f"{WAKE_ACK} {agent}")
     if log_error:
         print(
             f"{PROGRAM}: {agent} was woken, but the outcome could not be added to the request log {REQUEST_LOG_PATH}: {log_error}. Tell the user this error.",

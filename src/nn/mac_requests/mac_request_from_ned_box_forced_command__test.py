@@ -34,6 +34,7 @@ def test_a_wake_writes_only_that_agents_file_with_the_utc_time_after_logging_it(
     result, log, woken = _run(tmp_path, f"wake {agent}")
     assert result.returncode == forced_command.EXIT_WOKEN, result.stderr
     assert list(woken) == [agent]
+    assert result.stdout.splitlines()[-1] == f"{forced_command.WAKE_ACK} {agent}"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n", woken[agent])
     assert f" accepted 'wake {agent}'" in log and log.index(" accepted ") < log.index(" woken ")
 
@@ -74,6 +75,14 @@ def test_a_wake_file_that_cannot_be_written_has_its_own_exit_status_and_is_logge
     assert result.returncode == forced_command.EXIT_WAKE_FAILED
     assert "could not be written" in result.stderr
     assert "wake-failed" in log
+
+
+def test_a_refusal_that_cannot_be_logged_is_still_refused_and_says_so(tmp_path: Path) -> None:
+    (tmp_path / LOG_UNDER_HOME).mkdir(parents=True)
+    result, _, woken = _run(tmp_path, "wake codex")
+    assert (result.returncode, woken) == (forced_command.EXIT_REFUSED, {})
+    assert "could not be added to the request log" in result.stderr
+    assert forced_command.WAKE_ACK not in result.stdout
 
 
 def test_a_wake_that_cannot_be_logged_writes_nothing(tmp_path: Path) -> None:
