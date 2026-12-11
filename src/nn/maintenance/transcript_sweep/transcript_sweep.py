@@ -104,9 +104,9 @@ _GATE_APP_READ = re.compile(
 # A shell list separator (;, && or ||) outside quotes; a lone & or | stays inside its command.
 _LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""")
 # An nn-gdocs subcommand whose quoted arguments are doc text, in command position (a path to nn-gdocs or a shell variable
-# holding one, and global options, allowed before the subcommand).
+# holding one, bare or double-quoted, and global options, allowed before the subcommand).
 _GDOCS_TEXT_CALL = re.compile(
-    r"(?:^|[;&|(\n])\s*(?:(?:[\w~/.-]*/)?nn-gdocs|\$\{?\w+\}?)(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*"
+    r"(?:^|[;&|(\n])\s*(?:(?:[\w~/.-]*/)?nn-gdocs|\"?\$\{?\w+\}?\"?)(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*"
     r"\s+(?:entry-post|edit-replace|edit-insert|edit-append|suggest-replace|suggest-insert|comment|reply)\b"
 )
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
@@ -230,14 +230,20 @@ def _command_lines(command: str) -> list[str]:
 
 
 def _blank_unless_run(match: re.Match[str]) -> str:
-    return match.group() if _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
+    text = match.group()
+    return text if _runs_substitution(text) or _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
+
+
+def _runs_substitution(quoted: str) -> bool:
+    """Whether a quoted string is double-quoted and holds $( or a backtick, which the shell runs."""
+    return quoted.startswith('"') and ("$(" in quoted or "`" in quoted)
 
 
 def _blank_gdocs_text(command: str) -> str:
     """The command with each quoted argument of an nn-gdocs text call (entry-post, edit-replace...) blanked, even one spanning lines: it is doc text.
 
-    A double-quoted argument holding $( or a backtick is kept, since the shell runs that part. The call ends at the first
-    unquoted ;, &, | or newline, so a command chained after it is still checked.
+    A double-quoted argument holding $( or a backtick is kept, since the shell runs that part, and so is a redirect's
+    target. The call ends at the first unquoted ;, &, | or newline, so a command chained after it is still checked.
     """
     out: list[str] = []
     position = 0
@@ -250,7 +256,8 @@ def _blank_gdocs_text(command: str) -> str:
             quoted = _QUOTED_ARGUMENT.match(command, position)
             if quoted:
                 text = quoted.group()
-                out.append(text if text.startswith('"') and ("$(" in text or "`" in text) else '""')
+                redirect_target = command[:position].rstrip().endswith((">", "<"))
+                out.append(text if redirect_target or _runs_substitution(text) else '""')
                 position = quoted.end()
             else:
                 out.append(command[position])
