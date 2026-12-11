@@ -4,14 +4,19 @@ nn-tools is the one GitHub App with the Workflows permission, and only pull_requ
 reviewed PR's staged workflows into .github/workflows/. transcript_sweep sees misuse only in the transcripts it reads
 (ned-box and the Mac's Claude sessions); this reads GitHub itself, so it also sees agy, codex or any other machine.
 
-Each run lists the nedsnodes organization's repositories, then each one's activity by nn-tools[bot] over the last day.
+Each run lists the nedsnodes organization's repositories, then each one's activity by nn-tools[bot] over the last week
+(hourly runs, so an outage of up to a week loses nothing).
 A push passes only when GitHub's own records show all of these:
   - after's only parent is before (one commit, fast-forward);
   - comparing the two commits' trees blob by blob, the only changes move each .github/workflows-staged/X to
     .github/workflows/X with the same blob, and no staged file is left;
   - the pushed branch is the head of an open or closed PR in that repository, and nn-review1[bot] approved before,
     against the PR's base, by the marker on its review's last line (the marker survives a dismissal, which the
-    push itself causes).
+    push itself causes);
+  - an agent of another model family (pull_request_merge's GATE_FILE_OTHER_FAMILY_APPROVERS) approved before too: its
+    latest review up to the push is of before, and approving, or dismissed (by the push) from an approval, as the PR's
+    timeline records.
+These are pull_request_workflow_push's own conditions, since it pushes only a PR that would merge as it stands.
 Any other nn-tools activity (a branch created or deleted, a force-push, a type this doesn't know) is a flag.
 pull_request_workflow_push.jsonl, the tool's own log on ned-box, only corroborates: a passing push with no log line,
 and a pushed log line with no matching push on GitHub, are flags too, since any local process can write the log.
@@ -27,6 +32,7 @@ A failed post is retried by the next run. Exit 0 if nothing is flagged, 1 if any
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -38,6 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
 
@@ -47,10 +54,11 @@ NN_TOOLS_ACTOR = "nn-tools[bot]"
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 SENDER = "github-workflow-push-audit"
 RECIPIENTS = "maintenance-manager,code-review-manager"
-SEEN_KEEP = timedelta(days=8)  # longer than the day of activity each run reads, so no flag is posted twice
-# A log line newer than this may not show in GitHub's activity yet; older than a day, it has left the window read.
+ACTIVITY_PERIOD = "week"
+SEEN_KEEP = timedelta(days=8)  # longer than the week of activity each run reads, so no flag is posted twice
+# A log line newer than this may not show in GitHub's activity yet; older than a week, it has left the window read.
 LOG_MATCH_DELAY = timedelta(minutes=10)
-LOG_MATCH_WINDOW = timedelta(hours=23)
+LOG_MATCH_WINDOW = timedelta(days=6, hours=23)
 GH_TIMEOUT_S = 60
 ZERO_SHA = "0" * 40
 
@@ -146,6 +154,36 @@ def has_marker_approval(reviews: list[dict[str, Any]], sha: str, base: str) -> b
     return False
 
 
+def find_other_family_approver(
+    reviews: list[dict[str, Any]], dismissed_states: Callable[[], dict[int, str]], sha: str, pushed_at: str, author: str
+) -> str | None:
+    """Which GATE_FILE_OTHER_FAMILY_APPROVERS agent's latest review up to pushed_at approves sha (None if none does).
+    A dismissed review counts only if the PR's timeline says it was an approval; dismissed_states reads that lazily."""
+    latest: dict[str, dict[str, Any]] = {}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        login = (review.get("user") or {}).get("login")
+        if (
+            login in GATE_FILE_OTHER_FAMILY_APPROVERS
+            and login != author
+            and review.get("author_association") in TRUSTED_REVIEWERS
+            and review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+            and (review.get("submitted_at") or "") <= pushed_at
+        ):
+            latest[login] = review
+    for login, review in sorted(latest.items()):
+        if review.get("commit_id") != sha:
+            continue
+        if review["state"] == "APPROVED" or (review["state"] == "DISMISSED" and dismissed_states().get(review["id"]) == "approved"):
+            return login
+    return None
+
+
+def read_dismissed_states(run: Runner, repo: str, number: int) -> dict[int, str]:
+    """review id -> the state each dismissed review had before its dismissal, from the PR's timeline."""
+    events = run_gh_api(run, f"repos/{repo}/issues/{number}/timeline?per_page=100", paginate=True)
+    return {e["dismissed_review"]["review_id"]: e["dismissed_review"]["state"] for e in events if e.get("event") == "review_dismissed"}
+
+
 def check_nn_tools_push(run: Runner, repo: str, activity: dict[str, Any]) -> tuple[int | None, list[str]]:
     """The PR an nn-tools push went to (None if none), and why GitHub's records don't show it as pull_request_workflow_push's."""
     before, after, branch = activity["before"], activity["after"], activity["ref"].removeprefix("refs/heads/")
@@ -162,6 +200,10 @@ def check_nn_tools_push(run: Runner, repo: str, activity: dict[str, Any]) -> tup
     reviews = run_gh_api(run, f"repos/{repo}/pulls/{pull['number']}/reviews?per_page=100", paginate=True)
     if not has_marker_approval(reviews, before, pull["base"]["ref"]):
         problems.append(f"{REVIEW_APPROVER_LOGIN} never approved {before[:7]} on PR {pull['number']}")
+    dismissed_states = functools.cache(lambda: read_dismissed_states(run, repo, pull["number"]))
+    author = (pull.get("user") or {}).get("login", "")
+    if not find_other_family_approver(reviews, dismissed_states, before, activity["timestamp"], author):
+        problems.append(f"no approval of {before[:7]} from another model family ({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) on PR {pull['number']}")
     return pull["number"], problems
 
 
@@ -216,7 +258,7 @@ def audit_repo_activity(run: Runner, repo: str, logged: set[tuple[str, str, str]
     checked_here: list[str] = []
     seen_here: set[tuple[str, str, str]] = set()
     activities = run_gh_api(
-        run, f"repos/{repo}/activity?per_page=100&time_period=day&actor={NN_TOOLS_ACTOR.replace('[', '%5B').replace(']', '%5D')}", paginate=True
+        run, f"repos/{repo}/activity?per_page=100&time_period={ACTIVITY_PERIOD}&actor={NN_TOOLS_ACTOR.replace('[', '%5B').replace(']', '%5D')}", paginate=True
     )
     for activity in sorted(activities, key=lambda a: a["timestamp"]):
         base = {
@@ -307,7 +349,7 @@ def run_github_workflow_push_audit_cli(
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.maintenance.github_workflow_push_audit",
         description=(
-            "Check the last day of nn-tools activity on GitHub, in every nedsnodes repository, against pull_request_workflow_push's "
+            "Check the last week of nn-tools activity on GitHub, in every nedsnodes repository, against pull_request_workflow_push's "
             "reviewed workflow moves. Exit 0 if nothing is flagged, 1 if anything is, 2 if it could not check."
         ),
         allow_abbrev=False,
