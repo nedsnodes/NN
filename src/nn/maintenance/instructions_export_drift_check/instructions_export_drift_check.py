@@ -21,7 +21,7 @@ the part after the last " — ". An __instructions doc with no copy on either ma
 is listed under "unmapped", so a doc nothing exports is seen rather than silently skipped.
 
 The tool-level instruction files have masters too (NN Agent Instructions §5), each mapped to its copy in
-MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
+MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
 AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the names below. Such a copy holds only the
 doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
 isn't there yet is listed under "unchecked", not as a finding.
@@ -93,7 +93,10 @@ MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "NN ned-box Claude CLAUDE.md__instructions": [("ned-box", ".claude/CLAUDE.md")],
     "NN Mac Claude CLAUDE.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/claude-CLAUDE.md")],
     "NN agy GEMINI.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
-    "NN Mac Codex AGENTS.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md")],
+    "NN Mac Codex AGENTS.md__instructions": [
+        ("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md"),
+        ("ned-box", ".codex/AGENTS.md"),
+    ],
 }
 # the same masters, mapped to the Mac's own files (relative to its home) when the check runs there
 MAC_MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
