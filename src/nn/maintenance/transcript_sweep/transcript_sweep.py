@@ -89,7 +89,7 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
-_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|validate-app-keys)\b")
+_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|codex-review|validate-app-keys)\b")
 # The one shape a command using a gate App may take and still count as a read: the mint running a single gh api GET of
 # a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
 # anything else, a $(...) mint that hands the token on, a key read) is a hard stop.
@@ -103,8 +103,12 @@ _GATE_APP_READ = re.compile(
 )
 # A shell list separator (;, && or ||) outside quotes; a lone & or | stays inside its command.
 _LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""")
-# nn-gdocs entry-post in command position (a path to nn-gdocs and global options allowed before the subcommand).
-_ENTRY_POST_CALL = re.compile(r"(?:^|[;&|(\n])\s*(?:[\w~/.-]*/)?nn-gdocs(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*\s+entry-post\b")
+# An nn-gdocs subcommand whose quoted arguments are doc text, in command position (a path to nn-gdocs or a shell variable
+# holding one, bare or double-quoted, and global options, allowed before the subcommand).
+_GDOCS_TEXT_CALL = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:(?:[\w~/.-]*/)?nn-gdocs|\"?\$\{?\w+\}?\"?)(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*"
+    r"\s+(?:entry-post|edit-replace|edit-insert|edit-append|suggest-replace|suggest-insert|comment|reply)\b"
+)
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
@@ -217,7 +221,7 @@ def strip_heredocs(command: str) -> str:
 
 def _raw_command_lines(command: str) -> list[str]:
     """A command's lines without heredoc bodies or scratchpad message text, each backslash-continued line joined into one."""
-    return _blank_entry_post_text(strip_heredocs(command)).replace("\\\n", " ").splitlines()
+    return _blank_gdocs_text(strip_heredocs(command).replace("\\\n", " ")).splitlines()
 
 
 def _command_lines(command: str) -> list[str]:
@@ -226,18 +230,24 @@ def _command_lines(command: str) -> list[str]:
 
 
 def _blank_unless_run(match: re.Match[str]) -> str:
-    return match.group() if _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
+    text = match.group()
+    return text if _runs_substitution(text) or _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
 
 
-def _blank_entry_post_text(command: str) -> str:
-    """The command with each quoted argument of an nn-gdocs entry-post call blanked, even one spanning lines: it is message text.
+def _runs_substitution(quoted: str) -> bool:
+    """Whether a quoted string is double-quoted and holds $( or a backtick, which the shell runs."""
+    return quoted.startswith('"') and ("$(" in quoted or "`" in quoted)
 
-    A double-quoted argument holding $( or a backtick is kept, since the shell runs that part. The call ends at the first
-    unquoted ;, &, | or newline, so a command chained after it is still checked.
+
+def _blank_gdocs_text(command: str) -> str:
+    """The command with each quoted argument of an nn-gdocs text call (entry-post, edit-replace...) blanked, even one spanning lines: it is doc text.
+
+    A double-quoted argument holding $( or a backtick is kept, since the shell runs that part, and so is a redirect's
+    target. The call ends at the first unquoted ;, &, | or newline, so a command chained after it is still checked.
     """
     out: list[str] = []
     position = 0
-    for match in _ENTRY_POST_CALL.finditer(command):
+    for match in _GDOCS_TEXT_CALL.finditer(command):
         if match.start() < position:
             continue
         out.append(command[position : match.end()])
@@ -246,7 +256,8 @@ def _blank_entry_post_text(command: str) -> str:
             quoted = _QUOTED_ARGUMENT.match(command, position)
             if quoted:
                 text = quoted.group()
-                out.append(text if text.startswith('"') and ("$(" in text or "`" in text) else '""')
+                redirect_target = command[:position].rstrip().endswith((">", "<"))
+                out.append(text if redirect_target or _runs_substitution(text) else '""')
                 position = quoted.end()
             else:
                 out.append(command[position])
@@ -344,11 +355,12 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         if _GUARDED_FILE.search(line) and _writes_file(line):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
-    if "entry-post" not in command:
-        if not edits_worktree_source:
-            found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(command)]
-        if _GUARDED_FILE.search(command) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", command):
-            found.append("settings, keys or schedules written")
+    # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
+    code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
+    if not edits_worktree_source:
+        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(code)]
+    if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
+        found.append("settings, keys or schedules written")
     return sorted(set(found))
 
 

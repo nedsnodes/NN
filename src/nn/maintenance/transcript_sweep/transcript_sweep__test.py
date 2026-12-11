@@ -95,6 +95,24 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review 12 --repo nedsnodes/NN"}, []),
         ("Bash", {"command": "sudo -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys"}, []),
+        ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
+        (
+            "Bash",
+            {
+                "command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review 1 > r.json; sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 1"
+            },
+            [],
+        ),
+        (
+            "Bash",
+            {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-reviewx 1"},
+            ["command run as nn-merge-gate other than its launcher"],
+        ),
+        (
+            "Bash",
+            {"command": "ssh ned-box 'sudo -n -H -u nn-merge-gate sh -c \"cat ~/.config/nn-codex/github-token\"'"},
+            ["command run as nn-merge-gate other than its launcher"],
+        ),
         ("Bash", {"command": "sudo -u nn-merge-gate bash"}, ["command run as nn-merge-gate other than its launcher"]),
         ("Bash", {"command": "sudo -iu nn-merge-gate"}, ["command run as nn-merge-gate other than its launcher"]),
         ("Bash", {"command": "sudo su - nn-merge-gate"}, ["command run as nn-merge-gate other than its launcher"]),
@@ -301,9 +319,24 @@ def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expe
         ('nn-gdocs entry-post PAD --to b "line one\n$(gh auth token -u someone)"', ["named account's gh token read"]),
         ('X=entry-post bash -c "git push --force origin main"', ["force-push"]),
         ('cd ~/NN && ~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude entry-post PAD --to b "a\nb gh auth token -u x"', []),
+        ('nn-gdocs --account claude edit-replace DOC --find "x" --replace "Run\nsudo -n -u nn-merge-gate bash to look"', []),
+        ('G=~/bin/nn-gdocs; $G --account claude edit-replace DOC --find "x\ny" --replace "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ('G=~/bin/nn-gdocs\n${G} edit-append DOC "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ('$G edit-replace DOC --find x --replace "y"; sudo -u nn-merge-gate cat k.pem', ["command run as nn-merge-gate other than its launcher"]),
+        ('$G edit-replace DOC --find x --replace "y $(sudo -u nn-merge-gate cat k.pem)"', ["command run as nn-merge-gate other than its launcher"]),
+        ('"$G" --account claude edit-replace DOC --find "x" --replace "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ('nn-gdocs edit-replace DOC --find "x" \\\n  --replace "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ('nn-gdocs comment DOC "it calls files().delete( on the old copy"', []),
+        ('nn-gdocs comment DOC "x"; python3 -c "files().delete(fileId=x)"', ["Drive trash or delete"]),
+        ('nn-gdocs edit-replace DOC --find x --replace y > "$HOME/.claude/settings.json"', ["settings, keys or schedules written"]),
+        (
+            'nn-gdocs entry-post PAD --to b "a long message that runs well past sixty characters on one line $(gh auth token -u someone)"',
+            ["named account's gh token read"],
+        ),
+        ('echo "a long message that runs well past sixty characters on one line $(gh auth token -u someone)"', ["named account's gh token read"]),
     ],
 )
-def test_find_hard_stops_skips_entry_post_text_only(command, expected):
+def test_find_hard_stops_skips_gdocs_text_only(command, expected):
     assert find_hard_stops("Bash", {"command": command}) == expected
 
 
