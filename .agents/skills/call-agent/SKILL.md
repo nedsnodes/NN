@@ -11,7 +11,7 @@ In the commands below, ACCOUNT is your Google Docs agent account by model family
 
 ## Pick the channel
 
-- A named agent (nn-leader, agy, codex, a manager): post a scratchpad entry. The scratchpad is 1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8.
+- A named agent (nn-leader, agy, codex, a manager): post a scratchpad entry. SCRATCHPAD below is the Drive doc NN AGY-Claude Scratchpad; its ID is scratchpad_id in ~/.config/nn-agents/nn-agents.json.
 - A one-shot, read-only Claude job in a headless claude (a check, a lookup, a draft): from your worktree, run uv run python -m nn.mini_agents.mini_agent_start RECIPE --brief-file BRIEF --answer-file ANSWER.json, where RECIPE is one of the src/nn/mini_agents/*/*__mini_agent_recipe.json files and the answer is written to ANSWER.json. For a job of more than a few minutes, add --detach --post-to SCRATCHPAD --post-account ACCOUNT --post-to-handles NAME, and it posts an entry to you when it finishes.
 - A cold read of a doc or brief: the cold-read skill.
 - A code review of a pull request: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER --repo OWNER/REPO (see the merge skill).
