@@ -110,6 +110,27 @@ def test_an_outcome_line_that_cannot_be_written_still_exits_0_and_says_so(
     assert "was woken, but the outcome could not be added" in capsys.readouterr().err
 
 
+def test_a_failed_wake_write_leaves_the_old_wake_file_whole_and_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wake_file = tmp_path / WAKE_UNDER_HOME / "agy"
+    wake_file.parent.mkdir(parents=True)
+    wake_file.write_text("2026-01-01T00:00:00Z\n")
+
+    def replace_fails(source: str, destination: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(forced_command, "REQUEST_LOG_PATH", tmp_path / LOG_UNDER_HOME)
+    monkeypatch.setattr(forced_command.os, "replace", replace_fails)
+    monkeypatch.setattr(forced_command.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "wake agy")
+    monkeypatch.setattr(sys, "argv", ["forced_command"])
+    assert forced_command.main() == forced_command.EXIT_WAKE_FAILED
+    assert wake_file.read_text() == "2026-01-01T00:00:00Z\n"
+    assert [path.name for path in wake_file.parent.iterdir()] == ["agy"]
+    assert forced_command.WAKE_ACK not in capsys.readouterr().out
+
+
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv is needed to fetch a Python 3.9")
 def test_it_runs_under_the_macs_python_3_9(tmp_path: Path) -> None:
     python39 = subprocess.run(["uv", "python", "find", "3.9"], check=False, capture_output=True, text=True).stdout.strip()

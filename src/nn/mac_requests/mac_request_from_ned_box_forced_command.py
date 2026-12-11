@@ -18,9 +18,12 @@ THE ONE ACCEPTED SHAPE:
 - The verb is exactly `wake`, followed by exactly one word, which must be one
   of WAKE_AGENT_NAMES: `agy` or `nn-leader`. Anything else is refused.
 - The agent's wake file, WAKE_DIRECTORY_UNDER_HOME/<agent> under the Mac's
-  home, is rewritten with the current UTC time, so its modification time
-  changes. The agent's own session waits on that file and reads the
-  scratchpad when it changes. No word of the request reaches the file's
+  home, is replaced with one holding the current UTC time: written to a temp
+  file in the same folder, then moved over it with os.replace, so a failed
+  write leaves the old file whole. The agent's own session waits on that file
+  and reads the scratchpad when it changes. THE READER CONTRACT: a waiter
+  stat-polls the path (its modification time or content) and never watches
+  the file itself (kqueue, fswatch), since each wake is a new file. No word of the request reaches the file's
   contents; the name only picks one of the fixed paths.
 - Once the file is written, stdout carries the line `WAKE_ACK <agent>`, so
   ned-box can tell a real wake from an exit 0 by anything else (an old forced
@@ -34,6 +37,10 @@ user can see what ned-box asked his Mac to do. An accepted request is logged
 before the file is written, and a request that cannot be logged writes
 nothing.
 
+Output is plain text and the exit status below, not NN's usual JSON and 0/1/2
+(NN Tool Writing__runbook §3): this runs under sshd on the Mac's Python 3.9,
+and its caller, nn.mac_requests.mac_agent_wake, is the JSON CLI.
+
 Exit status: 0 woken; 2 refused (even when the refusal could not be logged,
 which stderr then says); 3 an accepted request could not be logged, so nothing
 was written; 6 the wake file could not be written.
@@ -41,6 +48,7 @@ was written; 6 the wake file could not be written.
 
 import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -88,6 +96,22 @@ def append_to_request_log(outcome, request):
     return None
 
 
+def replace_wake_file(wake_file, text):
+    """Write text to a temp file beside wake_file, then move it over wake_file; on failure the old file stays whole."""
+    handle, temp_path = tempfile.mkstemp(prefix=f".{wake_file.name}.", dir=str(wake_file.parent))
+    try:
+        with os.fdopen(handle, "w") as temp:
+            temp.write(text)
+        os.chmod(temp_path, 0o644)
+        os.replace(temp_path, str(wake_file))
+    except BaseException:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
 def main():
     # sshd passes a forced command no arguments, so only a person running it by hand reaches this.
     if sys.argv[1:] in (["--help"], ["-h"]):
@@ -114,7 +138,7 @@ def main():
     wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
     try:
         wake_file.parent.mkdir(parents=True, exist_ok=True)
-        wake_file.write_text(utc_stamp() + "\n")
+        replace_wake_file(wake_file, utc_stamp() + "\n")
     except OSError as error:
         log_error = append_to_request_log("wake-failed", request)
         print(f"{PROGRAM}: {agent} was not woken, because its wake file {wake_file} could not be written: {error}.", file=sys.stderr)
