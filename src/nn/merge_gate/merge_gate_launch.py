@@ -21,7 +21,7 @@ Each run:
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
-     GH_HOST, whatever sudo passes) plus the gate's own claude login, CLAUDE_CODE_OAUTH_TOKEN read from
+     GH_HOST, whatever sudo passes), plus, for review only, the gate's own claude login, CLAUDE_CODE_OAUTH_TOKEN read from
      MERGE_GATE_CLAUDE_TOKEN_FILE (merge_gate_install says how it is made): pull_request_mini_agent_review
      (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
      --app nn-merge, pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
@@ -137,8 +137,9 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     return [*python, "nn.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
-def build_merge_gate_environment(home: Path) -> dict[str, str]:
-    """A clean environment: nothing from the caller (sudo resets it anyway), so no caller token reaches the tools."""
+def build_merge_gate_environment(home: Path, claude_login: bool = False) -> dict[str, str]:
+    """A clean environment: nothing from the caller (sudo resets it anyway), so no caller token reaches the tools.
+    claude_login adds the gate's claude login, which only review needs."""
     environment = {
         "HOME": str(home),
         "USER": MERGE_GATE_USER,
@@ -148,7 +149,7 @@ def build_merge_gate_environment(home: Path) -> dict[str, str]:
         "GIT_TERMINAL_PROMPT": "0",
     }
     token_file = home / MERGE_GATE_CLAUDE_TOKEN_FILE
-    if token_file.is_file():
+    if claude_login and token_file.is_file():
         environment["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text(encoding="utf-8").strip()
     return environment
 
@@ -230,7 +231,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         return 2
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
     try:
-        env = build_merge_gate_environment(home)
+        env = build_merge_gate_environment(home, claude_login=args.subcommand == "review")
     except (OSError, UnicodeDecodeError) as exc:
         print_merge_gate_error(f"couldn't read the gate's claude login {home / MERGE_GATE_CLAUDE_TOKEN_FILE}: {exc}")
         return 2

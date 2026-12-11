@@ -85,8 +85,17 @@ def test_environment_is_clean(tmp_path, monkeypatch):
     run(tmp_path, ["validate-app-keys", "nn-review1"], runner)
     cmd, kwargs = find_tool_call(runner)
     assert cmd[-2:] == ["nn.merge_gate.merge_gate_app_keys_validate", "nn-review1"]
-    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT", "CLAUDE_CODE_OAUTH_TOKEN"}
-    assert kwargs["env"]["HOME"] == str(tmp_path) and kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
+    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert kwargs["env"]["HOME"] == str(tmp_path)
+
+
+@pytest.mark.parametrize(("subcommand", "gets_login"), [("review", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)])
+def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
+    give_the_gate_codex_credentials(tmp_path)
+    runner = FakeRunner()
+    run(tmp_path, [subcommand] + ([] if subcommand == "validate-app-keys" else ["5"]), runner)
+    env = find_tool_call(runner)[1]["env"]
+    assert (env.get("CLAUDE_CODE_OAUTH_TOKEN") == "oauth-token-of-the-gate") is gets_login
 
 
 def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys):

@@ -7,19 +7,19 @@ pull_request_merge counts an nn-codex approval of a PR's head as the other model
 gate files need, so this tool is a gate file itself. It:
   1. Reads the nn-codex token (a fine-grained token of the GitHub user nn-codex) from --token-file, and does
      every GitHub call with it alone.
-  2. Stops if the PR isn't open, or if nn-codex already has a standing review of this head (so a rerun after a
-     failed post posts at most once).
+  2. Stops if the PR isn't open, or if nn-codex already has a standing review of this head against this base
+     branch (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
   3. Runs pull_request_review's codex reviewer on the head commit: codex exec in bwrap, with the home folder
      hidden, a private CODEX_HOME holding only a copy of auth.json, and GitHub's tarball of the head as its only
      tree. It gets the same brief and context pack as nn-review1.
   4. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
-  5. Reads the head again, and posts nothing if it moved. Otherwise it posts APPROVE or REQUEST_CHANGES pinned
-     to the reviewed head, with a marker line naming that head and the verdict.
+  5. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE
+     or REQUEST_CHANGES pinned to the reviewed head, with a marker line naming that head, the base and the verdict.
 
 --dry-run does steps 1 to 5 except the post, and prints the review body it would post.
 
 Output is one JSON object on stdout. output_state approve (exit 0), planned (exit 0, --dry-run),
-request_changes, already_reviewed, not_open, too_large or head_moved (exit 1), or error (exit 2).
+request_changes, already_reviewed, not_open, too_large or head_moved (exit 1; also a changed base), or error (exit 2).
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ PULL_REQUEST_CODEX_REVIEW_TIMEOUT_S = 1800
 PULL_REQUEST_CODEX_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
 PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX = "<!-- pull_request_codex_review sha="
 PULL_REQUEST_CODEX_REVIEW_MARKER_PATTERN = re.compile(
-    re.escape(PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) verdict=(approve|request_changes) -->"
+    re.escape(PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) base=(\S+) verdict=(approve|request_changes) -->"
 )
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "already_reviewed": 1, "not_open": 1, "too_large": 1, "head_moved": 1, "error": 2}
 
@@ -75,6 +75,7 @@ class PullRequestCodexReviewResult:
     repo: str
     number: int
     head_sha: str | None = None
+    base_ref: str | None = None
     changed: bool | None = False  # None: the post failed after GitHub may have saved it
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
@@ -115,16 +116,16 @@ def build_pull_request_codex_review_gh(token: str, run: Callable[..., subprocess
     return gh
 
 
-def parse_pull_request_codex_review_marker(body: str | None) -> tuple[str, str] | None:
-    """(sha, verdict) from the marker on a review body's last line, or None. Only the last line counts, since the
+def parse_pull_request_codex_review_marker(body: str | None) -> tuple[str, str, str] | None:
+    """(sha, base, verdict) from the marker on a review body's last line, or None. Only the last line counts, since the
     tool writes it there after codex's text."""
     lines = (body or "").rstrip().splitlines()
     match = PULL_REQUEST_CODEX_REVIEW_MARKER_PATTERN.fullmatch(lines[-1].strip()) if lines else None
-    return (match[1], match[2]) if match else None
+    return (match[1], match[2], match[3]) if match else None
 
 
-def find_pull_request_codex_review_verdict(reviews: list[dict], head_sha: str) -> str | None:
-    """The verdict of nn-codex's latest standing review of head_sha, or None. Only the user nn-codex's approvals
+def find_pull_request_codex_review_verdict(reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
+    """The verdict of nn-codex's latest standing review of head_sha against base_ref, or None. Only the user nn-codex's approvals
     and change requests count, so a marker quoted anywhere else can't stop the tool from posting."""
     verdict = None
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
@@ -134,12 +135,12 @@ def find_pull_request_codex_review_verdict(reviews: list[dict], head_sha: str) -
         if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
             continue
         marker = parse_pull_request_codex_review_marker(review.get("body"))
-        if marker and marker[0] == head_sha:
-            verdict = marker[1]
+        if marker and marker[:2] == (head_sha, base_ref):
+            verdict = marker[2]
     return verdict
 
 
-def build_pull_request_codex_review_body(answer: dict, head_sha: str, model: str) -> str:
+def build_pull_request_codex_review_body(answer: dict, head_sha: str, base_ref: str, model: str) -> str:
     """The GitHub review body, from the answer's checked fields only. Codex's text is quoted in fenced blocks, so
     it can't forge the marker line or format the page."""
 
@@ -157,12 +158,12 @@ def build_pull_request_codex_review_body(answer: dict, head_sha: str, model: str
         lines += [f"### {severity.capitalize()}", ""]
         for n, finding in enumerate(group, 1):
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
-            lines += [f"{n}. {where.replace('`', '')}", "", quote(finding["summary"]), ""]
+            lines += [f"{n}. {' '.join(where.replace('`', '').split())}", "", quote(finding["summary"]), ""]
     lines.append(
         f"_Read-only review by codex ({model}) on {head_sha[:7]}, posted by {PULL_REQUEST_CODEX_REVIEW_TOOL_NAME} through the merge gate. "
         f"pull_request_merge counts an {PULL_REQUEST_CODEX_REVIEW_GITHUB_LOGIN} approval of the head as the other model family's._"
     )
-    lines.append(f"{PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX}{head_sha} verdict={answer['output_state']} -->")
+    lines.append(f"{PULL_REQUEST_CODEX_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)
 
 
@@ -179,15 +180,18 @@ def review_pull_request_with_codex(
     result = PullRequestCodexReviewResult("error", repo, number)
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     head = result.head_sha = pr["head"]["sha"]
+    base = result.base_ref = pr["base"]["ref"]
     if pr.get("state") != "open":
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so it wasn't reviewed")
         return result
     reviews = [item for page in json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])) for item in page]
-    standing = find_pull_request_codex_review_verdict(reviews, head)
+    standing = find_pull_request_codex_review_verdict(reviews, head, base)
     if standing:
         result.output_state = "already_reviewed"
-        result.reasons.append(f"{PULL_REQUEST_CODEX_REVIEW_GITHUB_LOGIN} already reviewed {head[:7]} ({standing}); push a new commit for a new review")
+        result.reasons.append(
+            f"{PULL_REQUEST_CODEX_REVIEW_GITHUB_LOGIN} already reviewed {head[:7]} against {base} ({standing}); push a new commit for a new review"
+        )
         return result
 
     observed = review(repo, number, reviewers=(PULL_REQUEST_CODEX_REVIEW_REVIEWER,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh)
@@ -211,12 +215,18 @@ def review_pull_request_with_codex(
     if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
         answer["output_state"] = "request_changes"
     result.summary, result.findings = answer["summary"], answer["findings"]
-    body = build_pull_request_codex_review_body(answer, head, PULL_REQUEST_CODEX_REVIEW_REVIEWER.model)
+    body = build_pull_request_codex_review_body(answer, head, base, PULL_REQUEST_CODEX_REVIEW_REVIEWER.model)
 
-    now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))["head"]["sha"]
-    if now != head:
+    now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    if now.get("state") != "open":
+        result.output_state = "not_open"
+        result.reasons.append(f"PR {number} became {now.get('state')} during the review, so nothing was posted")
+        return result
+    if (now["head"]["sha"], now["base"]["ref"]) != (head, base):
         result.output_state = "head_moved"
-        result.reasons.append(f"the head moved from {head[:7]} to {now[:7]} during the review; nothing was posted, so run this again")
+        result.reasons.append(
+            f"the PR moved from {head[:7]} on {base} to {now['head']['sha'][:7]} on {now['base']['ref']} during the review; nothing was posted, so run this again"
+        )
         return result
     if dry_run:
         result.output_state, result.body, result.changed = "planned", body, True
