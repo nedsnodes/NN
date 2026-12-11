@@ -427,7 +427,7 @@ def validate_glossaries(
     report_missing_terms(sources, rows, groups, read, findings)
     passed = not findings.failures
     result: dict[str, Any] = {
-        "output_state": "passed" if passed else "failed",
+        "output_state": "pass" if passed else "fail",
         "system_glossaries": len(sources.system_glossaries),
         "rows": len(rows),
         "terms": len(groups),

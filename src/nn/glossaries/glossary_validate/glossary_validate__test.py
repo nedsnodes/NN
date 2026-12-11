@@ -51,7 +51,7 @@ def test_consistent_copies_pass_and_compile_only_shared_terms(tmp_path, capsys):
     )
     out = tmp_path / "out" / "glossary-body.md"
     code, result = run_cli(tmp_path, capsys, "--compile-to", str(out))
-    assert (code, result["output_state"]) == (1, "failed")  # term name differs: 'Mini-Agents' vs 'mini-agent'
+    assert (code, result["output_state"]) == (1, "fail")  # term name differs: 'Mini-Agents' vs 'mini-agent'
     assert result["failures"][0]["rule"] == "copies_differ"
     assert not out.exists()
 
@@ -63,7 +63,7 @@ def test_consistent_copies_pass_and_compile_only_shared_terms(tmp_path, capsys):
         },
     )
     code, result = run_cli(tmp_path, capsys, "--compile-to", str(out))
-    assert (code, result["output_state"], result["project_terms"], result["changed"]) == (0, "passed", 1, True)
+    assert (code, result["output_state"], result["project_terms"], result["changed"]) == (0, "pass", 1, True)
     body = out.read_text()
     assert "| mini-agent | A short-lived agent that does one step. | mini-agents | Testing, Tools |" in body
     assert "guard" not in body.split("| Term |")[1]
@@ -138,7 +138,7 @@ def test_missing_terms_are_reported_without_failing(tmp_path, capsys):
         docs={"docs/testing-plan.md": "Every guard needs a test.", "docs/tools-plan.md": "No terms here."},
     )
     code, result = run_cli(tmp_path, capsys)
-    assert (code, result["output_state"]) == (0, "passed")
+    assert (code, result["output_state"]) == (0, "pass")
     assert result["missing_terms"] == [{"system": "Testing", "term": "guard", "form_found": "guard", "held_by": ["Tools"]}]
 
 
@@ -199,3 +199,30 @@ def test_form_key_folds_case_and_plurals():
 def test_running_the_module_directly_refuses():
     done = subprocess.run([sys.executable, "-m", "nn.glossaries.glossary_validate.glossary_validate"], check=False, capture_output=True, text=True)
     assert done.returncode == 2 and "Run the package instead" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("doc_map", "run_effect", "expected"),
+    [
+        ({}, None, "has no Google Doc in doc_export_map"),
+        (None, None, "can't read doc_export_map"),
+        ("all", subprocess.TimeoutExpired("nn-gdocs", 120), "TimeoutExpired"),
+        ("all", OSError("no such file"), "OSError"),
+    ],
+)
+def test_drive_inputs_that_cannot_be_read_exit_2(tmp_path, capsys, doc_map, run_effect, expected):
+    write_repo(tmp_path, {"docs/tools__glossary.md": glossary(SHARED)})
+    config = tmp_path / "export.json"
+    paths = ["docs/tools__glossary.md", "docs/tags__glossary.md", "docs/skills-list.md", "docs/weak-names.md"]
+    if doc_map == "all":
+        config.write_text(json.dumps({"doc_export_map": {f"ID{i}": p for i, p in enumerate(paths)}}))
+    elif doc_map is not None:
+        config.write_text(json.dumps({"doc_export_map": doc_map}))
+
+    def raising_run(command, **_):
+        raise run_effect
+
+    code = gv.run_glossary_validate_cli(["--sources", str(tmp_path / "sources.json"), "--source", "drive", "--export-config", str(config)], run=raising_run)
+    result = json.loads(capsys.readouterr().out)
+    assert (code, result["output_state"]) == (2, "error")
+    assert expected in result["reasons"][0]
