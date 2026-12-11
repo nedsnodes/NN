@@ -172,7 +172,10 @@ def push_pull_request_workflows(
     remote_url: str | None = None,
 ) -> PullRequestWorkflowPushResult:
     """Push the PR's staged workflows into place once its head commit would merge; otherwise report why not."""
-    env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
+    # No GIT_* variable of the calling session reaches git: its author and committer identity, config (such as an agent's
+    # credential helper) or GIT_DIR would override this tool's own. build_workflow_commit sets the identity explicitly.
+    inherited = {key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES and not key.startswith("GIT_")}
+    env = {**inherited, "GH_TOKEN": token, "GIT_TERMINAL_PROMPT": "0"}
     result = PullRequestWorkflowPushResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
         pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
