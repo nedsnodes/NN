@@ -1,0 +1,24 @@
+# DRAFT, not installed: a narrowed /etc/sudoers.d/nedlern-nopasswd for the user to rule on (nn-leader, 2026-12-10).
+# Today that file is "nedlern ALL=(ALL) NOPASSWD:ALL", so every agent on ned-box can run anything as root, or as
+# nn-merge-gate, and so reach the gate's App keys. With this file in its place, an agent's sudo -n refuses
+# everything except the rules below. The user keeps full sudo with a password (nedlern is in the sudo group).
+#
+# NN's named agents need no other password-free command: the merge gate's launcher rule lives in
+# /etc/sudoers.d/nn-merge-gate and stays. merge_gate_install (rare, run as root) becomes a step the user runs
+# with a password, because allowing it here would let any agent run its own Python as root.
+#
+# The rules below cover the read-only checks that the other agents on ned-box (under ~/agents, which also run
+# as nedlern) ran with sudo. Each names its exact command and arguments, so none can be stretched into a shell.
+# journalctl needs no rule: nedlern is in the adm group, which reads the journal.
+#
+# Not covered, so these would need the user's password: apt installs, systemctl daemon-reload, swapon, and any
+# timeshift or btrfs command that changes something.
+#
+# This file alone does not isolate the gate: nedlern is also in the docker group, which is root-equivalent
+# (docker run -v /:/host). Full isolation also needs nedlern removed from that group.
+
+Cmnd_Alias NEDLERN_READ_ONLY_CHECKS = /usr/sbin/ufw status, /usr/sbin/ufw status verbose, \
+    /usr/bin/timeshift --list, /usr/bin/btrfs subvolume list /, \
+    /usr/bin/cat /etc/timeshift/timeshift.json
+
+nedlern ALL=(root) NOPASSWD: NEDLERN_READ_ONLY_CHECKS
