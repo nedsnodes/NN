@@ -71,8 +71,10 @@ MINI_AGENT_SCRUBBED_ENV_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTER
 CLAUDE_READ_ONLY_TOOL_NAMES = frozenset({"Read", "Grep", "Glob"})
 # Never readable by a mini-agent, on top of --restricted keeping file tools in its cwd: credentials and keys (the merge
 # gate's App keys among them). A reviewer reads attacker-controlled PR text and its answer is posted on GitHub.
+# /proc is denied too: /proc/self/environ and /proc/PID/environ hold the environment, and in the merge gate that
+# includes the reviewer's own claude login (CLAUDE_CODE_OAUTH_TOKEN).
 # In Claude Code's rules ~/ is the home folder and // an absolute path (a single / is relative to the project).
-MINI_AGENT_DENIED_PATHS = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.local/share/**", "//root/**", "//etc/**")
+MINI_AGENT_DENIED_PATHS = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.local/share/**", "//root/**", "//etc/**", "//proc/**")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
