@@ -224,6 +224,19 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
     return parsed
 
 
+def check_token_filters(repositories: Sequence[str] | None, permissions: dict[str, str] | None) -> None:
+    """Refuse an empty repositories list or permissions mapping: GitHub reads a missing filter as the App's full scope,
+    so an empty one, which a caller meant as "nothing", would otherwise mint the widest token. None means no filter."""
+    if repositories is not None and not list(repositories):
+        raise GitHubTokenMintError(
+            "an empty repositories list would mint a token for every repository the App is installed on; pass None for that, or name the repositories"
+        )
+    if permissions is not None and not permissions:
+        raise GitHubTokenMintError(
+            "an empty permissions mapping would mint a token with all of the App's permissions; pass None for that, or name the permissions"
+        )
+
+
 def mint_github_token(
     role: str,
     repositories: Sequence[str] | None = None,
@@ -235,6 +248,7 @@ def mint_github_token(
     clock: Callable[[], float] = time.time,
 ) -> GitHubToken:
     """Mint a one-hour installation token for ROLE's App, narrowed to repositories and permissions when given."""
+    check_token_filters(repositories, permissions)
     app = read_github_app(role, app_folder)
     jwt = sign_github_app_jwt(app, clock(), run)
     installation = call_github_api("GET", f"/orgs/{GITHUB_ORGANIZATION}/installation", jwt, open_url, None, role)
@@ -325,6 +339,7 @@ def mint_cached_github_token(
     once both mint and the last write wins, which is harmless. A cache that can't be written is an error, so a caller
     never mints on every call without knowing.
     """
+    check_token_filters(repositories, permissions)  # before the cache, so an empty filter never reuses a full-scope token
     request = describe_token_request(role, repositories, permissions)
     cached = read_cached_github_token(cache_path, request, clock())
     if cached is not None:
