@@ -85,8 +85,17 @@ def test_environment_is_clean(tmp_path, monkeypatch):
     run(tmp_path, ["validate-app-keys", "nn-review1"], runner)
     cmd, kwargs = find_tool_call(runner)
     assert cmd[-2:] == ["nn.merge_gate.merge_gate_app_keys_validate", "nn-review1"]
-    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT", "CLAUDE_CODE_OAUTH_TOKEN"}
-    assert kwargs["env"]["HOME"] == str(tmp_path) and kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
+    assert set(kwargs["env"]) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert kwargs["env"]["HOME"] == str(tmp_path)
+
+
+@pytest.mark.parametrize(("subcommand", "gets_login"), [("review", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)])
+def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
+    give_the_gate_codex_credentials(tmp_path)
+    runner = FakeRunner()
+    run(tmp_path, [subcommand] + ([] if subcommand == "validate-app-keys" else ["5"]), runner)
+    env = find_tool_call(runner)[1]["env"]
+    assert (env.get("CLAUDE_CODE_OAUTH_TOKEN") == "oauth-token-of-the-gate") is gets_login
 
 
 def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys):
@@ -295,3 +304,44 @@ def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypat
     worktree = find_tool_call(runner)[1]["cwd"]
     assert worktree != leftover and worktree.parent == tmp_path / "runs" and worktree.name.startswith("run-")
     assert (leftover / "stale.txt").exists()
+
+
+def give_the_gate_codex_credentials(home: Path, token: bool = True, login: bool = True) -> None:
+    for wanted, path in ((token, launch.MERGE_GATE_CODEX_TOKEN_FILE), (login, Path(".codex") / "auth.json")):
+        if wanted:
+            (home / path).parent.mkdir(parents=True, exist_ok=True)
+            (home / path).write_text("secret\n")
+
+
+def test_codex_review_runs_main_codex_review_tool_with_the_gates_nn_codex_token(tmp_path):
+    give_the_gate_codex_credentials(tmp_path)
+    runner = FakeRunner(tool_exit=1)
+    assert run(tmp_path, ["codex-review", "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
+    cmd, kwargs = find_tool_call(runner)
+    assert cmd[cmd.index("-m") + 1 :] == [
+        "nn.pull_requests.pull_request_codex_review",
+        "9",
+        "--repo",
+        "nedsnodes/nn-gdocs",
+        "--token-file",
+        str(tmp_path / launch.MERGE_GATE_CODEX_TOKEN_FILE),
+        "--dry-run",
+    ]
+    assert kwargs["timeout"] == launch.MERGE_GATE_TIMEOUT_S["codex-review"]
+    assert "GH_TOKEN" not in kwargs["env"] and not any("secret" in value for value in kwargs["env"].values())
+    assert not any("ls-tree" in c for c, _ in runner.calls)
+
+
+@pytest.mark.parametrize(("token", "login", "missing"), [(False, True, "github-token"), (True, False, "auth.json"), (False, False, "github-token")])
+def test_codex_review_without_the_token_or_the_gates_codex_login_runs_nothing(tmp_path, capsys, token, login, missing):
+    give_the_gate_codex_credentials(tmp_path, token=token, login=login)
+    runner = FakeRunner()
+    assert run(tmp_path, ["codex-review", "9"], runner) == 2
+    assert runner.calls == []
+    reason = json.loads(capsys.readouterr().out)["reasons"][0]
+    assert "can't review as nn-codex yet" in reason and missing in reason
+
+
+def test_codex_review_takes_its_own_lock_apart_from_review(tmp_path):
+    args = launch.build_merge_gate_parser().parse_args(["codex-review", "9"])
+    assert launch.build_merge_gate_lock_name(args) == "codex-review-nedsnodes-NN-9"
