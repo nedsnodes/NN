@@ -69,6 +69,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
 from nn.named_agents.named_agent_start import (
     NAMED_AGENT_START_MODULE,
     NamedAgentAlreadyRunningError,
@@ -279,6 +280,10 @@ def load_named_agent_resume_daemon_config(
             name = check_named_agent_start_argument(raw_name.strip())
         except ValueError as exc:
             raise NamedAgentResumeDaemonError(f"Config file {path}: invalid mac_agents name {raw_name!r}: {exc}") from exc
+        if name not in WAKE_AGENT_NAMES:
+            raise NamedAgentResumeDaemonError(
+                f"Config file {path}: mac_agents name {name!r} is not one the Mac's forced command wakes ({', '.join(WAKE_AGENT_NAMES)}, spelled exactly)."
+            )
         if name.lower() in seen_lower:
             raise NamedAgentResumeDaemonError(f"Config file {path}: mac_agents name {name!r} is already listed, in agents or mac_agents.")
         seen_lower[name.lower()] = name
@@ -608,13 +613,18 @@ def wake_mac_agent_over_ssh(name: str, *, run: ResumeDaemonCommandRunner = subpr
         raise MacAgentWakeError(f"couldn't run {MAC_AGENT_WAKE_MODULE} for {name}: {type(exc).__name__}: {exc}", retry=True) from exc
     if done.returncode == 0:
         return
-    detail = " ".join((done.stderr or "").split()) or "no stderr"
     # Only a refusal mac_agent_wake itself reports is final; an exit 1 from Python (an import error) sent nothing.
     try:
-        state = json.loads(done.stdout or "").get("output_state")
-    except (ValueError, AttributeError):
-        state = None
-    refused = done.returncode == _MAC_AGENT_WAKE_REFUSED_EXIT and state == "refused"
+        result = json.loads(done.stdout or "")
+    except ValueError:
+        result = None
+    result = result if isinstance(result, dict) else {}
+    reasons = result.get("reasons")
+    if isinstance(reasons, list) and reasons:
+        detail = " ".join(" ".join(str(reason).split()) for reason in reasons)
+    else:
+        detail = " ".join((done.stderr or "").split()) or "no output"
+    refused = done.returncode == _MAC_AGENT_WAKE_REFUSED_EXIT and result.get("output_state") == "refused"
     raise MacAgentWakeError(f"{MAC_AGENT_WAKE_MODULE} {name} exited {done.returncode}: {detail}", retry=not refused)
 
 
@@ -783,6 +793,12 @@ def run_named_agent_resume_daemon(
             if not state.pending_wakes:
                 return False
 
+            # Mac wakes first, and apart from tmux: a tmux failure here must not hold up a wake on the Mac.
+            for agent_name in [name for name in state.pending_wakes if name in config.mac_agents]:
+                emitted_any = _wake_mac_agent(agent_name, state.pending_wakes[agent_name], now_ts) or emitted_any
+            if not any(name not in config.mac_agents for name in state.pending_wakes):
+                return emitted_any
+
             # Count currently live managed sessions once, then increment as we start agents sequentially.
             live_sessions: set[str] = set()
             for agent_name in sorted(config.agents):
@@ -794,7 +810,6 @@ def run_named_agent_resume_daemon(
             for agent_name in list(state.pending_wakes):
                 trigger_header = state.pending_wakes[agent_name]
                 if agent_name in config.mac_agents:
-                    emitted_any = _wake_mac_agent(agent_name, trigger_header, now_ts) or emitted_any
                     continue
                 spec = config.agents.get(agent_name)
                 if spec is None:

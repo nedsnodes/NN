@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -841,8 +842,10 @@ def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, m
         ("agy", "must be a list"),
         ([1], "must be a list"),
         (["bad name!"], "invalid mac_agents name"),
-        (["Tools-Manager"], "already listed"),
-        (["agy", "AGY"], "already listed"),
+        (["Tools-Manager"], "not one the Mac.s forced command wakes"),
+        (["agy", "agy"], "already listed"),
+        (["AGY"], "not one the Mac's forced command wakes"),
+        (["codex"], "not one the Mac's forced command wakes"),
     ]:
         cfg_path.write_text(json.dumps({**base, "mac_agents": mac_agents}), encoding="utf-8")
         with pytest.raises(NamedAgentResumeDaemonError, match=match):
@@ -1057,3 +1060,56 @@ def test_park_and_daemon_alerts_naming_a_mac_agent_wake_no_one(tmp_path: Path) -
     woken: list[str] = []
     rc, events, _ = _drive_daemon([MAC_INIT, alerts_only], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=woken.append)
     assert rc == 0 and woken == [] and not [e for e in events if e["kind"] in ("woke", "wake_failed")]
+
+
+class _BrokenTmux(_FakeTmuxRunner):
+    def __call__(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if cmd[:2] == ["tmux", "has-session"]:
+            raise subprocess.TimeoutExpired(cmd, 60)
+        return super().__call__(cmd, **kwargs)
+
+
+def test_a_broken_tmux_does_not_hold_up_a_wake_on_the_mac(tmp_path: Path) -> None:
+    cfg = _mac_config(["tools-manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    only_mac = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → agy] Only for agy.\n"
+    woken: list[str] = []
+    rc, events, _ = _drive_daemon([MAC_INIT, only_mac], config=cfg, paths=paths, tmux=_BrokenTmux(), wake_mac=woken.append)
+    assert rc == 0 and woken == ["agy"]
+    assert [(e["kind"], e["agent"]) for e in events if e.get("machine") == "mac"] == [("woke", "agy")]
+
+
+def test_the_alert_carries_mac_agent_wakes_json_reasons_over_its_stderr() -> None:
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(cmd, 1, json.dumps({"output_state": "refused", "reasons": ["The Mac refused:  wake  agy"]}), "")
+
+    with pytest.raises(mod.MacAgentWakeError, match="The Mac refused: wake agy") as caught:
+        mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
+    assert caught.value.retry is False
+
+
+@pytest.mark.parametrize(
+    ("ssh_body", "retry"),
+    [
+        ("echo 'mac-request-from-ned-box-forced-command: nothing was done, because x.' >&2; exit 2", False),
+        ("echo 'ssh: connect to host: No route to host' >&2; exit 255", True),
+    ],
+)
+def test_the_real_mac_agent_wake_cli_drives_the_daemons_drop_or_retry(tmp_path: Path, ssh_body: str, retry: bool) -> None:
+    """A round trip through the real CLI, with only ssh stubbed: its refusal must drop the wake, its outage keep it."""
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id_ed25519_mac_side_action").write_text("a private key\n")
+    (home / ".config" / "nn-agents").mkdir(parents=True)
+    (home / ".config" / "nn-agents" / "nn-agents.json").write_text(json.dumps({"mac_ssh_destination": "login@mac.example"}))
+    stub = tmp_path / "ssh-stub"
+    stub.write_text(f"#!/bin/sh\n{ssh_body}\n")
+    stub.chmod(0o755)
+    env = {**os.environ, "HOME": str(home), "NN_MAC_SSH_PROGRAM": str(stub)}
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        return subprocess.run(cmd, env=env, **kwargs)  # noqa: PLW1510 - the daemon passes check=False
+
+    with pytest.raises(mod.MacAgentWakeError) as caught:
+        mod.wake_mac_agent_over_ssh("agy", run=run)
+    assert caught.value.retry is retry
