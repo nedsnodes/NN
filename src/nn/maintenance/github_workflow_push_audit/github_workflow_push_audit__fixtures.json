@@ -1,0 +1,107 @@
+{
+ "commits": {
+  "nedsnodes/NN@0326f423a2cf2ec2c23e0da590bcd821e915f6de": {
+   "parents": [
+    "effbd4c270348f5d863c25f57206f49b00d55349"
+   ],
+   "tree": "b2fb2bd4e9268dc99491e4b97ae6b6197dc94fcd",
+   "blobs": {
+    ".github/workflows-staged/ci.yml": "38a5d35268d5a6b710d12a0cd01bedb1b455c3fb",
+    ".github/workflows/ci.yml": "606a7b257dcae99acc6f13221e0309fd223fc9e3",
+    ".agents/skills/cold-read/SKILL.md": "525431399e862c26d774d5b07edeeed4eda31c4c",
+    ".agents/skills/merge/SKILL.md": "fe02b40d62960b6170ba9451bf420baab00258a0",
+    ".claude/settings.json": "3d6dabe4af63d5b537237efc87f536442356e3c7"
+   }
+  },
+  "nedsnodes/NN@35496ae21802269ca1792276d61bd36a8411f6b6": {
+   "parents": [
+    "0326f423a2cf2ec2c23e0da590bcd821e915f6de"
+   ],
+   "tree": "1e6c55dd43234e20234e769abc6d80c38198653d",
+   "blobs": {
+    ".github/workflows/ci.yml": "38a5d35268d5a6b710d12a0cd01bedb1b455c3fb",
+    ".agents/skills/cold-read/SKILL.md": "525431399e862c26d774d5b07edeeed4eda31c4c",
+    ".agents/skills/merge/SKILL.md": "fe02b40d62960b6170ba9451bf420baab00258a0",
+    ".claude/settings.json": "3d6dabe4af63d5b537237efc87f536442356e3c7"
+   }
+  },
+  "nedsnodes/nn-gdocs@7f9c9876ead833f199e208805b4b0357d69a629f": {
+   "parents": [
+    "3e929de76464700cdd0ed10656ae3987a08ee862"
+   ],
+   "tree": "80d3351699d4e15cccde03c220a9110abb762238",
+   "blobs": {
+    ".github/workflows-staged/ci.yml": "606a7b257dcae99acc6f13221e0309fd223fc9e3",
+    ".gitignore": "00acb4fbeb8fb77a08c71be61b16d57b6e3b815c",
+    "README.md": "c4d698cd2573c07349127f8baec303490b2501d8",
+    "pyproject.toml": "91c68a1a7fe34e65d990d277dd47b81c240b7700"
+   }
+  },
+  "nedsnodes/nn-gdocs@a717baf573a5c4ce631ef6c17282b7a1275e4fb2": {
+   "parents": [
+    "7f9c9876ead833f199e208805b4b0357d69a629f"
+   ],
+   "tree": "d07ad4c89e6fef57b201e90cc43011063cd182f8",
+   "blobs": {
+    ".github/workflows/ci.yml": "606a7b257dcae99acc6f13221e0309fd223fc9e3",
+    ".gitignore": "00acb4fbeb8fb77a08c71be61b16d57b6e3b815c",
+    "README.md": "c4d698cd2573c07349127f8baec303490b2501d8",
+    "pyproject.toml": "91c68a1a7fe34e65d990d277dd47b81c240b7700"
+   }
+  }
+ },
+ "activity": {
+  "nedsnodes/NN": [
+   {
+    "activity_type": "push",
+    "after": "35496ae21802269ca1792276d61bd36a8411f6b6",
+    "before": "0326f423a2cf2ec2c23e0da590bcd821e915f6de",
+    "id": 54140607527,
+    "ref": "refs/heads/code-review-manager/workflow-push",
+    "timestamp": "2026-12-10T23:39:52Z"
+   },
+   {
+    "activity_type": "branch_deletion",
+    "after": "0000000000000000000000000000000000000000",
+    "before": "313a10a889dc4ceefb94923475204cd45f5d75b2",
+    "id": 54139309742,
+    "ref": "refs/heads/code-review-manager/wf-test-base",
+    "timestamp": "2026-12-10T23:27:26Z"
+   },
+   {
+    "activity_type": "branch_deletion",
+    "after": "0000000000000000000000000000000000000000",
+    "before": "40167b019c4bf6cdda946f27e76837e3d4287f13",
+    "id": 54139307033,
+    "ref": "refs/heads/code-review-manager/wf-test-head",
+    "timestamp": "2026-12-10T23:27:25Z"
+   },
+   {
+    "activity_type": "branch_creation",
+    "after": "40167b019c4bf6cdda946f27e76837e3d4287f13",
+    "before": "0000000000000000000000000000000000000000",
+    "id": 54139270922,
+    "ref": "refs/heads/code-review-manager/wf-test-head",
+    "timestamp": "2026-12-10T23:27:04Z"
+   },
+   {
+    "activity_type": "branch_creation",
+    "after": "ce58c526f9d7489efac679e8465b646f68a5ed3f",
+    "before": "0000000000000000000000000000000000000000",
+    "id": 54139270379,
+    "ref": "refs/heads/code-review-manager/wf-test-base",
+    "timestamp": "2026-12-10T23:27:04Z"
+   }
+  ],
+  "nedsnodes/nn-gdocs": [
+   {
+    "activity_type": "push",
+    "after": "a717baf573a5c4ce631ef6c17282b7a1275e4fb2",
+    "before": "7f9c9876ead833f199e208805b4b0357d69a629f",
+    "id": 54141125795,
+    "ref": "refs/heads/code-review-manager/ci",
+    "timestamp": "2026-12-10T23:44:56Z"
+   }
+  ]
+ }
+}
