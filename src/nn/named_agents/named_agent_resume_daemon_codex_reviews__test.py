@@ -24,6 +24,7 @@ class FakeProcess:
         self.killed = False
         self.terminated = False
         self.ignores_term = False
+        self.waits_after_kill = 0
 
     def finish(self) -> None:
         if self.output is not None:
@@ -40,6 +41,7 @@ class FakeProcess:
         self.killed = True
 
     def wait(self, timeout: float | None = None) -> int:
+        self.waits_after_kill += self.killed
         if self.ignores_term and not self.killed:
             raise subprocess.TimeoutExpired("sudo", timeout or 0)
         return -15
@@ -252,7 +254,7 @@ def test_a_review_that_ignores_sigterm_is_killed_without_raising():
     harness.reviews.tick(1000.0)
     harness.processes[0].ignores_term = True
     harness.reviews.tick(1000.0 + codex.CODEX_REVIEW_TIMEOUT_S)
-    assert harness.processes[0].killed and harness.queue[0].attempts == 1
+    assert harness.processes[0].killed and harness.processes[0].waits_after_kill == 1 and harness.queue[0].attempts == 1
 
 
 def test_the_persisted_queue_round_trips_and_bad_shapes_are_refused():
@@ -266,6 +268,8 @@ def test_the_persisted_queue_round_trips_and_bad_shapes_are_refused():
         [{**good, "extra": 1}],
         [{**good, "requester": ""}],
         [{**good, "also_notify": [""]}],
+        [{**good, "number": 0}],
+        [{**good, "retry_at": float("nan")}],
     ):
         with pytest.raises((TypeError, ValueError)):
             codex.load_codex_review_requests(bad)
@@ -275,3 +279,36 @@ def test_fresh_entries_carry_their_text_and_skip_seen_headers():
     text = f"{HEADER} old\n[2026-12-11 13:05 PST — agy → codex] review PR 2"
     fresh = codex.find_fresh_scratchpad_entries(text, Counter({HEADER: 1}))
     assert [e.text for e in fresh] == ["[2026-12-11 13:05 PST — agy → codex] review PR 2"]
+
+
+def test_more_than_three_recipients_are_told_in_posts_of_three():
+    harness = Harness([("approve", 0)])
+    senders = ["a1", "a2", "a3", "a4"]
+    harness.reviews.queue_from_entries([entry("PR 1", header=f"[2026-12-11 13:0{i} PST — {name} → codex]") for i, name in enumerate(senders)])
+    harness.run_one(1000.0)
+    assert [to for to, _ in harness.posts] == ["a1,a2,a3", "a4"]
+
+
+def test_a_start_and_a_final_answer_are_each_saved_at_once():
+    harness = Harness([("approve", 0)])
+    harness.reviews.queue_from_entries([entry("PR 1")])
+    saves = harness.saves
+    harness.reviews.tick(1000.0)
+    assert harness.saves == saves + 1 and harness.queue[0].attempts == 1 and harness.timestamps == [1000.0]
+    harness.processes[0].finish()
+    harness.reviews.tick(1060.0)
+    assert harness.saves == saves + 2 and harness.queue == []
+
+
+def test_a_second_cap_outage_after_the_window_clears_alerts_again():
+    harness = Harness([("approve", 0)])
+    harness.timestamps.extend([1000.0] * codex.CODEX_REVIEW_MAX_PER_DAY)
+    harness.reviews.queue_from_entries([entry("PR 1")])
+    harness.reviews.tick(2000.0)
+    assert len(harness.alerts) == 1
+    harness.reviews.queue_from_entries([entry("PR 2", header="[2026-12-11 14:00 PST — agy → codex]")])
+    harness.run_one(1000.0 + 86400.0)  # window cleared: PR 2 runs and the alert flag resets
+    harness.timestamps[:] = [90000.0] * codex.CODEX_REVIEW_MAX_PER_DAY
+    harness.reviews.queue_from_entries([entry("PR 3", header="[2026-12-11 15:00 PST — agy → codex]")])
+    harness.reviews.tick(90100.0)
+    assert len(harness.alerts) == 2

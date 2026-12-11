@@ -814,10 +814,11 @@ def run_named_agent_resume_daemon(
         else:
             fresh_on_startup = _extract_new_entries(init_entries, state.seen_header_counts)
             startup_candidates = _collect_wake_candidates(fresh_on_startup, wakeable_by_lower)
-            if codex is not None:
-                codex.queue_from_entries(find_fresh_scratchpad_entries(init_text, state.seen_header_counts))
+            startup_codex_entries = find_fresh_scratchpad_entries(init_text, state.seen_header_counts)
             state.seen_header_counts = Counter(e.header for e in init_entries)
             state.pending_wakes.update(startup_candidates)
+            if codex is not None:  # after the counts move on, so its save stores them too
+                codex.queue_from_entries(startup_codex_entries)
 
         def _wake_mac_agent(agent_name: str, trigger_header: str, now_ts: float) -> bool:
             """Wake one Mac agent, keeping the wake pending for a retry when the Mac can't be reached; return whether it emitted."""
@@ -1175,14 +1176,15 @@ def run_named_agent_resume_daemon(
                 text = read_scratchpad()
                 entries = parse_scratchpad_addressed_entries(text)
                 fresh = _extract_new_entries(entries, state.seen_header_counts)
-                if codex is not None:
-                    codex.queue_from_entries(find_fresh_scratchpad_entries(text, state.seen_header_counts))
+                codex_entries = find_fresh_scratchpad_entries(text, state.seen_header_counts) if codex is not None else []
                 new_candidates = _collect_wake_candidates(fresh, wakeable_by_lower)
                 new_counts = Counter(e.header for e in entries)
                 counts_changed = new_counts != state.seen_header_counts
                 state.seen_header_counts = new_counts
                 prev_pending = dict(state.pending_wakes)
                 state.pending_wakes.update(new_candidates)
+                if codex is not None:  # after the counts move on, so its save stores them too
+                    codex.queue_from_entries(codex_entries)
                 emitted_this_tick = _process_pending_wakes(now_ts)
                 if codex is not None:
                     codex.tick(wall_time())

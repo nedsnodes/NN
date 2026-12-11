@@ -1297,7 +1297,11 @@ def test_codex_review_config_and_state_are_checked(tmp_path: Path) -> None:
     good = {"version": 1, "scratchpad_id": "DOC", "codex_reviews": [], "codex_review_timestamps": [1.0]}
     state_file.write_text(json.dumps(good))
     assert mod._load_resume_daemon_state(state_file, "DOC").codex_review_timestamps == [1.0]
-    for bad in ({**good, "codex_reviews": [{"repo": "evil/x"}]}, {**good, "codex_review_timestamps": ["x"]}):
+    for bad in (
+        {**good, "codex_reviews": [{"repo": "evil/x"}]},
+        {**good, "codex_review_timestamps": ["x"]},
+        {**good, "codex_review_timestamps": [float("nan")]},
+    ):
         state_file.write_text(json.dumps(bad))
         with pytest.raises(NamedAgentResumeDaemonError, match="Corrupt state file"):
             mod._load_resume_daemon_state(state_file, "DOC")
@@ -1315,3 +1319,32 @@ def test_the_scratchpad_poster_posts_as_its_sender_and_raises_on_failure() -> No
     assert calls[0] == ["nn-gdocs", "--account", "claude", "entry-post", "DOC", "--from", "codex-review", "--to", "agy", "line one line two"]
     with pytest.raises(NamedAgentResumeDaemonError, match="quota"):
         post("agy", "again")
+
+
+def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_startup(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
+    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    asked = base + "\n[2026-12-11 12:01 PST — agy → codex] review PR 9"
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps({"version": 1, "scratchpad_id": "DOC_SCRATCHPAD", "seen_header_counts": {"[2026-12-11 12:00 PST — nn-leader → agent-ops-manager]": 1}})
+    )
+    commands: list[list[str]] = []
+    posts: list[tuple[str, str]] = []
+
+    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
+        commands.append(command)
+        return _FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve", "review_url": "https://github.com/r/9"}))
+
+    _drive_daemon(
+        [asked, asked, asked, asked],
+        config=_codex_config(["agent-ops-manager"]),
+        paths=paths,
+        tmux=_FakeTmuxRunner({"agent-ops-manager"}),
+        state_file=state_file,
+        post_codex_review=lambda to, text: posts.append((to, text)),
+        spawn_codex_review_process=spawn,
+    )
+    assert [c[6] for c in commands] == ["9"] and posts[0][0] == "agy"
+    saved = json.loads(state_file.read_text())
+    assert saved["codex_reviews"] == [] and saved["seen_header_counts"]["[2026-12-11 12:01 PST — agy → codex]"] == 1

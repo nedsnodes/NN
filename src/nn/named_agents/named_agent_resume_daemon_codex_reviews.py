@@ -17,6 +17,7 @@ pull_request_codex_review stops at a head nn-codex already reviewed. At most COD
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -36,6 +37,7 @@ CODEX_REVIEW_MAX_ATTEMPTS = 3
 CODEX_REVIEW_RETRY_S = 300.0
 CODEX_REVIEW_TIMEOUT_S = 1200.0
 CODEX_REVIEW_STOP_WAIT_S = 30.0
+CODEX_REVIEW_MAX_RECIPIENTS_PER_POST = 3  # nn-gdocs entry-post refuses more without --all-must-act
 CODEX_REVIEW_FINAL_STATES = frozenset({"approve", "request_changes", "already_reviewed", "not_open", "too_large"})
 _ONE_DAY_S = 86400.0
 
@@ -70,11 +72,14 @@ def load_codex_review_requests(raw: Any) -> list[CodexReviewRequest]:
         ok = (
             item["repo"] in CODEX_REVIEW_REPOS.values()
             and all(isinstance(item[key], str) and item[key] for key in ("requester", "header"))
-            and all(isinstance(item[key], int) and not isinstance(item[key], bool) and item[key] >= 0 for key in ("number", "attempts"))
+            and all(isinstance(item[key], int) and not isinstance(item[key], bool) for key in ("number", "attempts"))
+            and item["number"] > 0
+            and item["attempts"] >= 0
             and isinstance(item["also_notify"], list)
             and all(isinstance(name, str) and name for name in item["also_notify"])
             and isinstance(item["retry_at"], (int, float))
             and not isinstance(item["retry_at"], bool)
+            and math.isfinite(item["retry_at"])
         )
         if not ok:
             raise ValueError(f"codex_reviews item {item!r} has a bad value")
@@ -134,7 +139,8 @@ def stop_codex_review_process(process: CodexReviewProcess) -> None:
     except (OSError, subprocess.TimeoutExpired):
         try:
             process.kill()
-        except OSError:
+            process.wait(timeout=5)  # reap it, so no zombie is left
+        except (OSError, subprocess.TimeoutExpired):
             pass
 
 
@@ -326,11 +332,13 @@ class CodexReviews:
                 "state": state,
             }
         )
-        recipients = ",".join([request.requester, *request.also_notify])
-        try:
-            self._post(recipients, " ".join(message.split()))
-        except Exception as exc:  # noqa: BLE001 - a failed report must not stop the daemon; nn-leader hears of it
-            self._alert("Resume daemon couldn't post a codex review result", f"to {recipients}: {' '.join(str(exc).split())}; result was: {message}")
+        everyone = [request.requester, *request.also_notify]
+        for start in range(0, len(everyone), CODEX_REVIEW_MAX_RECIPIENTS_PER_POST):
+            recipients = ",".join(everyone[start : start + CODEX_REVIEW_MAX_RECIPIENTS_PER_POST])
+            try:
+                self._post(recipients, " ".join(message.split()))
+            except Exception as exc:  # noqa: BLE001 - a failed report must not stop the daemon; nn-leader hears of it
+                self._alert("Resume daemon couldn't post a codex review result", f"to {recipients}: {' '.join(str(exc).split())}; result was: {message}")
 
     def stop(self) -> None:
         """Stop the running review when the daemon exits; the request stays queued, so the next daemon reruns it."""
