@@ -119,7 +119,7 @@ def test_an_entry_to_codex_queues_each_pr_once_and_others_queue_nothing():
             entry("no number here", header="[2026-12-11 13:07 PST — agy → codex]"),
         ]
     )
-    assert [(r.repo, r.number, r.requester) for r in harness.queue] == [("nedsnodes/NN", 151, "agent-ops-manager")]
+    assert [(r.repo, r.number, r.requester, r.also_notify) for r in harness.queue] == [("nedsnodes/NN", 151, "agent-ops-manager", ["nn-leader"])]
     assert harness.saves == 1
     assert [e["kind"] for e in harness.events] == ["codex_review_queued", "codex_review_skipped"]
 
@@ -155,6 +155,13 @@ def test_a_retryable_answer_waits_and_retries_then_gives_up_with_an_alert(answer
     ((to, text),) = harness.posts
     assert to == "agent-ops-manager" and ": failed." in text and f"gave up after {codex.CODEX_REVIEW_MAX_ATTEMPTS} runs" in text
     assert len(harness.alerts) == 1
+
+
+def test_every_sender_who_asked_for_the_pr_hears_the_outcome():
+    harness = Harness([("approve", 0)])
+    harness.reviews.queue_from_entries([entry("PR 1"), entry("PR 1", header="[2026-12-11 13:01 PST — agy → codex]")])
+    harness.run_one(1000.0)
+    assert [to for to, _ in harness.posts] == ["agent-ops-manager,agy"]
 
 
 def test_a_review_past_the_timeout_is_killed_and_retried():
@@ -249,10 +256,17 @@ def test_a_review_that_ignores_sigterm_is_killed_without_raising():
 
 
 def test_the_persisted_queue_round_trips_and_bad_shapes_are_refused():
-    request = codex.CodexReviewRequest("nedsnodes/NN", 151, "agy", HEADER, attempts=2, retry_at=5.0)
+    request = codex.CodexReviewRequest("nedsnodes/NN", 151, "agy", HEADER, attempts=2, retry_at=5.0, also_notify=["nn-leader"])
     assert codex.load_codex_review_requests(codex.dump_codex_review_requests([request])) == [request]
     good = codex.dump_codex_review_requests([request])[0]
-    for bad in ({}, [{**good, "repo": "evil/repo"}], [{**good, "number": True}], [{**good, "extra": 1}], [{**good, "requester": ""}]):
+    for bad in (
+        {},
+        [{**good, "repo": "evil/repo"}],
+        [{**good, "number": True}],
+        [{**good, "extra": 1}],
+        [{**good, "requester": ""}],
+        [{**good, "also_notify": [""]}],
+    ):
         with pytest.raises((TypeError, ValueError)):
             codex.load_codex_review_requests(bad)
 

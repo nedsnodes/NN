@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import IO, Any, Protocol
 
 from nn.named_agents.named_agent_scratchpad_entries import NAMED_AGENT_RESUME_DAEMON_SENDER, ScratchpadEntry, split_scratchpad_entries
@@ -56,6 +56,7 @@ class CodexReviewRequest:
     header: str
     attempts: int = 0
     retry_at: float = 0.0
+    also_notify: list[str] = field(default_factory=list)  # later senders who asked for the same PR
 
 
 def load_codex_review_requests(raw: Any) -> list[CodexReviewRequest]:
@@ -64,18 +65,20 @@ def load_codex_review_requests(raw: Any) -> list[CodexReviewRequest]:
         raise TypeError("codex_reviews must be a list")
     requests = []
     for item in raw:
-        if not isinstance(item, dict) or set(item) != {"repo", "number", "requester", "header", "attempts", "retry_at"}:
+        if not isinstance(item, dict) or set(item) != {"repo", "number", "requester", "header", "attempts", "retry_at", "also_notify"}:
             raise ValueError(f"codex_reviews item {item!r} has the wrong keys")
         ok = (
             item["repo"] in CODEX_REVIEW_REPOS.values()
             and all(isinstance(item[key], str) and item[key] for key in ("requester", "header"))
             and all(isinstance(item[key], int) and not isinstance(item[key], bool) and item[key] >= 0 for key in ("number", "attempts"))
+            and isinstance(item["also_notify"], list)
+            and all(isinstance(name, str) and name for name in item["also_notify"])
             and isinstance(item["retry_at"], (int, float))
             and not isinstance(item["retry_at"], bool)
         )
         if not ok:
             raise ValueError(f"codex_reviews item {item!r} has a bad value")
-        requests.append(CodexReviewRequest(**{**item, "retry_at": float(item["retry_at"])}))
+        requests.append(CodexReviewRequest(**{**item, "retry_at": float(item["retry_at"]), "also_notify": list(item["also_notify"])}))
     return requests
 
 
@@ -182,7 +185,11 @@ class CodexReviews:
                 self._emit({"kind": "codex_review_skipped", "output_state": "ok", "trigger_header": entry.header, "reasons": ["the entry names no PR"]})
                 continue
             for repo, number in pull_requests:
-                if any((request.repo, request.number) == (repo, number) for request in self.queue):
+                queued = next((request for request in self.queue if (request.repo, request.number) == (repo, number)), None)
+                if queued is not None:
+                    if sender != queued.requester and sender not in queued.also_notify:
+                        queued.also_notify.append(sender)
+                        changed = True
                     continue
                 self.queue.append(CodexReviewRequest(repo=repo, number=number, requester=sender, header=entry.header))
                 changed = True
@@ -319,10 +326,11 @@ class CodexReviews:
                 "state": state,
             }
         )
+        recipients = ",".join([request.requester, *request.also_notify])
         try:
-            self._post(request.requester, " ".join(message.split()))
+            self._post(recipients, " ".join(message.split()))
         except Exception as exc:  # noqa: BLE001 - a failed report must not stop the daemon; nn-leader hears of it
-            self._alert("Resume daemon couldn't post a codex review result", f"to {request.requester}: {' '.join(str(exc).split())}; result was: {message}")
+            self._alert("Resume daemon couldn't post a codex review result", f"to {recipients}: {' '.join(str(exc).split())}; result was: {message}")
 
     def stop(self) -> None:
         """Stop the running review when the daemon exits; the request stays queued, so the next daemon reruns it."""
