@@ -1,0 +1,58 @@
+from pathlib import Path
+
+import pytest
+
+from nn.documentation_expert import documentation_expert_shared as expert
+from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
+from nn.mini_agents.mini_agent_start import mini_agent_start
+from nn.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
+REAL_PROMPT_FILES = {
+    named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
+    named_agent_start.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
+    named_agent_start_context.NAMED_AGENT_START_CONTEXT_PRELOADED_FILE: {"snapshot": "2026-12-10 15:54 PST"},
+    named_agent_start_context.NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE: {},
+    named_agent_start_context.NAMED_AGENT_START_CONTEXT_ENTRIES_FILE: {},
+    named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
+    expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
+    expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"commit": "0123456789ab"},
+    expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
+    expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
+    mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
+}
+
+
+@pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
+def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
+    text = read_prompt_file(path, **fields)
+    assert text.strip() and "{" not in text and "\n" not in text
+    assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
+
+
+def test_only_the_final_newline_is_dropped_and_doubled_braces_are_literal(tmp_path):
+    path = tmp_path / "x__prompt.md"
+    path.write_text("Hi {name}, write {{braces}}.\n\n", encoding="utf-8")
+    assert read_prompt_file(path, name="trial") == "Hi trial, write {braces}.\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "fields", "needle"),
+    [
+        (None, {}, "can't read prompt file"),
+        (b"\xff\xfe", {}, "can't read prompt file"),
+        (b" \n", {}, "is empty"),
+        (b"Hi {nmae}.\n", {"name": "x"}, r"doesn't fit its fields .*\['name'\]"),
+        (b"Hi {0}.\n", {}, "may use only no fields"),
+        (b"A stray { brace.\n", {}, "literal brace"),
+    ],
+)
+def test_an_unusable_file_raises_one_error_naming_it(tmp_path, content, fields, needle):
+    path = tmp_path / "x__prompt.md"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(PromptFileError, match=needle) as caught:
+        read_prompt_file(path, **fields)
+    assert str(path) in str(caught.value) and "\n" not in str(caught.value)

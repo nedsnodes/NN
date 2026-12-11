@@ -573,3 +573,12 @@ def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, cap
     out = json.loads(capsys.readouterr().out)
     assert out["planned_actions"][0] == "write nn-trial's gh shim and record nn-trial's bot user"
     assert out["github_app_role"] == "nn-trial"
+
+
+def test_a_broken_first_prompt_file_stops_the_launch_before_anything_is_written(paths, monkeypatch, tmp_path):
+    monkeypatch.setattr(named_agent_start, "NAMED_AGENT_FIRST_PROMPT_OPENING_FILE", tmp_path / "missing__prompt.md")
+    run = RecordingRun()
+    with pytest.raises(NamedAgentStartError, match="missing__prompt.md"):
+        start_named_agent("nn-trial", "mac-claude", paths, run=run)
+    assert run.commands == []
+    assert not paths.claude_json.exists()

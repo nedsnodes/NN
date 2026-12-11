@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CONFIG,
     DocumentationExpertError,
     DocumentationExpertPaths,
+    build_refresh_prompt,
     fingerprint_expert,
     has_compact_boundary,
     hold_refresh_lock,
@@ -586,3 +588,14 @@ def test_a_failed_rebuild_leaves_the_old_snapshot(paths, capsys):
     capsys.readouterr()
     assert refresh(paths, FakeClaude(paths, returncode=1), "--rebuild") == 2
     assert (paths.corpus / "README.md").read_text() == "# NN\n" and read_state(paths)["warm_session_id"] == "session-1"
+
+
+def test_a_broken_prompt_file_is_an_expert_error_naming_it(tmp_path):
+    config = dataclasses.replace(DOCUMENTATION_EXPERT_CONFIG, system_prompt_file=tmp_path / "missing__prompt.md")
+    with pytest.raises(DocumentationExpertError, match="missing__prompt.md"):
+        fingerprint_expert(config, "sonnet")
+
+
+def test_refresh_prompt_names_deleted_files_only_when_there_are_some():
+    assert " These files were deleted, so never cite them again: a.md, b.md. Reply" in build_refresh_prompt("0123456789abcdef", {}, ["a.md", "b.md"])
+    assert "cite it. Reply" in build_refresh_prompt("0123456789abcdef", {}, [])

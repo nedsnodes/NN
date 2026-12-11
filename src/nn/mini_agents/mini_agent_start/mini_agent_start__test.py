@@ -386,3 +386,10 @@ def test_model_override_and_github_tokens_scrubbed(tmp_path: Path, capsys, monke
     cmd, kwargs = runner.calls[0]
     assert code == 0 and cmd[cmd.index("--model") + 1] == "claude-haiku-5-5" and out["model"] == "claude-haiku-5-5"
     assert "GH_TOKEN" not in kwargs["env"] and kwargs["env"]["KEEP_ME"] == "1"
+
+
+def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, monkeypatch) -> None:
+    recipe = read_mini_agent_recipe(_recipe(tmp_path))
+    monkeypatch.setattr(mas, "MINI_AGENT_START_PROMPT_FILE", tmp_path / "missing__prompt.md")
+    with pytest.raises(MiniAgentStartError, match="missing__prompt.md"):
+        build_mini_agent_context_pack(recipe, tmp_path)

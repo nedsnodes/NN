@@ -46,6 +46,17 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN cold_read__defect_hunt__prompt": "src/nn/mini_agents/cold_read/cold_read__defect_hunt__prompt.md",
     "NN cold_read__fast_clarify__prompt": "src/nn/mini_agents/cold_read/cold_read__fast_clarify__prompt.md",
     "NN failed_calls_digest__prompt": "src/nn/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
+    "NN named_agent_start__opening__prompt": "src/nn/named_agents/named_agent_start__opening__prompt.md",
+    "NN named_agent_start__provenance__prompt": "src/nn/named_agents/named_agent_start__provenance__prompt.md",
+    "NN named_agent_start_context__preloaded__prompt": "src/nn/named_agents/named_agent_start_context__preloaded__prompt.md",
+    "NN named_agent_start_context__skip_hello__prompt": "src/nn/named_agents/named_agent_start_context__skip_hello__prompt.md",
+    "NN named_agent_start_context__entries__prompt": "src/nn/named_agents/named_agent_start_context__entries__prompt.md",
+    "NN named_agent_context_handoff_hook__prompt": "src/nn/named_agents/named_agent_context_handoff_hook__prompt.md",
+    "NN documentation_expert__system__prompt": "src/nn/documentation_expert/documentation_expert__system__prompt.md",
+    "NN documentation_expert__warm__prompt": "src/nn/documentation_expert/documentation_expert__warm__prompt.md",
+    "NN documentation_expert__refresh__prompt": "src/nn/documentation_expert/documentation_expert__refresh__prompt.md",
+    "NN documentation_expert__refresh_deleted__prompt": "src/nn/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
+    "NN mini_agent_start__prompt": "src/nn/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
 }
 NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN nn-gdocs MCP__instructions": "src/nn_gdocs/nn_gdocs_mcp__instructions.md",

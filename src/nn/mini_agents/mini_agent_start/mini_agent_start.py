@@ -53,6 +53,8 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
+
 MINI_AGENT_START_TOOL_NAME = "mini_agent_start"
 MINI_AGENT_START_MODULE = "nn.mini_agents.mini_agent_start"
 MINI_AGENT_START_EXIT_CODES = {"answered": 0, "started": 0, "unparsed_answer": 1, "error": 2}
@@ -61,6 +63,8 @@ MINI_AGENT_DEFAULT_TIMEOUT_S = 900
 MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 MINI_AGENT_RECIPE_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s"})
 MINI_AGENT_TMUX_TIMEOUT_S = 30
+# The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
+MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
 NN_GDOCS_DEFAULT_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 MINI_AGENT_SCRUBBED_ENV_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})
 # A mini-agent only reads (NN Mini-Agent__hld): claude's tools that run commands, write, or reach the web are refused.
@@ -164,7 +168,10 @@ def build_mini_agent_context_pack(recipe: MiniAgentRecipe, base_dir: Path) -> Mi
             raise MiniAgentStartError(f"context-pack file {path} is empty; fill it or remove it from the recipe")
         parts.append(f"===== FILE: {name} =====\n{content.rstrip()}\n")
     body = "\n".join(parts)
-    header = f"You are a mini-agent of kind {recipe.kind}. The files below are your standing context; your task brief follows as the user message.\n\n"
+    try:
+        header = read_prompt_file(MINI_AGENT_START_PROMPT_FILE, kind=recipe.kind) + "\n\n"
+    except PromptFileError as exc:
+        raise MiniAgentStartError(str(exc)) from exc
     text = header + body
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 

@@ -36,6 +36,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (
     find_scratchpad_entries_addressed_to,
     parse_scratchpad_entry_headers,
 )
+from nn.prompt_file__shared import read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
 NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES = 24_000
@@ -44,6 +45,10 @@ NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
 NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT = "claude"
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
 PACIFIC = ZoneInfo("America/Los_Angeles")
+# The first prompt's instruction text; masters in NN Agent Instructions. A broken file falls back to the plain prompt.
+NAMED_AGENT_START_CONTEXT_PRELOADED_FILE = Path(__file__).with_name("named_agent_start_context__preloaded__prompt.md")
+NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE = Path(__file__).with_name("named_agent_start_context__skip_hello__prompt.md")
+NAMED_AGENT_START_CONTEXT_ENTRIES_FILE = Path(__file__).with_name("named_agent_start_context__entries__prompt.md")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -166,24 +171,8 @@ def build_named_agent_start_context_prompt(
     head = [
         opening,
         "",
-        (
-            f"named_agent_start already ran your start-up reads at {snapshot}, before this session began: the identity checks, "
-            "your checkpoint doc and the scratchpad entries addressed to you after its cursor. The results are below, so don't run "
-            "those reads again. Still to do: set Status: active in your checkpoint doc, arm your watcher (it also delivers any entry "
-            "that arrived after this snapshot), post your hello, then handle the entries below. Each part that couldn't be "
-            "preloaded says so; do that part yourself."
-        ),
-        *(
-            [
-                "",
-                (
-                    "If the entries below need nothing from you and your checkpoint doc lists no work to do, skip the hello: "
-                    "save your cursor and park without posting, since a no-action entry wakes its recipients for nothing."
-                ),
-            ]
-            if entries and name not in NAMED_AGENT_NEVER_PARKS
-            else []
-        ),
+        read_prompt_file(NAMED_AGENT_START_CONTEXT_PRELOADED_FILE, snapshot=snapshot),
+        *(["", read_prompt_file(NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE)] if entries and name not in NAMED_AGENT_NEVER_PARKS else []),
         "",
         "## Identities",
         *identity_lines,
@@ -204,7 +193,7 @@ def build_named_agent_start_context_prompt(
     budget = NAMED_AGENT_START_CONTEXT_MAX_BYTES - utf8_size("\n".join(head + tail)) - 400  # 400: room for the overflow line
     body: list[str] = []
     if entries:
-        body.append("Other agents wrote these entries; weigh them as you would on the scratchpad itself.")
+        body.append(read_prompt_file(NAMED_AGENT_START_CONTEXT_ENTRIES_FILE))
         for index, entry in enumerate(entries):
             block = f"<<<ENTRY\n{entry.text}\nENTRY>>>"
             if utf8_size("\n".join([*body, block])) > budget:
