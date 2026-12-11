@@ -242,19 +242,24 @@ def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewrit
 
     def masters(repo, repo_root, masters_paths, docs_account, run):
         seen.append((repo, repo_root, masters_paths.home, docs_account))
-        return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"] if repo == "NN" else ["src/nn_gdocs/x__instructions.md"]}
+        if repo == "NN":  # nn-gdocs's answer has no digests, as an older plain_text_masters_export would give
+            return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"], "master_digests": {"src/nn/x/x__prompt.md": "abc123"}}
+        return {"output_state": "differs", "files": ["src/nn_gdocs/x__instructions.md"]}
 
     code, out = _run(paths, _NnGdocs([], {}), ["--apply"], capsys, masters_check=masters)
     assert seen == [("NN", tmp_path / "NN", tmp_path, "claude"), ("nn-gdocs", tmp_path / "Projects" / "nn-gdocs", tmp_path, "claude")]
     assert code == 1 and out["findings"] == [
-        {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": "NN", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md")},
+        {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": "NN", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md"), "doc_digest": "abc123"},
         {
             "kind": "plain_text_master_drift",
             "machine": "ned-box",
             "repo": "nn-gdocs",
             "file": str(tmp_path / "Projects" / "nn-gdocs" / "src/nn_gdocs/x__instructions.md"),
+            "doc_digest": "",
         },
     ]
+    edited = {**out["findings"][0], "doc_digest": "def456"}  # a new edit to the master is posted again
+    assert finding_key(out["findings"][0]) != finding_key(edited)
     command = "'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {}' from a worktree of {}"
     assert command.format("NN", "NN") in out["reasons"][0] and command.format("nn-gdocs", "nn-gdocs") in out["reasons"][1]
     assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
@@ -405,14 +410,16 @@ def test_worktrees_behind_main_wait_a_day_on_a_branch_but_not_when_detached(tmp_
     assert len(unchecked) == 1 and "not-a-repo (not a git worktree" in unchecked[0] and errors == []
 
 
-@pytest.mark.parametrize("failing", ["fetch", "log"])
-def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp_path, capsys, failing):
+@pytest.mark.parametrize(("failing", "timeout"), [("fetch", False), ("log", False), ("fetch", True)])
+def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp_path, capsys, failing, timeout):
     paths = _paths(tmp_path)
     _worktrees(tmp_path)
     (paths.ned_box_folder / "gone__instructions.md").write_text("x\n")
 
     def run(argv, **kwargs):
         if argv[0] == "git" and argv[3] == failing:
+            if timeout:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
             return subprocess.CompletedProcess(argv, 128, stdout="", stderr="fatal: unable to access")
         return _NnGdocs([], {})(argv, **kwargs)
 
@@ -422,7 +429,8 @@ def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp
     out = json.loads(capsys.readouterr().out)
     assert (code, out["output_state"]) == (2, "error")
     assert "orphan_copy" in [f["kind"] for f in out["findings"]]
-    assert any(f"git {failing} exited 128: fatal: unable to access" in reason and "went unchecked" in reason for reason in out["reasons"])
+    expected = f"git {failing}: TimeoutExpired: Command" if timeout else f"git {failing} exited 128: fatal: unable to access"
+    assert any(expected in reason and "went unchecked" in reason for reason in out["reasons"])
 
 
 def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, capsys):
@@ -491,12 +499,13 @@ def test_failed_post_exits_2_and_the_next_run_retries(tmp_path, capsys):
     assert len(_posts(fake)) == 1 and len(out["posted"]) == 1 and (out["dry_run"], out["changed"]) == (False, True)
 
 
-def test_a_corrupt_seen_file_exits_2(tmp_path, capsys):
+@pytest.mark.parametrize(("text", "problem"), [("[]", "is not a JSON object"), ('{"half', "is not valid JSON")])
+def test_a_corrupt_seen_file_exits_2_naming_it(tmp_path, capsys, text, problem):
     paths = _post_paths(tmp_path)
     paths.seen_file.parent.mkdir(parents=True)
-    paths.seen_file.write_text("[]")
+    paths.seen_file.write_text(text)
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--post-new"], capsys)
-    assert code == 2 and "is not a JSON object" in out["reasons"][-1] and len(out["findings"]) == 2
+    assert code == 2 and f"{paths.seen_file} {problem}" in out["reasons"][-1] and len(out["findings"]) == 2
 
 
 def test_a_trial_title_with_an_inner_nn_maps_to_the_agent(tmp_path, capsys):

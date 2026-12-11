@@ -316,7 +316,10 @@ def flag_key(flag: dict[str, Any]) -> str:
 def read_seen(path: Path, now: datetime) -> dict[str, str]:
     if not path.exists():
         return {}
-    seen = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise GitHubWorkflowPushAuditError(f"{path} is not valid JSON ({error}); delete it to start fresh (open findings are then posted once more)") from error
     if not isinstance(seen, dict):
         raise GitHubWorkflowPushAuditError(f"{path} is not a JSON object; delete it to start fresh (open flags are then posted once more)")
     return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
