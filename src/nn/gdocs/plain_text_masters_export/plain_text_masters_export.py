@@ -40,6 +40,7 @@ NN_GDOCS_TIMEOUT_S = 120
 PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN merge SKILL.md__instructions": ".agents/skills/merge/SKILL.md",
     "NN cold-read SKILL.md__instructions": ".agents/skills/cold-read/SKILL.md",
+    "NN call-agent SKILL.md__instructions": ".agents/skills/call-agent/SKILL.md",
     "NN pull_request_mini_agent_review__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "NN public_name_vetting__prompt": "src/nn/mini_agents/public_name_vetting/public_name_vetting__prompt.md",
     "NN cold_read__answer_format__prompt": "src/nn/mini_agents/cold_read/cold_read__answer_format__prompt.md",
