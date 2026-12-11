@@ -13,7 +13,10 @@ run on the user's Mac, not in tmux here. An entry naming one runs
 ``python -m nn.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
 the Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
 session, so Mac agents skip the start caps; a Mac that can't be reached keeps the
-wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once.
+wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once per outage
+(one Mac, so one alert however many of its agents wait). Only a refusal that
+mac_agent_wake reports in its JSON drops a wake. mac_agent_wake reads the Mac's ssh
+destination from the default config, so ``mac_agents`` is allowed only there.
 
 Interlocks with ``named_agent_park``:
   - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
@@ -97,6 +100,8 @@ MAC_AGENT_WAKE_MODULE = "nn.mac_requests.mac_agent_wake"
 MAC_AGENT_WAKE_TIMEOUT_S = 120.0
 MAC_AGENT_WAKE_RETRY_S = 300.0
 _MAC_AGENT_WAKE_REFUSED_EXIT = 1  # mac_agent_wake: 0 woken, 1 refused, 2 not woken (retry)
+# The key of the one outage alert all Mac agents share: they wait on the same Mac.
+_MAC_OUTAGE_KEY = ("", "mac", "mac_wake_failed")
 _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
     {
         "max_live_sessions",
@@ -261,6 +266,11 @@ def load_named_agent_resume_daemon_config(
         agents[name] = ManagedAgentSpec(name=name, github_account=gh_acct, harness=harness)
 
     raw_mac_agents = raw.get("mac_agents", [])
+    if raw_mac_agents and path.expanduser().resolve() != DEFAULT_NN_AGENTS_CONFIG_PATH.resolve():
+        raise NamedAgentResumeDaemonError(
+            f"Config file {path}: 'mac_agents' is allowed only in {DEFAULT_NN_AGENTS_CONFIG_PATH}, "
+            "since mac_agent_wake reads the Mac's ssh destination from there."
+        )
     if not isinstance(raw_mac_agents, list) or not all(isinstance(item, str) for item in raw_mac_agents):
         raise NamedAgentResumeDaemonError(f"Config file {path}: 'mac_agents' must be a list of agent names.")
     mac_agents: list[str] = []
@@ -599,7 +609,13 @@ def wake_mac_agent_over_ssh(name: str, *, run: ResumeDaemonCommandRunner = subpr
     if done.returncode == 0:
         return
     detail = " ".join((done.stderr or "").split()) or "no stderr"
-    raise MacAgentWakeError(f"{MAC_AGENT_WAKE_MODULE} {name} exited {done.returncode}: {detail}", retry=done.returncode != _MAC_AGENT_WAKE_REFUSED_EXIT)
+    # Only a refusal mac_agent_wake itself reports is final; an exit 1 from Python (an import error) sent nothing.
+    try:
+        state = json.loads(done.stdout or "").get("output_state")
+    except (ValueError, AttributeError):
+        state = None
+    refused = done.returncode == _MAC_AGENT_WAKE_REFUSED_EXIT and state == "refused"
+    raise MacAgentWakeError(f"{MAC_AGENT_WAKE_MODULE} {name} exited {done.returncode}: {detail}", retry=not refused)
 
 
 def run_named_agent_resume_daemon(
@@ -719,10 +735,9 @@ def run_named_agent_resume_daemon(
                     err_msg = _one_line(exc)
                     if exc.retry:
                         mac_wake_retry_at[agent_name] = now_ts + MAC_AGENT_WAKE_RETRY_S
-                        failed_key = (agent_name, "", "mac_wake_failed")  # one alert per outage, not per entry
-                        if failed_key in reported_pending:
+                        if _MAC_OUTAGE_KEY in reported_pending:  # one alert per outage, not per entry or agent
                             return False
-                        reported_pending.add(failed_key)
+                        reported_pending.add(_MAC_OUTAGE_KEY)
                     else:
                         # A refusal drops this wake; each refused wake is its own alert.
                         state.pending_wakes.pop(agent_name, None)
@@ -747,6 +762,7 @@ def run_named_agent_resume_daemon(
             state.pending_wakes.pop(agent_name, None)
             mac_wake_retry_at.pop(agent_name, None)
             _clear_reported(agent_name)
+            reported_pending.discard(_MAC_OUTAGE_KEY)  # the Mac answered, so the outage is over
             _emit(
                 {
                     "kind": "woke",
