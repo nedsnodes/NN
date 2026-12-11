@@ -108,6 +108,7 @@ def test_rejected_sudoers_rule_installs_nothing_and_removes_the_staged_file(tmp_
     with pytest.raises(install.MergeGateInstallError, match="visudo rejected the sudoers rule \\(bad rule\\); nothing was installed"):
         installer.install_sudoers()
     assert list((tmp_path / "sudoers.d").iterdir()) == []
+    assert installer.done == []
 
 
 def test_copy_keys_makes_three_private_copies_and_keeps_the_originals(tmp_path):
@@ -196,7 +197,7 @@ def test_failing_step_stops_and_reports_it(tmp_path):
     installer.runner = runner
     with pytest.raises(install.MergeGateInstallError, match="couldn't lock nn-merge-gate's password \\(exit 1: passwd: user is busy\\)"):
         installer.install()
-    assert installer.done == ["create the user nn-merge-gate", "lock nn-merge-gate's password"]
+    assert installer.done == ["create the user nn-merge-gate"]  # the step that failed is not reported as done
 
 
 @pytest.mark.parametrize("error", [OSError("no such file"), subprocess.TimeoutExpired("useradd", 600)])
@@ -208,6 +209,7 @@ def test_step_that_cannot_run_is_an_error(tmp_path, error):
     installer.runner = runner
     with pytest.raises(install.MergeGateInstallError, match=f"couldn't create the user nn-merge-gate: {type(error).__name__}"):
         installer.install()
+    assert installer.done == []
 
 
 class RecordingInstaller:

@@ -282,3 +282,16 @@ def test_merge_stops_when_workflow_check_fails(tmp_path, capsys):
     assert not any("-m" in c for c, _ in runner.calls)
     assert "couldn't list nedsnodes/nn-gdocs's workflows" in json.loads(capsys.readouterr().out)["reasons"][0]
     assert next(c for c, _ in runner.calls if "remove" in c)[3:5] == ["worktree", "remove"]
+
+
+def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypatch):
+    """A killed run leaves runs/run-PID behind; a later run that gets the same PID still gets a fresh, empty folder."""
+    monkeypatch.setattr(launch.os, "getpid", lambda: 4242)
+    leftover = tmp_path / "runs" / "run-4242"
+    leftover.mkdir(parents=True)
+    (leftover / "stale.txt").write_text("from a killed run")
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "12"], runner) == 0
+    worktree = find_tool_call(runner)[1]["cwd"]
+    assert worktree != leftover and worktree.parent == tmp_path / "runs" and worktree.name.startswith("run-")
+    assert (leftover / "stale.txt").exists()
