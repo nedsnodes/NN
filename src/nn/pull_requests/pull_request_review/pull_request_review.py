@@ -14,7 +14,8 @@ Each reviewer reads only the extracted head tree (from GitHub's tarball, never a
 checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
 Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
 $HOME, /tmp and /run hidden, a cleared environment and a private CODEX_HOME holding
-only a copy of its auth.json; agy runs headless with reads allowed only inside the
+only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
+since a refresh spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run).
 
 Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
@@ -30,6 +31,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -204,6 +206,37 @@ def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
     )
 
 
+def find_codex_auth_file(environ: dict[str, str]) -> Path:
+    return Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+
+
+def read_codex_login_copy(copy: Path) -> bytes:
+    """Read the login a jailed codex left behind. Raises OSError or ValueError unless it is a plain file holding a JSON
+    object: codex can write there, so a hijacked one could leave a link to a key that only we can read."""
+    with open(os.open(copy, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("it is not a plain file")
+        data = file.read()
+    if not isinstance(json.loads(data), dict):
+        raise ValueError("it is not a JSON object")  # noqa: TRY004 - bad content, not a wrong argument type
+    return data
+
+
+def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> None:
+    """Save the login codex refreshed in its copy back to auth_file, unless auth_file changed meanwhile.
+
+    A refresh token works once, so dropping the copy would leave auth_file logged out. codex renames a new file over
+    auth.json, which fails on a bind mount, so the jail can't hold the real file itself.
+    """
+    after = read_codex_login_copy(copy)
+    if after == before or auth_file.read_bytes() != before:
+        return
+    target = auth_file.resolve()
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".auth.json.", delete=False) as staged:  # created 600
+        staged.write(after)
+    os.replace(staged.name, target)
+
+
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/ (the cwd), pack.md, brief.md and schema.json."""
     tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
@@ -226,7 +259,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     if reviewer.family == "gpt":
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
-        shutil.copy2(Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json", codex_home / "auth.json")
+        shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         home = str(Path.home())
         jail = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run", "--dev", "/dev", "--proc", "/proc"]
         if RESOLVER_FOLDER.is_dir():
@@ -374,12 +407,19 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
     def run_one(job: tuple) -> ReviewerOutcome:
         reviewer, review_dir, argv, stdin_text, env = job
         outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        codex_login = review_dir / "codex-home" / "auth.json"
+        login_before = codex_login.read_bytes() if reviewer.family == "gpt" else b""
         start = clock()
         try:
             code, out, err = runner(argv, stdin_text, env, review_dir / "tree", timeout_s)
         except OSError as exc:
             outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
             return outcome
+        if reviewer.family == "gpt":
+            try:
+                save_refreshed_codex_login(login_before, codex_login, find_codex_auth_file(env))
+            except (OSError, ValueError) as exc:
+                outcome.problems.append(f"codex's login copy was not saved back: {exc}; if codex now says it is logged out, log in again")
         outcome.wall_s = round(clock() - start, 1)
         if code is None:
             outcome.output_state = "timeout"
@@ -389,7 +429,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
         problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
         if problems:
             tail = (err or out).strip().splitlines()[-3:]
-            outcome.problems = [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
+            outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
             return outcome
         outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
         outcome.findings = [{key: finding[key] for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
