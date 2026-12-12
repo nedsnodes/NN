@@ -14,6 +14,9 @@ Without a key flag it does each step that isn't done yet (a rerun with everythin
   4. Installs merge_gate_launch.py, root-owned, as /usr/local/bin/nn-merge-gate.
   5. Writes /etc/sudoers.d/nn-merge-gate (0440, checked with visudo -cf first; a rejected rule installs nothing):
      the caller may run only that launcher as nn-merge-gate, with no password.
+  6. Moves the gate's review cost logs out of its private home into MERGE_GATE_REVIEW_LOG_FOLDER, which everyone can
+     read and only the gate can write (NN GitHub Accounts and Tokens__hld), and leaves a link at the old path, where the
+     review tools write.
 The gate's claude login is its own, never a copied credentials file (that would share a refresh token with every
 agent on the box): run claude setup-token as nn-merge-gate in tmux, open its URL in a browser signed in to the
 user's Claude account, paste the code back, and write the token it prints, without showing it, to
@@ -50,6 +53,7 @@ MERGE_GATE_USER = "nn-merge-gate"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_SUDOERS_PATH = Path("/etc/sudoers.d/nn-merge-gate")
 MERGE_GATE_ROOT_KEY_BACKUP_FOLDER = Path("/root/nn-app-keys")
+MERGE_GATE_REVIEW_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")
 MERGE_GATE_CLAUDE_TOKEN_PATH = Path("/home/nn-merge-gate/.config/nn-merge-gate/claude-oauth-token")
 MERGE_GATE_REPOS = {"NN": "https://github.com/nedsnodes/NN.git", "nn-gdocs": "https://github.com/nedsnodes/nn-gdocs.git"}
 MERGE_GATE_KEY_FILES = ("nn-merge.pem", "nn-merge.json", "nn-review1.pem", "nn-review1.json")
@@ -76,6 +80,11 @@ def find_merge_gate_key_folder(home: Path) -> Path:
 
 def find_merge_gate_key_backup_folder(gate_home: Path) -> Path:
     return gate_home / ".local" / "share" / "nn-merge-gate" / "key-backup"
+
+
+def find_merge_gate_review_log_link(gate_home: Path) -> Path:
+    """Where the review tools, run as the gate, write their cost logs."""
+    return gate_home / ".local" / "state" / "nn-agents" / "code-review"
 
 
 def hash_merge_gate_file(path: Path) -> str:
@@ -108,6 +117,7 @@ class MergeGateInstaller:
         launcher_path: Path = MERGE_GATE_LAUNCHER_PATH,
         sudoers_path: Path = MERGE_GATE_SUDOERS_PATH,
         root_key_backup_folder: Path = MERGE_GATE_ROOT_KEY_BACKUP_FOLDER,
+        review_log_folder: Path = MERGE_GATE_REVIEW_LOG_FOLDER,
         is_user_present: Callable[[], bool] = is_merge_gate_user_present,
     ) -> None:
         self.caller = caller
@@ -116,6 +126,7 @@ class MergeGateInstaller:
         self.launcher_path = launcher_path
         self.sudoers_path = sudoers_path
         self.root_key_backup_folder = root_key_backup_folder
+        self.review_log_folder = review_log_folder
         self.is_user_present = is_user_present
         self.dry_run = dry_run
         self.runner = runner
@@ -159,6 +170,21 @@ class MergeGateInstaller:
                 self.run(["git", "clone", "--quiet", url, str(self.gate_home / folder)], f"clone {url} into {self.gate_home / folder}", as_gate=True)
         self.copy_file(self.launcher_source, self.launcher_path, "root", "755")
         self.install_sudoers()
+        self.share_review_logs()
+
+    def share_review_logs(self) -> None:
+        folder, link = self.review_log_folder, find_merge_gate_review_log_link(self.gate_home)
+        if not folder.is_dir():
+            self.run(["install", "-d", "-o", MERGE_GATE_USER, "-g", MERGE_GATE_USER, "-m", "755", str(folder)], f"make {folder} (755)")
+        if link.is_symlink():
+            return
+        if link.is_dir():
+            # -T moves the folder itself, and fails rather than overwrite a folder that already holds logs.
+            self.run(["mv", "-T", str(link), str(folder)], f"move the review logs in {link} to {folder}")
+            self.run(["chmod", "-R", "u=rwX,go=rX", str(folder)], f"let everyone read {folder}")
+        else:
+            self.run(["mkdir", "-p", str(link.parent)], f"make {link.parent}", as_gate=True)
+        self.run(["ln", "-s", str(folder), str(link)], f"link {link} to {folder}", as_gate=True)
 
     def install_sudoers(self) -> None:
         text = build_merge_gate_sudoers_text(self.caller, self.launcher_path)
