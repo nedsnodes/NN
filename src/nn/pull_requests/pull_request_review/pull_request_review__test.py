@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -265,14 +266,14 @@ def test_an_unusable_agy_prompt_file_is_a_review_error_naming_it(tmp_path, codex
 
 
 @pytest.mark.parametrize("given", [answer(), "timeout"])
-@pytest.mark.parametrize(("logged_in_again", "kept"), [(False, "refreshed"), (True, "new login")])
+@pytest.mark.parametrize(("logged_in_again", "kept"), [(False, '{"tokens": "refreshed"}'), (True, "new login")])
 def test_a_login_codex_refreshes_is_saved_back_unless_the_real_one_changed(tmp_path, codex_home, given, logged_in_again, kept):
     auth_file = Path(codex_home["CODEX_HOME"]) / "auth.json"
     answer_runner = fake_runner({"gpt": given})
 
     def runner(argv, stdin_text, env, cwd, timeout_s):
         refreshed = cwd.parent / "codex-home" / "new"
-        refreshed.write_text("refreshed")
+        refreshed.write_text('{"tokens": "refreshed"}')
         refreshed.replace(refreshed.with_name("auth.json"))  # codex renames a new file over auth.json
         if logged_in_again:
             auth_file.write_text("new login")
@@ -283,3 +284,26 @@ def test_a_login_codex_refreshes_is_saved_back_unless_the_real_one_changed(tmp_p
     assert [p.name for p in auth_file.parent.iterdir()] == ["auth.json"]
     if not logged_in_again:
         assert auth_file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("left_behind", ["link", "fifo", "text", "nothing"])
+def test_a_login_copy_that_is_not_a_plain_json_file_is_never_saved_back(tmp_path, codex_home, left_behind):
+    auth_file = Path(codex_home["CODEX_HOME"]) / "auth.json"
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"private_key": "secret"}')
+    answer_runner = fake_runner({"gpt": answer()})
+
+    def runner(argv, stdin_text, env, cwd, timeout_s):
+        copy = cwd.parent / "codex-home" / "auth.json"
+        copy.unlink()
+        if left_behind == "link":
+            copy.symlink_to(secret)
+        elif left_behind == "fifo":
+            os.mkfifo(copy)
+        elif left_behind == "text":
+            copy.write_text("not json")
+        return answer_runner(argv, stdin_text, env, cwd, timeout_s)
+
+    result = review_pull_request(REPO, 7, reviewers=REVIEWERS[1:2], nn_dir=NN_DIR, gh=fake_gh(), runner=runner, log_path=tmp_path / "l", environ=codex_home)
+    assert auth_file.read_text() == "{}"
+    assert result.reviewers[0].output_state == "approve" and "not saved back" in result.reviewers[0].problems[0]

@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -209,13 +210,25 @@ def find_codex_auth_file(environ: dict[str, str]) -> Path:
     return Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
 
 
+def read_codex_login_copy(copy: Path) -> bytes:
+    """Read the login a jailed codex left behind. Raises OSError or ValueError unless it is a plain file holding a JSON
+    object: codex can write there, so a hijacked one could leave a link to a key that only we can read."""
+    with open(os.open(copy, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("it is not a plain file")
+        data = file.read()
+    if not isinstance(json.loads(data), dict):
+        raise ValueError("it is not a JSON object")  # noqa: TRY004 - bad content, not a wrong argument type
+    return data
+
+
 def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> None:
     """Save the login codex refreshed in its copy back to auth_file, unless auth_file changed meanwhile.
 
     A refresh token works once, so dropping the copy would leave auth_file logged out. codex renames a new file over
     auth.json, which fails on a bind mount, so the jail can't hold the real file itself.
     """
-    after = copy.read_bytes()
+    after = read_codex_login_copy(copy)
     if after == before or auth_file.read_bytes() != before:
         return
     target = auth_file.resolve()
@@ -403,7 +416,10 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
             outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
             return outcome
         if reviewer.family == "gpt":
-            save_refreshed_codex_login(login_before, codex_login, find_codex_auth_file(env))
+            try:
+                save_refreshed_codex_login(login_before, codex_login, find_codex_auth_file(env))
+            except (OSError, ValueError) as exc:
+                outcome.problems.append(f"codex's login copy was not saved back: {exc}; if codex now says it is logged out, log in again")
         outcome.wall_s = round(clock() - start, 1)
         if code is None:
             outcome.output_state = "timeout"
@@ -413,7 +429,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
         problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
         if problems:
             tail = (err or out).strip().splitlines()[-3:]
-            outcome.problems = [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
+            outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
             return outcome
         outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
         outcome.findings = [{key: finding[key] for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
