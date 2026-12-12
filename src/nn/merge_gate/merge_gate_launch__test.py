@@ -71,6 +71,13 @@ def test_review_of_nn_gdocs_fetches_into_its_own_clone(tmp_path):
     assert cmd[cmd.index("--repo-dir") + 1] == str(tmp_path / "nn-gdocs")
 
 
+def test_review_replay_passes_the_commit_and_effort_to_the_review_tool(tmp_path):
+    runner = FakeRunner()
+    assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high"], runner) == 0
+    cmd, _ = find_tool_call(runner)
+    assert cmd[cmd.index("--no-scratchpad-entry") :] == ["--no-scratchpad-entry", f"--replay-head={'a' * 40}", "--effort=high"]
+
+
 def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
     runner = FakeRunner(tool_exit=1)
     assert run(tmp_path, ["merge", "7"], runner) == 1
@@ -89,11 +96,13 @@ def test_environment_is_clean(tmp_path, monkeypatch):
     assert kwargs["env"]["HOME"] == str(tmp_path)
 
 
-@pytest.mark.parametrize(("subcommand", "gets_login"), [("review", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)])
+@pytest.mark.parametrize(
+    ("subcommand", "gets_login"), [("review", True), ("review-replay", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)]
+)
 def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
     give_the_gate_codex_credentials(tmp_path)
     runner = FakeRunner()
-    run(tmp_path, [subcommand] + ([] if subcommand == "validate-app-keys" else ["5"]), runner)
+    run(tmp_path, [subcommand, *{"validate-app-keys": [], "review-replay": ["5", "--head", "a" * 40]}.get(subcommand, ["5"])], runner)
     env = find_tool_call(runner)[1]["env"]
     assert (env.get("CLAUDE_CODE_OAUTH_TOKEN") == "oauth-token-of-the-gate") is gets_login
 
@@ -128,6 +137,9 @@ def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
         ["merge", "5", "--repo", "nedsnodes/nn-gdocs", "--no-checks-required"],
         ["review", "5", "--repo-dir", "/tmp"],
         ["review", "5", "--rep", "nedsnodes/NN"],
+        ["review", "5", "--effort", "low"],
+        ["review-replay", "5"],
+        ["review-replay", "5", "--head", "a", "--effort", "--bare"],
         ["validate-app-keys", "nn-tools"],
         ["shell"],
         [],
