@@ -60,7 +60,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | --- | --- |
 | [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) | separation of duties enforced by GitHub, two main GitHub Rulesets, mac-agy, fine-grained PATs, gh auth setup-git |
 | [NN Machine Setup (Mac & ned-box)](./machine-setup.md) | Dual-machine topology (Mac + ned-box), canonical paths, per-worktree .venv/, and bootstrap order |
-| NN Browser Use\_\_runbook | How agents use a browser: Brave on the Mac (not the default browser), the Claude extension on Claude Code's account, and sign-ins left to the user |
+| [NN Browser Use\_\_runbook](./browser-use__runbook.md) | How agents use a browser: Brave on the Mac (not the default browser), the Claude extension on Claude Code's account, and sign-ins left to the user |
 | [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) | uv workflow commands, pyproject.toml (--import-mode=importlib), ruff TID251 + CI enforcement; where each kind of test runs (CI, ned-box batch jobs, canaries): [NN Test Systems\_\_hld](./test-systems__hld.md) |
 | [NN Setup Checklist](./setup-checklist.md) | Human-only upfront choices, repo + OAuth/MCP bootstrap flow, and sharp gotchas (links to nedsnodes/nn-gdocs) |
 | [NN Skills List](./skills-list.md) | The /skills NN needs, what each does, and its status |

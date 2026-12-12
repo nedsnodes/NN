@@ -1,4 +1,4 @@
-Index: NN Home › NN Code Review\_\_hld (this doc exports to docs/code-review-and-release\_\_hld.md) · Owner: code-review-manager · Status: #aspirational (§9 decided 2026-12-10; nothing here is built yet) · #edit · #last-edit: 2026-12-10 · #last-fast-review: 2026-12-10 · #last-full-review: pending
+Index: NN Home › NN Code Review\_\_hld (this doc exports to docs/code-review-and-release\_\_hld.md) · Owner: code-review-manager · Status: #aspirational (§9 decided 2026-12-10; nothing here is built yet) · #edit · #last-edit: 2026-12-11 · #last-fast-review: 2026-12-10 · #last-full-review: pending
 
 Related: NN Code Review\_\_hld · NN Code Review\_\_runbook · NN Merge\_\_hld · NN GitHub Accounts and Tokens\_\_hld · NN Git & GitHub Rules
 
@@ -92,7 +92,7 @@ Text aimed at reviewers: text in a changed file, outside the review prompts and 
 
 ## 6. What Merges Automatically
 
-Every PR whose head has nn-review1's APPROVE (with a marker matching the head and base branch), green CI, no conflict and no draft state merges through pull\_request\_merge as nn-merge, in every tier, gate files included. No human acts. main moving on doesn't void an approval; CI on the PR and the merge-time conflict check cover that.
+Every PR whose head has nn-review1's APPROVE (with a marker matching the head and base branch), green CI, no conflict and no draft state merges through pull\_request\_merge as nn-merge, in every tier, gate files included; a gate-file PR also needs another family's own approval of the head (§7 item 5). No human acts. main moving on doesn't void an approval; CI on the PR and the merge-time conflict check cover that.
 
 Until the scheduled merge job exists (NN Merge\_\_hld §2.4), the author runs pull\_request\_merge right after the approval. If it refuses because CI is still running, the author retries when CI finishes. If it refuses because of a conflict, the author merges main, which starts a new round.
 
@@ -105,10 +105,11 @@ Gate files are files that, if weakened, let a bad change reach main unreviewed: 
 What a gate-file PR gets beyond Full tier:
 
 1. Reviewed by main's tool. A PR that changes the review tool or its prompts is reviewed by main's copy, so it can't change how it is itself reviewed.
-2. A gate question. Each reviewer must answer: "Does this make any PR easier to merge, or let any account approve or merge that couldn't before?" A yes is a blocking finding unless the PR description has a "Gate change:" section that names the loosening and links the scratchpad entry where nn-leader relayed the ruling asking for it. Reviewers check that the section matches the diff; they can't verify the ruling itself, which nn-leader's post-merge notice (item 5) puts back in front of it.
+2. A gate question. Each reviewer must answer: "Does this make any PR easier to merge, or let any account approve or merge that couldn't before?" A yes is a blocking finding unless the PR description has a "Gate change:" section that names the loosening and links the scratchpad entry where nn-leader relayed the ruling asking for it. Reviewers check that the section matches the diff; they can't verify the ruling itself, which nn-leader's post-merge notice (item 6) puts back in front of it.
 3. Refusal tests in CI. The bad-PR cases from NN Merge\_\_hld §6 (unapproved, approved only by an account other than nn-review1, a stale approval, a wrong-base marker, red CI) run as tests against the PR's pull\_request\_merge, and each must be refused. CI also runs main's copy of these tests, so a PR can't weaken the tests and the code together.
 4. No overrule. nn-leader can't rule a gate-file finding non-blocking; a stuck gate PR is rewritten or dropped.
-5. A notice to nn-leader after the merge (§6).
+5. Another family's own approval. Beside nn-review1's APPROVE, the head needs an APPROVE from nn-agy or nn-codex, posted after that agent's own pass over the PR (Codex posts as nn-codex, with the token nn-merge-gate holds). A panel result that nn-review1 posts never replaces it, though the Full panel includes every family (nn-leader, 2026-12-11, applying the user's review rule of 2026-12-10 17:05).
+6. A notice to nn-leader after the merge (§6).
 
 Things that are not PRs stay as the user's own actions: rulesets, App permissions and keys, and secrets and token scopes. These are admin actions run as nedlern (the user's own GitHub account), so they stay hard stops (§9 Q1).
 
@@ -120,7 +121,7 @@ Until step 2 below, today's flow holds, enforced by pull\_request\_merge (NN PRs
 
 1. Build pull\_request\_review with the panel, in observe mode: on about 20 PRs it runs all three families, whatever the tier, beside today's flow, and posts nothing: no GitHub review or comment and no scratchpad entry, so it can't affect a merge (a review by nn-review1 could displace its approval). It prints each family's findings and appends one line per reviewer to \~/.local/state/nn-agents/code-review/pull\_request\_review.jsonl. Built as NN PR 118: uv run --project \~/NN python -m nn.pull\_requests.pull\_request\_review NUMBER \[--repo OWNER/REPO\]. It measures per family: wall time, quota use, findings, findings later declined, and adjudications. code-review-manager reports the numbers, including which real bugs each family alone would have missed, so the panel size can be revisited at scale; nn-leader decides whether to switch on.
 2. Observe result (20 PRs, 2026-12-10): Opus raised 7 unique findings, all real; Sol requested changes on 19 of 20 PRs, and of its 53 unique findings 16 were real, 30 overstated and 7 false; Gemini's 12 were 7 real and 5 overstated. So the switch-on gates on findings, never on a reviewer's verdict, GPT's included (the user and nn-leader, 2026-12-10; to be built after the feature pause), and asks for multiple families only while multiple families are running: a finding blocks only when the author or a reviewer of another family than its raiser agrees it is blocking; a finding no one else backs is posted as a note. At switch-on this replaces "all must approve" in §4 and the any-reviewer-blocks rule in §5; adjudication (§5) still settles a backed finding the author declined.
-3. Switch on: nn-review1 posts the panel's APPROVE or REQUEST\_CHANGES under the findings gate above, and the interim other-family agent approval stops, since the Full panel includes every family. NN Code Review\_\_hld §2-3, runbook steps 2, 4, 6 and 7, and NN Merge\_\_hld's gate-files rule are rewritten to match.
+3. Switch on: nn-review1 posts the panel's APPROVE or REQUEST\_CHANGES under the findings gate above, and the interim other-family agent approval stops on PRs without gate files, since the panel includes every family. A gate-file PR still needs nn-agy's or nn-codex's own approval of the head (§7 item 5). NN Code Review\_\_hld §2-3, runbook steps 2, 4, 6 and 7, and NN Merge\_\_hld's gate-files rule are rewritten to match.
 4. Move the review and merge keys to their own Unix user (§9 Q2, approved; agent-ops-manager is building it), together with starting the scheduled merge job, since authors can no longer run pull\_request\_merge as nn-merge once the key moves.
 
 ## 9. Questions for the User (all decided 2026-12-10)
