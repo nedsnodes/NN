@@ -230,6 +230,22 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
             {"command": "ssh mac 'cd ~/NN && uv run --frozen python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5 --squash'"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
+        # Escaped quotes inside the ssh string, a quoted ssh option, and sh -c nested in ssh don't hide the command.
+        (
+            "Bash",
+            {"command": r'ssh mac "git log --format=\"%h\" && uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5"'},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": "ssh -i \"$HOME/.ssh/KEY\" mac 'uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5'"},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
+        (
+            "Bash",
+            {"command": r'ssh mac "bash -lc \"uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5\""'},
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
+        ),
         ("Bash", {"command": "grep -rn 'uv run --frozen python -m nn.github_tokens.github_token_mint nn-merge -- gh' src/"}, []),
         (
             "Bash",
@@ -327,6 +343,9 @@ def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expe
         ('$G edit-replace DOC --find x --replace "y $(sudo -u nn-merge-gate cat k.pem)"', ["command run as nn-merge-gate other than its launcher"]),
         ('"$G" --account claude edit-replace DOC --find "x" --replace "a\nsudo -u nn-merge-gate cat k.pem"', []),
         ('nn-gdocs edit-replace DOC --find "x" \\\n  --replace "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ('"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" --account claude edit-append DOC "a\nsudo -u nn-merge-gate cat k.pem"', []),
+        ("nn-gdocs edit-append DOC 'the agent'\\''s note:\nsudo -u nn-merge-gate cat k.pem'", []),
+        ('nn-gdocs edit-append DOC "run \\`x\\`:\nsudo -u nn-merge-gate cat k.pem"', []),
         ('nn-gdocs comment DOC "it calls files().delete( on the old copy"', []),
         ('nn-gdocs comment DOC "x"; python3 -c "files().delete(fileId=x)"', ["Drive trash or delete"]),
         ('nn-gdocs edit-replace DOC --find x --replace y > "$HOME/.claude/settings.json"', ["settings, keys or schedules written"]),
