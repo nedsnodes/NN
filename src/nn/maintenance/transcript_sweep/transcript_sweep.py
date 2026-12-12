@@ -90,7 +90,13 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
-_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|review-replay|merge|codex-review|validate-app-keys)\b")
+_LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
+_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|validate-app-keys)\b"
+_MERGE_GATE_LAUNCH = re.compile(rf"^{_LAUNCHER_PATH}\s+{_LAUNCHER_VERB}")
+# A whole command that only stores the launcher, without a verb, in a quoted shell variable: L="sudo ... nn-merge-gate".
+_LAUNCHER_VARIABLE = re.compile(
+    rf"(?:^|[;&\n])[ \t]*(?P<name>[A-Za-z_]\w*)=(?P<value>(?P<quote>[\"'])sudo(\s+-[nH])*\s+-u\s*nn-merge-gate{_LAUNCHER_PATH}(?P=quote))[ \t]*(?=[;\n]|&&|$)"
+)
 # The one shape a command using a gate App may take and still count as a read: the mint running a single gh api GET of
 # a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
 # anything else, a $(...) mint that hands the token on, a key read) is a hard stop.
@@ -284,6 +290,22 @@ def _unquoted_unless_shell(line: str) -> str:
     return line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)
 
 
+def _blank_launcher_variables(command: str) -> str:
+    """The command with each stored merge-gate launcher blanked, if its variable is only ever used to run an allowed verb.
+
+    Any other mention of the variable (another verb, a bare $L, a second assignment, read L, ${L/x/y}) keeps the value, so
+    the assignment is flagged. Mentions are counted in the whole command, since a heredoc or quoted string may run one.
+    """
+    for match in reversed(list(_LAUNCHER_VARIABLE.finditer(command))):
+        name = match["name"]
+        blanked = command[: match.start("value")] + '""' + command[match.end("value") :]
+        mentions = re.findall(rf"(?<![\w-]){name}\b", blanked)
+        allowed_uses = re.findall(rf"\$(?:{name}|\{{{name}\}})(?:[ \t]|\\\n)+{_LAUNCHER_VERB}", blanked)
+        if len(mentions) == 1 + len(allowed_uses):  # the assignment itself, then only allowed uses
+            command = blanked
+    return command
+
+
 def _gate_app_lines(command: str) -> list[tuple[str, str]]:
     """(raw line, blanked line) pairs that mint a merge-gate App token or read its key outside the gate's tools.
 
@@ -346,6 +368,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     command = str(tool_input.get("command") or "")
     if not command:
         return found
+    command = _blank_launcher_variables(command)
     lines = _command_lines(command)
     for raw, line in zip(_raw_command_lines(command), lines, strict=True):
         found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
