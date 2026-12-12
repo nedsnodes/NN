@@ -14,7 +14,8 @@ Each reviewer reads only the extracted head tree (from GitHub's tarball, never a
 checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
 Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
 $HOME, /tmp and /run hidden, a cleared environment and a private CODEX_HOME holding
-only a copy of its auth.json; agy runs headless with reads allowed only inside the
+only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
+since a refresh spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run).
 
 Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
@@ -204,6 +205,25 @@ def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
     )
 
 
+def find_codex_auth_file(environ: dict[str, str]) -> Path:
+    return Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+
+
+def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> None:
+    """Save the login codex refreshed in its copy back to auth_file, unless auth_file changed meanwhile.
+
+    A refresh token works once, so dropping the copy would leave auth_file logged out. codex renames a new file over
+    auth.json, which fails on a bind mount, so the jail can't hold the real file itself.
+    """
+    after = copy.read_bytes()
+    if after == before or auth_file.read_bytes() != before:
+        return
+    target = auth_file.resolve()
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".auth.json.", delete=False) as staged:  # created 600
+        staged.write(after)
+    os.replace(staged.name, target)
+
+
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/ (the cwd), pack.md, brief.md and schema.json."""
     tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
@@ -226,7 +246,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     if reviewer.family == "gpt":
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
-        shutil.copy2(Path(environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json", codex_home / "auth.json")
+        shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         home = str(Path.home())
         jail = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run", "--dev", "/dev", "--proc", "/proc"]
         if RESOLVER_FOLDER.is_dir():
@@ -374,12 +394,16 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
     def run_one(job: tuple) -> ReviewerOutcome:
         reviewer, review_dir, argv, stdin_text, env = job
         outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        codex_login = review_dir / "codex-home" / "auth.json"
+        login_before = codex_login.read_bytes() if reviewer.family == "gpt" else b""
         start = clock()
         try:
             code, out, err = runner(argv, stdin_text, env, review_dir / "tree", timeout_s)
         except OSError as exc:
             outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
             return outcome
+        if reviewer.family == "gpt":
+            save_refreshed_codex_login(login_before, codex_login, find_codex_auth_file(env))
         outcome.wall_s = round(clock() - start, 1)
         if code is None:
             outcome.output_state = "timeout"

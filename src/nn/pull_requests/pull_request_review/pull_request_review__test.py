@@ -262,3 +262,24 @@ def test_an_unusable_agy_prompt_file_is_a_review_error_naming_it(tmp_path, codex
     monkeypatch.setattr(node, "AGY_BRIEF_PROMPT_FILE", tmp_path / "missing__prompt.md")
     with pytest.raises(node.PullRequestReviewError, match="missing__prompt.md"):
         build_reviewer_command(REVIEWERS[2], review_dir, codex_home)
+
+
+@pytest.mark.parametrize("given", [answer(), "timeout"])
+@pytest.mark.parametrize(("logged_in_again", "kept"), [(False, "refreshed"), (True, "new login")])
+def test_a_login_codex_refreshes_is_saved_back_unless_the_real_one_changed(tmp_path, codex_home, given, logged_in_again, kept):
+    auth_file = Path(codex_home["CODEX_HOME"]) / "auth.json"
+    answer_runner = fake_runner({"gpt": given})
+
+    def runner(argv, stdin_text, env, cwd, timeout_s):
+        refreshed = cwd.parent / "codex-home" / "new"
+        refreshed.write_text("refreshed")
+        refreshed.replace(refreshed.with_name("auth.json"))  # codex renames a new file over auth.json
+        if logged_in_again:
+            auth_file.write_text("new login")
+        return answer_runner(argv, stdin_text, env, cwd, timeout_s)
+
+    review_pull_request(REPO, 7, reviewers=REVIEWERS[1:2], nn_dir=NN_DIR, gh=fake_gh(), runner=runner, log_path=tmp_path / "l", environ=codex_home)
+    assert auth_file.read_text() == kept
+    assert [p.name for p in auth_file.parent.iterdir()] == ["auth.json"]
+    if not logged_in_again:
+        assert auth_file.stat().st_mode & 0o777 == 0o600
