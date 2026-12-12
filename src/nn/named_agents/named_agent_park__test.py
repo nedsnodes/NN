@@ -58,7 +58,7 @@ class FakeWorld:
             return ok()
         if cmd[0] == "git" and "config" in cmd:  # named_agent_start's git-author step: already set
             return ok(GIT_AUTHOR_ALREADY_SET[cmd[-1]])
-        if cmd[0] == "git" and "symbolic-ref" in cmd:  # its move-to-main step: on a branch, so it stays
+        if cmd[0] == "git" and "symbolic-ref" in cmd:  # its worktree refresh: on a branch, so it stays
             return ok()
         if cmd[0] == "git" and "status" in cmd:
             return ok(self.dirty)

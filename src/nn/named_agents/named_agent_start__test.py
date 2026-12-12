@@ -314,10 +314,10 @@ def test_main_moves_the_worktree_before_tmux_and_says_so_even_if_tmux_fails(path
         commands_before_move.extend(run.tmux_commands())
         return True
 
-    monkeypatch.setattr(named_agent_start, "move_named_agent_worktree_to_main", move)
+    monkeypatch.setattr(named_agent_start, "refresh_named_agent_worktree", move)
     run.commands.clear()
     code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, run)
-    assert code == 2 and output["changed"] is True and output["worktree_moved_to_main"] is True
+    assert code == 2 and output["changed"] is True and output["worktree_refreshed"] is True
     assert [command[1] for command in commands_before_move] == ["has-session"]
 
 
@@ -339,7 +339,7 @@ def test_main_starts_the_agent(paths, capsys):
     assert output["worktree"] == str(paths.worktree("nn-trial"))
     assert output["dry_run"] is False and output["changed"] is True and output["presets_written"] is True
     assert output["git_author_written"] is True
-    assert output["worktree_moved_to_main"] is False  # RecordingRun's worktree is on a branch
+    assert output["worktree_refreshed"] is False  # RecordingRun's worktree is on a branch
     assert output["tmux_command"] == run.commands[-1]
     assert "tmux attach -t nn-trial" in output["watch"]
     assert err == ""
@@ -391,7 +391,7 @@ def test_dry_run_checks_everything_writes_nothing_and_starts_nothing(paths, caps
     assert [command[1] for command in run.tmux_commands()] == ["has-session"]
     assert not paths.claude_json.exists()
     assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command("nn-trial", "mac-claude", paths, sys.executable)
-    assert len(output["planned_actions"]) == 3
+    assert len(output["planned_actions"]) == 4
     assert err == ""
 
 
@@ -402,6 +402,7 @@ def test_dry_run_with_presets_already_written_plans_only_the_tmux_session(paths,
     assert code == 0 and output["presets_needed"] is False
     assert output["planned_actions"] == [
         f"set the git author of {paths.worktree('nn-trial')} to mac-claude",
+        f"move {paths.worktree('nn-trial')} to origin/main if it is detached, clean and has no commit origin/main lacks",
         f"start tmux session nn-trial running claude in {paths.worktree('nn-trial')}",
     ]
     assert paths.claude_json.read_bytes() == before
@@ -441,9 +442,10 @@ def test_module_help_runs_as_a_process_and_exits_0():
     assert done.stderr == ""
 
 
-def test_running_the_presets_helper_directly_refuses_with_exit_2_and_names_the_tool():
+@pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_worktree_refresh"])
+def test_running_a_helper_directly_refuses_with_exit_2_and_names_the_tool(helper):
     done = subprocess.run(
-        [sys.executable, "-m", "nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write"],
+        [sys.executable, "-m", f"nn.named_agents.{helper}"],
         check=False,
         capture_output=True,
         text=True,

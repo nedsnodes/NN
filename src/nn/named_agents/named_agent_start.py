@@ -8,7 +8,7 @@ It checks that the agent's worktree (~/NN-worktrees/NAME), its instructions
 (~/.config/nedsnodes/GITHUB_ACCOUNT.token) exist, sets the worktree's own git
 author to GITHUB_ACCOUNT (named_agent_worktree_git_author_write.py), pre-answers
 Claude Code's start-up screens in ~/.claude.json, moves the worktree to
-origin/main if that loses nothing (named_agent_worktree_move_to_main.py), and
+origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
 reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
 
@@ -30,7 +30,7 @@ account, worktree, whether the git author and the presets were written and wheth
 Exit 0 for started, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
 session, reports whether it would write the git author or the presets and the
-tmux command it would run, and writes and starts nothing; it doesn't check whether the worktree would move. The --inside-tmux run prints nothing.
+tmux command it would run, and writes and starts nothing. Its plan names the worktree move with its condition, unchecked. The --inside-tmux run prints nothing.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ from nn.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
     write_named_agent_worktree_git_author,
 )
-from nn.named_agents.named_agent_worktree_move_to_main import move_named_agent_worktree_to_main
+from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
@@ -107,11 +107,11 @@ class NamedAgentStartPaths:
 class NamedAgentStartError(Exception):
     """A launch input is missing or unusable, or tmux failed; the message says which and what to do."""
 
-    def __init__(self, message: str, *, presets_written: bool = False, git_author_written: bool = False, worktree_moved_to_main: bool = False) -> None:
+    def __init__(self, message: str, *, presets_written: bool = False, git_author_written: bool = False, worktree_refreshed: bool = False) -> None:
         super().__init__(message)
         self.presets_written = presets_written
         self.git_author_written = git_author_written
-        self.worktree_moved_to_main = worktree_moved_to_main
+        self.worktree_refreshed = worktree_refreshed
 
 
 class NamedAgentAlreadyRunningError(NamedAgentStartError):
@@ -125,7 +125,7 @@ class NamedAgentStartResult:
     presets_written: bool
     tmux_command: list[str]
     git_author_written: bool = False
-    worktree_moved_to_main: bool = False
+    worktree_refreshed: bool = False
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
 
 
@@ -247,22 +247,22 @@ def start_named_agent(
             git_author_written=git_author_written,
         ) from error
     tmux_command = build_named_agent_tmux_command(name, account, paths, python)
-    worktree_moved_to_main = False
+    worktree_refreshed = False
     if not dry_run:
-        worktree_moved_to_main = move_named_agent_worktree_to_main(paths.worktree(name), run)
+        worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
         started = run(tmux_command, capture_output=True, text=True)
         if started.returncode != 0:
             raise NamedAgentStartError(
                 f"tmux could not start session {name}: {started.stderr.strip()}",
                 presets_written=presets_written,
                 git_author_written=git_author_written,
-                worktree_moved_to_main=worktree_moved_to_main,
+                worktree_refreshed=worktree_refreshed,
             )
     return NamedAgentStartResult(
         presets_written=presets_written,
         tmux_command=tmux_command,
         git_author_written=git_author_written,
-        worktree_moved_to_main=worktree_moved_to_main,
+        worktree_refreshed=worktree_refreshed,
         github_app_role=role,
     )
 
@@ -400,10 +400,10 @@ def main(
             return print_named_agent_start_output(output, f"already_running: {error}")
         except NamedAgentStartError as error:
             output.update(
-                changed=error.presets_written or error.git_author_written or error.worktree_moved_to_main,
+                changed=error.presets_written or error.git_author_written or error.worktree_refreshed,
                 presets_written=error.presets_written,
                 git_author_written=error.git_author_written,
-                worktree_moved_to_main=error.worktree_moved_to_main,
+                worktree_refreshed=error.worktree_refreshed,
                 reasons=[str(error)],
             )
             return print_named_agent_start_output(output, f"error: {error}")
@@ -413,7 +413,7 @@ def main(
             output.update(
                 presets_written=result.presets_written,
                 git_author_written=result.git_author_written,
-                worktree_moved_to_main=result.worktree_moved_to_main,
+                worktree_refreshed=result.worktree_refreshed,
                 watch=f"tmux attach -t {args.name} (detach Ctrl-b d), or open {args.name} in claude.ai Remote Control",
             )
         else:
@@ -434,6 +434,7 @@ def main(
                     else []
                 )
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
+                + [f"move {paths.worktree(args.name)} to origin/main if it is detached, clean and has no commit origin/main lacks"]
                 + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
             )
         return print_named_agent_start_output(output)

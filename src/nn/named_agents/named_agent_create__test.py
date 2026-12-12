@@ -50,7 +50,7 @@ class FakeWorld:
             if "worktree" in command:
                 Path(command[-2]).mkdir(parents=True)
             return ok()
-        if command[0] == "git" and "symbolic-ref" in command:  # named_agent_start's move-to-main step: on a branch, so it stays
+        if command[0] == "git" and "symbolic-ref" in command:  # named_agent_start's worktree refresh: on a branch, so it stays
             return ok()
         if command[0] == "git":  # the git-author step: report it already set, as named_agent_start's own tests cover it
             return ok({"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "42+mac-claude@users.noreply.github.com"}[command[-1]])

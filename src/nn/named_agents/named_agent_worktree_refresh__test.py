@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from nn.named_agents.named_agent_worktree_move_to_main import move_named_agent_worktree_to_main
+from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 
 
 def git(folder, *arguments):
@@ -37,10 +37,10 @@ def worktree(tmp_path, origin):
 
 
 def test_a_detached_clean_worktree_moves_to_main_once(worktree, origin):
-    assert move_named_agent_worktree_to_main(worktree) is True
+    assert refresh_named_agent_worktree(worktree) is True
     assert git(worktree, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
     assert git(worktree, "branch", "--show-current") == ""
-    assert move_named_agent_worktree_to_main(worktree) is False
+    assert refresh_named_agent_worktree(worktree) is False
 
 
 def make_dirty(worktree):
@@ -67,7 +67,7 @@ def make_fetch_fail(worktree):
 def test_any_other_worktree_stays_as_it_was(worktree, change):
     change(worktree)
     before = git(worktree, "rev-parse", "HEAD"), git(worktree, "status", "--porcelain", "--branch")
-    assert move_named_agent_worktree_to_main(worktree) is False
+    assert refresh_named_agent_worktree(worktree) is False
     assert (git(worktree, "rev-parse", "HEAD"), git(worktree, "status", "--porcelain", "--branch")) == before
 
 
@@ -79,5 +79,5 @@ def test_a_fetch_that_hangs_or_cannot_run_leaves_the_worktree(worktree, error):
         return subprocess.run(command, check=False, **options)
 
     before = git(worktree, "rev-parse", "HEAD")
-    assert move_named_agent_worktree_to_main(worktree, run) is False
+    assert refresh_named_agent_worktree(worktree, run) is False
     assert git(worktree, "rev-parse", "HEAD") == before
