@@ -10,5 +10,5 @@
   ],
   "tools": ["Read", "Grep", "Glob"],
   "timeout_s": 900,
-  "effort": "high"
+  "effort": "xhigh"
 }
