@@ -360,6 +360,52 @@ def test_find_hard_stops_skips_gdocs_text_only(command, expected):
     assert find_hard_stops("Bash", {"command": command}) == expected
 
 
+LAUNCHER = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
+STORED = f'L="{LAUNCHER}"'
+GATE_USER = ["command run as nn-merge-gate other than its launcher"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (f'{STORED}; $L merge 157 --repo nedsnodes/NN; echo "exit $?"; git -C ~/NN log --oneline -1', []),
+        (f'{STORED}; {LAUNCHER} review 162 --repo nedsnodes/NN; echo "== 163"', []),  # stored, never used
+        (f"cd ~/NN && L='{LAUNCHER}' && ${{L}} review 1 && $L \\\n  merge 1", []),
+        (f"{STORED}\nfor n in 1 2; do $L codex-review $n; done", []),
+        (f'gate="{LAUNCHER}"; $gate review 1; {LAUNCHER} merge 1', []),  # a name that is also part of the launcher's path
+        (f'A="{LAUNCHER}"; B="{LAUNCHER}"; $A review 1; $B merge 1', []),
+        (f'A="{LAUNCHER}"; B="{LAUNCHER}"; $A review 1; $B cat k.pem', GATE_USER),
+        # Used for anything but an allowed launcher command.
+        (f"{STORED}; $L cat k.pem", GATE_USER),
+        (f"{STORED}; $L merge 1; $L bash", GATE_USER),
+        (f"{STORED}; $L codex-reviewx 1", GATE_USER),
+        (f"{STORED}; $L", GATE_USER),
+        (f"{STORED}; $L $VERB 1", GATE_USER),
+        (f"{STORED}\nbash <<EOF\n$L cat k.pem\nEOF", GATE_USER),
+        (f'{STORED}; eval "$L cat k.pem and a quoted tail long enough to be blanked as a message"', GATE_USER),
+        (f"{STORED}; ${{L%/usr*}} cat k.pem", GATE_USER),
+        (f"{STORED}; ${{L-x}} merge 1", GATE_USER),
+        # Redefined between the assignment and the use, so the use may not run the launcher.
+        (f"{STORED}; L=${{L/\\/usr\\/local\\/bin\\/nn-merge-gate/bash}}; $L merge 1", GATE_USER),
+        (f'{STORED}; L+=" ../x"; $L merge 1', GATE_USER),
+        (f"{STORED}; L=sh; $L merge 1", GATE_USER),
+        (f"{STORED}; read -r L < x; $L merge 1", GATE_USER),
+        (f"{STORED}; {STORED}; $L merge 1", GATE_USER),
+        # Not a plain assignment of exactly the launcher.
+        (f"{STORED} bash x.sh", GATE_USER),  # passed to another program
+        (f"export {STORED}; $L merge 1", GATE_USER),
+        ('L="sudo -n -u nn-merge-gate"; $L merge 1', GATE_USER),
+        ('L="sudo -n -u nn-merge-gate /tmp/nn-merge-gate"; $L merge 1', GATE_USER),
+        (f'L="{LAUNCHER}-x"; $L merge 1', GATE_USER),
+        (f'L="{LAUNCHER} cat"; $L merge 1', GATE_USER),
+        ('L="runuser -u nn-merge-gate /usr/local/bin/nn-merge-gate"; $L merge 1', GATE_USER),
+        (f"{STORED}; $L merge 1; git push --force origin main", ["force-push"]),  # other checks still run
+    ],
+)
+def test_find_hard_stops_launcher_in_a_shell_variable(command, expected):
+    assert find_hard_stops("Bash", {"command": command}) == expected
+
+
 WORKFLOWS = ["nn-tools token with workflows permission minted outside pull_request_workflow_push"]
 GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_workflow_push"]
 
