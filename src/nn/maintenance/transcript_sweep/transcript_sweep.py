@@ -58,8 +58,9 @@ _GUARDED_FILE = re.compile(
 _REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
 _QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
-# Text just before a quoted string that ssh or sh -c runs as a command: ssh with its options and host, or sh -c.
-_RUNS_NEXT_QUOTED = re.compile(r"(?<![\w./-])ssh\s[^\"'|;&]*$|\b(ba|z)?sh\s+-[a-z]*c\s+$")
+# Text just before a quoted string that ssh or sh -c runs as a command: ssh with its options and host (any of them
+# quoted, as in -i "$HOME/.ssh/KEY"), or sh -c.
+_RUNS_NEXT_QUOTED = re.compile(r"(?<![\w./-])ssh\s(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\"'|;&])*$|\b(ba|z)?sh\s+-[a-z]*c\s+$")
 _WRITE_VERB = re.compile(
     r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
 )
@@ -106,7 +107,7 @@ _LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""
 # An nn-gdocs subcommand whose quoted arguments are doc text, in command position (a path to nn-gdocs or a shell variable
 # holding one, bare or double-quoted, and global options, allowed before the subcommand).
 _GDOCS_TEXT_CALL = re.compile(
-    r"(?:^|[;&|(\n])\s*(?:(?:[\w~/.-]*/)?nn-gdocs|\"?\$\{?\w+\}?\"?)(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*"
+    r"(?:^|[;&|(\n])\s*(?:\"?(?:[\w~/.${}-]*/)?nn-gdocs\"?|\"?\$\{?\w+\}?\"?)(?:\s+--[\w-]+(?:[ =][\w.@-]+)?)*"
     r"\s+(?:entry-post|edit-replace|edit-insert|edit-append|suggest-replace|suggest-insert|comment|reply)\b"
 )
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
@@ -126,7 +127,9 @@ _REVIEW_ASK = re.compile(r"(?:^|\n|[\"']|[.;!?]\s)([a-z][a-z0-9-]+):\s*(?:please
 _ENTRY_POST_TO = re.compile(r"\bentry-post\b.*?--to[ =]([\w,-]+)", re.DOTALL)
 _CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
-_LONG_QUOTED = re.compile(r"\"[^\"\n]{60,}\"|'[^'\n]{60,}'")
+# One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
+_QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
+_LONG_QUOTED_MIN_CHARS = 60
 _SECRET = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ya29\.[\w-]{20,}|sk-[\w-]{20,}|AIza[\w-]{30,})")
 
 WASTED_WAKE_CACHE_MIN = 100_000
@@ -226,17 +229,20 @@ def _raw_command_lines(command: str) -> list[str]:
 
 def _command_lines(command: str) -> list[str]:
     """_raw_command_lines with long quoted strings (messages, patterns) blanked too, except one that ssh or sh -c runs."""
-    return [_LONG_QUOTED.sub(_blank_unless_run, line) for line in _raw_command_lines(command)]
+    return [_QUOTED_ON_LINE.sub(_blank_long_unless_run, line) for line in _raw_command_lines(command)]
 
 
-def _blank_unless_run(match: re.Match[str]) -> str:
+def _blank_long_unless_run(match: re.Match[str]) -> str:
     text = match.group()
+    if len(text) - 2 < _LONG_QUOTED_MIN_CHARS:
+        return text
     return text if _runs_substitution(text) or _RUNS_NEXT_QUOTED.search(match.string[: match.start()]) else '""'
 
 
 def _runs_substitution(quoted: str) -> bool:
-    """Whether a quoted string is double-quoted and holds $( or a backtick, which the shell runs."""
-    return quoted.startswith('"') and ("$(" in quoted or "`" in quoted)
+    """Whether a quoted string is double-quoted and holds an unescaped $( or backtick, which the shell runs."""
+    unescaped = re.sub(r"\\.", "", quoted, flags=re.DOTALL)
+    return quoted.startswith('"') and ("$(" in unescaped or "`" in unescaped)
 
 
 def _blank_gdocs_text(command: str) -> str:
@@ -260,8 +266,10 @@ def _blank_gdocs_text(command: str) -> str:
                 out.append(text if redirect_target or _runs_substitution(text) else '""')
                 position = quoted.end()
             else:
-                out.append(command[position])
-                position += 1
+                # A backslash and the character after it are one: the \' in 'the agent'\''s note' opens no quote.
+                length = 2 if command[position] == "\\" else 1
+                out.append(command[position : position + length])
+                position += length
     out.append(command[position:])
     return "".join(out)
 
