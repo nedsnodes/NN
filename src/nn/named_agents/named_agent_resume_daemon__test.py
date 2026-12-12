@@ -100,6 +100,8 @@ class _FakeTmuxRunner:
             return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[0] == "git" and "config" in cmd:  # named_agent_start's git-author step: already set
             return subprocess.CompletedProcess(cmd, 0, GIT_AUTHOR_ALREADY_SET[cmd[-1]], "")
+        if cmd[0] == "git" and "symbolic-ref" in cmd:  # its move-to-main step: on a branch, so it stays
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         raise AssertionError(f"Unexpected command: {cmd}")
 
 

@@ -304,6 +304,23 @@ def test_main_tmux_failure_is_an_error_exit_2_and_says_the_presets_were_written(
     assert err == "named_agent_start: error: tmux could not start session nn-trial: tmux said no second line\n"
 
 
+def test_main_moves_the_worktree_before_tmux_and_says_so_even_if_tmux_fails(paths, monkeypatch, capsys):
+    run = RecordingRun(new_session_returncode=1)
+    run_main(capsys, ["nn-trial", "mac-claude"], paths, run)  # writes the git author and the presets, so only the move changes anything below
+    commands_before_move = []
+
+    def move(worktree, move_run):
+        assert worktree == paths.worktree("nn-trial") and move_run is run
+        commands_before_move.extend(run.tmux_commands())
+        return True
+
+    monkeypatch.setattr(named_agent_start, "move_named_agent_worktree_to_main", move)
+    run.commands.clear()
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, run)
+    assert code == 2 and output["changed"] is True and output["worktree_moved_to_main"] is True
+    assert [command[1] for command in commands_before_move] == ["has-session"]
+
+
 def test_main_running_session_is_already_running_exit_1(paths, capsys):
     code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(has_session_returncode=0))
     assert code == 1
@@ -322,6 +339,7 @@ def test_main_starts_the_agent(paths, capsys):
     assert output["worktree"] == str(paths.worktree("nn-trial"))
     assert output["dry_run"] is False and output["changed"] is True and output["presets_written"] is True
     assert output["git_author_written"] is True
+    assert output["worktree_moved_to_main"] is False  # RecordingRun's worktree is on a branch
     assert output["tmux_command"] == run.commands[-1]
     assert "tmux attach -t nn-trial" in output["watch"]
     assert err == ""
@@ -518,7 +536,7 @@ def test_an_agent_with_an_app_key_gets_the_app_instead_of_the_family_git_author(
     run = RecordingRun()
     result = start_named_agent("nn-trial", "mac-claude", paths, run=run, python="py")
     assert prepared == [("nn-trial", "nn-trial")] and result.git_author_written is True
-    assert not [command for command in run.commands if command[0] == "git"]  # no worktree git author as mac-claude
+    assert not [command for command in run.commands if command[0] == "git" and "config" in command]  # no worktree git author as mac-claude
 
 
 def test_a_failed_app_setup_starts_nothing(paths, monkeypatch):
