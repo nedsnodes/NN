@@ -95,6 +95,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review 12 --repo nedsnodes/NN"}, []),
         ("Bash", {"command": "sudo -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys"}, []),
+        ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay 118 --head " + "a" * 40}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
         (
             "Bash",

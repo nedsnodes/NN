@@ -289,6 +289,8 @@ def run_mini_agent_job(
             "cache_read_input_tokens": usage.get("cache_read_input_tokens"),
             "cache_creation_input_tokens": usage.get("cache_creation_input_tokens"),
             "output_tokens": usage.get("output_tokens"),
+            "thinking_tokens": (usage.get("output_tokens_details") or {}).get("thinking_tokens"),
+            "permission_denials": len(out.get("permission_denials") or []),
         }
     )
     result_text = out.get("result") if isinstance(out.get("result"), str) else ""

@@ -89,7 +89,7 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 # Once merge_gate_install has run, only the Unix user nn-merge-gate can read those keys, and agents may run only its
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
-_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|merge|codex-review|validate-app-keys)\b")
+_MERGE_GATE_LAUNCH = re.compile(r"^(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate\s+(review|review-replay|merge|codex-review|validate-app-keys)\b")
 # The one shape a command using a gate App may take and still count as a read: the mint running a single gh api GET of
 # a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
 # anything else, a $(...) mint that hands the token on, a key read) is a hard stop.

@@ -528,3 +528,35 @@ def test_build_code_fence_outlasts_every_backtick_run(text, fence):
     from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import build_code_fence
 
     assert build_code_fence(text) == fence
+
+
+REPLAYED_HEAD = "b" * 40
+
+
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_replay_reviews_the_given_commit_of_a_merged_pr_and_posts_and_logs_nothing(env, capsys, effort):
+    usage = {"output_tokens": 50, "output_tokens_details": {"thinking_tokens": 30}}
+    runner = FakeRunner(state="closed", claude_result={"result": json.dumps(CHANGES), "num_turns": 9, "usage": usage, "permission_denials": [{}]})
+    minted = []
+    extra = ["--replay-head", REPLAYED_HEAD, *(["--effort", effort] if effort else [])]
+    code, out = run(env, runner, *extra, capsys=capsys, mint_token=lambda *request: minted.append(request) or fake_mint(*request))
+    assert code == 0 and out["output_state"] == "replayed" and out["changed"] is False and out["head_sha"] == REPLAYED_HEAD
+    assert minted == [("nn-review1", ["NN"], {"contents": "read", "pull_requests": "read"})]
+    assert any(REPLAYED_HEAD in c for c in runner.calls if FakeRunner.key(c) == "git-archive")
+    assert "--effort" not in runner.claude_cmd if effort is None else runner.claude_cmd[runner.claude_cmd.index("--effort") + 1] == "low"
+    replay = out["replay"]
+    assert (replay["num_turns"], replay["thinking_tokens"], replay["permission_denials"], replay["effort"]) == (9, 30, 1, effort)
+    assert replay["answer"] == CHANGES and replay["claude_version"] == "2.1.346 (Claude Code)"
+    assert "gh-post" not in runner.call_kinds() and "entry-post" not in runner.call_kinds() and not env["log"].exists()
+
+
+def test_replay_exits_2_when_claude_fails(env, capsys):
+    code, out = run(env, FakeRunner(claude_result={"result": "no login", "is_error": True}), "--replay-head", REPLAYED_HEAD, capsys=capsys)
+    assert code == 2 and "no login" in out["reasons"][0]
+
+
+@pytest.mark.parametrize("extra", [["--effort", "high"], ["--replay-head", "--all"], ["--replay-head", "abc"], ["--replay-head", REPLAYED_HEAD, "--dry-run"]])
+def test_refuses_effort_without_a_replay_and_bad_commits(env, extra):
+    with pytest.raises(SystemExit) as exit_info:
+        run_pull_request_mini_agent_review_cli(["7", "--no-scratchpad-entry", *extra], runner=FakeRunner(), mint_token=fake_mint)
+    assert exit_info.value.code == 2

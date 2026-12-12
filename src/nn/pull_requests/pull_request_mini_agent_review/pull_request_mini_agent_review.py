@@ -2,7 +2,7 @@
 
 Usage:
     uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER (--gdocs-account ACCOUNT | --no-scratchpad-entry)
-        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run]
+        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL]]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
 GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
@@ -33,6 +33,10 @@ except the review itself:
   7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
 
+--replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
+--effort in place of the recipe's (default: claude's own default), but its GitHub token can only read, nothing is posted
+or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0).
+
 Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
 planned: if it would run), 1 if it requests changes or the PR
 was not reviewed (closed or too large), 2 on error.
@@ -50,7 +54,7 @@ import sys
 import tarfile
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -62,6 +66,7 @@ from nn.github_tokens.github_token_mint.github_token_mint import (
     mint_github_token,
 )
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
+    MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
     NN_GDOCS_DEFAULT_BIN,
     MiniAgentStartError,
@@ -73,7 +78,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
 PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
 # Main's code (--project ~/NN) with the working folder off the import path (-P), from the author's own worktree.
 PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review"
-PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
+PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "replayed": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
 PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO = "nedsnodes/NN"
 # The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge counts only its approvals.
 PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP = "nn-review1"
@@ -128,6 +133,7 @@ class PullRequestMiniAgentReviewResult:
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     scratchpad_entry: str | None = None
+    replay: dict | None = None
 
     def to_json(self) -> dict:
         data = {k: v for k, v in self.__dict__.items() if v not in (None, [])}
@@ -351,19 +357,25 @@ def review_pull_request_with_mini_agent(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     result: PullRequestMiniAgentReviewResult | None = None,
     github_env: dict[str, str] | None = None,
+    replay_head: str | None = None,
+    replay_effort: str | None = None,
 ) -> PullRequestMiniAgentReviewResult:
-    """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done."""
+    """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done.
+
+    With replay_head, review that commit instead and return before anything is posted or logged."""
     result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
     pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"], env=github_env).stdout)
     head_sha, branch, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
+    if replay_head:
+        head_sha = replay_head
     result.head_sha = head_sha
-    if pr["state"] != "open":
+    if pr["state"] != "open" and not replay_head:
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
     prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref)
-    if prior:
+    if prior and not replay_head:
         result.output_state = prior
         result.reasons.append(f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}); push a new commit to review again")
         return result
@@ -424,6 +436,13 @@ def review_pull_request_with_mini_agent(
             diff=diff.rstrip(),
             diff_fence=build_code_fence(diff),
         )
+        if replay_head:
+            recipe = replace(recipe, effort=replay_effort)
+            record = run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
+            result.replay = {**record, "effort": recipe.effort, "claude_version": read_claude_version(runner)}
+            result.output_state = "replayed" if record["output_state"] == "answered" else "error"
+            result.reasons += record.get("reasons", [])
+            return result
         author_agent = find_pull_request_author_agent(branch)
         author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)
         if dry_run:
@@ -552,6 +571,12 @@ def print_pull_request_mini_agent_review_stderr(message: str) -> None:
     print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
 
+def parse_commit_sha(text: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a full 40-character commit SHA")
+    return text
+
+
 def run_pull_request_mini_agent_review_cli(
     argv: list[str] | None = None,
     *,
@@ -582,11 +607,20 @@ def run_pull_request_mini_agent_review_cli(
     )
     parser.add_argument("--config", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH, help="nn-agents config holding scratchpad_id")
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
+    parser.add_argument("--replay-head", type=parse_commit_sha, metavar="SHA", help="review this commit of the PR, post and log nothing, and print the run")
+    parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --replay-head: claude's effort (default: claude's own default)")
     args = parser.parse_args(argv)
+    if args.effort and not args.replay_head:
+        parser.error("--effort needs --replay-head: a real review uses the recipe's effort")
+    if args.replay_head and args.dry_run:
+        parser.error("--replay-head posts nothing, so it takes no --dry-run")
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         scratchpad_id = None if args.no_scratchpad_entry else read_pull_request_mini_agent_review_scratchpad_id(args.config)
-        token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [args.repo.rpartition("/")[2]], PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS)
+        permissions = PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
+        if args.replay_head:
+            permissions = dict.fromkeys(permissions, "read")
+        token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [args.repo.rpartition("/")[2]], permissions)
         review_pull_request_with_mini_agent(
             args.repo,
             args.number,
@@ -597,6 +631,8 @@ def run_pull_request_mini_agent_review_cli(
             runner=runner,
             result=result,
             github_env=build_github_token_environment(token, dict(os.environ)),
+            replay_head=args.replay_head,
+            replay_effort=args.effort,
             **kwargs,
         )
     except (PullRequestMiniAgentReviewError, GitHubTokenMintError, json.JSONDecodeError, KeyError) as exc:
