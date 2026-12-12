@@ -15,7 +15,8 @@ Without a key flag it does each step that isn't done yet (a rerun with everythin
   5. Writes /etc/sudoers.d/nn-merge-gate (0440, checked with visudo -cf first; a rejected rule installs nothing):
      the caller may run only that launcher as nn-merge-gate, with no password.
   6. Moves the gate's review cost logs out of its private home into MERGE_GATE_REVIEW_LOG_FOLDER, which everyone can
-     read and only the gate can write, and leaves a link at the old path, where the review tools write.
+     read and only the gate can write (NN GitHub Accounts and Tokens__hld), and leaves a link at the old path, where the
+     review tools write.
 The gate's claude login is its own, never a copied credentials file (that would share a refresh token with every
 agent on the box): run claude setup-token as nn-merge-gate in tmux, open its URL in a browser signed in to the
 user's Claude account, paste the code back, and write the token it prints, without showing it, to
