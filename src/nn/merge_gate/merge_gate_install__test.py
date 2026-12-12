@@ -33,8 +33,13 @@ class FakeSystem:
         elif cmd[0] == "chmod":
             if cmd[1] != "-R":
                 Path(cmd[-1]).chmod(int(cmd[1], 8))
-        elif cmd[0] in ("mv", "ln"):
-            return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        elif cmd[:2] == ["mv", "-T"]:  # GNU only, so not run for real: the tests run on the Mac too
+            try:
+                os.rename(cmd[2], cmd[3])
+            except OSError as exc:
+                return subprocess.CompletedProcess(cmd, 1, "", f"mv: {exc}\n")
+        elif cmd[:2] == ["ln", "-s"]:
+            Path(cmd[3]).symlink_to(cmd[2])
         elif cmd[:2] == ["git", "clone"]:
             (Path(cmd[-1]) / ".git").mkdir(parents=True)
         elif cmd[0] == "visudo":
