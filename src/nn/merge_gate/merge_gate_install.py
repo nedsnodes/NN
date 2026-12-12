@@ -42,6 +42,7 @@ import hashlib
 import json
 import os
 import pwd
+import shlex
 import shutil
 import subprocess
 import sys
@@ -275,7 +276,10 @@ def run_merge_gate_install_cli(argv: list[str] | None = None, runner: Runner = s
     try:
         if os.geteuid() != 0:
             # A dry run too: it reads the gate's private home to see what is already done.
-            raise MergeGateInstallError("run it as root, --dry-run included: sudo python3 -I ~/NN/src/nn/merge_gate/merge_gate_install.py")
+            arguments = shlex.join(sys.argv[1:] if argv is None else argv)
+            raise MergeGateInstallError(
+                f"run it as root, --dry-run included: sudo python3 -I ~/NN/src/nn/merge_gate/merge_gate_install.py {arguments}".rstrip()
+            )
         caller = os.environ.get("SUDO_USER", "")
         if not caller or caller == "root":
             raise MergeGateInstallError("run it through sudo from the agents' user, so SUDO_USER names who may call the launcher")

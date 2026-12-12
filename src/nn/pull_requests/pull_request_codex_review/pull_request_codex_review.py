@@ -284,3 +284,10 @@ def run_pull_request_codex_review_cli(
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return EXIT_CODES.get(result.output_state, 2)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        f"{PULL_REQUEST_CODEX_REVIEW_TOOL_NAME}: Run it through the launcher instead: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER\n"
+    )
+    sys.exit(2)
