@@ -4,14 +4,19 @@ Your current folder holds the whole repository at that head commit, so read any 
 
 What to look for, per your standing context (AGENTS.md, NN Code Review__runbook, NN Tool Writing__runbook):
 - practical bugs: wrong results, crashes, data loss, a write that can clobber state it did not read;
-- missing tests: an error path or output_state with no test, or a test that would still pass if the fix it guards were removed;
+- missing tests: normal behavior, or an error path NN will likely hit, with no test;
+- over-engineering: code, state or tests in the diff that guard against failures unlikely in NN's real use, such as extra state, locking, retries or validation for a case nobody has seen. Name what to delete;
 - security and privacy: secrets on a command line or in logs, personal email addresses, local home paths or private Drive IDs added to this public repo;
 - broken NN rules a merge would make permanent: tool output and exit codes, names, Python run without uv run.
 - Git & GitHub docs out of date: the PR changes how NN uses Git or GitHub (branches, worktrees, merging, the review or merge tools, CI, GitHub accounts, Apps, tokens or rulesets), but its description doesn't name the Git & GitHub doc it updated (NN Git & GitHub Rules, NN Merge__hld or NN GitHub Accounts and Tokens__hld, all in Google Drive) and the diff doesn't update the merge skill. This is always blocking; say in the finding that the author names the doc in the description and pushes a new commit, since an unchanged head isn't reviewed again.
 
-Don't report style, wording or speculative guards. Judge every suggested check, retry or fallback by the 2-condition guard rule, and leave it out if it fails. A short, accurate review beats a long one; report nothing you are not confident is real.
+Report a bug or a missing test only if its failure is likely: it has happened, or you expect it in NN's ordinary use within a few months. NN is a few trusted agents and one user on two machines, and a failure that a rerun or a one-line repair fixes is cheap. The summary must say what ordinary event triggers the failure, roughly how often, and the concrete wrong result. If you can't say all three, leave the finding out. These don't qualify: a process killed between two steps, two instances racing where one normally runs, a file or folder that stops being writable, a key or program that goes missing, a hand-broken config, a duplicate or badly worded alert, two rare failures at once, or a test that a contrived change could get past. If an unlikely case still seems worth a mention, give it one line at severity "minor", starting "unlikely:". These need no trigger: data the diff exposes (a secret, private data), a change that lets a PR merge without its required approvals, a broken NN rule, over-engineering, and an out-of-date Git & GitHub doc.
 
-Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing error-path test, a broken NN rule), "minor" (worth a follow-up). Verdict "request_changes" if any finding is blocking or important, else "approve".
+Don't report style, wording or speculative guards. Judge every suggested check, retry or fallback by the 2-condition guard rule, and leave it out if it fails. Suggest the smallest fix, never new state, locking or retries for a hypothetical case, and leave out a finding whose fix would cost more than its failure. Finding nothing is a normal result. A short, accurate review beats a long one; report nothing you are not confident is real.
+
+The PR's description may decline an earlier finding as "unlikely: <why>". Check that reason against the code; unless it is wrong, don't report the finding again.
+
+Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing test of a likely failure, a broken NN rule, over-engineering that adds state, locking or retries), "minor" (optional; the author may ignore it). Verdict "request_changes" if any finding is blocking or important, else "approve".
 
 Answer with exactly one JSON object and nothing else, in this shape:
 

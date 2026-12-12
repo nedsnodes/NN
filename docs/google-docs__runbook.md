@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/google-docs\_\_runbook.md) · Owner: documentation-manager · Status: #live · #suggest · #last-edit: 2026-12-08 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN Home](./README.md) (this doc exports to docs/google-docs\_\_runbook.md) · Owner: documentation-manager · Status: #live · #suggest · #last-edit: 2026-12-11 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
@@ -57,7 +57,7 @@ Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.
 
 ## Gotchas
 
-- No API request inserts a horizontal line. Creating a doc from Markdown (gdocs\_create) turns a --- line into one; on an existing doc, add it by hand or have a browser-driving agent do it (NN Browser Use\_\_runbook).
+- No API request inserts a horizontal line. Creating a doc from Markdown (gdocs\_create) turns a --- line into one; on an existing doc, add it by hand or have a browser-driving agent do it ([NN Browser Use\_\_runbook](./browser-use__runbook.md)).
 - Creating a doc from Markdown silently drops text in angle brackets, such as \<agent\>/\<task\>. After creating a doc, check every placeholder and restore any that are missing with a plain-text edit.
 - Adjacent suggestions from the same account merge into one suggestion, so the human must accept or reject them together. Keep apart any changes the human should judge separately.
 - A comment can't be anchored on text inside a pending suggested deletion. Anchor it on nearby text.
