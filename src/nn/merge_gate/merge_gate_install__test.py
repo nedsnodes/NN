@@ -13,7 +13,7 @@ KEYS = install.MERGE_GATE_KEY_FILES
 
 
 class FakeSystem:
-    """A runner that does what install, mkdir, chmod and git clone would do, inside tmp_path; visudo answers visudo_exit."""
+    """A runner that does what install, mkdir, chmod, mv, ln and git clone would do, inside tmp_path; visudo answers visudo_exit."""
 
     def __init__(self, visudo_exit: int = 0) -> None:
         self.calls: list[list[str]] = []
@@ -31,7 +31,10 @@ class FakeSystem:
         elif cmd[0] == "mkdir":
             Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
         elif cmd[0] == "chmod":
-            Path(cmd[-1]).chmod(int(cmd[1], 8))
+            if cmd[1] != "-R":
+                Path(cmd[-1]).chmod(int(cmd[1], 8))
+        elif cmd[0] in ("mv", "ln"):
+            return subprocess.run(cmd, capture_output=True, text=True, check=False)
         elif cmd[:2] == ["git", "clone"]:
             (Path(cmd[-1]) / ".git").mkdir(parents=True)
         elif cmd[0] == "visudo":
@@ -64,6 +67,7 @@ def build_installer(tmp_path: Path, system: FakeSystem, dry_run: bool = False, u
         launcher_path=tmp_path / "bin" / "nn-merge-gate",
         sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
         root_key_backup_folder=tmp_path / "root-backup",
+        review_log_folder=tmp_path / "shared" / "code-review",
         is_user_present=lambda: user_present,
     )
 
@@ -79,7 +83,7 @@ def test_install_does_every_step_then_a_rerun_changes_nothing(tmp_path):
     system = FakeSystem()
     installer = build_installer(tmp_path, system)
     installer.install()
-    assert system.kinds() == ["useradd", "passwd", "chmod", "mkdir", "install", "install", "git", "git", "install", "visudo"]
+    assert system.kinds() == ["useradd", "passwd", "chmod", "mkdir", "install", "install", "git", "git", "install", "visudo", "install", "mkdir", "ln"]
     assert (tmp_path / "sudoers.d" / "nn-merge-gate").read_text() == install.build_merge_gate_sudoers_text("agentuser", tmp_path / "bin" / "nn-merge-gate")
     assert (tmp_path / "bin" / "nn-merge-gate").read_bytes() == installer.launcher_source.read_bytes()
     assert list((tmp_path / "sudoers.d").iterdir()) == [tmp_path / "sudoers.d" / "nn-merge-gate"]
@@ -87,6 +91,32 @@ def test_install_does_every_step_then_a_rerun_changes_nothing(tmp_path):
     again = build_installer_again(tmp_path, FakeSystem())
     again.install()
     assert again.done == [] and again.runner.calls == []
+
+
+def test_review_logs_move_to_the_shared_folder_and_later_lines_land_there(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem())
+    link = install.find_merge_gate_review_log_link(tmp_path / "gate")
+    link.mkdir(parents=True)
+    (link / "reviews.jsonl").write_text("old\n")
+    installer.share_review_logs()
+    link.mkdir(parents=True, exist_ok=True)  # as the review tools do before each append
+    with (link / "reviews.jsonl").open("a") as log:
+        log.write("new\n")
+    assert (tmp_path / "shared" / "code-review" / "reviews.jsonl").read_text() == "old\nnew\n"
+    again = build_installer_again(tmp_path, FakeSystem())
+    again.share_review_logs()
+    assert again.done == []
+
+
+def test_review_logs_never_overwrite_logs_already_shared(tmp_path):
+    installer = build_installer(tmp_path, FakeSystem())
+    link, shared = install.find_merge_gate_review_log_link(tmp_path / "gate"), tmp_path / "shared" / "code-review"
+    for folder, text in ((link, "private"), (shared, "shared")):
+        folder.mkdir(parents=True)
+        (folder / "reviews.jsonl").write_text(text)
+    with pytest.raises(install.MergeGateInstallError, match="couldn't move the review logs"):
+        installer.share_review_logs()
+    assert (link / "reviews.jsonl").read_text() == "private" and (shared / "reviews.jsonl").read_text() == "shared"
 
 
 def build_installer_again(tmp_path: Path, system: FakeSystem) -> install.MergeGateInstaller:
@@ -99,6 +129,7 @@ def build_installer_again(tmp_path: Path, system: FakeSystem) -> install.MergeGa
         launcher_path=tmp_path / "bin" / "nn-merge-gate",
         sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
         root_key_backup_folder=tmp_path / "root-backup",
+        review_log_folder=tmp_path / "shared" / "code-review",
         is_user_present=lambda: True,
     )
 
@@ -163,7 +194,7 @@ def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
     installer = build_installer(tmp_path, system, dry_run=True)
     installer.install()
     installer.copy_keys()
-    assert system.calls == [] and len(installer.done) == 10 + 2 + 3 + 3 * len(KEYS)
+    assert system.calls == [] and len(installer.done) == 13 + 2 + 3 + 3 * len(KEYS)
     assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
 
 
