@@ -7,7 +7,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--repo OWNER/REPO]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--empty-home] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
@@ -103,6 +103,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p.add_argument("number", type=int, help="PR number, open or merged")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
+    p.add_argument("--empty-home", action="store_true", help="run claude with an empty HOME, to tell what the gate's home changes")
     p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
@@ -119,7 +120,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     if args.subcommand in ("review", "review-replay"):
         replay = []
         if args.subcommand == "review-replay":
-            replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else [])]
+            replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else []), *(["--empty-home"] if args.empty_home else [])]
         repo_dir = worktree if args.repo == "nedsnodes/NN" else home / MERGE_GATE_REPOS[args.repo]
         return [
             *python,

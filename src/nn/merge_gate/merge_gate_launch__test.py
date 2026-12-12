@@ -73,9 +73,9 @@ def test_review_of_nn_gdocs_fetches_into_its_own_clone(tmp_path):
 
 def test_review_replay_passes_the_commit_and_effort_to_the_review_tool(tmp_path):
     runner = FakeRunner()
-    assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high"], runner) == 0
+    assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high", "--empty-home"], runner) == 0
     cmd, _ = find_tool_call(runner)
-    assert cmd[cmd.index("--no-scratchpad-entry") :] == ["--no-scratchpad-entry", f"--replay-head={'a' * 40}", "--effort=high"]
+    assert cmd[cmd.index("--no-scratchpad-entry") :] == ["--no-scratchpad-entry", f"--replay-head={'a' * 40}", "--effort=high", "--empty-home"]
 
 
 def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
@@ -138,6 +138,7 @@ def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
         ["review", "5", "--repo-dir", "/tmp"],
         ["review", "5", "--rep", "nedsnodes/NN"],
         ["review", "5", "--effort", "low"],
+        ["review", "5", "--empty-home"],
         ["review-replay", "5"],
         ["review-replay", "5", "--head", "a", "--effort", "--bare"],
         ["validate-app-keys", "nn-tools"],

@@ -2,7 +2,7 @@
 
 Usage:
     uv run --project ~/NN python -P -m nn.pull_requests.pull_request_mini_agent_review NUMBER (--gdocs-account ACCOUNT | --no-scratchpad-entry)
-        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL]]
+        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL] [--empty-home]]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
 GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
@@ -34,7 +34,8 @@ except the review itself:
      time and tokens.
 
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
---effort in place of the recipe's (default: claude's own default), but its GitHub token can only read, nothing is posted
+--effort in place of the recipe's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
+folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0).
 
 Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
@@ -341,6 +342,18 @@ def read_pull_request_mini_agent_review_scratchpad_id(config_path: Path) -> str:
     return scratchpad_id
 
 
+def build_empty_home_runner(runner: Runner, empty_home: Path) -> Runner:
+    """A runner that starts claude with HOME=empty_home. claude's deny rules written with ~ then name the real home, so
+    the reviewer still can't read the keys there."""
+
+    def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+        # "//" starts an absolute path in claude's rules.
+        cmd = [part.replace("(~/", f"(/{Path.home()}/") for part in cmd]
+        return runner(cmd, **kwargs | {"env": kwargs["env"] | {"HOME": str(empty_home)}})
+
+    return run
+
+
 def review_pull_request_with_mini_agent(
     repo: str,
     number: int,
@@ -359,6 +372,7 @@ def review_pull_request_with_mini_agent(
     github_env: dict[str, str] | None = None,
     replay_head: str | None = None,
     replay_effort: str | None = None,
+    replay_empty_home: bool = False,
 ) -> PullRequestMiniAgentReviewResult:
     """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done.
 
@@ -438,8 +452,13 @@ def review_pull_request_with_mini_agent(
         )
         if replay_head:
             recipe = replace(recipe, effort=replay_effort)
-            record = run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
-            result.replay = {**record, "effort": recipe.effort, "claude_version": read_claude_version(runner)}
+            job_runner = runner
+            if replay_empty_home:
+                empty_home = Path(tmp) / "home"
+                empty_home.mkdir()
+                job_runner = build_empty_home_runner(runner, empty_home)
+            record = run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=job_runner)
+            result.replay = {**record, "effort": recipe.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
             result.output_state = "replayed" if record["output_state"] == "answered" else "error"
             result.reasons += record.get("reasons", [])
             return result
@@ -609,7 +628,10 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument("--replay-head", type=parse_commit_sha, metavar="SHA", help="review this commit of the PR, post and log nothing, and print the run")
     parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --replay-head: claude's effort (default: claude's own default)")
+    parser.add_argument("--empty-home", action="store_true", help="with --replay-head: run claude with an empty HOME")
     args = parser.parse_args(argv)
+    if args.empty_home and not args.replay_head:
+        parser.error("--empty-home needs --replay-head")
     if args.effort and not args.replay_head:
         parser.error("--effort needs --replay-head: a real review uses the recipe's effort")
     if args.replay_head and args.dry_run:
@@ -633,6 +655,7 @@ def run_pull_request_mini_agent_review_cli(
             github_env=build_github_token_environment(token, dict(os.environ)),
             replay_head=args.replay_head,
             replay_effort=args.effort,
+            replay_empty_home=args.empty_home,
             **kwargs,
         )
     except (PullRequestMiniAgentReviewError, GitHubTokenMintError, json.JSONDecodeError, KeyError) as exc:

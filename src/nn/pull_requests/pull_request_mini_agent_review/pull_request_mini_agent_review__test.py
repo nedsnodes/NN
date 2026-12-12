@@ -555,8 +555,24 @@ def test_replay_exits_2_when_claude_fails(env, capsys):
     assert code == 2 and "no login" in out["reasons"][0]
 
 
-@pytest.mark.parametrize("extra", [["--effort", "high"], ["--replay-head", "--all"], ["--replay-head", "abc"], ["--replay-head", REPLAYED_HEAD, "--dry-run"]])
+@pytest.mark.parametrize(
+    "extra", [["--effort", "high"], ["--empty-home"], ["--replay-head", "--all"], ["--replay-head", "abc"], ["--replay-head", REPLAYED_HEAD, "--dry-run"]]
+)
 def test_refuses_effort_without_a_replay_and_bad_commits(env, extra):
     with pytest.raises(SystemExit) as exit_info:
         run_pull_request_mini_agent_review_cli(["7", "--no-scratchpad-entry", *extra], runner=FakeRunner(), mint_token=fake_mint)
     assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize("empty_home", [False, True])
+def test_replay_with_an_empty_home_changes_only_claudes_home_and_still_denies_the_real_one(env, capsys, empty_home):
+    runner = FakeRunner()
+    code, out = run(env, runner, "--replay-head", REPLAYED_HEAD, *(["--empty-home"] if empty_home else []), capsys=capsys)
+    assert code == 0 and out["replay"]["empty_home"] is empty_home
+    denied = runner.claude_cmd[runner.claude_cmd.index("--disallowedTools") + 1].split(",")
+    home = runner.claude_kwargs["env"]["HOME"]
+    if empty_home:
+        assert Path(home).parent == Path(runner.claude_cwd).parent and home != str(Path.home())
+        assert f"Read(/{Path.home()}/.config/**)" in denied and "~" not in "".join(denied)
+    else:
+        assert home == str(Path.home()) and "Read(~/.config/**)" in denied
