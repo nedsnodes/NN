@@ -35,7 +35,9 @@ CODEX_REVIEW_MAX_PRS_PER_ENTRY = 3
 CODEX_REVIEW_MAX_PER_DAY = 20
 CODEX_REVIEW_MAX_ATTEMPTS = 3
 CODEX_REVIEW_RETRY_S = 300.0
-CODEX_REVIEW_TIMEOUT_S = 1200.0
+# Above the launcher's own 3600 s limit for codex-review (the tool gives codex 1800 s), so a slow review is never stopped
+# and started twice: stopping it here leaves the tool running behind the launcher.
+CODEX_REVIEW_TIMEOUT_S = 3900.0
 CODEX_REVIEW_STOP_WAIT_S = 30.0
 CODEX_REVIEW_MAX_RECIPIENTS_PER_POST = 3  # nn-gdocs entry-post refuses more without --all-must-act
 CODEX_REVIEW_FINAL_STATES = frozenset({"approve", "request_changes", "already_reviewed", "not_open", "too_large"})
@@ -131,8 +133,9 @@ def spawn_codex_review(command: list[str], stdout: IO[str], stderr: IO[str]) -> 
 
 
 def stop_codex_review_process(process: CodexReviewProcess) -> None:
-    """SIGTERM first, which sudo relays to the launcher it runs as nn-merge-gate (a SIGKILL would stop sudo alone and
-    leave the review running); SIGKILL sudo if it hasn't exited after CODEX_REVIEW_STOP_WAIT_S. Never raises."""
+    """SIGTERM first, which sudo relays to the launcher it runs as nn-merge-gate (a SIGKILL would stop sudo alone);
+    SIGKILL sudo if it hasn't exited after CODEX_REVIEW_STOP_WAIT_S. The review the launcher started may still finish
+    and post. Never raises."""
     try:
         process.terminate()
         process.wait(timeout=CODEX_REVIEW_STOP_WAIT_S)
@@ -320,8 +323,9 @@ class CodexReviews:
                 "approve": f"codex APPROVED the head. {url}",
                 "request_changes": f"codex didn't approve; its findings are a COMMENT review on the PR. {url}",
             }.get(state, reasons or state)
-        else:
-            detail = result
+        else:  # failed or dropped: the daemon won't try again
+            command = " ".join(build_codex_review_command(request.repo, request.number))
+            detail = f"{result}. To get the review, fix that cause or tell nn-leader, then run: {command}"
         message = f"{request.repo} PR {request.number} (asked in {request.header}): {state}. {detail}"
         self._emit(
             {

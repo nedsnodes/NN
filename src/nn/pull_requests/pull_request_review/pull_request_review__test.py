@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -182,7 +184,7 @@ def test_claude_and_agy_can_only_read(tmp_path, codex_home):
     agy, stdin_text, _ = build_reviewer_command(REVIEWERS[2], review_dir, codex_home)
     permissions = json.loads(agy[agy.index("--settings") + 1])["permissions"]
     assert permissions["allow"] == [f"read_file({review_dir}/**)", f"list_dir({review_dir}/**)", f"grep_search({review_dir}/**)"]
-    assert permissions["deny"] == ["command(*)"]
+    assert permissions["deny"] == ["mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
     assert "--dangerously-skip-permissions" not in agy and stdin_text == ""
 
 
@@ -307,3 +309,8 @@ def test_a_login_copy_that_is_not_a_plain_json_file_is_never_saved_back(tmp_path
     result = review_pull_request(REPO, 7, reviewers=REVIEWERS[1:2], nn_dir=NN_DIR, gh=fake_gh(), runner=runner, log_path=tmp_path / "l", environ=codex_home)
     assert auth_file.read_text() == "{}"
     assert result.reviewers[0].output_state == "approve" and "not saved back" in result.reviewers[0].problems[0]
+
+
+def test_running_the_module_directly_refuses():
+    done = subprocess.run([sys.executable, "-m", "nn.pull_requests.pull_request_review.pull_request_review"], check=False, capture_output=True, text=True)
+    assert done.returncode == 2 and "Run the package instead:" in done.stderr

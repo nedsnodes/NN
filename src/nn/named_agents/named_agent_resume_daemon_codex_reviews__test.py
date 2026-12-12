@@ -156,6 +156,7 @@ def test_a_retryable_answer_waits_and_retries_then_gives_up_with_an_alert(answer
     assert len(harness.commands) == codex.CODEX_REVIEW_MAX_ATTEMPTS and harness.queue == []
     ((to, text),) = harness.posts
     assert to == "agent-ops-manager" and ": failed." in text and f"gave up after {codex.CODEX_REVIEW_MAX_ATTEMPTS} runs" in text
+    assert "then run: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review " in text
     assert len(harness.alerts) == 1
 
 

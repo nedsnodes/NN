@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -256,3 +257,10 @@ def test_the_gh_runner_raises_with_gh_s_last_line():
 
     with pytest.raises(PullRequestReviewError, match="HTTP 404"):
         tool.build_pull_request_codex_review_gh("t", run=run)(["api", "x"])
+
+
+def test_running_the_module_directly_refuses():
+    done = subprocess.run(
+        [sys.executable, "-m", "nn.pull_requests.pull_request_codex_review.pull_request_codex_review"], check=False, capture_output=True, text=True
+    )
+    assert done.returncode == 2 and "nn-merge-gate codex-review" in done.stderr

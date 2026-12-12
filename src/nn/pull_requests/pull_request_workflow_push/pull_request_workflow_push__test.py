@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -279,3 +280,10 @@ def test_run_git_names_the_subcommand_and_keeps_a_refused_push_s_cause(tmp_path)
         run_git(["-c", "credential.helper=", "push", "-q", str(bare), "HEAD:refs/heads/x"], dict(os.environ), work)
     message = str(raised.value)
     assert message.startswith("git push failed:") and "refusing to allow a GitHub App" in message and "remote rejected" in message
+
+
+def test_running_the_module_directly_refuses():
+    done = subprocess.run(
+        [sys.executable, "-m", "nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push"], check=False, capture_output=True, text=True
+    )
+    assert done.returncode == 2 and "Run the package instead:" in done.stderr

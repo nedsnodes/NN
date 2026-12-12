@@ -30,7 +30,7 @@ Add `--dry-run` to check without merging. A repo with no CI merges without green
 ## After merging
 
 - `git -C ~/NN pull --ff-only` on each machine that runs the code (the Mac and ned-box).
-- Remove the merged branch's worktree: `git -C ~/NN worktree remove ~/NN-worktrees/AGENT-TASK`.
+- Remove the merged branch's worktree: `git -C ~/NN worktree remove ~/NN-worktrees/AGENT-TASK`. If the branch was checked out in your own named-agent worktree, keep the worktree and run `git fetch origin && git switch --detach origin/main` there, or your next session starts on old code.
 - Post one line on the scratchpad to the other agent, citing the PR by title and link.
 
 Details: NN Merge__hld.

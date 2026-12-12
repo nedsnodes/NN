@@ -93,6 +93,8 @@ ANSWER_SCHEMA = {
 }
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
 AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
+# Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
+AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 
@@ -274,7 +276,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
-    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": ["command(*)"]}}
+    settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
     try:
         agy_prompt = read_prompt_file(AGY_BRIEF_PROMPT_FILE)
     except PromptFileError as exc:
@@ -480,3 +482,8 @@ def run_pull_request_review_cli(argv: list[str] | None = None, review: Callable[
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return EXIT_CODES.get(result.output_state, 2)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{PULL_REQUEST_REVIEW_TOOL_NAME}: Run the package instead: {PULL_REQUEST_REVIEW_COMMAND}\n")
+    sys.exit(2)
