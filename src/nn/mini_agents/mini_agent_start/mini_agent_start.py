@@ -5,12 +5,12 @@ Usage:
         [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach]
         [--post-to DOC --post-account ACCOUNT [--post-from SENDER] [--post-to-handles HANDLES]] [--dry-run]
 
-A recipe (NODE__mini_agent_recipe.json) is a JSON object with exactly these keys:
+A recipe (NODE__mini_agent_recipe.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
     {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md", "docs/naming-rules.md"],
-     "tools": ["Read", "Grep", "Glob"], "timeout_s": 900}
+     "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
 into the context pack, whose sha256 names it. Byte-identical packs let the provider's cache serve the pack cheaply
-on every start after the first (NN Mini-Agent__hld).
+on every start after the first (NN Mini-Agent__hld). Without effort, how hard the model works is up to the claude version and login.
 
 The pack becomes claude's system prompt (--system-prompt-file) and the brief goes on stdin. The mini-agent is
 read-only and isolated: claude runs with --safe-mode and --restricted, so no CLAUDE.md, hooks, skills, plugins or
@@ -61,7 +61,8 @@ MINI_AGENT_START_EXIT_CODES = {"answered": 0, "started": 0, "unparsed_answer": 1
 MINI_AGENT_PACK_DIR = Path.home() / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 MINI_AGENT_DEFAULT_TIMEOUT_S = 900
 MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
-MINI_AGENT_RECIPE_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s"})
+MINI_AGENT_RECIPE_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s", "effort"})
+MINI_AGENT_EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort's levels
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
@@ -90,6 +91,7 @@ class MiniAgentRecipe:
     files: tuple[str, ...]
     tools: tuple[str, ...]
     timeout_s: int
+    effort: str | None = None  # None: whatever claude defaults to
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,10 @@ def read_mini_agent_recipe(path: Path) -> MiniAgentRecipe:
     timeout_s = data.get("timeout_s", MINI_AGENT_DEFAULT_TIMEOUT_S)
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, int) or timeout_s <= 0:
         raise MiniAgentStartError(f"recipe {path}: timeout_s must be a positive integer")
-    return MiniAgentRecipe(kind=kind, model=model, files=tuple(files), tools=tuple(tools), timeout_s=timeout_s)
+    effort = data.get("effort")
+    if effort is not None and effort not in MINI_AGENT_EFFORTS:
+        raise MiniAgentStartError(f"recipe {path}: effort must be one of {list(MINI_AGENT_EFFORTS)}, got {effort!r}")
+    return MiniAgentRecipe(kind=kind, model=model, files=tuple(files), tools=tuple(tools), timeout_s=timeout_s, effort=effort)
 
 
 def build_mini_agent_context_pack(recipe: MiniAgentRecipe, base_dir: Path) -> MiniAgentContextPack:
@@ -188,6 +193,8 @@ def build_claude_command(recipe: MiniAgentRecipe, pack_file: Path) -> list[str]:
     cmd = ["claude", "-p", "--safe-mode", "--restricted", "--output-format", "json", "--model", recipe.model]
     cmd += ["--system-prompt-file", str(pack_file), "--tools", ",".join(recipe.tools)]
     cmd += ["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"]
+    if recipe.effort:
+        cmd += ["--effort", recipe.effort]
     if recipe.tools:
         cmd += ["--allowedTools", ",".join(recipe.tools)]
         cmd += ["--disallowedTools", ",".join(f"{tool}({path})" for tool in recipe.tools for path in MINI_AGENT_DENIED_PATHS)]

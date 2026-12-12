@@ -9,5 +9,6 @@
     "docs/python-tooling-and-pre-tool-hooks.md"
   ],
   "tools": ["Read", "Grep", "Glob"],
-  "timeout_s": 900
+  "timeout_s": 900,
+  "effort": "high"
 }
