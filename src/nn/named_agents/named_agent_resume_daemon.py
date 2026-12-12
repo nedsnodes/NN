@@ -36,15 +36,15 @@ Safety guards:
   - Enforces ``max_live_sessions``, ``cooldown_seconds``,
     ``max_starts_per_hour_per_agent``, and ``max_starts_per_hour_total`` —
     keeping blocked wakes pending until the cap clears instead of dropping them.
-  - Enforces ``max_starts_per_day_total``: at the cap it stops starting tmux
-    sessions until the daemon restarts, keeping those wakes pending, and alerts
-    ``nn-leader`` + macOS notification once, so runaway loops cannot burn
-    unbounded sessions. Mac wakes and codex reviews start no session, so they
-    keep going.
+  - Enforces ``max_starts_per_day_total``, which catches a runaway loop: while
+    the last 24 hours hold that many tmux starts, further wakes stay pending,
+    and starts resume by themselves once the count falls below the cap. Alerts
+    at most once in 24 hours. Mac wakes and codex reviews start no session, so
+    they keep going.
   - Survives transient poll outages without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
   - Posts alerts to ``nn-leader`` on the scratchpad (and shows a macOS
-    notification on Darwin) for ``wake_failed``, the daily-cap stop, poll outages,
+    notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
     and fatal errors (self-clearing cooldown/hourly-cap deferrals are logged
     only, not alerted).
   - Persists seen entry headers, pending wakes, and wake timestamps atomically
@@ -107,7 +107,7 @@ DEFAULT_ALERT_AFTER_ERRORS = 10
 DEFAULT_MAX_LIVE_SESSIONS = 3
 DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT = 4
 DEFAULT_MAX_STARTS_PER_HOUR_TOTAL = 12
-DEFAULT_MAX_STARTS_PER_DAY_TOTAL = 40
+DEFAULT_MAX_STARTS_PER_DAY_TOTAL = 200
 DEFAULT_COOLDOWN_SECONDS = 300.0
 _ONE_HOUR_S = 3600.0
 _ONE_DAY_S = 86400.0
@@ -724,7 +724,6 @@ def run_named_agent_resume_daemon(
             wake_mac_agent_over_ssh(name, run=run, python=python)
 
     wakeable_by_lower = {name.lower(): name for name in [*config.agents, *config.mac_agents]}
-    mac_wake_retry_at: dict[str, float] = {}
 
     def _emit(event: dict[str, Any]) -> None:
         print(json.dumps(event, ensure_ascii=False), file=out, flush=True)
@@ -739,6 +738,9 @@ def run_named_agent_resume_daemon(
             alert(title, msg)
         except Exception as exc:  # noqa: BLE001 - best-effort alerting must never crash the daemon
             _log_err(f"warning: alert callback failed: {exc}")
+
+    # Load persisted state (fail loudly with exit 2 on corrupt or mismatched state file).
+    state = _load_resume_daemon_state(state_file, config.scratchpad_id) if state_file is not None else None
 
     # Acquire a non-blocking single-flight lock beside state_file (skipped in dry-run).
     lock_fh = None
@@ -756,19 +758,9 @@ def run_named_agent_resume_daemon(
                 f"Another {NAMED_AGENT_RESUME_DAEMON_TOOL_NAME} instance already holds {lock_path} (or cannot lock it): {exc}"
             ) from exc
 
-    # Load persisted state only under the lock, so a second instance can't act on a queue the first one has moved on
-    # from (fails loudly with exit 2 on a corrupt or mismatched state file).
-    try:
-        state = _load_resume_daemon_state(state_file, config.scratchpad_id) if state_file is not None else None
-    except BaseException:
-        if lock_fh is not None:
-            lock_fh.close()
-        raise
-
     reported_pending: set[tuple[str, str, str]] = set()
-    tmux_starts_halted = False
-    # Each Mac failure reason (agent name blanked) -> the agents it hit; one alert per reason, however many agents.
-    mac_failures: dict[str, set[str]] = {}
+    daily_cap_alerted_at = -math.inf
+    mac_retry_at: float | None = None  # when to try the Mac again; None while no Mac outage is open
     codex: CodexReviews | None = None
 
     def _make_codex_reviews(daemon_state: _ResumeDaemonState) -> CodexReviews | None:
@@ -826,24 +818,19 @@ def run_named_agent_resume_daemon(
 
         def _wake_mac_agent(agent_name: str, trigger_header: str, now_ts: float) -> bool:
             """Wake one Mac agent, keeping the wake pending for a retry when the Mac can't be reached; return whether it emitted."""
-            if now_ts < mac_wake_retry_at.get(agent_name, 0.0):
-                return False
+            nonlocal mac_retry_at
             if not dry_run:
                 try:
                     wake_mac(agent_name)
                 except MacAgentWakeError as exc:
                     err_msg = _one_line(exc)
                     if exc.retry:
-                        mac_wake_retry_at[agent_name] = now_ts + MAC_AGENT_WAKE_RETRY_S
-                        reason = err_msg.replace(agent_name, "AGENT")
-                        already_alerted = bool(mac_failures.get(reason))
-                        mac_failures.setdefault(reason, set()).add(agent_name)
-                        if already_alerted:  # one alert per outage, not per entry or agent
+                        outage_already_open = mac_retry_at is not None
+                        mac_retry_at = now_ts + MAC_AGENT_WAKE_RETRY_S
+                        if outage_already_open:  # one alert per outage, not per entry or agent
                             return False
                     else:
-                        # A refusal drops this wake, saved at once so a restart can't retry it; each refusal is its own alert.
-                        state.pending_wakes.pop(agent_name, None)
-                        _save_resume_daemon_state(state_file, config.scratchpad_id, state)
+                        state.pending_wakes.pop(agent_name, None)  # a refusal drops this wake
                     _log_err(f"failed to wake {agent_name} on the Mac: {err_msg}")
                     _emit(
                         {
@@ -862,16 +849,7 @@ def run_named_agent_resume_daemon(
                     _send_alert(f"Resume daemon failed to wake {agent_name} on the Mac", err_msg + retry_note)
                     return True
             state.pending_wakes.pop(agent_name, None)
-            mac_wake_retry_at.pop(agent_name, None)
-            # The Mac woke this agent, so every failure it had is over for it. A failure that another agent still has,
-            # such as its own wake file being unwritable, stays recorded and doesn't alert again on that agent's retry.
-            for reason, agents in list(mac_failures.items()):
-                agents.discard(agent_name)
-                if not agents:
-                    del mac_failures[reason]
-            if not dry_run:
-                # Saved at once, so a daemon restarted during the next ssh call doesn't wake this agent again.
-                _save_resume_daemon_state(state_file, config.scratchpad_id, state)
+            mac_retry_at = None  # the Mac answered, so its outage is over
             _emit(
                 {
                     "kind": "woke",
@@ -888,14 +866,15 @@ def run_named_agent_resume_daemon(
             return True
 
         def _process_pending_wakes(now_ts: float) -> bool:
-            nonlocal tmux_starts_halted
+            nonlocal daily_cap_alerted_at
             emitted_any = False
             if not state.pending_wakes:
                 return False
 
             # Mac wakes first, and apart from tmux: a tmux failure here must not hold up a wake on the Mac.
             mac_pending = [name for name in state.pending_wakes if name in config.mac_agents]
-            for agent_name in mac_pending:
+            mac_is_due = mac_retry_at is None or now_ts >= mac_retry_at
+            for agent_name in mac_pending if mac_is_due else []:
                 emitted_any = _wake_mac_agent(agent_name, state.pending_wakes[agent_name], now_ts) or emitted_any
             if not any(name not in config.mac_agents for name in state.pending_wakes):
                 return emitted_any
@@ -945,37 +924,31 @@ def run_named_agent_resume_daemon(
                         emitted_any = True
                     continue
 
-                # Daily spending guard: at the 24h cap, stop tmux starts until a restart and alert nn-leader once.
-                if tmux_starts_halted:
-                    continue
+                # Runaway-loop guard (keep wake pending until the 24-hour count falls below the cap; alert at most once a day).
                 if len(state.global_wake_timestamps) >= config.max_starts_per_day_total:
-                    state_hint = str(state_file) if state_file is not None else "the state file"
-                    msg = (
-                        f"reached daily start cap ({len(state.global_wake_timestamps)}/{config.max_starts_per_day_total} "
-                        f"starts in last 24h) while waking {agent_name}; the daemon starts no more tmux sessions until it restarts "
-                        f"(wakes stay pending; Mac wakes and codex reviews go on). "
-                        f"To resume, wait out the 24-hour window, or stop the daemon before editing the state file "
-                        f"to clear global_wake_timestamps in {state_hint}, then restart it: "
-                        f"uv run --project ~/NN python -m {NAMED_AGENT_RESUME_DAEMON_MODULE}"
-                    )
-                    _log_err(msg)
-                    _emit(
-                        {
-                            "kind": "halted",
-                            "output_state": "error",
-                            "reason": "daily_cap_reached",
-                            "agent": agent_name,
-                            "starts_in_last_day": len(state.global_wake_timestamps),
-                            "limit": config.max_starts_per_day_total,
-                            "trigger_header": trigger_header,
-                            "dry_run": dry_run,
-                            "reasons": [msg],
-                            "timestamp_utc": _utc_now_iso(),
-                        }
-                    )
-                    _send_alert("Resume daemon halted tmux starts (daily cap)", msg)
-                    tmux_starts_halted = True
-                    emitted_any = True
+                    if now_ts - daily_cap_alerted_at >= _ONE_DAY_S:
+                        daily_cap_alerted_at = now_ts
+                        msg = (
+                            f"reached the cap of {config.max_starts_per_day_total} tmux starts in 24 hours while waking {agent_name}, so a loop may be "
+                            "waking agents. Wakes stay pending, and starts resume by themselves once the 24-hour count falls below the cap."
+                        )
+                        _log_err(msg)
+                        _emit(
+                            {
+                                "kind": "blocked",
+                                "output_state": "refused",
+                                "agent": agent_name,
+                                "reason": "daily_cap_reached",
+                                "kept_pending": True,
+                                "starts_in_last_day": len(state.global_wake_timestamps),
+                                "limit": config.max_starts_per_day_total,
+                                "trigger_header": trigger_header,
+                                "dry_run": dry_run,
+                                "timestamp_utc": _utc_now_iso(),
+                            }
+                        )
+                        _send_alert("Resume daemon reached its daily start cap", msg)
+                        emitted_any = True
                     continue
 
                 # Wake/park loop cooldown guard (keep wake pending until cooldown expires; log only).

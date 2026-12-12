@@ -279,7 +279,7 @@ def test_cooldown_and_hourly_caps_keep_wakes_pending_and_deliver_when_window_cle
     assert "reached 2 starts/hour" in err
 
 
-def test_global_hourly_cap_defers_and_daily_cap_stops_tmux_starts_and_alerts_once(tmp_path: Path) -> None:
+def test_global_hourly_cap_defers_and_daily_cap_holds_starts_until_the_24_hour_count_falls(tmp_path: Path) -> None:
     agents = ["agent-a", "agent-b", "agent-c"]
     cfg = _make_config(agents, max_live=5, max_per_agent=5, max_total=1, max_daily=2, cooldown=0.0)
     paths = _make_start_paths(tmp_path, agents)
@@ -291,9 +291,11 @@ def test_global_hourly_cap_defers_and_daily_cap_stops_tmux_starts_and_alerts_onc
     # Tick 1 (t=1000): agent-a wakes (1/1 hour, 1/2 day), agent-b hits rate_limited_total (kept pending!).
     t1 = t0 + "[2026-12-08 16:01 PST — agy → agent-a, agent-b] Both.\n"
     # Tick 2 (t=5000, >1h later): global hourly cap clears -> pending agent-b wakes (2/2 day!).
-    # Tick 3 (t=9000, >1h later, still <24h): new msg for agent-c -> hits daily cap (2/2) -> stops tmux starts, alerts once.
+    # Tick 3 (t=9000, >1h later, still <24h): new msg for agent-c -> hits daily cap (2/2) -> kept pending, alerts once.
     t3 = t1 + "[2026-12-08 18:30 PST — agy → agent-c] Third wake in 24h.\n"
-    # Tick 4 (t=9100): agent-a parked again and gets a new msg -> no start and no second alert; the daemon keeps running.
+    # Tick 4 (t=9100): agent-a parked again and gets a new msg -> no start and no second alert.
+    # Tick 5 (t=87401, 24h after the first start): one slot frees -> agent-c starts; agent-a hits the cap again, a day's alert already sent.
+    # Tick 6 (t=91401, 24h after the second start): the next slot frees -> agent-a starts.
     t4 = t3 + "[2026-12-08 18:32 PST — agy → agent-a] Again.\n"
 
     def park_agent_a(step: int, fake_tmux: _FakeTmuxRunner) -> None:
@@ -301,32 +303,28 @@ def test_global_hourly_cap_defers_and_daily_cap_stops_tmux_starts_and_alerts_onc
             fake_tmux.sessions.discard("agent-a")
 
     rc, events, err = _drive_daemon(
-        [t0, t1, t1, t3, t4],
+        [t0, t1, t1, t3, t4, t4, t4],
         config=cfg,
         paths=paths,
         tmux=tmux,
-        times=[970.0, 1000.0, 5000.0, 9000.0, 9100.0],
+        times=[970.0, 1000.0, 5000.0, 9000.0, 9100.0, 87401.0, 91401.0],
         on_step=park_agent_a,
         state_file=state_file,
         alerts=alerts,
     )
-    assert rc == 0 and tmux.started_order == ["agent-a", "agent-b"]
+    assert rc == 0 and tmux.started_order == ["agent-a", "agent-b", "agent-c", "agent-a"]
     assert [(e["kind"], e["agent"], e.get("reason")) for e in events] == [
         ("woke", "agent-a", None),
         ("blocked", "agent-b", "rate_limited_total"),
         ("woke", "agent-b", None),
-        ("halted", "agent-c", "daily_cap_reached"),
+        ("blocked", "agent-c", "daily_cap_reached"),
+        ("woke", "agent-c", None),
+        ("woke", "agent-a", None),
     ]
-    # Global hourly cap is self-clearing (no alert); daily cap halts and alerts with resume instructions.
-    assert len(alerts) == 1 and "daily cap" in alerts[0][0]
-    assert "wait out the 24-hour window" in alerts[0][1]
-    assert "stop the daemon before editing the state file" in alerts[0][1]
-    assert "clear global_wake_timestamps" in alerts[0][1]
-    assert "uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon" in alerts[0][1]
-    assert "stop the daemon before editing the state file" in err
-    # Wakes for agent-c and agent-a stay pending in saved state while tmux starts are stopped.
-    saved = json.loads(state_file.read_text(encoding="utf-8"))
-    assert {"agent-c", "agent-a"} <= set(saved["pending_wakes"])
+    # The hourly cap never alerts; the daily cap alerts at most once in 24 hours.
+    assert len(alerts) == 1 and "daily start cap" in alerts[0][0] and "resume by themselves" in alerts[0][1]
+    assert "reached the cap of 2 tmux starts" in err
+    assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
 
 
 def test_mid_tick_error_after_start_saves_state_and_prevents_double_wake_on_restart(tmp_path: Path) -> None:
@@ -871,36 +869,6 @@ def test_an_agent_in_both_agents_and_mac_agents_is_refused(tmp_path: Path, monke
         load_named_agent_resume_daemon_config(cfg_path)
 
 
-def test_a_wake_file_failure_and_an_unreachable_mac_each_alert(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-
-    def wake_mac(name: str) -> None:
-        if name == "agy":
-            raise mod.MacAgentWakeError(f"The Mac's forced command exited 6. {name}'s wake file could not be written", retry=True)
-        raise mod.MacAgentWakeError(f"Couldn't reach the Mac, so {name} was not woken", retry=True)
-
-    alerts: list[tuple[str, str]] = []
-    rc, _, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, alerts=alerts)
-    assert rc == 0 and len(alerts) == 2
-
-
-def test_a_refused_wake_is_saved_before_the_next_ssh_call(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-    state_file = tmp_path / "s.json"
-    seen: list[list[str]] = []
-
-    def wake_mac(name: str) -> None:
-        if name == "agy":
-            raise mod.MacAgentWakeError("refused", retry=False)
-        seen.append(sorted(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
-
-    entry = MAC_INIT + "[2026-12-10 17:10 PST — tools-manager → agy, nn-leader] For both Mac agents.\n"
-    rc, _, _ = _drive_daemon([MAC_INIT, entry], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, state_file=state_file)
-    assert rc == 0 and seen == [["nn-leader"]]
-
-
 def test_mac_agents_are_refused_in_any_config_but_the_default_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", tmp_path / "nn-agents.json")
     other = tmp_path / "nn-agents__test.json"
@@ -1131,22 +1099,6 @@ def test_a_broken_tmux_does_not_hold_up_a_wake_on_the_mac(tmp_path: Path) -> Non
     assert list(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]) == ["tools-manager"]
 
 
-def test_each_mac_wake_is_saved_before_the_next_ssh_call(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-    state_file = tmp_path / "s.json"
-    pending_seen_by_second_call: list[list[str]] = []
-
-    def wake_mac(name: str) -> None:
-        if state_file.exists() and name != "agy":
-            pending_seen_by_second_call.append(sorted(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
-
-    entry = MAC_INIT + "[2026-12-10 17:10 PST — tools-manager → agy, nn-leader] For both Mac agents.\n"
-    rc, _, _ = _drive_daemon([MAC_INIT, entry], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=wake_mac, state_file=state_file)
-    assert rc == 0
-    assert pending_seen_by_second_call == [["nn-leader"]]
-
-
 def test_the_alert_carries_mac_agent_wakes_json_reasons_over_its_stderr() -> None:
     def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(cmd, 1, json.dumps({"output_state": "refused", "reasons": ["The Mac refused:  wake  agy"]}), "")
@@ -1357,7 +1309,7 @@ def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_start
     assert saved["codex_reviews"] == [] and saved["seen_header_counts"]["[2026-12-11 12:01 PST — agy → codex]"] == 1
 
 
-def test_mac_wakes_go_on_after_the_daily_cap_stops_tmux_starts(tmp_path: Path) -> None:
+def test_mac_wakes_go_on_while_the_daily_cap_holds_tmux_starts(tmp_path: Path) -> None:
     cfg = dataclasses.replace(_mac_config(["tools-manager"], ("agy",)), max_starts_per_day_total=1)
     paths = _make_start_paths(tmp_path, ["tools-manager"])
     tmux = _FakeTmuxRunner()
@@ -1380,80 +1332,4 @@ def test_mac_wakes_go_on_after_the_daily_cap_stops_tmux_starts(tmp_path: Path) -
         alerts=alerts,
     )
     assert rc == 0 and tmux.started_order == ["tools-manager"] and woken == ["agy"]
-    assert [e["kind"] for e in events if e["kind"] == "halted"] == ["halted"] and len(alerts) == 1
-
-
-def test_one_mac_agents_own_failure_stays_alerted_when_another_agent_wakes(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-    alerts: list[tuple[str, str]] = []
-
-    def wake_mac(name: str) -> None:
-        if name == "agy":
-            raise mod.MacAgentWakeError(f"The Mac's forced command exited 6. {name}'s wake file could not be written", retry=True)
-
-    retry = mod.MAC_AGENT_WAKE_RETRY_S
-    step = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader] Both.\n"
-    again = step + "[2026-12-10 17:20 PST — agent-ops-manager → nn-leader] Again.\n"
-    rc, events, _ = _drive_daemon(
-        [MAC_INIT, step, again, again],
-        config=cfg,
-        paths=paths,
-        tmux=_FakeTmuxRunner(),
-        times=[970.0, 1000.0, 1000.0 + retry + 1, 1000.0 + 2 * retry + 2],
-        wake_mac=wake_mac,
-        alerts=alerts,
-    )
-    assert rc == 0 and len(alerts) == 1
-    assert [e["agent"] for e in events if e["kind"] == "wake_failed"] == ["agy"]
-    assert [e["agent"] for e in events if e["kind"] == "woke"] == ["nn-leader", "nn-leader"]
-
-
-def test_a_second_instance_is_refused_by_the_lock_before_it_reads_the_state(tmp_path: Path) -> None:
-    state_file = tmp_path / "state.json"
-    state_file.write_text("not json", encoding="utf-8")
-    with (tmp_path / "state.json.lock").open("w", encoding="utf-8") as held:
-        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(NamedAgentResumeDaemonError, match="Another named_agent_resume_daemon instance"):
-            _drive_daemon(
-                ["[2026-12-10 17:00 PST — nn-leader → x] y\n"],
-                config=_make_config(["agent-a"]),
-                paths=_make_start_paths(tmp_path, ["agent-a"]),
-                tmux=_FakeTmuxRunner(),
-                state_file=state_file,
-            )
-
-
-def test_a_corrupt_state_file_releases_the_lock_so_the_next_run_can_take_it(tmp_path: Path) -> None:
-    state_file = tmp_path / "state.json"
-    state_file.write_text("not json", encoding="utf-8")
-    kwargs = {"config": _make_config(["agent-a"]), "paths": _make_start_paths(tmp_path, ["agent-a"]), "tmux": _FakeTmuxRunner(), "state_file": state_file}
-    with pytest.raises(NamedAgentResumeDaemonError, match="Corrupt state file"):
-        _drive_daemon(["[2026-12-10 17:00 PST — nn-leader → x] y\n"], **kwargs)
-    with (tmp_path / "state.json.lock").open("w", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the failed run kept it
-
-
-def test_a_shared_mac_failure_stays_alerted_for_the_agent_still_failing(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-    alerts: list[tuple[str, str]] = []
-    calls: list[str] = []
-
-    def wake_mac(name: str) -> None:
-        calls.append(name)
-        if name == "agy" or len(calls) <= 2:  # both fail the same way once; then only agy keeps failing
-            raise mod.MacAgentWakeError(f"Couldn't reach the Mac, so {name} was not woken", retry=True)
-
-    retry = mod.MAC_AGENT_WAKE_RETRY_S
-    step = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader] Both.\n"
-    rc, _, _ = _drive_daemon(
-        [MAC_INIT, step, step, step],
-        config=cfg,
-        paths=paths,
-        tmux=_FakeTmuxRunner(),
-        times=[970.0, 1000.0, 1000.0 + retry + 1, 1000.0 + 2 * retry + 2],
-        wake_mac=wake_mac,
-        alerts=alerts,
-    )
-    assert rc == 0 and calls[:4] == ["agy", "nn-leader", "agy", "nn-leader"] and len(alerts) == 1
+    assert [e["agent"] for e in events if e.get("reason") == "daily_cap_reached"] == ["tools-manager"] and len(alerts) == 1
