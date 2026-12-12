@@ -153,6 +153,14 @@ def run_command(
     return proc
 
 
+def read_claude_version(runner: Runner) -> str | None:
+    """The installed claude's version for the log (None if it can't say), since how deeply claude reviews can change with it."""
+    try:
+        return run_command(runner, ["claude", "--version"], timeout=30).stdout.strip() or None
+    except PullRequestMiniAgentReviewError:
+        return None
+
+
 def parse_pull_request_mini_agent_review_marker(body: str | None) -> tuple[str, str, str] | None:
     """(sha, base, verdict) from the marker on a review body's last line, or None if that line isn't one.
 
@@ -443,6 +451,8 @@ def review_pull_request_with_mini_agent(
             "deletions": pr.get("deletions"),
             "diff_bytes": len(diff.encode("utf-8")),
             "model": record.get("model"),
+            "effort": recipe.effort,
+            "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{
                 k: record.get(k)

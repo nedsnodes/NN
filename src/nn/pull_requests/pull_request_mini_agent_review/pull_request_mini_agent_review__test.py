@@ -21,7 +21,7 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
 )
 
 HEAD = "a" * 40
-RECIPE = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read"], "timeout_s": 60}
+RECIPE = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read"], "timeout_s": 60, "effort": "high"}
 APPROVE = {"output_state": "approve", "summary": "Adds a flag. Looks right.", "findings": []}
 CHANGES = {
     "output_state": "request_changes",
@@ -95,6 +95,8 @@ class FakeRunner:
             return self.done(cmd, 0, self.untracked_source)
         if key == "git-diff":
             return self.done(cmd, 0, self.diff)
+        if cmd == ["claude", "--version"]:
+            return self.done(cmd, 0, "2.1.346 (Claude Code)\n")
         if key == "claude":
             self.claude_cwd = kwargs["cwd"]
             self.claude_kwargs, self.claude_cmd = kwargs, cmd
@@ -162,6 +164,7 @@ def test_approve_posts_an_approval_as_nn_review1_with_marker_and_logs_cost(env, 
     assert Path(runner.claude_cwd, "src/nn/x.py").exists() is False  # temp folder is gone after the run
     log = json.loads(env["log"].read_text())
     assert log["verdict"] == "approve" and log["cost_usd"] == 0.18 and log["number"] == 7 and log["findings"]["important"] == 0
+    assert log["effort"] == "high" and log["claude_version"] == "2.1.346 (Claude Code)"
 
 
 def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):

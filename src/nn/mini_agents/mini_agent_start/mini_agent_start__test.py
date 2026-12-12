@@ -108,6 +108,8 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
         ({"tools": ["Read", "Bash"]}, r"tools \['Bash'\] are refused"),
         ({"tools": ["Write"]}, "are refused"),
         ({"timeout_s": 0}, "timeout_s must be"),
+        ({"effort": "hard"}, "effort must be one of"),
+        ({"effort": ["high"]}, "effort must be one of"),
         ({"file": ["AGENTS.md"]}, r"unknown keys \['file'\]"),
         ({"files": ["/etc/passwd"]}, "must be a relative path inside --base-dir"),
         ({"files": ["../secrets.md"]}, "with no '..'"),
@@ -126,6 +128,12 @@ def test_recipe_rejects_bad_json_and_missing_file(tmp_path: Path) -> None:
         read_mini_agent_recipe(bad)
     with pytest.raises(MiniAgentStartError, match="can't read recipe"):
         read_mini_agent_recipe(tmp_path / "missing.json")
+
+
+def test_claude_command_passes_the_recipes_effort_only_when_it_sets_one(tmp_path: Path) -> None:
+    cmd = build_claude_command(read_mini_agent_recipe(_recipe(tmp_path, effort="high")), tmp_path / "p.txt")
+    assert cmd[cmd.index("--effort") + 1] == "high"
+    assert "--effort" not in build_claude_command(read_mini_agent_recipe(_recipe(tmp_path)), tmp_path / "p.txt")
 
 
 def test_claude_command_is_isolated_and_preapproves_only_recipe_tools(tmp_path: Path) -> None:
