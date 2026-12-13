@@ -231,6 +231,31 @@ def test_the_report_is_thrown_away_if_a_credential_survives_redaction(monkeypatc
     assert REFRESH not in str(raised.value)
 
 
+def test_cookie_values_and_form_fields_are_removed_wherever_they_are_repeated():
+    first, second, form, query = "first-cookie-0123456789", "second-cookie-0123456789", "form/secret+0123456789", "query-secret-0123456789"
+    echo = json.dumps({"model": "m", "note": f"{first} {second} {form} {query}"}).encode()
+    capture = ClaudeRequestCapture()
+    capture.exchanges = [
+        ClaudeExchange(
+            "POST",
+            f"/v1/oauth/token?client_secret={query}",
+            [("Cookie", f"a={first}; b=x")],
+            b"grant_type=refresh_token&refresh_token=form%2Fsecret%2B0123456789",
+            200,
+            [("Set-Cookie", f"b={second}; Path=/; HttpOnly")],
+        ),
+        ClaudeExchange("POST", "/v1/messages", [], echo),
+    ]
+    report = capture.build_report()
+    assert report["exchanges"][1]["request"]["note"] == " ".join([REDACTED] * 4)
+    assert not any(value in json.dumps(report) for value in (first, second, form, query))
+
+
+def test_json_inside_a_string_is_redacted_by_name():
+    value = {"a": json.dumps([{"session_token": "x"}]), "b": json.dumps({"password": "y"}), "c": "[not json"}
+    assert redact_json(value, []) == {"a": json.dumps([{"session_token": REDACTED}]), "b": json.dumps({"password": REDACTED}), "c": "[not json"}
+
+
 def test_redact_json_goes_by_name_for_text_only():
     value = {"api_key": "short", "max_tokens": 5, "input_tokens": 7, "nested": [{"clientSecret": "x"}], "empty_token": ""}
     assert redact_json(value, []) == {"api_key": REDACTED, "max_tokens": 5, "input_tokens": 7, "nested": [{"clientSecret": REDACTED}], "empty_token": ""}

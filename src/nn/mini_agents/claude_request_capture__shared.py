@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Self
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 CLAUDE_API_HOST = "api.anthropic.com"
 CLAUDE_MESSAGES_PATH = "/v1/messages"
@@ -139,17 +139,30 @@ def find_json_credentials(value: object) -> Iterable[str]:
             yield from find_json_credentials(item)
 
 
+def find_form_credentials(text: str) -> set[str]:
+    """The values under a credential's name in a query string or a form body, decoded and as sent."""
+    found = set()
+    for pair in text.split("&"):
+        name, _, value = pair.partition("=")
+        if CREDENTIAL_NAME_PATTERN.search(name) and len(name) < 100:
+            found |= {value, unquote_plus(value)}
+    return found
+
+
 def find_credentials(exchanges: list[ClaudeExchange], environment: dict[str, str]) -> list[str]:
     """Every credential the run used or received, longest first, so one that contains another is removed whole."""
     found = {value for name, value in environment.items() if CREDENTIAL_NAME_PATTERN.search(name)}
     for exchange in exchanges:
         for name, value in [*exchange.request_headers, *exchange.response_headers]:
             if is_credential_header(name):
-                found |= {value, value.partition(" ")[2]}
+                found |= {value, value.partition(" ")[2]}  # "Bearer VALUE"
+                found |= {part.partition("=")[2].strip() for part in value.split(";")}  # cookies: "NAME=VALUE; NAME=VALUE; Path=/"
         # Not from the conversation: a reviewed file can hold ordinary text under a key such as "token".
         if urlsplit(exchange.target).path != CLAUDE_MESSAGES_PATH:
             for body in (exchange.request_body, exchange.response_body):
                 found |= set(find_json_credentials(parse_json_body(body)))
+                found |= find_form_credentials(body.decode("utf-8", "replace"))
+        found |= find_form_credentials(urlsplit(exchange.target).query)
     return sorted((value for value in found if len(value) >= CREDENTIAL_MIN_CHARS), key=len, reverse=True)
 
 
@@ -173,9 +186,9 @@ def redact_text(text: str, credentials: list[str]) -> str:
 def redact_json(value: object, credentials: list[str]) -> object:
     if isinstance(value, str):
         text = redact_text(value, credentials)
-        # metadata.user_id is JSON inside a string; its keys need the same treatment.
+        # JSON inside a string, such as metadata.user_id: its keys need the same treatment.
         inner = parse_json_body(value.encode("utf-8", "replace")) if value.startswith(("{", "[")) else None
-        return json.dumps(redact_json(inner, credentials)) if isinstance(inner, dict) else text
+        return json.dumps(redact_json(inner, credentials)) if isinstance(inner, (dict, list)) else text
     if isinstance(value, list):
         return [redact_json(item, credentials) for item in value]
     if isinstance(value, dict):
