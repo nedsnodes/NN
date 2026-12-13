@@ -164,7 +164,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     return [*python, "nn.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
-def find_merge_gate_claude_sign_in(home: Path) -> bool:
+def has_merge_gate_claude_sign_in(home: Path) -> bool:
     """Whether the gate has a normal claude sign-in. It is judged by the file alone, never its content: claude may be
     rewriting it, and a failed read must not turn into a quiet switch to the setup-token."""
     sign_in = home / MERGE_GATE_CLAUDE_SIGN_IN_FILE
@@ -275,7 +275,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
     try:
         needs_claude = args.subcommand in ("review", "review-replay")
-        signed_in = needs_claude and not getattr(args, "empty_home", False) and find_merge_gate_claude_sign_in(home)
+        signed_in = needs_claude and not getattr(args, "empty_home", False) and has_merge_gate_claude_sign_in(home)
         env = build_merge_gate_environment(home, claude_token=needs_claude and not signed_in)
     except MergeGateError as exc:
         print_merge_gate_error(str(exc))
