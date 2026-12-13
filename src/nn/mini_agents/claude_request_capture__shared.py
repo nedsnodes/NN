@@ -165,14 +165,26 @@ def find_form_credentials(text: str) -> set[str]:
     return found
 
 
+def find_header_credentials(name: str, value: str) -> set[str]:
+    if name.lower() == "set-cookie":
+        # "NAME=VALUE; Domain=.anthropic.com; Path=/": only VALUE, since removing the domain would garble every host name.
+        return {value, value.partition(";")[0].partition("=")[2].strip()}
+    if name.lower() == "cookie":
+        return {value, *(part.partition("=")[2].strip() for part in value.split(";"))}
+    return {value, value.partition(" ")[2]}  # "Bearer VALUE"
+
+
 def find_credentials(exchanges: list[ClaudeExchange], environment: dict[str, str]) -> list[str]:
     """Every credential the run used or received, longest first, so one that contains another is removed whole."""
     found = {value for name, value in environment.items() if CREDENTIAL_NAME_PATTERN.search(name)}
+    # One "Name: value" a line, under names claude's user chose, so every value counts as a credential.
+    for line in environment.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines():
+        name, _, value = line.partition(":")
+        found |= find_header_credentials(name.strip(), value.strip())
     for exchange in exchanges:
         for name, value in [*exchange.request_headers, *exchange.response_headers]:
             if is_credential_header(name):
-                found |= {value, value.partition(" ")[2]}  # "Bearer VALUE"
-                found |= {part.partition("=")[2].strip() for part in value.split(";")}  # cookies: "NAME=VALUE; NAME=VALUE; Path=/"
+                found |= find_header_credentials(name, value)
         # Not from the conversation: a reviewed file can hold ordinary text under a key such as "token".
         if urlsplit(exchange.target).path != CLAUDE_MESSAGES_PATH:
             for body in (exchange.request_body, exchange.response_body):

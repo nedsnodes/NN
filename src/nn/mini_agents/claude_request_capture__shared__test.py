@@ -96,14 +96,21 @@ def post_like_claude(env, path, body, host=CLAUDE_API_HOST):
     proxy_host, _, proxy_port = env["HTTPS_PROXY"].removeprefix("http://").partition(":")
     connection = http.client.HTTPSConnection(proxy_host, int(proxy_port), timeout=10, context=ssl.create_default_context(cafile=env["NODE_EXTRA_CA_CERTS"]))
     connection.set_tunnel(host, 443)
-    headers = {"Authorization": f"Bearer {LOGIN}", "X-Api-Key": LOGIN, "anthropic-beta": "effort-1,thinking-2", "Accept-Encoding": "gzip", "X-Odd": "odd"}
+    headers = {
+        "Authorization": f"Bearer {LOGIN}",
+        "X-Api-Key": LOGIN,
+        "anthropic-beta": "effort-1,thinking-2",
+        "Accept-Encoding": "gzip",
+        "X-Odd": "odd",
+        "X-Claude-Auth": CUSTOM_HEADER,
+    }
     connection.request("POST", path, json.dumps(body).encode(), headers | {"Content-Type": "application/json"})
     answer = connection.getresponse()
     return answer.status, answer.read()
 
 
 CLAUDE_ENV = {"HOME": "/home/x", "PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": LOGIN, "CLAUDE_MESSAGING_TOKEN": ENV_SECRET, "CLAUDE_EFFORT": "high"}
-CLAUDE_ENV["ANTHROPIC_CUSTOM_HEADERS"] = f"X-Auth: {CUSTOM_HEADER}"
+CLAUDE_ENV["ANTHROPIC_CUSTOM_HEADERS"] = f"X-Other: 1\nX-Claude-Auth: {CUSTOM_HEADER}"
 
 
 def capture_calls(anthropic, calls, env=CLAUDE_ENV, command=("claude", "-p")):
@@ -244,11 +251,13 @@ def test_cookie_values_and_form_fields_are_removed_wherever_they_are_repeated():
             [("Cookie", f"a={first}; b=x")],
             b"grant_type=refresh_token&refresh_token=form%2Fsecret%2B0123456789",
             200,
-            [("Set-Cookie", f"b={second}; Path=/; HttpOnly")],
+            [("Set-Cookie", f"b={second}; Domain=.anthropic.com; Path=/; Expires=Sun, 13 Dec 2026 22:00:00 GMT")],
         ),
         ClaudeExchange("POST", "/v1/messages", [], echo),
     ]
+    capture.unread_hosts = {"statsig.anthropic.com"}
     report = capture.build_report()
+    assert report["unread_hosts"] == ["statsig.anthropic.com"]
     assert report["exchanges"][1]["request"]["note"] == " ".join([REDACTED] * 4)
     assert not any(value in json.dumps(report) for value in (first, second, form, query))
 
