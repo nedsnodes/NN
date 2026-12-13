@@ -26,9 +26,11 @@ from nn.mini_agents.claude_request_capture__shared import (
 LOGIN = "sk-ant-oat01-LOGINLOGINLOGINLOGIN"
 REFRESH = "opaque-refresh-value-0123456789"
 RENEWED = "opaque-renewed-value-0123456789"
+SETTINGS_SECRET = "opaque-settings-value-0123456789"  # arrives in a settings body, and is repeated under another name
+CUSTOM_HEADER = "opaque-header-value-0123456789"
 COOKIE = "cf_session=cookie-value-0123456789"
 ENV_SECRET = "messaging-socket-value-0123456789"
-PLANTED = (LOGIN, REFRESH, RENEWED, COOKIE, ENV_SECRET)
+PLANTED = (LOGIN, REFRESH, RENEWED, COOKIE, ENV_SECRET, SETTINGS_SECRET, CUSTOM_HEADER)
 ACCOUNT = "1b671a64-40d5-491e-99b0-da01ff1f3341"
 
 STREAM_EVENTS = [
@@ -46,7 +48,7 @@ MESSAGE_REQUEST = {
     "output_config": {"effort": "high"},
     "system": [{"type": "text", "text": "You review code."}],
     "tools": [{"name": "Read", "input_schema": {}}],
-    "messages": [{"role": "user", "content": f"The caller is someone@example.com with {LOGIN} and {ENV_SECRET}"}],
+    "messages": [{"role": "user", "content": f"The caller is someone@example.com with {LOGIN}, {ENV_SECRET} and {SETTINGS_SECRET}"}],
     "metadata": {"user_id": json.dumps({"account_uuid": ACCOUNT, "session_token": REFRESH})},
 }
 
@@ -62,7 +64,12 @@ class FakeAnthropic(BaseHTTPRequestHandler):
         answers = {
             "/v1/messages": ("text/event-stream", STREAM),
             "/v1/oauth/token": ("application/json", json.dumps({"access_token": RENEWED}).encode()),
-            "/api/eval/sdk-1": ("application/json", json.dumps({"flags": {"deep_review": True, "note": f"for {RENEWED}", "max_tokens": 5}}).encode()),
+            "/api/eval/sdk-1": (
+                "application/json",
+                json.dumps(
+                    {"flags": {"deep_review": True, "note": f"for {RENEWED}, {SETTINGS_SECRET}", "session_token": SETTINGS_SECRET, "max_tokens": 5}}
+                ).encode(),
+            ),
         }
         content_type, body = answers[self.path.partition("?")[0]]
         self.send_response(200)
@@ -96,6 +103,7 @@ def post_like_claude(env, path, body, host=CLAUDE_API_HOST):
 
 
 CLAUDE_ENV = {"HOME": "/home/x", "PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": LOGIN, "CLAUDE_MESSAGING_TOKEN": ENV_SECRET, "CLAUDE_EFFORT": "high"}
+CLAUDE_ENV["ANTHROPIC_CUSTOM_HEADERS"] = f"X-Auth: {CUSTOM_HEADER}"
 
 
 def capture_calls(anthropic, calls, env=CLAUDE_ENV, command=("claude", "-p")):
@@ -141,7 +149,12 @@ def test_a_message_request_keeps_its_settings_and_the_answers_thinking_tokens(an
     assert report["values"][request["messages"][0]["sha256"]]["role"] == "user"
     assert answer["usage"] == {"input_tokens": 9, "output_tokens": 70, "output_tokens_details": {"thinking_tokens": 40}}
     assert answer["stop_reason"] == "tool_use" and answer["content_types"] == ["thinking", "tool_use"]
-    assert report["claude"]["environment"] == {"CLAUDE_CODE_OAUTH_TOKEN": REDACTED, "CLAUDE_EFFORT": "high", "CLAUDE_MESSAGING_TOKEN": REDACTED}
+    assert report["claude"]["environment"] == {
+        "ANTHROPIC_CUSTOM_HEADERS": REDACTED,
+        "CLAUDE_CODE_OAUTH_TOKEN": REDACTED,
+        "CLAUDE_EFFORT": "high",
+        "CLAUDE_MESSAGING_TOKEN": REDACTED,
+    }
 
 
 def test_flags_are_recorded_and_the_same_value_is_stored_once(anthropic):

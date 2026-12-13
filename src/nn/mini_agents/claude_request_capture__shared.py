@@ -64,7 +64,7 @@ PLAIN_HEADER_PATTERN = re.compile(
 )
 CREDENTIAL_HEADER_PATTERN = re.compile(r"authorization|cookie|api-?key|token|secret|credential", re.IGNORECASE)
 # A JSON key or environment variable whose text value is a credential. Counts such as max_tokens are numbers, so they stay.
-CREDENTIAL_NAME_PATTERN = re.compile(r"token$|secret|password|api_?key|authorization|cookie|credential|private_?key", re.IGNORECASE)
+CREDENTIAL_NAME_PATTERN = re.compile(r"token$|custom_headers$|secret|password|api_?key|authorization|cookie|credential|private_?key", re.IGNORECASE)
 CREDENTIAL_SHAPE_PATTERN = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 UUID_PATTERN = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
@@ -146,9 +146,8 @@ def find_credentials(exchanges: list[ClaudeExchange], environment: dict[str, str
         for name, value in [*exchange.request_headers, *exchange.response_headers]:
             if is_credential_header(name):
                 found |= {value, value.partition(" ")[2]}
-        # claude's own conversation and flag names can hold ordinary text under a key such as "token", so values are
-        # collected only from the other bodies, which is where a login is renewed.
-        if not is_recorded_path(urlsplit(exchange.target).path):
+        # Not from the conversation: a reviewed file can hold ordinary text under a key such as "token".
+        if urlsplit(exchange.target).path != CLAUDE_MESSAGES_PATH:
             for body in (exchange.request_body, exchange.response_body):
                 found |= set(find_json_credentials(parse_json_body(body)))
     return sorted((value for value in found if len(value) >= CREDENTIAL_MIN_CHARS), key=len, reverse=True)
