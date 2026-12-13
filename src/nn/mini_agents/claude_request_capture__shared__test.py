@@ -114,7 +114,7 @@ def capture_calls(anthropic, calls, env=CLAUDE_ENV, command=("claude", "-p")):
         return subprocess.CompletedProcess(cmd, 0, "{}", "")
 
     with ClaudeRequestCapture(connect_upstream=lambda: http.client.HTTPConnection("127.0.0.1", anthropic.server_port, timeout=10)) as capture:
-        capture.build_runner(fake_claude)(list(command), env=dict(env))
+        capture.build_runner(fake_claude)(list(command), env=dict(env), cwd=Path(__file__).parent)
     return capture.build_report(), answers
 
 
@@ -165,18 +165,20 @@ def test_flags_are_recorded_and_the_same_value_is_stored_once(anthropic):
     assert report["values"][first["answer"]["sha256"]]["flags"]["max_tokens"] == 5
 
 
-def test_claudes_environment_changes_only_by_the_proxy_and_its_certificate(anthropic):
+def test_claudes_environment_changes_only_by_the_proxy_and_its_certificate(tmp_path):
     seen = {}
     with ClaudeRequestCapture() as capture:
-        capture.build_runner(lambda cmd, **kwargs: seen.update(cmd=cmd, **kwargs))(["claude"], env=CLAUDE_ENV | {"NO_PROXY": "*", "https_proxy": "x"}, cwd="/x")
+        capture.build_runner(lambda cmd, **kwargs: seen.update(cmd=cmd, **kwargs))(
+            ["claude"], env=CLAUDE_ENV | {"NO_PROXY": "*", "https_proxy": "x"}, cwd=str(tmp_path)
+        )
         assert Path(seen["env"]["NODE_EXTRA_CA_CERTS"]).exists()
     assert {k: v for k, v in seen["env"].items() if k not in ("HTTPS_PROXY", "NODE_EXTRA_CA_CERTS")} == CLAUDE_ENV
-    assert seen["cmd"] == ["claude"] and seen["cwd"] == "/x"
+    assert seen["cmd"] == ["claude"] and seen["cwd"] == str(tmp_path)
     assert not Path(seen["env"]["NODE_EXTRA_CA_CERTS"]).parent.exists()  # the certificate authority's key is gone
     assert "no request to /v1/messages was seen" in capture.build_report()["problems"][0]
 
 
-def test_another_host_is_tunnelled_unread_and_only_named(anthropic, monkeypatch):
+def test_another_host_is_tunnelled_unread_and_only_named(anthropic, monkeypatch, tmp_path):
     real_connect = capture_module.socket.create_connection
     monkeypatch.setattr(
         capture_module.socket,
@@ -192,24 +194,24 @@ def test_another_host_is_tunnelled_unread_and_only_named(anthropic, monkeypatch)
         assert connection.getresponse().read() == STREAM
 
     with ClaudeRequestCapture() as capture:
-        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV)
+        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV, cwd=tmp_path)
     report = capture.build_report()
     assert report["unread_hosts"] == ["other.example"] and report["exchanges"] == []
 
 
-def test_an_unreachable_api_gives_claude_a_502_and_is_reported():
+def test_an_unreachable_api_gives_claude_a_502_and_is_reported(tmp_path):
     statuses = []
 
     def fake_claude(cmd, **kwargs):
         statuses.append(post_like_claude(kwargs["env"], "/v1/messages", MESSAGE_REQUEST)[0])
 
     with ClaudeRequestCapture(connect_upstream=lambda: http.client.HTTPConnection("127.0.0.1", 1, timeout=2)) as capture:
-        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV)
+        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV, cwd=tmp_path)
     report = capture.build_report()
     assert statuses == [502] and report["problems"] == ["/v1/messages: the request or its answer was cut off (ConnectionRefusedError)"]
 
 
-def test_a_claude_that_refuses_the_certificate_is_reported():
+def test_a_claude_that_refuses_the_certificate_is_reported(tmp_path):
     def fake_claude(cmd, **kwargs):
         proxy_host, _, proxy_port = kwargs["env"]["HTTPS_PROXY"].removeprefix("http://").partition(":")
         connection = http.client.HTTPSConnection(proxy_host, int(proxy_port), timeout=10, context=ssl.create_default_context())
@@ -218,7 +220,7 @@ def test_a_claude_that_refuses_the_certificate_is_reported():
             connection.request("POST", "/v1/messages", b"{}")
 
     with ClaudeRequestCapture() as capture:
-        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV)
+        capture.build_runner(fake_claude)(["claude"], env=CLAUDE_ENV, cwd=tmp_path)
     assert "claude refused the capture's certificate" in capture.build_report()["problems"][0]
 
 
@@ -254,6 +256,20 @@ def test_cookie_values_and_form_fields_are_removed_wherever_they_are_repeated():
 def test_json_inside_a_string_is_redacted_by_name():
     value = {"a": json.dumps([{"session_token": "x"}]), "b": json.dumps({"password": "y"}), "c": "[not json"}
     assert redact_json(value, []) == {"a": json.dumps([{"session_token": REDACTED}]), "b": json.dumps({"password": REDACTED}), "c": "[not json"}
+
+
+def test_the_report_describes_the_folder_claude_ran_in(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("a")
+    (tmp_path / "secret.py").write_text("b")
+    (tmp_path / "secret.py").chmod(0)
+    tmp_path.chmod(0o750)
+    with ClaudeRequestCapture() as capture:
+        capture.build_runner(lambda cmd, **kwargs: None)(["claude"], env=CLAUDE_ENV, cwd=str(tmp_path))
+    folder = capture.build_report()["folder"]
+    assert folder["path"] == str(tmp_path) and folder["mode"] == "0o750" and folder["files"] == 2 and folder["has_git"] is False
+    assert folder["owner_uid"] == folder["claude_uid"] and folder["file_owner_uids"] == [folder["claude_uid"]]
+    assert folder["unreadable_files"] == ["secret.py"]
 
 
 def test_redact_json_goes_by_name_for_text_only():

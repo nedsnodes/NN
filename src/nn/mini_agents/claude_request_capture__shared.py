@@ -13,6 +13,7 @@ and only the host's name is recorded. claude's command, login and the rest of it
 The report is one JSON object:
     claude          the binary's path and sha256, its command line, the names of its environment variables, and the
                     values of those starting CLAUDE or ANTHROPIC
+    folder          the folder claude ran in: its path, owner and permissions, how many files it holds, and those claude can't read
     exchanges       every request in the order it was sent: path, status, sizes and headers. A /v1/messages request also
                     has its settings (model, max_tokens, thinking, effort, betas) and the answer's model, stop reason and
                     usage, which counts its thinking tokens (claude's num_turns is higher: it also counts tool calls). The requests that load feature
@@ -90,6 +91,21 @@ class ClaudeExchange:
     response_headers: list[tuple[str, str]] = field(default_factory=list)
     response_body: bytes = b""
     problem: str | None = None
+
+
+def describe_claude_folder(folder: Path) -> dict:
+    """Where claude worked and what it could read there; claude runs as this process's user, so os.access answers for it."""
+    files = [Path(parent) / name for parent, _, names in os.walk(folder) for name in names]
+    return {
+        "path": str(folder),
+        "owner_uid": folder.stat().st_uid,
+        "claude_uid": os.geteuid(),
+        "mode": oct(folder.stat().st_mode & 0o7777),
+        "files": len(files),
+        "file_owner_uids": sorted({file.lstat().st_uid for file in files}),
+        "unreadable_files": sorted(str(file.relative_to(folder)) for file in files if not os.access(file, os.R_OK)),
+        "has_git": (folder / ".git").exists(),
+    }
 
 
 def hash_text(text: str) -> str:
@@ -419,6 +435,7 @@ class ClaudeRequestCapture:
         self.problems: list[str] = []
         self.command: list[str] = []
         self.environment: dict[str, str] = {}
+        self.folder: dict | None = None
 
     def __enter__(self) -> Self:
         self._folder = tempfile.TemporaryDirectory(prefix="nn-claude-capture-")
@@ -439,6 +456,7 @@ class ClaudeRequestCapture:
     def build_runner(self, runner: Runner) -> Runner:
         def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
             self.command, self.environment = list(cmd), dict(kwargs["env"])
+            self.folder = describe_claude_folder(Path(kwargs["cwd"]))
             proxy = {"HTTPS_PROXY": f"http://127.0.0.1:{self._server.server_port}", "NODE_EXTRA_CA_CERTS": str(self.ca_file)}
             # These would send claude around the capture.
             inherited = {k: v for k, v in kwargs["env"].items() if k.lower() not in ("https_proxy", "no_proxy", "all_proxy")}
@@ -462,6 +480,7 @@ class ClaudeRequestCapture:
                 "environment_names": sorted(self.environment),
                 "environment": redact_json({k: v for k, v in sorted(self.environment.items()) if k.startswith(("CLAUDE", "ANTHROPIC"))}, credentials),
             },
+            "folder": self.folder,
             "exchanges": exchanges,
             "values": report.values,
             "unread_hosts": sorted(self.unread_hosts),
