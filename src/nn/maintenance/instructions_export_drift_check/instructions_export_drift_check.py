@@ -12,7 +12,8 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
   "NN Old — x__instructions"), so neither is compared and --apply leaves that agent's copies alone.
 - orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NN …NAME__instructions doc, so nobody can review it.
 - worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
-  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. A folder that
+  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. A parked
+  agent's worktree that named_agent_start will move to main is left out. A folder that
   isn't a git worktree is listed under "unchecked"; a git failure in a real worktree ends the run in error (exit 2),
   keeping every finding.
 
@@ -279,7 +280,8 @@ def _check_instructions_export_drift(
 ) -> dict[str, Any]:
     file_copies = MACHINE_FILE_COPIES_BY_MACHINE[machine]
     try:
-        folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
+        config = json.loads(paths.config.read_text(encoding="utf-8"))
+        folder_id = config["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise DriftCheckError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
     files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
@@ -336,7 +338,9 @@ def _check_instructions_export_drift(
     if machine == MAC:  # orphans, worktrees and plain-text masters are checked on ned-box
         return _result(findings, [], apply, fixed, checked, unchecked, unmapped, machine)
     findings.extend(find_orphan_copies(paths, agents))
-    worktree_findings, worktrees_unchecked, worktree_errors = find_behind_worktrees(paths.worktrees_folder, run, now or datetime.now(UTC))
+    worktree_findings, worktrees_unchecked, worktree_errors = find_behind_worktrees(
+        paths.worktrees_folder, run, now or datetime.now(UTC), config.get("agents", {})
+    )
     findings.extend(worktree_findings)
     unchecked.extend(worktrees_unchecked)
     errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
