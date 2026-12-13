@@ -7,7 +7,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--empty-home] [--repo OWNER/REPO]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--empty-home] [--capture-requests] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
@@ -26,7 +26,8 @@ Each run:
      MERGE_GATE_CLAUDE_TOKEN_FILE (merge_gate_install says how it is made): pull_request_mini_agent_review
      (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
      --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
-     login review a commit at a given effort; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
+     login review a commit at a given effort, and with --capture-requests what they send to and get from Anthropic's API,
+     with credentials removed; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
      codex login in ~/.codex), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
      A merge adds --no-checks-required only when the repo's origin/main, fetched for this run, has no file under
      .github/workflows/: a repo with no CI can merge, and once its CI lands every merge needs green checks again.
@@ -104,6 +105,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
     p.add_argument("--empty-home", action="store_true", help="run claude with an empty HOME, to tell what the gate's home changes")
+    p.add_argument("--capture-requests", action="store_true", help="add claude's API requests and answers to the output, credentials removed")
     p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
@@ -120,7 +122,8 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     if args.subcommand in ("review", "review-replay"):
         replay = []
         if args.subcommand == "review-replay":
-            replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else []), *(["--empty-home"] if args.empty_home else [])]
+            replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else [])]
+            replay += [flag for flag, wanted in (("--empty-home", args.empty_home), ("--capture-requests", args.capture_requests)) if wanted]
         repo_dir = worktree if args.repo == "nedsnodes/NN" else home / MERGE_GATE_REPOS[args.repo]
         return [
             *python,
