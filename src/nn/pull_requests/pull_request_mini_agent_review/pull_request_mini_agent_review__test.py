@@ -556,7 +556,15 @@ def test_replay_exits_2_when_claude_fails(env, capsys):
 
 
 @pytest.mark.parametrize(
-    "extra", [["--effort", "high"], ["--empty-home"], ["--replay-head", "--all"], ["--replay-head", "abc"], ["--replay-head", REPLAYED_HEAD, "--dry-run"]]
+    "extra",
+    [
+        ["--effort", "high"],
+        ["--empty-home"],
+        ["--capture-requests"],
+        ["--replay-head", "--all"],
+        ["--replay-head", "abc"],
+        ["--replay-head", REPLAYED_HEAD, "--dry-run"],
+    ],
 )
 def test_refuses_effort_without_a_replay_and_bad_commits(env, extra):
     with pytest.raises(SystemExit) as exit_info:
@@ -576,3 +584,30 @@ def test_replay_with_an_empty_home_changes_only_claudes_home_and_still_denies_th
         assert f"Read(/{Path.home()}/.config/**)" in denied and "~" not in "".join(denied)
     else:
         assert home == str(Path.home()) and "Read(~/.config/**)" in denied
+
+
+def test_replay_with_capture_requests_runs_claude_behind_the_capture_and_adds_its_report(env, capsys):
+    runner = FakeRunner()
+    code, out = run(env, runner, "--replay-head", REPLAYED_HEAD, "--empty-home", "--capture-requests", capsys=capsys)
+    assert code == 0 and out["replay"]["answer"] == APPROVE
+    assert runner.claude_kwargs["env"]["HTTPS_PROXY"].startswith("http://127.0.0.1:")
+    capture = out["replay"]["capture"]
+    assert capture["claude"]["command"][0] == "claude" and capture["exchanges"] == []
+    assert "no request to /v1/messages was seen" in capture["problems"][0]
+
+
+def test_replay_without_capture_requests_starts_no_proxy(env, capsys):
+    runner = FakeRunner()
+    _, out = run(env, runner, "--replay-head", REPLAYED_HEAD, capsys=capsys)
+    assert "capture" not in out["replay"] and "NODE_EXTRA_CA_CERTS" not in runner.claude_kwargs["env"]
+
+
+def test_replay_exits_2_when_the_capture_fails(env, capsys, monkeypatch):
+    from nn.mini_agents import claude_request_capture__shared as capture_module
+
+    def fail(self):
+        raise capture_module.ClaudeRequestCaptureError("a credential was still in the capture")
+
+    monkeypatch.setattr(capture_module.ClaudeRequestCapture, "build_report", fail)
+    code, out = run(env, FakeRunner(), "--replay-head", REPLAYED_HEAD, "--capture-requests", capsys=capsys)
+    assert code == 2 and "--capture-requests failed: a credential was still in the capture" in out["reasons"][0] and "replay" not in out

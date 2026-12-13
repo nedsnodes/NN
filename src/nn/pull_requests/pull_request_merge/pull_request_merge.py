@@ -59,6 +59,7 @@ GATE_FILE_PREFIXES = (
     "src/nn/pull_requests/pull_request_workflow_push/",
     "src/nn/mini_agents/code_review/",
     "src/nn/mini_agents/mini_agent_start/",
+    "src/nn/mini_agents/claude_request_capture__shared.py",
     "src/nn/github_tokens/",
     "src/nn/merge_gate/",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
