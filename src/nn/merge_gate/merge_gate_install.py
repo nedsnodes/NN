@@ -18,10 +18,15 @@ Without a key flag it does each step that isn't done yet (a rerun with everythin
      read and only the gate can write (NN GitHub Accounts and Tokens__hld), and leaves a link at the old path, where the
      review tools write.
 The gate's claude login is its own, never a copied credentials file (that would share a refresh token with every
-agent on the box): run claude setup-token as nn-merge-gate in tmux, open its URL in a browser signed in to the
-user's Claude account, paste the code back, and write the token it prints, without showing it, to
-MERGE_GATE_CLAUDE_TOKEN_PATH (600, owned by nn-merge-gate); the launcher passes it to the tools as
-CLAUDE_CODE_OAUTH_TOKEN. It lasts a year.
+agent on the box). It can have two; merge_gate_launch says when each is used, and only the user makes them:
+  - A normal sign-in. An agent starts this in tmux on ned-box:
+        sudo -n -H -u nn-merge-gate /home/nn-merge-gate/.local/bin/claude auth login
+    The user attaches, opens its URL in a browser signed in to the agents' Claude account and pastes the code back.
+    claude writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. (The user, 2026-12-13:
+    "Y", to "Want to do the normal Claude sign-in for the merge gate's user, signed in to the same account as the
+    agents, then have us rerun the test?")
+  - A setup-token, the fallback, which lasts a year: claude setup-token, run the same way. Write the token it prints,
+    without showing it, to MERGE_GATE_CLAUDE_TOKEN_PATH (600, owned by nn-merge-gate).
 
 --copy-keys copies nn-review1's and nn-merge's .pem and .json into the gate's ~/.config/nedsnodes/github-apps (600),
 a sealed backup into its ~/.local/share/nn-merge-gate/key-backup and a root-only one into /root/nn-app-keys (each
