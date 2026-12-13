@@ -5,20 +5,23 @@ a rule changed keeps running the old rule. A file is behind when main changed it
 the file on disk still differs from main's text, so a branch that edits such a file is flagged only when main changed
 it too. On a branch, a file is flagged only once main's first such change is BEHIND_GRACE old: syncing a branch voids
 its PR's approval, so a fresh merge to main waits a day before every open branch is asked to take it. A detached
-worktree has no PR, so it is flagged at once. Each worktree is compared with its own repo's origin/main (NN or
+worktree has no PR, so it is flagged at once, unless named_agent_start will move it to main before anyone works there
+(named_agent_worktree_refresh.py): its agent is parked, and it is clean with no commit main lacks. Each worktree is compared with its own repo's origin/main (NN or
 nn-gdocs), fetched once per repo. This never writes in a worktree: it belongs to another agent.
 """
 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
 GIT_TIMEOUT_S = 60
+TMUX_TIMEOUT_S = 15
+TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running")
 BEHIND_GRACE = timedelta(hours=24)
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -43,9 +46,30 @@ def worktree_owner(worktree: Path, branch: str) -> str:
     return branch.split("/")[0] if "/" in branch else worktree.name
 
 
-def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+def _is_agent_parked(name: str, run: Runner) -> bool:
+    """Whether tmux says NAME has no session; False when tmux can't tell, so the worktree is still reported."""
+    try:
+        done = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 1 and any(error in done.stderr for error in TMUX_NO_SESSION_ERRORS)
+
+
+def _will_refresh_at_start(worktree: Path, base: str, run: Runner) -> bool:
+    """Whether refresh_named_agent_worktree will move this detached worktree, whose merge-base with main is base."""
+    if _git(run, worktree, "rev-parse", "HEAD").strip() != base:  # it has a commit main lacks
+        return False
+    if _git(run, worktree, "--no-optional-locks", "status", "--porcelain").strip():
+        return False
+    return _is_agent_parked(worktree.name, run)
+
+
+def find_behind_worktrees(
+    worktrees_folder: Path, run: Runner, now: datetime, startable_agents: Collection[str] = ()
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Findings for worktrees whose instruction files are behind origin/main, folders that aren't git worktrees, and
-    worktrees where git failed (each "PATH (why)")."""
+    worktrees where git failed (each "PATH (why)"). A worktree named after one of startable_agents (those the resume
+    daemon starts) is left out when its next start will move it to main."""
     findings: list[dict[str, Any]] = []
     unchecked: list[str] = []
     errors: list[str] = []
@@ -83,7 +107,10 @@ def find_behind_worktrees(worktrees_folder: Path, run: Runner, now: datetime) ->
             continue
         if not behind:
             continue
-        try:  # main's latest change to these files, so a later change is posted as a new finding
+        try:
+            if branch == "HEAD" and worktree.name in startable_agents and _will_refresh_at_start(worktree, base, run):
+                continue
+            # main's latest change to these files, so a later change is posted as a new finding
             main_change = _git(run, worktree, "log", "-1", "--format=%h", "origin/main", "--", *behind).strip()
         except _GitError as error:
             errors.append(f"{worktree} ({error})")
