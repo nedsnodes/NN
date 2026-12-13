@@ -26,7 +26,7 @@ def test_batch_runs_every_brief_in_order_and_totals_the_cost(tmp_path):
 
 
 def test_a_failed_job_does_not_stop_the_batch(tmp_path):
-    records = [{"output_state": "error", "cost_usd": 0.1, "reasons": ["claude reported an error"]}, {"output_state": "answered", "cost_usd": 0.5}]
+    records = [{"output_state": "error", "wall_s": 60.0, "reasons": ["claude timed out after 60s"]}, {"output_state": "answered", "cost_usd": 0.5}]
     result, briefs_run = run_batch(records, tmp_path)
-    assert result == {"records": records, "total_cost_usd": 0.6}
+    assert result == {"records": records, "total_cost_usd": 0.5}
     assert briefs_run == ["brief 0", "brief 1"]

@@ -28,7 +28,7 @@ def run_mini_agent_batch(
     total_cost_usd = 0.0
     for brief in briefs:
         record = job_runner(recipe, pack, brief, cwd=cwd, pack_dir=pack_dir)
-        total_cost_usd += record["cost_usd"]
+        total_cost_usd += record.get("cost_usd") or 0.0  # a job that timed out has no cost
         records.append(record)
     return {"records": records, "total_cost_usd": round(total_cost_usd, 4)}
 
