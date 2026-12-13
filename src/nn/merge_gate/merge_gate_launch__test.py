@@ -123,6 +123,77 @@ def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in find_tool_call(runner)[1]["env"]
 
 
+def sign_the_gate_in(home: Path, mode: int = 0o600) -> Path:
+    sign_in = home / launch.MERGE_GATE_CLAUDE_SIGN_IN_FILE
+    sign_in.parent.mkdir(mode=0o755, exist_ok=True)
+    sign_in.write_text("{half-written")
+    sign_in.chmod(mode)
+    return sign_in
+
+
+REPLAY_ARGV = ["review-replay", "5", "--head", "a" * 40]
+
+
+@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV])
+@pytest.mark.parametrize("has_token", [True, False])
+def test_a_normal_sign_in_is_left_to_claude_and_the_setup_token_stays_out(tmp_path, capsys, argv, has_token):
+    """claude prefers CLAUDE_CODE_OAUTH_TOKEN, and refreshes the sign-in in the gate's real home, unread by the launcher."""
+    sign_in = sign_the_gate_in(tmp_path)
+    runner = FakeRunner()
+    assert run(tmp_path, argv, runner, claude_login=has_token) == 0
+    env = find_tool_call(runner)[1]["env"]
+    assert set(env) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert env["HOME"] == str(tmp_path)
+    assert sign_in.read_text() == "{half-written"
+    assert "merge_gate_launch: claude login: normal sign-in" in capsys.readouterr().err
+
+
+def test_without_a_sign_in_review_says_it_uses_the_setup_token(tmp_path, capsys):
+    assert run(tmp_path, ["review", "5"], FakeRunner()) == 0
+    assert "merge_gate_launch: claude login: setup-token" in capsys.readouterr().err
+
+
+def test_empty_home_replay_uses_the_setup_token_even_with_a_sign_in(tmp_path, capsys):
+    sign_the_gate_in(tmp_path)
+    runner = FakeRunner()
+    assert run(tmp_path, [*REPLAY_ARGV, "--empty-home"], runner, claude_login=False) == 2
+    assert runner.calls == []
+    assert "no claude login this run can use" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert run(tmp_path, [*REPLAY_ARGV, "--empty-home"], runner) == 0
+    assert find_tool_call(runner)[1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
+    assert "claude login: setup-token" in capsys.readouterr().err
+
+
+def break_sign_in_mode(sign_in: Path) -> None:
+    sign_in.chmod(0o640)
+
+
+def break_sign_in_folder(sign_in: Path) -> None:
+    sign_in.parent.chmod(0o775)
+
+
+def break_sign_in_link(sign_in: Path) -> None:
+    sign_in.rename(sign_in.with_name("elsewhere.json"))
+    sign_in.symlink_to("elsewhere.json")
+
+
+@pytest.mark.parametrize("break_sign_in", [break_sign_in_mode, break_sign_in_folder, break_sign_in_link])
+def test_a_sign_in_others_could_reach_stops_review_but_not_merge(tmp_path, capsys, break_sign_in):
+    break_sign_in(sign_the_gate_in(tmp_path))
+    runner = FakeRunner()
+    assert run(tmp_path, ["review", "5"], runner) == 2
+    assert runner.calls == []
+    assert "others could read or change the gate's claude sign-in" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert run(tmp_path, ["merge", "5"], runner) == 0
+
+
+def test_a_sign_in_owned_by_someone_else_stops_review(tmp_path, capsys, monkeypatch):
+    sign_the_gate_in(tmp_path)
+    monkeypatch.setattr(launch.os, "geteuid", lambda: 999_999)
+    assert run(tmp_path, ["review", "5"], FakeRunner()) == 2
+    assert "others could read or change" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
 def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
     def runner(cmd, **kwargs):
         if "-m" in cmd:
