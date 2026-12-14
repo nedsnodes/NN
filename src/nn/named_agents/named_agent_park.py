@@ -56,7 +56,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
     checkpoint_doc_first_body_line,
     find_scratchpad_entries_for,
-    parse_scratchpad_entry_headers,
+    is_scratchpad_cursor_usable,
 )
 from nn.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -198,13 +198,13 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
 
 
 def check_named_agent_park_cursor(name: str, cursor: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> list[str]:
-    """Reasons to refuse a park: the cursor header isn't on the scratchpad, or entries addressed to name follow it.
+    """Reasons to refuse a park: the cursor header isn't on the scratchpad (nor old enough to be archived), or entries addressed to name follow it.
 
     Without this, a session that read an entry but left its cursor behind parks, and the helper's late-entry check
     restarts it to reread the same entry: a whole wasted session.
     """
     text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
-    if cursor not in {header for header, _, _ in parse_scratchpad_entry_headers(text)}:
+    if not is_scratchpad_cursor_usable(text, cursor):
         return [f"the checkpoint doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
     pending = find_scratchpad_entries_for(text, name, cursor)
     if not pending:

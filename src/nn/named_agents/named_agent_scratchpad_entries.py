@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 
 CHECKPOINT_DOC_TITLE_TEMPLATE = "NN {name}__checkpoint"
 CHECKPOINT_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
@@ -19,6 +20,8 @@ SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
     r"^(?:#+\s*)?(?:\[\+SUGGESTED_INS:)?\[?(?P<header>\[\d{4}-\d{2}-\d{2}(?: \d{1,2}:\d{2})?(?: [A-Za-z]{2,5})? [—–-] (?P<participants>[^\]\n]+?)\])"
 )
 SCRATCHPAD_ENTRY_ARROW_PATTERN = re.compile(r"\s*(?:→|->)\s*")
+SCRATCHPAD_ENTRY_TIME_PATTERN = re.compile(r"^\[(?P<date>\d{4}-\d{2}-\d{2})(?: (?P<time>\d{1,2}:\d{2}))?(?: (?P<zone>[A-Za-z]{2,5}))?")
+SCRATCHPAD_ZONE_HOURS = {"UTC": 0, "GMT": 0, "PST": -8, "PDT": -7}
 HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
 # nn-gdocs read shows a Docs bullet as "- item", so a checkpoint doc's header lines may carry that marker.
 BULLET_MARKER_PATTERN = re.compile(r"^\s*- ")
@@ -72,9 +75,28 @@ def split_scratchpad_entries(text: str) -> list[ScratchpadEntry]:
     return entries
 
 
-def parse_scratchpad_entry_headers(text: str) -> list[tuple[str, str, list[str]]]:
-    """(header, sender, recipients) for every entry in text, in order; sender and recipients lowercased."""
-    return [(entry.header, entry.sender, entry.recipients) for entry in split_scratchpad_entries(text)]
+def scratchpad_entry_time(header: str) -> datetime:
+    """The time in an entry's header, in UTC. A missing time reads as the end of the day, an unknown zone as PST."""
+    match = SCRATCHPAD_ENTRY_TIME_PATTERN.match(header)
+    if match is None:
+        raise ValueError(f"not a dated entry header: {header!r}")
+    zone = timezone(timedelta(hours=SCRATCHPAD_ZONE_HOURS.get((match["zone"] or "PST").upper(), -8)))
+    return datetime.strptime(f"{match['date']} {match['time'] or '23:59'}", "%Y-%m-%d %H:%M").replace(tzinfo=zone).astimezone(UTC)
+
+
+def is_scratchpad_cursor_usable(text: str, cursor: str) -> bool:
+    """Whether the cursor's place in text is known: its entry is there, or is older than every entry there.
+
+    scratchpad_entries_archive moves old entries to archive docs, but never one that an agent hasn't handled, so nothing
+    an agent still needs lies between an archived cursor and the first entry left.
+    """
+    headers = [entry.header for entry in split_scratchpad_entries(text)]
+    if cursor in headers or not headers:
+        return cursor in headers
+    try:
+        return scratchpad_entry_time(cursor) <= scratchpad_entry_time(headers[0])
+    except ValueError:  # an agent typed the cursor, so it may not be a dated header
+        return False
 
 
 def find_scratchpad_entries_addressed_to(text: str, name: str, cursor: str) -> list[ScratchpadEntry]:

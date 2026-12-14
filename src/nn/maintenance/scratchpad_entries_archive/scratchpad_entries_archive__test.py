@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from nn.maintenance.scratchpad_entries_archive.scratchpad_entries_archive import (
+    ARCHIVE_TITLE_PREFIX,
+    ScratchpadArchivePaths,
+    run_scratchpad_entries_archive_cli,
+)
+
+NOW = datetime(2026, 12, 13, 11, 0, tzinfo=UTC)
+ONE = "[2026-12-09 09:00 PST — nn-leader → alpha, beta]"
+TWO = "[2026-12-10 09:00 PST — nn-leader → beta]"
+THREE = "[2026-12-11 09:00 PST — nn-leader → alpha]"
+SCRATCHPAD = f"Intro\n{ONE} one\n{TWO} two\n{THREE} three\n"
+CONFIG = {"folder_id": "folder-1", "scratchpad_id": "pad-1", "agents": {"alpha": {}, "beta": {}}}
+
+
+def _checkpoint(cursor: str | None) -> str:
+    return "Index: x\nStatus: parked" + (f" · Last scratchpad entry handled: {cursor}\n" if cursor else "\n")
+
+
+class FakeNnGdocs:
+    """Answers nn-gdocs read, list-folder, archive-entries and entry-post, and records every command."""
+
+    def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
+        self.docs = {"pad-1": SCRATCHPAD, "a": _checkpoint(alpha), "b": _checkpoint(beta)}
+        self.files = [{"id": "a", "name": "NN alpha__checkpoint"}, {"id": "b", "name": "NN beta__checkpoint"}]
+        self.stopped_at = stopped_at
+        self.fail = fail
+        self.calls: list[list[str]] = []
+
+    def __call__(self, command: list[str], **_options: Any) -> subprocess.CompletedProcess:
+        arguments = command[3:]
+        self.calls.append(arguments)
+        if arguments[0] in self.fail.split():
+            return subprocess.CompletedProcess(command, 2, "{}", f"nn-gdocs: {arguments[0]} broke")
+        answers = {
+            "read": lambda: {"text": self.docs[arguments[1]]},
+            "list-folder": lambda: {"files": self.files},
+            "archive-entries": lambda: {
+                "output_state": "ok",
+                "dry_run": "--apply" not in arguments,
+                "changed": True,
+                "moved": 1,
+                "stopped_at": self.stopped_at,
+            },
+            "entry-post": lambda: {"output_state": "ok"},
+        }
+        return subprocess.CompletedProcess(command, 0, json.dumps(answers[arguments[0]]()), "")
+
+    def call(self, name: str) -> list[str] | None:
+        return next((call for call in self.calls if call[0] == name), None)
+
+
+@pytest.fixture
+def paths(tmp_path):
+    paths = ScratchpadArchivePaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps(CONFIG), encoding="utf-8")
+    return paths
+
+
+def _main(paths, world, capsys, *argv: str) -> tuple[int, dict[str, Any], str]:
+    code = run_scratchpad_entries_archive_cli(list(argv), paths=paths, run=world, now=lambda: NOW)
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out), captured.err
+
+
+def _holds(world: FakeNnGdocs) -> list[str]:
+    call = world.call("archive-entries") or []
+    return [call[i + 1] for i, word in enumerate(call) if word == "--hold-header"]
+
+
+def test_passes_the_scratchpad_folder_and_prefix_and_previews_by_default(paths, capsys):
+    world = FakeNnGdocs()
+    code, out, _ = _main(paths, world, capsys)
+    expected = ["archive-entries", "pad-1", "--folder", "folder-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
+    assert code == 0 and out["dry_run"] is True and out["unhandled"] == {}
+    assert world.call("archive-entries") == expected
+    code, out, _ = _main(paths, world, capsys, "--apply")
+    assert code == 0 and out["dry_run"] is False and world.calls[-1] == [*expected, "--apply"]
+
+
+@pytest.mark.parametrize(
+    ("alpha", "beta", "unhandled"),
+    [
+        (ONE, TWO, {"alpha": THREE}),
+        (ONE, ONE, {"alpha": THREE, "beta": TWO}),
+        (THREE, None, {"beta": ONE}),  # no cursor: nothing is known to be handled
+        ("[2026-12-01 09:00 PST — agy → alpha]", TWO, {"alpha": ONE}),  # an archived cursor: every live entry is after it
+    ],
+)
+def test_holds_the_first_entry_each_agent_has_not_handled(paths, capsys, alpha, beta, unhandled):
+    world = FakeNnGdocs(alpha=alpha, beta=beta)
+    _, out, _ = _main(paths, world, capsys)
+    assert out["unhandled"] == unhandled
+    assert _holds(world) == sorted(set(unhandled.values()))
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("held", "alpha, beta hasn't handled it"), ("pending_suggestion", "Accept or reject"), ("open_comment", "Get the thread resolved")],
+)
+def test_posts_an_entry_stuck_for_days_to_nn_leader(paths, capsys, reason, expected):
+    world = FakeNnGdocs(alpha=None, beta=None, stopped_at={"header": ONE, "reason": reason})
+    code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
+    assert code == 0 and expected in out["warnings"][0] and ONE in out["warnings"][0]
+    post = world.call("entry-post")
+    assert post[:6] == ["entry-post", "pad-1", "--from", "scratchpad-entries-archive", "--to", "nn-leader"] and expected in post[6]
+
+
+@pytest.mark.parametrize(
+    "stopped_at", [None, {"header": ONE, "reason": "too_young"}, {"header": ONE, "reason": "newest_entry"}, {"header": THREE, "reason": "held"}]
+)
+def test_a_normal_stop_posts_nothing(paths, capsys, stopped_at):
+    world = FakeNnGdocs(stopped_at=stopped_at)
+    code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
+    assert code == 0 and out["warnings"] == [] and world.call("entry-post") is None
+
+
+@pytest.mark.parametrize("command", ["read", "list-folder", "archive-entries"])
+def test_a_failed_nn_gdocs_call_is_posted_and_exits_2(paths, capsys, command):
+    world = FakeNnGdocs(fail=command)
+    code, out, err = _main(paths, world, capsys, "--apply", "--post-problems")
+    assert code == 2 and out["output_state"] == "error" and f"nn-gdocs {command} exited 2: nn-gdocs: {command} broke" in out["reasons"][0]
+    assert err.startswith("scratchpad_entries_archive: ")
+    assert f"{command} broke" in world.call("entry-post")[-1]
+
+
+def test_a_failure_is_not_posted_without_the_flag(paths, capsys):
+    world = FakeNnGdocs(fail="read")
+    assert _main(paths, world, capsys)[0] == 2
+    assert world.call("entry-post") is None
+
+
+def test_a_failed_post_is_reported(paths, capsys):
+    code, out, _ = _main(paths, FakeNnGdocs(fail="archive-entries entry-post"), capsys, "--post-problems")
+    assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell nn-leader" in out["reasons"][1]
+
+
+def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
+    world = FakeNnGdocs()
+    world.files.pop()
+    code, out, _ = _main(paths, world, capsys, "--apply")
+    assert code == 2 and "found 0 docs titled 'NN beta__checkpoint'" in out["reasons"][0]
+    assert world.call("archive-entries") is None
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", json.dumps({**CONFIG, "agents": {}}), json.dumps({"folder_id": "f"})])
+def test_an_unusable_config_exits_2(paths, capsys, text):
+    paths.config.write_text(text, encoding="utf-8")
+    world = FakeNnGdocs()
+    code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
+    assert code == 2 and "nn-agents.json" in out["reasons"][0] and world.calls == []
+
+
+def test_a_missing_program_or_bad_json_exits_2(paths, capsys):
+    def missing(*_args, **_options):
+        raise FileNotFoundError("no nn-gdocs")
+
+    assert "FileNotFoundError" in _main(paths, missing, capsys)[1]["reasons"][0]
+    garbled = lambda command, **_options: subprocess.CompletedProcess(command, 0, "oops", "")
+    assert "printed no JSON" in _main(paths, garbled, capsys)[1]["reasons"][0]
