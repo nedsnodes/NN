@@ -1,7 +1,7 @@
 """Move the scratchpad's old entries to archive docs, keeping every entry an agent hasn't handled.
 
 Google refuses appends to a doc at its size limit (the scratchpad reached it at 1.55 million characters), and every read
-of the scratchpad costs time in proportion to its size. nn-gdocs entries-archive does the move: it copies whole entries
+of the scratchpad costs time in proportion to its size. nn-gdocs archive-entries does the move: it copies whole entries
 to the newest "NN Scratchpad Archive YYYY-MM-DD" doc in the NN folder, checks the copy, then deletes them here.
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
@@ -127,7 +127,7 @@ def archive_scratchpad_entries(
 ) -> dict[str, Any]:
     config = read_archive_config(paths)
     unhandled = find_unhandled_entry_headers(config, paths, docs_account, run)
-    command = ["entries-archive", config["scratchpad_id"], "--folder", config["folder_id"], "--archive-title-prefix", ARCHIVE_TITLE_PREFIX]
+    command = ["archive-entries", config["scratchpad_id"], "--folder", config["folder_id"], "--archive-title-prefix", ARCHIVE_TITLE_PREFIX]
     command += ["--min-age-hours", str(min_age_hours)]
     for header in sorted(set(unhandled.values())):
         command += ["--hold-header", header]

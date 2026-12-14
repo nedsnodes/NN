@@ -26,7 +26,7 @@ def _checkpoint(cursor: str | None) -> str:
 
 
 class FakeNnGdocs:
-    """Answers nn-gdocs read, list-folder, entries-archive and entry-post, and records every command."""
+    """Answers nn-gdocs read, list-folder, archive-entries and entry-post, and records every command."""
 
     def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
         self.docs = {"pad-1": SCRATCHPAD, "a": _checkpoint(alpha), "b": _checkpoint(beta)}
@@ -43,7 +43,7 @@ class FakeNnGdocs:
         answers = {
             "read": lambda: {"text": self.docs[arguments[1]]},
             "list-folder": lambda: {"files": self.files},
-            "entries-archive": lambda: {
+            "archive-entries": lambda: {
                 "output_state": "ok",
                 "dry_run": "--apply" not in arguments,
                 "changed": True,
@@ -73,16 +73,16 @@ def _main(paths, world, capsys, *argv: str) -> tuple[int, dict[str, Any], str]:
 
 
 def _holds(world: FakeNnGdocs) -> list[str]:
-    call = world.call("entries-archive") or []
+    call = world.call("archive-entries") or []
     return [call[i + 1] for i, word in enumerate(call) if word == "--hold-header"]
 
 
 def test_passes_the_scratchpad_folder_and_prefix_and_previews_by_default(paths, capsys):
     world = FakeNnGdocs()
     code, out, _ = _main(paths, world, capsys)
-    expected = ["entries-archive", "pad-1", "--folder", "folder-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
+    expected = ["archive-entries", "pad-1", "--folder", "folder-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
     assert code == 0 and out["dry_run"] is True and out["unhandled"] == {}
-    assert world.call("entries-archive") == expected
+    assert world.call("archive-entries") == expected
     code, out, _ = _main(paths, world, capsys, "--apply")
     assert code == 0 and out["dry_run"] is False and world.calls[-1] == [*expected, "--apply"]
 
@@ -124,7 +124,7 @@ def test_a_normal_stop_posts_nothing(paths, capsys, stopped_at):
     assert code == 0 and out["warnings"] == [] and world.call("entry-post") is None
 
 
-@pytest.mark.parametrize("command", ["read", "list-folder", "entries-archive"])
+@pytest.mark.parametrize("command", ["read", "list-folder", "archive-entries"])
 def test_a_failed_nn_gdocs_call_is_posted_and_exits_2(paths, capsys, command):
     world = FakeNnGdocs(fail=command)
     code, out, err = _main(paths, world, capsys, "--apply", "--post-problems")
@@ -140,8 +140,8 @@ def test_a_failure_is_not_posted_without_the_flag(paths, capsys):
 
 
 def test_a_failed_post_is_reported(paths, capsys):
-    code, out, _ = _main(paths, FakeNnGdocs(fail="entries-archive entry-post"), capsys, "--post-problems")
-    assert code == 2 and "entries-archive broke" in out["reasons"][0] and "couldn't tell nn-leader" in out["reasons"][1]
+    code, out, _ = _main(paths, FakeNnGdocs(fail="archive-entries entry-post"), capsys, "--post-problems")
+    assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell nn-leader" in out["reasons"][1]
 
 
 def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
@@ -149,7 +149,7 @@ def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
     world.files.pop()
     code, out, _ = _main(paths, world, capsys, "--apply")
     assert code == 2 and "found 0 docs titled 'NN beta__checkpoint'" in out["reasons"][0]
-    assert world.call("entries-archive") is None
+    assert world.call("archive-entries") is None
 
 
 @pytest.mark.parametrize("text", ["not json", "[]", json.dumps({**CONFIG, "agents": {}}), json.dumps({"folder_id": "f"})])
