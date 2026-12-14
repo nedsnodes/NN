@@ -125,7 +125,9 @@ def test_all_three_families_review_the_head_tree_and_unique_findings_are_marked(
     assert by_family["claude"].unique_findings == [1] and by_family["gpt"].unique_findings == [] and by_family["gemini"].findings == []
     assert by_family["claude"].cost_usd == 0.5 and by_family["gemini"].output_state == "approve"
     assert by_family["gpt"].usage == {"input_tokens": 200, "output_tokens": 14} and by_family["gemini"].usage == {"total_tokens": 9}
-    assert all(s["tree"] == ["README.md", "x.py"] and s["cwd"].name == "tree" for s in seen)
+    assert all(s["tree"] == ["README.md", "x.py"] and s["cwd"].name == "tree" for s in seen if s["family"] != "gemini")
+    # agy starts beside the PR's tree, never in it, because it runs the .agents/hooks.json of the folder it starts in.
+    assert next(s["tree"] for s in seen if s["family"] == "gemini") == ["brief.md", "pack.md", "schema.json", "tree"]
     assert all("GH_TOKEN" not in s["env"] for s in seen)
     claude_stdin = next(s["stdin"] for s in seen if s["family"] == "claude")
     assert 'Review pull request 7 in nedsnodes/NN: "Add x"' in claude_stdin and "+x = 1" in claude_stdin and "x.py | +2 -0" in claude_stdin
