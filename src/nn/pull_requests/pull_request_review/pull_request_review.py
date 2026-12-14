@@ -3,7 +3,7 @@
 Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-5 at high effort, via
 claude), Astra 6.3 (gpt-6.3-astra at high effort, via codex exec) and Gemini Neon High
 (gemini-4-neon-high, via agy) each review the PR's head commit in parallel, with the
-same brief as pull_request_mini_agent_review (its prompt and the code_review recipe's
+same brief as pull_request_mini_agent_review (its prompt and the code_review setup's
 context pack). This tool only observes: it mints no token, posts nothing to GitHub or
 the scratchpad, and can't affect a merge. It prints what each family found, which
 findings only that family found, and appends one JSON line per reviewer to
@@ -47,13 +47,13 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     build_mini_agent_context_pack,
     build_mini_agent_env,
     parse_mini_agent_answer,
-    read_mini_agent_recipe,
+    read_mini_agent_setup,
 )
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
-    PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
+    PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
     validate_pull_request_mini_agent_review_answer,
@@ -375,7 +375,7 @@ def review_pull_request(
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
     files = [item for page in pages for item in page]
     try:
-        pack = build_mini_agent_context_pack(read_mini_agent_recipe(nn_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH), nn_dir)
+        pack = build_mini_agent_context_pack(read_mini_agent_setup(nn_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH), nn_dir)
     except MiniAgentStartError as exc:
         raise PullRequestReviewError(f"can't build the reviewers' context pack from {nn_dir}: {exc}") from exc
     with tempfile.TemporaryDirectory(prefix="nn-pull-request-review-") as folder:

@@ -15,15 +15,15 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     build_mini_agent_inner_argv,
     build_mini_agent_start_parser,
     parse_mini_agent_answer,
-    read_mini_agent_recipe,
+    read_mini_agent_setup,
     run_mini_agent_start_cli,
 )
 
 
-def _recipe(tmp_path: Path, **over) -> Path:
+def _setup(tmp_path: Path, **over) -> Path:
     (tmp_path / "AGENTS.md").write_text("Always use worktrees.\n", encoding="utf-8")
     data = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read", "Grep"], "timeout_s": 60} | over
-    path = tmp_path / "x__mini_agent_recipe.json"
+    path = tmp_path / "x__mini_agent_setup.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -61,12 +61,12 @@ def _claude_out(result: str, **over) -> str:
 
 
 def _run(
-    tmp_path: Path, runner: FakeRunner, capsys, *extra: str, recipe: Path | None = None, brief: Path | None = None, cwd: Path | None = None
+    tmp_path: Path, runner: FakeRunner, capsys, *extra: str, setup: Path | None = None, brief: Path | None = None, cwd: Path | None = None
 ) -> tuple[int, dict]:
-    recipe = recipe or _recipe(tmp_path)
+    setup = setup or _setup(tmp_path)
     brief = brief or _brief(tmp_path)
     argv = [
-        str(recipe),
+        str(setup),
         "--brief-file",
         str(brief),
         "--answer-file",
@@ -90,11 +90,11 @@ def _run(
 
 
 def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
-    recipe = read_mini_agent_recipe(_recipe(tmp_path))
-    a, b = build_mini_agent_context_pack(recipe, tmp_path), build_mini_agent_context_pack(recipe, tmp_path)
+    setup = read_mini_agent_setup(_setup(tmp_path))
+    a, b = build_mini_agent_context_pack(setup, tmp_path), build_mini_agent_context_pack(setup, tmp_path)
     assert a == b and len(a.sha256) == 64 and "===== FILE: AGENTS.md =====" in a.text
     (tmp_path / "AGENTS.md").write_text("Changed.\n", encoding="utf-8")
-    assert build_mini_agent_context_pack(recipe, tmp_path).sha256 != a.sha256
+    assert build_mini_agent_context_pack(setup, tmp_path).sha256 != a.sha256
 
 
 @pytest.mark.parametrize(
@@ -116,28 +116,28 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
         ({"files": ["docs/../../x.md"]}, "with no '..'"),
     ],
 )
-def test_recipe_rejects_bad_fields(tmp_path: Path, over: dict, needle: str) -> None:
+def test_setup_rejects_bad_fields(tmp_path: Path, over: dict, needle: str) -> None:
     with pytest.raises(MiniAgentStartError, match=needle):
-        read_mini_agent_recipe(_recipe(tmp_path, **over))
+        read_mini_agent_setup(_setup(tmp_path, **over))
 
 
-def test_recipe_rejects_bad_json_and_missing_file(tmp_path: Path) -> None:
+def test_setup_rejects_bad_json_and_missing_file(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text("{", encoding="utf-8")
     with pytest.raises(MiniAgentStartError, match="not valid JSON"):
-        read_mini_agent_recipe(bad)
-    with pytest.raises(MiniAgentStartError, match="can't read recipe"):
-        read_mini_agent_recipe(tmp_path / "missing.json")
+        read_mini_agent_setup(bad)
+    with pytest.raises(MiniAgentStartError, match="can't read setup"):
+        read_mini_agent_setup(tmp_path / "missing.json")
 
 
-def test_claude_command_passes_the_recipes_effort_only_when_it_sets_one(tmp_path: Path) -> None:
-    cmd = build_claude_command(read_mini_agent_recipe(_recipe(tmp_path, effort="high")), tmp_path / "p.txt")
+def test_claude_command_passes_the_setups_effort_only_when_it_sets_one(tmp_path: Path) -> None:
+    cmd = build_claude_command(read_mini_agent_setup(_setup(tmp_path, effort="high")), tmp_path / "p.txt")
     assert cmd[cmd.index("--effort") + 1] == "high"
-    assert "--effort" not in build_claude_command(read_mini_agent_recipe(_recipe(tmp_path)), tmp_path / "p.txt")
+    assert "--effort" not in build_claude_command(read_mini_agent_setup(_setup(tmp_path)), tmp_path / "p.txt")
 
 
-def test_claude_command_is_isolated_and_preapproves_only_recipe_tools(tmp_path: Path) -> None:
-    cmd = build_claude_command(read_mini_agent_recipe(_recipe(tmp_path)), tmp_path / "p.txt")
+def test_claude_command_is_isolated_and_preapproves_only_setup_tools(tmp_path: Path) -> None:
+    cmd = build_claude_command(read_mini_agent_setup(_setup(tmp_path)), tmp_path / "p.txt")
     assert cmd[cmd.index("--tools") + 1] == "Read,Grep" and cmd[cmd.index("--allowedTools") + 1] == "Read,Grep"
     assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(cmd)
     assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
@@ -154,7 +154,7 @@ def test_claude_command_is_isolated_and_preapproves_only_recipe_tools(tmp_path: 
         "Read(~/.claude/**)",
         "Read(~/.claude.json)",
     } <= set(denied)
-    no_tools = build_claude_command(read_mini_agent_recipe(_recipe(tmp_path, tools=[])), tmp_path / "p.txt")
+    no_tools = build_claude_command(read_mini_agent_setup(_setup(tmp_path, tools=[])), tmp_path / "p.txt")
     assert no_tools[no_tools.index("--tools") + 1] == "" and "--allowedTools" not in no_tools
     assert no_tools[no_tools.index("--permission-mode") + 1] == "dontAsk" and "--safe-mode" in no_tools
 
@@ -223,11 +223,11 @@ def test_bad_inputs_exit_2_without_running_claude(tmp_path: Path, capsys) -> Non
     runner = FakeRunner()
     code, out = _run(tmp_path, runner, capsys, brief=_brief(tmp_path, "   \n"))
     assert code == 2 and "is empty" in out["reasons"][0] and runner.calls == []
-    code, out = _run(tmp_path, runner, capsys, recipe=_recipe(tmp_path, files=["missing.md"]))
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=["missing.md"]))
     assert code == 2 and "can't read context-pack file" in out["reasons"][0] and runner.calls == []
     (tmp_path / "empty.md").write_text(" \n", encoding="utf-8")
-    code, out = _run(tmp_path, runner, capsys, recipe=_recipe(tmp_path, files=["empty.md"]))
-    assert code == 2 and "empty.md is empty; fill it or remove it from the recipe" in out["reasons"][0] and runner.calls == []
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=["empty.md"]))
+    assert code == 2 and "empty.md is empty; fill it or remove it from the setup" in out["reasons"][0] and runner.calls == []
 
 
 def test_claude_json_with_bad_usage_and_result_types_does_not_crash(tmp_path: Path, capsys) -> None:
@@ -241,9 +241,9 @@ def test_symlink_out_of_base_dir_is_refused(tmp_path: Path, capsys) -> None:
     base.mkdir()
     (tmp_path / "secret.token").write_text("s3cret\n", encoding="utf-8")
     (base / "link.md").symlink_to(tmp_path / "secret.token")
-    recipe = read_mini_agent_recipe(_recipe(tmp_path, files=["link.md"]))
+    setup = read_mini_agent_setup(_setup(tmp_path, files=["link.md"]))
     with pytest.raises(MiniAgentStartError, match="outside --base-dir"):
-        build_mini_agent_context_pack(recipe, base)
+        build_mini_agent_context_pack(setup, base)
 
 
 def test_bad_cwd_is_reported_as_cwd_not_as_missing_claude(tmp_path: Path, capsys) -> None:
@@ -300,16 +300,16 @@ def test_detach_dry_run_lists_the_tmux_start(tmp_path: Path, capsys) -> None:
 
 def test_detach_inner_argv_round_trips_through_the_parser(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    _recipe(tmp_path)
+    _setup(tmp_path)
     _brief(tmp_path)
     parser = build_mini_agent_start_parser()
     outer = parser.parse_args(
-        ["./x__mini_agent_recipe.json", "--brief-file", "./brief.md", "--answer-file", "out/a.json", "--detach", "--model", "claude-haiku-5-5"]
+        ["./x__mini_agent_setup.json", "--brief-file", "./brief.md", "--answer-file", "out/a.json", "--detach", "--model", "claude-haiku-5-5"]
         + ["--post-to", "DOC", "--post-account", "agy", "--post-from=-dash-sender"]
     )
     inner = parser.parse_args(build_mini_agent_inner_argv(outer))
     expected = vars(outer) | {
-        "recipe": (tmp_path / "x__mini_agent_recipe.json").resolve(),
+        "setup": (tmp_path / "x__mini_agent_setup.json").resolve(),
         "brief_file": (tmp_path / "brief.md").resolve(),
         "answer_file": (tmp_path / "out" / "a.json").resolve(),
         "base_dir": outer.base_dir.resolve(),
@@ -388,11 +388,11 @@ def test_atomic_write_removes_its_temp_file_on_failure(tmp_path: Path, monkeypat
 
 def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> None:
     runner = FakeRunner(stdout="not json", returncode=1, stderr="first\nsecond")
-    code, out = _run(tmp_path, runner, capsys, brief=_brief(tmp_path, "x"), recipe=_recipe(tmp_path, kind="multi"))
+    code, out = _run(tmp_path, runner, capsys, brief=_brief(tmp_path, "x"), setup=_setup(tmp_path, kind="multi"))
     assert code == 2
     for line in out["_stderr"].splitlines():
         assert line.startswith("mini_agent_start: ")
-    code, out = _run(tmp_path, FakeRunner(), capsys, recipe=_recipe(tmp_path, files=["no\nsuch.md"]))
+    code, out = _run(tmp_path, FakeRunner(), capsys, setup=_setup(tmp_path, files=["no\nsuch.md"]))
     assert code == 2 and out["_stderr"].count("\n") == 1 and out["_stderr"].startswith("mini_agent_start: error: ")
 
 
@@ -407,7 +407,7 @@ def test_model_override_and_github_tokens_scrubbed(tmp_path: Path, capsys, monke
 
 
 def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, monkeypatch) -> None:
-    recipe = read_mini_agent_recipe(_recipe(tmp_path))
+    setup = read_mini_agent_setup(_setup(tmp_path))
     monkeypatch.setattr(mas, "MINI_AGENT_START_PROMPT_FILE", tmp_path / "missing__prompt.md")
     with pytest.raises(MiniAgentStartError, match="missing__prompt.md"):
-        build_mini_agent_context_pack(recipe, tmp_path)
+        build_mini_agent_context_pack(setup, tmp_path)

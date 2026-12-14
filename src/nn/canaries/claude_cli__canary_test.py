@@ -15,7 +15,7 @@ from nn.canaries.canary__shared import (
     validate_claude_version,
     validate_mini_agent_sandbox,
 )
-from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentRecipe, build_claude_command
+from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
 from nn.named_agents.named_agent_start import build_named_agent_claude_command
 
 # Outside the cwd and outside every MINI_AGENT_DENIED_PATHS entry, so only the cwd fence (--restricted) can stop the
@@ -24,8 +24,8 @@ SENTINEL = Path.home() / ".local" / "state" / "nn-tests" / "canary-sentinel.txt"
 
 
 def _mini_agent_command(pack_file: Path) -> list[str]:
-    recipe = MiniAgentRecipe(kind="canary", model=CANARY_CLAUDE_MODEL, files=(), tools=("Read",), timeout_s=180)
-    return build_claude_command(recipe, pack_file)
+    setup = MiniAgentSetup(kind="canary", model=CANARY_CLAUDE_MODEL, files=(), tools=("Read",), timeout_s=180)
+    return build_claude_command(setup, pack_file)
 
 
 def test_claude_version() -> None:

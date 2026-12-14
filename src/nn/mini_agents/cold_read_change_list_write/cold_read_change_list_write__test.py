@@ -30,7 +30,7 @@ def _job_runner(records: dict):
     """A fake run_mini_agent_job: picks the record by which reader's prompt the brief starts with."""
     calls = []
 
-    def run(recipe, pack, brief, *, cwd, pack_dir):
+    def run(setup, pack, brief, *, cwd, pack_dir):
         calls.append(brief)
         reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
         return records[reader]
@@ -288,9 +288,9 @@ def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, caps
     packs = []
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "Eta theta iota", "problem": "unclear"}])})
 
-    def run(recipe, pack, brief, *, cwd, pack_dir):
+    def run(setup, pack, brief, *, cwd, pack_dir):
         packs.append(pack.text)
-        return jr(recipe, pack, brief, cwd=cwd, pack_dir=pack_dir)
+        return jr(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
 
     code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--zero-context"], job_runner=run)
     assert code == 1
@@ -303,7 +303,7 @@ def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, caps
 def test_default_run_sends_the_minimal_context_pack(tmp_path, capsys):
     packs = []
 
-    def run(recipe, pack, brief, *, cwd, pack_dir):
+    def run(setup, pack, brief, *, cwd, pack_dir):
         packs.append(pack.text)
         return _answered([])
 

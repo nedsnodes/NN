@@ -1,11 +1,11 @@
-"""Run one mini-agent job: a context pack built from a recipe, plus a task brief, in a headless claude.
+"""Run one mini-agent job: a context pack built from a setup, plus a task brief, in a headless claude.
 
 Usage:
-    uv run python -m nn.mini_agents.mini_agent_start RECIPE --brief-file BRIEF --answer-file ANSWER
+    uv run python -m nn.mini_agents.mini_agent_start SETUP --brief-file BRIEF --answer-file ANSWER
         [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach]
         [--post-to DOC --post-account ACCOUNT [--post-from SENDER] [--post-to-handles HANDLES]] [--dry-run]
 
-A recipe (NODE__mini_agent_recipe.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
+A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
     {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md", "docs/naming-rules.md"],
      "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
@@ -14,7 +14,7 @@ on every start after the first (NN Mini-Agent__hld). Without effort, how hard th
 
 The pack becomes claude's system prompt (--system-prompt-file) and the brief goes on stdin. The mini-agent is
 read-only and isolated: claude runs with --safe-mode and --restricted, so no CLAUDE.md, hooks, skills, plugins or
-user, project and local settings load, and its file tools stay inside --cwd; only the recipe's read-only tools
+user, project and local settings load, and its file tools stay inside --cwd; only the setup's read-only tools
 (Read, Grep, Glob) exist, all pre-approved, so it never waits on a permission prompt; MCP servers and session
 files are off, and GitHub tokens are removed from its environment. The brief should ask for a JSON object with an
 output_state field as the answer.
@@ -61,7 +61,7 @@ MINI_AGENT_START_EXIT_CODES = {"answered": 0, "started": 0, "unparsed_answer": 1
 MINI_AGENT_PACK_DIR = Path.home() / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 MINI_AGENT_DEFAULT_TIMEOUT_S = 900
 MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
-MINI_AGENT_RECIPE_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s", "effort"})
+MINI_AGENT_SETUP_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s", "effort"})
 MINI_AGENT_EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort's levels
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
@@ -82,11 +82,11 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 
 class MiniAgentStartError(ValueError):
-    """An input (recipe, pack file, brief, folder) is unusable, or tmux failed; the message says which and what to do."""
+    """An input (setup, pack file, brief, folder) is unusable, or tmux failed; the message says which and what to do."""
 
 
 @dataclass(frozen=True)
-class MiniAgentRecipe:
+class MiniAgentSetup:
     kind: str
     model: str
     files: tuple[str, ...]
@@ -110,74 +110,72 @@ def check_mini_agent_model(model: object) -> str | None:
     return None
 
 
-def check_mini_agent_recipe_file_path(name: str) -> str | None:
-    """Return why a recipe file path could reach outside --base-dir, or None if it is a plain relative path."""
+def check_mini_agent_setup_file_path(name: str) -> str | None:
+    """Return why a setup file path could reach outside --base-dir, or None if it is a plain relative path."""
     path = PurePosixPath(name)
     if path.is_absolute() or Path(name).is_absolute() or ".." in path.parts:
         return f"file {name!r} must be a relative path inside --base-dir, with no '..'"
     return None
 
 
-def read_mini_agent_recipe(path: Path) -> MiniAgentRecipe:
-    """Read and validate a NODE__mini_agent_recipe.json recipe."""
+def read_mini_agent_setup(path: Path) -> MiniAgentSetup:
+    """Read and validate a NODE__mini_agent_setup.json setup."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
-        raise MiniAgentStartError(f"can't read recipe {path}: {exc}") from exc
+        raise MiniAgentStartError(f"can't read setup {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise MiniAgentStartError(f"recipe {path} is not valid JSON: {exc}") from exc
+        raise MiniAgentStartError(f"setup {path} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise MiniAgentStartError(f"recipe {path} must be a JSON object")
-    unknown_keys = sorted(set(data) - MINI_AGENT_RECIPE_KEYS)
+        raise MiniAgentStartError(f"setup {path} must be a JSON object")
+    unknown_keys = sorted(set(data) - MINI_AGENT_SETUP_KEYS)
     if unknown_keys:
-        raise MiniAgentStartError(f"recipe {path}: unknown keys {unknown_keys}; the keys are {sorted(MINI_AGENT_RECIPE_KEYS)}")
+        raise MiniAgentStartError(f"setup {path}: unknown keys {unknown_keys}; the keys are {sorted(MINI_AGENT_SETUP_KEYS)}")
     kind, model = data.get("kind"), data.get("model")
     if not isinstance(kind, str) or not MINI_AGENT_KIND_PATTERN.fullmatch(kind):
-        raise MiniAgentStartError(f"recipe {path}: kind must be lowercase letters, digits and hyphens, got {kind!r}")
+        raise MiniAgentStartError(f"setup {path}: kind must be lowercase letters, digits and hyphens, got {kind!r}")
     model_problem = check_mini_agent_model(model)
     if model_problem:
-        raise MiniAgentStartError(f"recipe {path}: {model_problem}")
+        raise MiniAgentStartError(f"setup {path}: {model_problem}")
     files, tools = data.get("files"), data.get("tools", [])
     if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
-        raise MiniAgentStartError(f"recipe {path}: files must be a non-empty list of paths")
+        raise MiniAgentStartError(f"setup {path}: files must be a non-empty list of paths")
     for name in files:
-        file_problem = check_mini_agent_recipe_file_path(name)
+        file_problem = check_mini_agent_setup_file_path(name)
         if file_problem:
-            raise MiniAgentStartError(f"recipe {path}: {file_problem}")
+            raise MiniAgentStartError(f"setup {path}: {file_problem}")
     if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
-        raise MiniAgentStartError(f"recipe {path}: tools must be a list of claude tool names")
+        raise MiniAgentStartError(f"setup {path}: tools must be a list of claude tool names")
     refused = sorted(set(tools) - CLAUDE_READ_ONLY_TOOL_NAMES)
     if refused:
-        raise MiniAgentStartError(
-            f"recipe {path}: tools {refused} are refused, because a mini-agent only reads; use only {sorted(CLAUDE_READ_ONLY_TOOL_NAMES)}"
-        )
+        raise MiniAgentStartError(f"setup {path}: tools {refused} are refused, because a mini-agent only reads; use only {sorted(CLAUDE_READ_ONLY_TOOL_NAMES)}")
     timeout_s = data.get("timeout_s", MINI_AGENT_DEFAULT_TIMEOUT_S)
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, int) or timeout_s <= 0:
-        raise MiniAgentStartError(f"recipe {path}: timeout_s must be a positive integer")
+        raise MiniAgentStartError(f"setup {path}: timeout_s must be a positive integer")
     effort = data.get("effort")
     if effort is not None and effort not in MINI_AGENT_EFFORTS:
-        raise MiniAgentStartError(f"recipe {path}: effort must be one of {list(MINI_AGENT_EFFORTS)}, got {effort!r}")
-    return MiniAgentRecipe(kind=kind, model=model, files=tuple(files), tools=tuple(tools), timeout_s=timeout_s, effort=effort)
+        raise MiniAgentStartError(f"setup {path}: effort must be one of {list(MINI_AGENT_EFFORTS)}, got {effort!r}")
+    return MiniAgentSetup(kind=kind, model=model, files=tuple(files), tools=tuple(tools), timeout_s=timeout_s, effort=effort)
 
 
-def build_mini_agent_context_pack(recipe: MiniAgentRecipe, base_dir: Path) -> MiniAgentContextPack:
-    """Join the recipe's files, in order, into a byte-stable pack named by its sha256."""
+def build_mini_agent_context_pack(setup: MiniAgentSetup, base_dir: Path) -> MiniAgentContextPack:
+    """Join the setup's files, in order, into a byte-stable pack named by its sha256."""
     root = base_dir.resolve()
     parts = []
-    for name in recipe.files:
+    for name in setup.files:
         path = (root / name).resolve()
         if not path.is_relative_to(root):
-            raise MiniAgentStartError(f"context-pack file {name} resolves to {path}, outside --base-dir {root}; a recipe may only read inside it")
+            raise MiniAgentStartError(f"context-pack file {name} resolves to {path}, outside --base-dir {root}; a setup may only read inside it")
         try:
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise MiniAgentStartError(f"can't read context-pack file {path}: {exc}; check --base-dir (now {root})") from exc
         if not content.strip():
-            raise MiniAgentStartError(f"context-pack file {path} is empty; fill it or remove it from the recipe")
+            raise MiniAgentStartError(f"context-pack file {path} is empty; fill it or remove it from the setup")
         parts.append(f"===== FILE: {name} =====\n{content.rstrip()}\n")
     body = "\n".join(parts)
     try:
-        header = read_prompt_file(MINI_AGENT_START_PROMPT_FILE, kind=recipe.kind) + "\n\n"
+        header = read_prompt_file(MINI_AGENT_START_PROMPT_FILE, kind=setup.kind) + "\n\n"
     except PromptFileError as exc:
         raise MiniAgentStartError(str(exc)) from exc
     text = header + body
@@ -189,16 +187,16 @@ def build_mini_agent_env(environ: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if k not in MINI_AGENT_SCRUBBED_ENV_NAMES}
 
 
-def build_claude_command(recipe: MiniAgentRecipe, pack_file: Path) -> list[str]:
+def build_claude_command(setup: MiniAgentSetup, pack_file: Path) -> list[str]:
     """--safe-mode drops CLAUDE.md, hooks, skills and plugins; --restricted drops settings files and keeps file tools in the cwd."""
-    cmd = ["claude", "-p", "--safe-mode", "--restricted", "--output-format", "json", "--model", recipe.model]
-    cmd += ["--system-prompt-file", str(pack_file), "--tools", ",".join(recipe.tools)]
+    cmd = ["claude", "-p", "--safe-mode", "--restricted", "--output-format", "json", "--model", setup.model]
+    cmd += ["--system-prompt-file", str(pack_file), "--tools", ",".join(setup.tools)]
     cmd += ["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"]
-    if recipe.effort:
-        cmd += ["--effort", recipe.effort]
-    if recipe.tools:
-        cmd += ["--allowedTools", ",".join(recipe.tools)]
-        cmd += ["--disallowedTools", ",".join(f"{tool}({path})" for tool in recipe.tools for path in MINI_AGENT_DENIED_PATHS)]
+    if setup.effort:
+        cmd += ["--effort", setup.effort]
+    if setup.tools:
+        cmd += ["--allowedTools", ",".join(setup.tools)]
+        cmd += ["--disallowedTools", ",".join(f"{tool}({path})" for tool in setup.tools for path in MINI_AGENT_DENIED_PATHS)]
     return cmd
 
 
@@ -233,7 +231,7 @@ def parse_mini_agent_answer(result_text: str) -> dict | None:
 
 
 def run_mini_agent_job(
-    recipe: MiniAgentRecipe,
+    setup: MiniAgentSetup,
     pack: MiniAgentContextPack,
     brief: str,
     *,
@@ -243,18 +241,18 @@ def run_mini_agent_job(
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Run claude once on the pack and brief; return the answer record (never raises for a claude failure)."""
-    pack_file = pack_dir / f"{recipe.kind}__{pack.sha256}.txt"
+    pack_file = pack_dir / f"{setup.kind}__{pack.sha256}.txt"
     if not pack_file.exists():
         _write_mini_agent_file_atomically(pack_file, pack.text)
-    record: dict = {"kind": recipe.kind, "model": recipe.model, "pack_sha256": pack.sha256, "pack_file": str(pack_file)}
+    record: dict = {"kind": setup.kind, "model": setup.model, "pack_sha256": pack.sha256, "pack_file": str(pack_file)}
     t0 = clock()
     try:
         proc = runner(
-            build_claude_command(recipe, pack_file),
+            build_claude_command(setup, pack_file),
             input=brief,
             capture_output=True,
             text=True,
-            timeout=recipe.timeout_s,
+            timeout=setup.timeout_s,
             cwd=str(cwd),
             check=False,
             env=build_mini_agent_env(dict(os.environ)),
@@ -264,7 +262,7 @@ def run_mini_agent_job(
             **record,
             "output_state": "error",
             "wall_s": round(clock() - t0, 1),
-            "reasons": [f"claude timed out after {recipe.timeout_s}s; raise timeout_s in the recipe or shorten the brief"],
+            "reasons": [f"claude timed out after {setup.timeout_s}s; raise timeout_s in the setup or shorten the brief"],
         }
     except OSError as exc:
         return {**record, "output_state": "error", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
@@ -345,7 +343,7 @@ def post_mini_agent_entry(
 def build_mini_agent_inner_argv(args: argparse.Namespace) -> list[str]:
     """The same job's argv for the detached run, rebuilt from the parsed args: absolute paths, no --detach or --dry-run."""
     argv = [
-        str(args.recipe.resolve()),
+        str(args.setup.resolve()),
         f"--brief-file={args.brief_file.resolve()}",
         f"--answer-file={args.answer_file.resolve()}",
         f"--base-dir={args.base_dir.resolve()}",
@@ -395,12 +393,12 @@ def build_mini_agent_start_parser() -> argparse.ArgumentParser:
         "Runs one read-only mini-agent job (context pack + task brief) in an isolated headless claude.",
         allow_abbrev=False,
     )
-    p.add_argument("recipe", type=Path, help="NODE__mini_agent_recipe.json recipe")
+    p.add_argument("setup", type=Path, help="NODE__mini_agent_setup.json setup")
     p.add_argument("--brief-file", type=Path, required=True, help="the task brief (stdin for claude)")
     p.add_argument("--answer-file", type=Path, required=True, help="where to write the answer record (JSON)")
-    p.add_argument("--base-dir", type=Path, default=Path.cwd(), help="folder the recipe's files are inside (default: current folder)")
+    p.add_argument("--base-dir", type=Path, default=Path.cwd(), help="folder the setup's files are inside (default: current folder)")
     p.add_argument("--cwd", type=Path, default=Path.cwd(), help="folder claude runs in; its file tools can't read outside it (default: current folder)")
-    p.add_argument("--model", help="override the recipe's default model")
+    p.add_argument("--model", help="override the setup's default model")
     p.add_argument("--detach", action="store_true", help="run in a detached tmux session and return at once")
     p.add_argument("--post-to", help="scratchpad doc ID to post a finished-entry to (needs --post-account)")
     p.add_argument("--post-account", help="nn-gdocs account to post as: your own agent account (agy, claude or codex)")
@@ -490,10 +488,10 @@ def _report_finished_job(args: argparse.Namespace, result: dict, *, runner: Runn
 def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Callable[[], datetime], nonce: Callable[[], str]) -> dict:
     if not args.cwd.is_dir():
         raise MiniAgentStartError(f"--cwd {args.cwd} is not a folder; pass the folder claude should run in")
-    recipe = read_mini_agent_recipe(args.recipe)
+    setup = read_mini_agent_setup(args.setup)
     if args.model:
-        recipe = replace(recipe, model=args.model)
-    pack = build_mini_agent_context_pack(recipe, args.base_dir)
+        setup = replace(setup, model=args.model)
+    pack = build_mini_agent_context_pack(setup, args.base_dir)
     try:
         brief = args.brief_file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -501,9 +499,9 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
     if not brief.strip():
         raise MiniAgentStartError(f"brief {args.brief_file} is empty")
     answer_file = args.answer_file.resolve()
-    pack_file = pack_dir / f"{recipe.kind}__{pack.sha256}.txt"
+    pack_file = pack_dir / f"{setup.kind}__{pack.sha256}.txt"
     if args.detach:
-        session = f"mini-{recipe.kind}-{now().strftime('%H%M%S')}-{nonce()}"
+        session = f"mini-{setup.kind}-{now().strftime('%H%M%S')}-{nonce()}"
         cmd = build_mini_agent_tmux_command(args, session, sys.executable)
         if args.dry_run:
             return {
@@ -539,7 +537,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
     if args.dry_run:
         planned = [
             f"write the context pack {pack_file}" if not pack_file.exists() else f"reuse the context pack {pack_file}",
-            f"run claude ({recipe.model}) in {args.cwd.resolve()} with the brief on stdin",
+            f"run claude ({setup.model}) in {args.cwd.resolve()} with the brief on stdin",
             f"write the answer file {answer_file}",
         ]
         if args.post_to:
@@ -551,9 +549,9 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
             "planned_actions": planned,
             "pack_sha256": pack.sha256,
             "pack_chars": len(pack.text),
-            "command": build_claude_command(recipe, pack_file),
+            "command": build_claude_command(setup, pack_file),
         }
-    return run_mini_agent_job(recipe, pack, brief, cwd=args.cwd.resolve(), pack_dir=pack_dir, runner=runner)
+    return run_mini_agent_job(setup, pack, brief, cwd=args.cwd.resolve(), pack_dir=pack_dir, runner=runner)
 
 
 if __name__ == "__main__":

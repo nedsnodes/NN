@@ -21,7 +21,7 @@ from nn.maintenance.failed_calls_digest.failed_calls_digest import (
     check_answer,
     classify,
     group_failures,
-    load_recipe,
+    load_setup,
     name_command,
     read_known,
     run_failed_calls_digest_cli,
@@ -154,10 +154,10 @@ def test_check_answer_without_a_repeats_list_warns():
     assert "no repeats list" in warnings[0]
 
 
-def test_recipe_loads_and_its_pack_is_the_prompt():
-    recipe, pack = load_recipe()
-    assert recipe.kind == "failed-calls-digest"
-    assert recipe.tools == ()
+def test_setup_loads_and_its_pack_is_the_prompt():
+    setup, pack = load_setup()
+    assert setup.kind == "failed-calls-digest"
+    assert setup.tools == ()
     assert "Copy each signature exactly as given" in pack.text
 
 
@@ -227,9 +227,9 @@ class _Model:
         )
         self.state = state
 
-    def __call__(self, recipe, pack, brief, *, cwd, pack_dir):
+    def __call__(self, setup, pack, brief, *, cwd, pack_dir):
         self.briefs.append(brief)
-        job = {"model": recipe.model, "cost_usd": 0.02, "wall_s": 1.0, "output_state": self.state}
+        job = {"model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "output_state": self.state}
         return {**job, "answer": self.answer} if self.state == "answered" else {**job, "reasons": ["claude exited 1"]}
 
 
