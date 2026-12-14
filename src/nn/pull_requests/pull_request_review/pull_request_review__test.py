@@ -168,7 +168,8 @@ def test_codex_runs_jailed_with_a_cleared_environment_and_only_its_auth(tmp_path
     argv, stdin_text, _ = build_reviewer_command(REVIEWERS[1], review_dir, codex_home)
     home = str(Path.home())
     assert argv[0] == "bwrap" and ["--tmpfs", home] == argv[argv.index(home) - 1 : argv.index(home) + 1]
-    assert "--clearenv" in argv and ["--tmpfs", "/tmp"] == argv[4:6] and "--tmpfs" in argv and "/run" in argv
+    hidden = {argv[i + 1] for i, arg in enumerate(argv) if arg == "--tmpfs"}
+    assert "--clearenv" in argv and hidden == {"/tmp", "/var/tmp", "/run", "/mnt", "/media", home}
     assert sorted(p.name for p in (review_dir / "codex-home").iterdir()) == ["auth.json"]
     assert argv[-1] == "-" and "danger-full-access" in argv and "--json" in argv and stdin_text == "{}\n\n{}"
 

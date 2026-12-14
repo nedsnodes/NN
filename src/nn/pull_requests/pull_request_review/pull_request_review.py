@@ -13,8 +13,8 @@ compared before any of them gates a merge.
 Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local
 checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
 Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
-$HOME, /tmp and /run hidden, a cleared environment and a private CODEX_HOME holding
-only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
+$HOME, temporary folders, /run and mounted disks hidden (CODEX_JAIL_HIDDEN_FOLDERS), a
+cleared environment and a private CODEX_HOME holding only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
 since a refresh spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run).
 
@@ -97,6 +97,8 @@ AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
+# Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
+CODEX_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
 
 # runner(argv, stdin_text, env, cwd, timeout_s) -> (exit code or None on timeout, stdout, stderr)
 ReviewerRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
@@ -263,7 +265,10 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         home = str(Path.home())
-        jail = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run", "--dev", "/dev", "--proc", "/proc"]
+        jail = ["bwrap", "--ro-bind", "/", "/"]
+        for folder in (*CODEX_JAIL_HIDDEN_FOLDERS, home):
+            jail += ["--tmpfs", folder]
+        jail += ["--dev", "/dev", "--proc", "/proc"]
         if RESOLVER_FOLDER.is_dir():
             jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
         jail += ["--ro-bind", str(review_dir), str(review_dir), "--bind", str(codex_home), str(codex_home), "--chdir", str(tree)]
