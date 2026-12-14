@@ -375,6 +375,17 @@ def test_body_scrubs_the_head_folder_under_both_var_spellings():
     assert "See src/nn/x.py and AGENTS.md in ." in body and "var" not in body
 
 
+def test_posted_review_has_no_email_address(env, capsys):
+    finding = {**CHANGES["findings"][0], "file": "src/a.person@example.com.py", "summary": "Signed in as a.person@mail.example.com."}
+    runner = FakeRunner(answer={**CHANGES, "summary": "The user is a.person+x@example.com, not @pytest.mark.", "findings": [finding]})
+    run(env, runner, capsys=capsys)
+    post = next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
+    body = next(arg for arg in post if arg.startswith("body="))
+    assert "example.com" not in body and "a.person" not in body
+    assert "The user is (email removed), not @pytest.mark." in body and "Signed in as (email removed)." in body
+    assert parse_pull_request_mini_agent_review_marker(body) == (HEAD, "main", "request_changes")
+
+
 def test_error_after_the_run_keeps_head_cost_and_time(env, capsys):
     code, out = run(env, FakeRunner(answer={"output_state": "approve"}), capsys=capsys)
     assert code == 2 and out["head_sha"] == HEAD and out["cost_usd"] == 0.18 and "wall_s" in out
