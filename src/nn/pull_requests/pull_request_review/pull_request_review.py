@@ -13,8 +13,8 @@ compared before any of them gates a merge.
 Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local
 checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
 Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
-$HOME and CODEX_JAIL_HIDDEN_FOLDERS hidden, a cleared environment and a private CODEX_HOME holding
-only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
+$HOME, temporary folders, /run and mounted disks hidden (CODEX_JAIL_HIDDEN_FOLDERS), a
+cleared environment and a private CODEX_HOME holding only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
 since a refresh spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run).
 
