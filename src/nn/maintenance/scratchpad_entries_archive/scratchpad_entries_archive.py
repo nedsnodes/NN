@@ -6,8 +6,10 @@ to the newest "NN Scratchpad Archive YYYY-MM-DD" doc in the NN folder, checks th
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
 reads "Last scratchpad entry handled: [HEADER]" from NN NAME__checkpoint, and holds the first entry addressed to that
-agent after it. nn-leader and agy are not in that list: they never park, and their own watchers deliver their entries.
-An agent whose checkpoint doc names no cursor holds the first entry addressed to it.
+agent after it. An agent whose checkpoint doc names no cursor holds the first entry addressed to it.
+
+The Mac's agents ("mac_agents": agy and nn-leader) never park and keep no current cursor, and nothing delivers their
+entries while the Mac sleeps. So an entry addressed to one of them stays for MAC_AGENT_MIN_AGE, long enough for a weekend.
 
 --post-problems posts to nn-leader when the run fails, or when an entry older than STUCK_AFTER still can't move. A full
 scratchpad refuses that post too; the service then fails, and its journal holds the reason.
@@ -31,6 +33,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (
     checkpoint_doc_first_body_line,
     find_scratchpad_entries_for,
     scratchpad_entry_time,
+    split_scratchpad_entries,
 )
 
 _TOOL_NAME = "scratchpad_entries_archive"
@@ -38,6 +41,7 @@ ARCHIVE_TITLE_PREFIX = "NN Scratchpad Archive"
 SENDER = "scratchpad-entries-archive"
 RECIPIENT = "nn-leader"
 DEFAULT_MIN_AGE_HOURS = 24.0
+MAC_AGENT_MIN_AGE = timedelta(days=3)
 STUCK_AFTER = timedelta(days=3)
 NN_GDOCS_TIMEOUT_S = 600
 
@@ -87,11 +91,12 @@ def run_nn_gdocs_json(paths: ScratchpadArchivePaths, docs_account: str, argument
         raise ScratchpadArchiveError(f"nn-gdocs {arguments[0]} printed no JSON") from error
 
 
-def find_unhandled_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePaths, docs_account: str, run: Runner) -> dict[str, str]:
-    """Agent name -> header of the first scratchpad entry addressed to it after its checkpoint doc's cursor."""
+def find_held_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePaths, docs_account: str, run: Runner, now: datetime) -> dict[str, str]:
+    """Agent name -> header of the first scratchpad entry that must stay for it: the first after its checkpoint doc's
+    cursor, or for a Mac agent the first younger than MAC_AGENT_MIN_AGE."""
     text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run)["text"]
     files = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)["files"]
-    unhandled: dict[str, str] = {}
+    held: dict[str, str] = {}
     for name in sorted(config["agents"]):
         title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
         ids = [file["id"] for file in files if file.get("name") == title]
@@ -102,18 +107,24 @@ def find_unhandled_entry_headers(config: dict[str, Any], paths: ScratchpadArchiv
         cursor = CHECKPOINT_DOC_CURSOR_PATTERN.search(checkpoint_doc_first_body_line(run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run)["text"]))
         pending = find_scratchpad_entries_for(text, name, cursor.group(1) if cursor else "")
         if pending:
-            unhandled[name] = pending[0]
-    return unhandled
+            held[name] = pending[0]
+    entries = split_scratchpad_entries(text)
+    for name in config.get("mac_agents", []):
+        # Every sender counts here, unlike above: park and daemon alerts wake no agent, but nn-leader must see them.
+        young = [entry.header for entry in entries if name in entry.recipients and now - scratchpad_entry_time(entry.header) < MAC_AGENT_MIN_AGE]
+        if young:
+            held[name] = young[0]
+    return held
 
 
-def describe_stuck_entry(result: dict[str, Any], unhandled: dict[str, str], now: datetime) -> str | None:
+def describe_stuck_entry(result: dict[str, Any], held: dict[str, str], now: datetime) -> str | None:
     """What an agent must do when the entry that stopped the run is older than STUCK_AFTER, else None."""
     stopped_at = result["stopped_at"]
     if stopped_at is None or stopped_at["reason"] in ("too_young", "newest_entry") or now - scratchpad_entry_time(stopped_at["header"]) < STUCK_AFTER:
         return None
     header, reason = stopped_at["header"], stopped_at["reason"]
     if reason == "held":
-        agents = ", ".join(name for name, first in unhandled.items() if first == header)
+        agents = ", ".join(name for name, first in held.items() if first == header)
         cause = f"{agents} hasn't handled it: the cursor in its checkpoint doc is before it. Get the entry handled, or move that cursor past it."
     elif reason == "pending_suggestion":
         cause = "it holds a pending suggestion. Accept or reject that suggestion."
@@ -126,14 +137,14 @@ def archive_scratchpad_entries(
     paths: ScratchpadArchivePaths, docs_account: str, run: Runner, *, min_age_hours: float, apply: bool, now: datetime
 ) -> dict[str, Any]:
     config = read_archive_config(paths)
-    unhandled = find_unhandled_entry_headers(config, paths, docs_account, run)
+    held = find_held_entry_headers(config, paths, docs_account, run, now)
     command = ["archive-entries", config["scratchpad_id"], "--folder", config["folder_id"], "--archive-title-prefix", ARCHIVE_TITLE_PREFIX]
     command += ["--min-age-hours", str(min_age_hours)]
-    for header in sorted(set(unhandled.values())):
+    for header in sorted(set(held.values())):
         command += ["--hold-header", header]
     result = run_nn_gdocs_json(paths, docs_account, [*command, "--apply"] if apply else command, run)
-    stuck = describe_stuck_entry(result, unhandled, now)
-    return {**result, "unhandled": unhandled, "warnings": [stuck] if stuck else []}
+    stuck = describe_stuck_entry(result, held, now)
+    return {**result, "held": held, "warnings": [stuck] if stuck else []}
 
 
 def run_scratchpad_entries_archive_cli(

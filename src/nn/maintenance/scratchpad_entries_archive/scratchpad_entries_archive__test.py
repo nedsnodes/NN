@@ -81,14 +81,14 @@ def test_passes_the_scratchpad_folder_and_prefix_and_previews_by_default(paths, 
     world = FakeNnGdocs()
     code, out, _ = _main(paths, world, capsys)
     expected = ["archive-entries", "pad-1", "--folder", "folder-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
-    assert code == 0 and out["dry_run"] is True and out["unhandled"] == {}
+    assert code == 0 and out["dry_run"] is True and out["held"] == {}
     assert world.call("archive-entries") == expected
     code, out, _ = _main(paths, world, capsys, "--apply")
     assert code == 0 and out["dry_run"] is False and world.calls[-1] == [*expected, "--apply"]
 
 
 @pytest.mark.parametrize(
-    ("alpha", "beta", "unhandled"),
+    ("alpha", "beta", "held"),
     [
         (ONE, TWO, {"alpha": THREE}),
         (ONE, ONE, {"alpha": THREE, "beta": TWO}),
@@ -96,11 +96,25 @@ def test_passes_the_scratchpad_folder_and_prefix_and_previews_by_default(paths, 
         ("[2026-12-01 09:00 PST — agy → alpha]", TWO, {"alpha": ONE}),  # an archived cursor: every live entry is after it
     ],
 )
-def test_holds_the_first_entry_each_agent_has_not_handled(paths, capsys, alpha, beta, unhandled):
+def test_holds_the_first_entry_each_agent_has_not_handled(paths, capsys, alpha, beta, held):
     world = FakeNnGdocs(alpha=alpha, beta=beta)
     _, out, _ = _main(paths, world, capsys)
-    assert out["unhandled"] == unhandled
-    assert _holds(world) == sorted(set(unhandled.values()))
+    assert out["held"] == held
+    assert _holds(world) == sorted(set(held.values()))
+
+
+def test_holds_a_mac_agents_entries_for_three_days_whoever_sent_them(paths, capsys):
+    paths.config.write_text(json.dumps({**CONFIG, "mac_agents": ["agy", "nn-leader"]}), encoding="utf-8")
+    world = FakeNnGdocs()
+    old, alert, review = (
+        "[2026-12-10 02:00 PST — alpha → agy, nn-leader]",
+        "[2026-12-10 04:00 PST — alpha-park → nn-leader]",
+        "[2026-12-11 10:00 PST — beta → agy]",
+    )
+    world.docs["pad-1"] = f"{old} too old\n{alert} park failed\n{review} please review\n{THREE} three\n"
+    _, out, _ = _main(paths, world, capsys)
+    assert out["held"] == {"nn-leader": alert, "agy": review}
+    assert _holds(world) == [alert, review]
 
 
 @pytest.mark.parametrize(
