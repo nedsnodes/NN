@@ -33,9 +33,9 @@ from typing import Any
 from nn.maintenance.transcript_sweep.transcript_sweep import FailedCall, default_roots, is_denial, is_user_interrupt, strip_heredocs, sweep_transcripts
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
-    MiniAgentRecipe,
+    MiniAgentSetup,
     build_mini_agent_context_pack,
-    read_mini_agent_recipe,
+    read_mini_agent_setup,
     run_mini_agent_job,
 )
 
@@ -43,7 +43,7 @@ _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
 RECIPIENTS = "maintenance-manager,efficiency-manager"
 REPO_ROOT = Path(__file__).resolve().parents[4]
-RECIPE_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_recipe.json"
+SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
 MAX_REPEATS_POSTED = 12
 MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
@@ -406,9 +406,9 @@ def post_entry(body: str, paths: DigestPaths, docs_account: str, run: Runner) ->
     return None
 
 
-def load_recipe() -> tuple[MiniAgentRecipe, MiniAgentContextPack]:
-    recipe = read_mini_agent_recipe(RECIPE_FILE)
-    return recipe, build_mini_agent_context_pack(recipe, REPO_ROOT)
+def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
+    setup = read_mini_agent_setup(SETUP_FILE)
+    return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
 
 
 def run_failed_calls_digest(
@@ -423,9 +423,9 @@ def run_failed_calls_digest(
     result: dict[str, Any] = {"dry_run": dry_run, "window": sweep["window"], "tool_calls": total_calls, **counts, "warnings": list(sweep["warnings"])}
     repeats: list[Repeat] = []
     if any(g.is_repeat for g in groups.values()):
-        recipe, pack = load_recipe()
+        setup, pack = load_setup()
         with tempfile.TemporaryDirectory() as empty:
-            job = job_runner(recipe, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
+            job = job_runner(setup, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
         result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
         if job.get("output_state") == "answered":
             repeats, warnings = check_answer(job["answer"], groups)

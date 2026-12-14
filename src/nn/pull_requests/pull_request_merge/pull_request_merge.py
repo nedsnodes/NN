@@ -46,7 +46,7 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
 # Changes here also need an approval from another model family (GATE_FILE_OTHER_FAMILY_APPROVERS): the merge tool, CI, the merge skill, and the review tool whose approval is
-# the only one that counts, with the mini-agent runner, recipe and token minter it depends on.
+# the only one that counts, with the mini-agent runner, setup and token minter it depends on.
 GATE_FILE_PREFIXES = (
     ".github/",
     ".agents/skills/merge/",

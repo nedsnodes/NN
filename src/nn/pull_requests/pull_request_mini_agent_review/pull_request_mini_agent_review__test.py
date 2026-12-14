@@ -11,7 +11,7 @@ import pytest
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
-    PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH,
+    PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     build_pull_request_mini_agent_review_body,
     find_pull_request_author_agent,
     find_pull_request_mini_agent_review_verdict,
@@ -21,7 +21,7 @@ from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_rev
 )
 
 HEAD = "a" * 40
-RECIPE = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read"], "timeout_s": 60, "effort": "high"}
+SETUP = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read"], "timeout_s": 60, "effort": "high"}
 APPROVE = {"output_state": "approve", "summary": "Adds a flag. Looks right.", "findings": []}
 CHANGES = {
     "output_state": "request_changes",
@@ -88,7 +88,7 @@ class FakeRunner:
             self.posted_body = next(a for a in cmd if a.startswith("body="))[5:]
             return self.done(cmd, 0, json.dumps({"html_url": "https://github.com/nedsnodes/NN/pull/7#pullrequestreview-1"}))
         if key == "git-archive":
-            files = {PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH: json.dumps(RECIPE), "AGENTS.md": "rules\n", "src/nn/x.py": "x = 1\n"}
+            files = {PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH: json.dumps(SETUP), "AGENTS.md": "rules\n", "src/nn/x.py": "x = 1\n"}
             return subprocess.CompletedProcess(cmd, 0, tar_bytes(files), b"")
         if key == "git-branch":
             return self.done(cmd, 0, self.checked_out + "\n")

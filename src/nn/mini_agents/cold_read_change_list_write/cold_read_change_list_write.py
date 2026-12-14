@@ -7,12 +7,12 @@ Usage:
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text: inline links keep only their
 text and heading marks are dropped, because the change-list applier matches anchors against visible text. --file
 reviews a local text file as it stands. Each --reader (default: fast-clarify) is one mini-agent cold read with the
-cold-read recipe (src/nn/mini_agents/cold_read/), run in parallel. Their findings become
+cold-read setup (src/nn/mini_agents/cold_read/), run in parallel. Their findings become
 {"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, in document order, for nn-gdocs
 change-list-apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
 from the text or occurs more than once are listed under unplaced instead.
 
-By default each reader gets the Minimal-Context pack (the recipe's files: AGENTS.md, NN Glossary, NN Naming Rules).
+By default each reader gets the Minimal-Context pack (the setup's files: AGENTS.md, NN Glossary, NN Naming Rules).
 --zero-context gives it no pack: the reader sees only the doc's text, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as the pack's own docs.
@@ -48,7 +48,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     _write_mini_agent_file_atomically,
     build_mini_agent_context_pack,
     check_mini_agent_model,
-    read_mini_agent_recipe,
+    read_mini_agent_setup,
     run_mini_agent_job,
 )
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
@@ -57,7 +57,7 @@ COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
 REPO_ROOT = Path(__file__).resolve().parents[4]
 COLD_READ_DIR = REPO_ROOT / "src" / "nn" / "mini_agents" / "cold_read"
-COLD_READ_RECIPE_FILE = COLD_READ_DIR / "cold_read__mini_agent_recipe.json"
+COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read__answer_format__prompt.md"
 COLD_READ_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__prompt.md",
@@ -82,7 +82,7 @@ JobRunner = Callable[..., dict]
 
 
 class ColdReadChangeListWriteError(ValueError):
-    """An input (doc, file, reader, recipe) is unusable; the message says which and what to do."""
+    """An input (doc, file, reader, setup) is unusable; the message says which and what to do."""
 
 
 @dataclass(frozen=True)
@@ -259,24 +259,24 @@ def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
         help="give readers only the doc's text, with no AGENTS.md, glossary or naming rules (for foundational and newcomer docs)",
     )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, for --doc (default: claude)")
-    p.add_argument("--model", help="override the recipe's model")
+    p.add_argument("--model", help="override the setup's model")
     p.add_argument("--dry-run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
     return p
 
 
 def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path) -> dict:
     readers = list(dict.fromkeys(args.reader or ["fast-clarify"]))
-    recipe = read_mini_agent_recipe(COLD_READ_RECIPE_FILE)
+    setup = read_mini_agent_setup(COLD_READ_SETUP_FILE)
     if args.model:
-        recipe = replace(recipe, model=args.model)
-    pack = build_cold_read_zero_context_pack() if args.zero_context else build_mini_agent_context_pack(recipe, REPO_ROOT)
+        setup = replace(setup, model=args.model)
+    pack = build_cold_read_zero_context_pack() if args.zero_context else build_mini_agent_context_pack(setup, REPO_ROOT)
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     briefs = {reader: build_cold_read_brief(reader, target, zero_context=args.zero_context) for reader in readers}
     base = {
         "doc": target.doc,
         "file": str(args.file) if args.file else None,
         "revision_id": target.revision_id,
-        "model": recipe.model,
+        "model": setup.model,
         "context": "zero" if args.zero_context else "minimal",
     }
     if args.dry_run:
@@ -287,7 +287,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
 
     def run_reader(reader: str) -> dict:
         with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
-            return job_runner(recipe, pack, briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
+            return job_runner(setup, pack, briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
 
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))

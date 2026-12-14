@@ -505,7 +505,7 @@ def test_failed_changed_file_lookup_prevents_merge():
     [
         ".agents/skills/merge/SKILL.md",
         "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
-        "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json",
+        "src/nn/mini_agents/code_review/code_review__mini_agent_setup.json",
         "src/nn/mini_agents/mini_agent_start/mini_agent_start.py",
         "src/nn/github_tokens/github_token_mint/github_token_mint.py",
         "src/nn/merge_gate/merge_gate_launch.py",

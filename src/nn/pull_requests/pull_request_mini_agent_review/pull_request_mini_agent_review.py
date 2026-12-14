@@ -13,7 +13,7 @@ except the review itself:
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
      pull_request_merge needs this tool's approval.
   3. Export the head commit into a temporary folder, where the mini-agent runs and reads, and build its context pack
-     from the code_review recipe's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
+     from the code_review setup's files on NN's origin/main, read from the NN checkout this tool runs from (fetched
      first), so a PR can't change its own reviewer's rules, PRs in other repos (nedsnodes/nn-gdocs) get NN's rules,
      and the pack stays byte-identical (and cached) across PRs. Since its verdict gates merging, the tool also
      refuses to run unless the NN code it runs from (src/nn) matches origin/main.
@@ -34,7 +34,7 @@ except the review itself:
      time and tokens.
 
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
---effort in place of the recipe's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
+--effort in place of the setup's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
 folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0). With
 --capture-requests, replay.capture also holds what claude sent to and got from Anthropic's API, with credentials removed
@@ -75,7 +75,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     NN_GDOCS_DEFAULT_BIN,
     MiniAgentStartError,
     build_mini_agent_context_pack,
-    read_mini_agent_recipe,
+    read_mini_agent_setup,
     run_mini_agent_job,
 )
 
@@ -92,7 +92,7 @@ PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes"
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
 PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
-PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH = "src/nn/mini_agents/code_review/code_review__mini_agent_recipe.json"
+PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/mini_agents/code_review/code_review__mini_agent_setup.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
 # The NN checkout this file is in: src/nn/pull_requests/pull_request_mini_agent_review/ is four folders below it.
 PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
@@ -100,7 +100,7 @@ PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
-# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The recipe's standing docs
+# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The setup's standing docs
 # (AGENTS.md and the runbooks it lists) are deliberately not gate files: the pack always comes from origin/main, so a PR
 # can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
 PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
@@ -432,13 +432,13 @@ def review_pull_request_with_mini_agent(
                 "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
             ) from exc
         check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, pack_ref)
-        extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH])
+        extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
         try:
-            recipe = read_mini_agent_recipe(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_RECIPE_PATH)
-            extract_git_tree(runner, nn_dir, pack_ref, base_dir, list(recipe.files))
-            pack = build_mini_agent_context_pack(recipe, base_dir)
+            setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
+            extract_git_tree(runner, nn_dir, pack_ref, base_dir, list(setup.files))
+            pack = build_mini_agent_context_pack(setup, base_dir)
         except MiniAgentStartError as exc:
-            raise PullRequestMiniAgentReviewError(f"the code_review recipe on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
+            raise PullRequestMiniAgentReviewError(f"the code_review setup on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
         description = (pr.get("body") or "").strip() or "(none)"
         brief = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
             number=number,
@@ -457,13 +457,13 @@ def review_pull_request_with_mini_agent(
             diff_fence=build_code_fence(diff),
         )
         if replay_head:
-            recipe = replace(recipe, effort=replay_effort)
+            setup = replace(setup, effort=replay_effort)
             empty_home = Path(tmp) / "home"
             empty_home.mkdir()
 
             def run_replay(claude_runner: Runner) -> dict:
                 job_runner = build_empty_home_runner(claude_runner, empty_home) if replay_empty_home else claude_runner
-                return run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=job_runner)
+                return run_mini_agent_job(setup, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=job_runner)
 
             if replay_capture_requests:
                 try:
@@ -474,7 +474,7 @@ def review_pull_request_with_mini_agent(
                     raise PullRequestMiniAgentReviewError(f"--capture-requests failed: {exc}") from exc
             else:
                 record = run_replay(runner)
-            result.replay = {**record, "effort": recipe.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
+            result.replay = {**record, "effort": setup.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
             result.output_state = "replayed" if record["output_state"] == "answered" else "error"
             result.reasons += record.get("reasons", [])
             return result
@@ -484,7 +484,7 @@ def review_pull_request_with_mini_agent(
             result.output_state = "planned"
             result.changed = True
             result.planned_actions = [
-                f"run the code_review mini-agent ({recipe.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
+                f"run the code_review mini-agent ({setup.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
                 if author_is_caller
@@ -494,7 +494,7 @@ def review_pull_request_with_mini_agent(
                 f"append a cost line to {log_path}",
             ]
             return result
-        record = run_mini_agent_job(recipe, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
+        record = run_mini_agent_job(setup, pack, brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
         result.cost_usd, result.wall_s = record.get("cost_usd"), record.get("wall_s")
         log_entry = {
             "time": now().isoformat(timespec="seconds"),
@@ -505,7 +505,7 @@ def review_pull_request_with_mini_agent(
             "deletions": pr.get("deletions"),
             "diff_bytes": len(diff.encode("utf-8")),
             "model": record.get("model"),
-            "effort": recipe.effort,
+            "effort": setup.effort,
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{
@@ -539,7 +539,7 @@ def review_pull_request_with_mini_agent(
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, base_ref, model=recipe.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer, head_sha, base_ref, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review
@@ -663,7 +663,7 @@ def run_pull_request_mini_agent_review_cli(
     if args.empty_home and not args.replay_head:
         parser.error("--empty-home needs --replay-head")
     if args.effort and not args.replay_head:
-        parser.error("--effort needs --replay-head: a real review uses the recipe's effort")
+        parser.error("--effort needs --replay-head: a real review uses the setup's effort")
     if args.replay_head and args.dry_run:
         parser.error("--replay-head posts nothing, so it takes no --dry-run")
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)

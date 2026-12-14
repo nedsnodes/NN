@@ -28,7 +28,7 @@ from pathlib import Path
 
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
-    MiniAgentRecipe,
+    MiniAgentSetup,
     build_mini_agent_context_pack,
     parse_mini_agent_answer,
     run_mini_agent_job,
@@ -100,12 +100,12 @@ def findings_block(pooled: list[dict]) -> str:
     return "\n".join(json.dumps({"id": f["id"], "anchor": f["anchor"], "problem": f["problem"]}, ensure_ascii=False) for f in pooled)
 
 
-def run_judge(recipe: MiniAgentRecipe, brief: str, path: Path) -> dict:
+def run_judge(setup: MiniAgentSetup, brief: str, path: Path) -> dict:
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    pack = build_mini_agent_context_pack(recipe, REPO_ROOT)
+    pack = build_mini_agent_context_pack(setup, REPO_ROOT)
     with tempfile.TemporaryDirectory(prefix="nn_cold_read_ab_judge_") as empty:
-        record = run_mini_agent_job(recipe, pack, brief, cwd=Path(empty), pack_dir=MINI_AGENT_PACK_DIR)
+        record = run_mini_agent_job(setup, pack, brief, cwd=Path(empty), pack_dir=MINI_AGENT_PACK_DIR)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=1), encoding="utf-8")
     return record
@@ -224,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--warm-up-run", default="", help="REP__DOC__ARM whose cost and time are left out (it paid the pack cache write)")
     args = p.parse_args(argv)
     seeds_spec = json.loads(SEEDS_FILE.read_text(encoding="utf-8"))["docs"]
-    recipe = MiniAgentRecipe(
+    setup = MiniAgentSetup(
         kind="cold-read-judge", model=args.judge_model, files=("AGENTS.md", "docs/glossary.md", "docs/naming-rules.md"), tools=(), timeout_s=1500
     )
     runs = load_runs(args.out_dir)
@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         block = findings_block(pooled)
         doc_text = f"===== TARGET DOCUMENT: {doc} =====\n{target}\n===== END TARGET DOCUMENT =====\n"
         value_brief = f"{JUDGE_VALUE_BRIEF}\n{doc_text}\nFINDINGS (one JSON object per line):\n{block}\n"
-        value = {"opus": judged_items(run_judge(recipe, value_brief, args.out_dir / "judge" / f"{doc}__value__opus.json"), "judgments")}
+        value = {"opus": judged_items(run_judge(setup, value_brief, args.out_dir / "judge" / f"{doc}__value__opus.json"), "judgments")}
         if args.codex_judge_model:
             codex_record = run_codex_judge(args.codex_judge_model, value_brief, args.out_dir / "judge" / f"{doc}__value__codex.json")
             value["codex"] = judged_items(codex_record, "judgments")
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         key = "\n".join(f"{s['id']}: {s['key']}" for s in spec["seeds"])
         seeds = judged_items(
             run_judge(
-                recipe,
+                setup,
                 f"{JUDGE_SEED_BRIEF}\n{doc_text}\nSEED KEY:\n{key}\n\nFINDINGS (one JSON object per line):\n{block}\n",
                 args.out_dir / "judge" / f"{doc}__seeds.json",
             ),
