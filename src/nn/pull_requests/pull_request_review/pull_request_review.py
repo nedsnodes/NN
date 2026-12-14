@@ -94,6 +94,7 @@ ANSWER_SCHEMA = {
 }
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
 AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
+CODEX_OPENING_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_opening__prompt.md")
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
@@ -242,6 +243,13 @@ def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> No
     os.replace(staged.name, target)
 
 
+def read_reviewer_prompt(path: Path) -> str:
+    try:
+        return read_prompt_file(path)
+    except PromptFileError as exc:
+        raise PullRequestReviewError(str(exc)) from exc
+
+
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json."""
     tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
@@ -276,18 +284,18 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         jail += ["--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
         jail += ["--die-with-parent", "--new-session"]
         argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
+        # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
+        # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
+        argv += ["-c", "project_doc_max_bytes=0"]
         argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
-        return argv, pack.read_text(encoding="utf-8") + "\n\n" + brief.read_text(encoding="utf-8"), env
+        opening = read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE)
+        return argv, "\n\n".join((opening, pack.read_text(encoding="utf-8"), brief.read_text(encoding="utf-8"))), env
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
-    try:
-        agy_prompt = read_prompt_file(AGY_BRIEF_PROMPT_FILE)
-    except PromptFileError as exc:
-        raise PullRequestReviewError(str(exc)) from exc
-    argv = ["agy", "-p", agy_prompt, "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
+    argv = ["agy", "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
     argv += ["--output-format", "json", "--json-schema", str(schema)]
     return argv, "", env
 
