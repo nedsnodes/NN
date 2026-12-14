@@ -1,0 +1,5 @@
+import sys
+
+from nn.maintenance.scratchpad_entries_archive.scratchpad_entries_archive import run_scratchpad_entries_archive_cli
+
+sys.exit(run_scratchpad_entries_archive_cli())

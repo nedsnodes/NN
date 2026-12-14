@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly, move old scratchpad entries to the archive docs
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

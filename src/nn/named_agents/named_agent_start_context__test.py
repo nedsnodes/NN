@@ -142,10 +142,16 @@ def test_missing_or_duplicate_checkpoint_doc_is_not_guessed(folder, listing):
 
 
 def test_cursor_not_on_the_scratchpad_preloads_no_entries_instead_of_all(folder):
-    scratchpad = f"Someone quoted {CURSOR} inline.\n[2026-12-09 09:05 PST — agy → trial] An entry.\n"
+    scratchpad = f"[2026-12-09 08:00 PST — agy] Someone quoted {CURSOR} inline.\n[2026-12-09 09:05 PST — agy → trial] An entry.\n"
     prompt = build(folder, FakeRun(scratchpad=scratchpad))
     assert f"Not preloaded: your cursor {CURSOR} isn't on the scratchpad" in prompt
     assert "An entry." not in prompt
+
+
+def test_an_archived_cursor_preloads_every_live_entry_for_the_agent(folder):
+    prompt = build(folder, FakeRun(scratchpad="[2026-12-10 09:05 PST — agy → trial] An entry.\n[2026-12-10 09:06 PST — agy → codex] Not yours.\n"))
+    assert "<<<ENTRY\n[2026-12-10 09:05 PST — agy → trial] An entry.\nENTRY>>>" in prompt
+    assert "Not yours." not in prompt
 
 
 def test_checkpoint_doc_without_a_cursor_preloads_no_entries(folder):

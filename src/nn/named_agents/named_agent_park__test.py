@@ -444,9 +444,20 @@ def test_park_refuses_while_an_entry_for_the_agent_follows_the_cursor(paths, cap
 
 
 def test_park_refuses_a_cursor_that_is_not_on_the_scratchpad(paths, capsys) -> None:
-    world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, "[2026-12-08 09:00 PST — agy → trial]"))
+    scratchpad = "[2026-12-08 08:00 PST — agy → trial] hello\n[2026-12-08 10:00 PST — agy → trial] again\n"
+    world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, "[2026-12-08 09:00 PST — agy → trial]"), scratchpad=scratchpad)
     code, out, _ = _main(paths, world, capsys)
     assert code == 1 and "isn't an entry header on the scratchpad" in out["reasons"][0]
+
+
+def test_parks_on_an_archived_cursor_unless_a_live_entry_is_unhandled(paths, capsys) -> None:
+    state_line = STATE_LINE.replace(CURSOR, "[2026-12-01 09:00 PST — agy → trial]")
+    world = FakeWorld(state_line=state_line, scratchpad="[2026-12-08 08:00 PST — agy → claude] not for trial\n")
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 0 and out["output_state"] == "parking"
+    late = "[2026-12-08 08:00 PST — agy → trial]"
+    code, out, _ = _main(paths, FakeWorld(state_line=state_line, scratchpad=f"{late} for trial\n"), capsys)
+    assert code == 1 and f"follow your cursor: {late}" in out["reasons"][0]
 
 
 def test_hand_off_does_not_check_the_cursor_against_the_scratchpad(paths, capsys) -> None:

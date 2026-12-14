@@ -34,7 +34,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (
     ScratchpadEntry,
     checkpoint_doc_first_body_line,
     find_scratchpad_entries_addressed_to,
-    parse_scratchpad_entry_headers,
+    is_scratchpad_cursor_usable,
 )
 from nn.prompt_file__shared import read_prompt_file
 
@@ -240,7 +240,7 @@ def build_named_agent_start_context(
                 text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", config["scratchpad_id"]], run, environment).get("text")
                 if not isinstance(text, str):
                     raise NamedAgentStartContextError(f"nn-gdocs read {config['scratchpad_id']} returned no text")
-                if cursor not in {header for header, _, _ in parse_scratchpad_entry_headers(text)}:
+                if not is_scratchpad_cursor_usable(text, cursor):
                     entries_note = f"Not preloaded: your cursor {cursor} isn't on the scratchpad. Find your place yourself."
                 else:
                     entries = find_scratchpad_entries_addressed_to(text, name, cursor)
