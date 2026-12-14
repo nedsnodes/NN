@@ -63,6 +63,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/mini_agents/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
     "NN cold_read__zero_context_pack__prompt": "src/nn/mini_agents/cold_read/cold_read__zero_context_pack__prompt.md",
     "NN pull_request_review__agy_brief__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__agy_brief__prompt.md",
+    "NN pull_request_review__codex_opening__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__codex_opening__prompt.md",
 }
 NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN nn-gdocs MCP__instructions": "src/nn_gdocs/nn_gdocs_mcp__instructions.md",

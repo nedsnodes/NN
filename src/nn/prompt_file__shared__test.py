@@ -26,6 +26,7 @@ REAL_PROMPT_FILES = {
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
     cold_read.COLD_READ_ZERO_CONTEXT_PACK_FILE: {},
     pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
+    pull_request_review.CODEX_OPENING_PROMPT_FILE: {},
 }
 
 
