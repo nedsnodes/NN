@@ -68,7 +68,7 @@ from nn.github_tokens.github_token_mint.github_token_mint import (
     build_github_token_environment,
     mint_github_token,
 )
-from nn.mini_agents.claude_request_capture__shared import ClaudeRequestCapture, ClaudeRequestCaptureError
+from nn.mini_agents.claude_request_capture__shared import EMAIL_PATTERN, ClaudeRequestCapture, ClaudeRequestCaptureError
 from nn.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
@@ -233,12 +233,14 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
 
 
 def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, *, model: str, scrub: list[str]) -> str:
-    """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) removed."""
+    """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
+    email address removed: claude puts the signed-in account's address in the reviewer's context, and the review is public."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
 
     def clean(text: str) -> str:
         for path in scrub:
             text = text.replace(path + "/", "").replace(path, ".")
+        text = EMAIL_PATTERN.sub("(email removed)", text)
         return " ".join(text.split())
 
     verdict = "Approve" if answer["output_state"] == "approve" else "Request changes"
