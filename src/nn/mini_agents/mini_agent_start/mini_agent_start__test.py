@@ -151,6 +151,12 @@ def test_claude_command_is_isolated_and_preapproves_only_recipe_tools(tmp_path: 
         "Read(~/.ssh/**)",
         "Read(//proc/**)",
         "Grep(//proc/**)",
+        "Read(//mnt/**)",
+        "Grep(//mnt/**)",
+        "Read(//media/**)",
+        "Grep(//media/**)",
+        "Read(//var/tmp/**)",
+        "Grep(//var/tmp/**)",
         "Read(~/.claude/**)",
         "Read(~/.claude.json)",
     } <= set(denied)

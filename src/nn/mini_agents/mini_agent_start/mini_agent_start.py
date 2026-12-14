@@ -75,8 +75,21 @@ CLAUDE_READ_ONLY_TOOL_NAMES = frozenset({"Read", "Grep", "Glob"})
 # /proc is denied too: /proc/self/environ and /proc/PID/environ hold the environment, and in the merge gate that
 # can include the reviewer's own claude login (CLAUDE_CODE_OAUTH_TOKEN). ~/.claude and ~/.claude.json hold a normal
 # sign-in's tokens and the account's email address.
+# /mnt and /media hold mounted disks, such as a backup with copies of all of these; /var/tmp holds others' temporary files.
 # In Claude Code's rules ~/ is the home folder and // an absolute path (a single / is relative to the project).
-MINI_AGENT_DENIED_PATHS = ("~/.config/**", "~/.ssh/**", "~/.claude/**", "~/.claude.json", "~/.local/share/**", "//root/**", "//etc/**", "//proc/**")
+MINI_AGENT_DENIED_PATHS = (
+    "~/.config/**",
+    "~/.ssh/**",
+    "~/.claude/**",
+    "~/.claude.json",
+    "~/.local/share/**",
+    "//root/**",
+    "//etc/**",
+    "//proc/**",
+    "//mnt/**",
+    "//media/**",
+    "//var/tmp/**",
+)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
