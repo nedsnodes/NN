@@ -41,6 +41,9 @@ def tar_bytes(files: dict[str, str]) -> bytes:
     return buf.getvalue()
 
 
+USAGE = {"input_tokens": 10, "output_tokens": 50, "output_tokens_details": {"thinking_tokens": 30}}
+
+
 class FakeRunner:
     """Answers each command from canned GitHub, git, claude and nn-gdocs results, and records every call."""
 
@@ -100,7 +103,7 @@ class FakeRunner:
         if key == "claude":
             self.claude_cwd = kwargs["cwd"]
             self.claude_kwargs, self.claude_cmd = kwargs, cmd
-            result = self.claude_result or {"result": json.dumps(self.answer), "total_cost_usd": 0.18, "num_turns": 4, "usage": {"input_tokens": 10}}
+            result = self.claude_result or {"result": json.dumps(self.answer), "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE}
             return self.done(cmd, 0, json.dumps({"session_id": "s", "is_error": False, **result}))
         return self.done(cmd, 0, "")
 
@@ -165,6 +168,7 @@ def test_approve_posts_an_approval_as_nn_review1_with_marker_and_logs_cost(env, 
     log = json.loads(env["log"].read_text())
     assert log["verdict"] == "approve" and log["cost_usd"] == 0.18 and log["number"] == 7 and log["findings"]["important"] == 0
     assert log["effort"] == "high" and log["claude_version"] == "2.1.346 (Claude Code)"
+    assert log["output_tokens"] == 50 and log["thinking_tokens"] == 30
 
 
 def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):

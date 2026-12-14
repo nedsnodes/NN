@@ -510,7 +510,16 @@ def review_pull_request_with_mini_agent(
             "mini_agent_output_state": record["output_state"],
             **{
                 k: record.get(k)
-                for k in ("cost_usd", "wall_s", "num_turns", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+                for k in (
+                    "cost_usd",
+                    "wall_s",
+                    "num_turns",
+                    "input_tokens",
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                    "output_tokens",
+                    "thinking_tokens",
+                )
             },
         }
         answer = record.get("answer")
