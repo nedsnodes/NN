@@ -16,7 +16,8 @@ Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwra
 $HOME, temporary folders, /run and mounted disks hidden (CODEX_JAIL_HIDDEN_FOLDERS), a
 cleared environment and a private CODEX_HOME holding only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
 since a refresh spends the old one); agy runs headless with reads allowed only inside the
-review folder, so any other read is refused (and ends its run).
+review folder, so any other read is refused (and ends its run), and starts beside the PR's tree,
+not in it, so it doesn't run the PR's own .agents/hooks.json.
 
 Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
 one reviewer answered, "too_large" (exit 1) when the diff is over the brief's cap,
@@ -242,7 +243,7 @@ def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> No
 
 
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
-    """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/ (the cwd), pack.md, brief.md and schema.json."""
+    """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json."""
     tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
     schema = review_dir / "schema.json"
     env = build_mini_agent_env(environ)
@@ -416,9 +417,11 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
         outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
         codex_login = review_dir / "codex-home" / "auth.json"
         login_before = codex_login.read_bytes() if reviewer.family == "gpt" else b""
+        # agy runs the hooks in .agents/hooks.json of the folder it starts in, so it never starts in the PR's own tree.
+        cwd = review_dir if reviewer.family == "gemini" else review_dir / "tree"
         start = clock()
         try:
-            code, out, err = runner(argv, stdin_text, env, review_dir / "tree", timeout_s)
+            code, out, err = runner(argv, stdin_text, env, cwd, timeout_s)
         except OSError as exc:
             outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
             return outcome
