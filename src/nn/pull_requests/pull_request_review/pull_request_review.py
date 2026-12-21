@@ -1,6 +1,6 @@
 """Review a pull request with three model families at once, in observe mode. Plain code around the reviewers.
 
-Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-5 at high effort, via
+Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-6 at high effort, via
 claude), Astra 6.3 (gpt-6.3-astra at high effort, via codex exec) and Gemini Neon High
 (gemini-4-neon-high, via agy) each review the PR's head commit in parallel, with the
 same brief as pull_request_mini_agent_review (its prompt and the code_review setup's
@@ -119,7 +119,7 @@ class Reviewer:
 
 
 REVIEWERS = (
-    Reviewer("claude", "Opus High", "claude-opus-5-5"),
+    Reviewer("claude", "Opus High", "claude-opus-5-6"),
     Reviewer("gpt", "Astra 6.3", "gpt-6.3-astra"),
     Reviewer("gemini", "Gemini Neon High", "gemini-4-neon-high"),
 )
