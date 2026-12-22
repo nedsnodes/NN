@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Warm-Start Cold Readers](./warm-start-cold-readers.md) · [NN Agent Instructions](./agent-instructions.md) · [NN Goals](./goals.md) · [NN Tools List](./tools-list.md)
+Related: [cold\_read\_\_hld](./warm-start-cold-readers.md) · [agent\_instructions\_\_aa](./agent-instructions.md) · [NN Goals](./goals.md) · [tools\_\_list](./tools-list.md)
 
 ---
 
@@ -52,7 +52,7 @@ Rules that keep calls cheap: batch work into one call; return compact results (c
 
 ## 4. The A/B Harness
 
-1. Fix the task set: real NN tasks with a quality measure (for example the seeded-defect docs from NN Warm-Start Cold Readers).
+1. Fix the task set: real NN tasks with a quality measure (for example the seeded-defect docs from cold\_read\_\_hld).
 2. Run each variant on each task in a fresh session, several times per model family, with the same model and effort.
 3. Read every run's numbers from the harness logs (section 3), never from the agent's own report.
 4. Report per variant: quality, tokens spent, context filled and fraction, context growth, always-on footprint, context-weighted cost, wall-clock time, and the spread across runs.
@@ -69,7 +69,7 @@ Any change that adds to what agents load or carry (AGENTS.md, CLAUDE.md, a skill
 ## 6. First Targets (Including Things Already Built)
 
 - The nn-gdocs MCP server: the always-on size of its 15 tool schemas, and how big a gdocs\_read result is compared with a sectioned read.
-- AGENTS.md and the onboarding bundle (AGENTS.md + NN Glossary + NN Naming Rules).
+- AGENTS.md and the onboarding bundle (AGENTS.md + NN\_glossary + naming\_rules).
 - Warm-start choices per harness (system-prompt file, fork, stateless).
 - Advisor consults (/advisor-consult) and cold-read tiers.
 - The bare-citation rewrite as a hook: what its output adds to context per call.
@@ -80,7 +80,7 @@ A node under src/nn/ that reads Claude Code and Codex logs into one record per r
 
 ## 8. First Results
 
-Target tested: AGENTS.md alone (Variant A, 2,527 bytes) vs. AGENTS.md + NN Glossary + NN Naming Rules (Variant B, 32,388 bytes) across claude-code (claude-sonnet-5-5, warm\_mode=system\_prompt) and agy (gemini-4-neon-high, warm\_mode=stateless). All plans, frozen doc snapshots, and deterministic scorers are committed on branch agy/efficiency-runner under experiments/ab\_always\_on\_glossary\_naming/ so every run is reproducible from Git.
+Target tested: AGENTS.md alone (Variant A, 2,527 bytes) vs. AGENTS.md + NN\_glossary + naming\_rules (Variant B, 32,388 bytes) across claude-code (claude-sonnet-5-5, warm\_mode=system\_prompt) and agy (gemini-4-neon-high, warm\_mode=stateless). All plans, frozen doc snapshots, and deterministic scorers are committed on branch agy/efficiency-runner under experiments/ab\_always\_on\_glossary\_naming/ so every run is reproducible from Git.
 
 Reproducibility pins: seed=0, order=interleaved (variants shuffled per (run\_index, task) cell), runs\_per\_cell=2, isolated empty temp cwd per run (preventing repo-root AGENTS.md/CLAUDE.md leakage). Frozen prereq\_sha256: Variant A = 94d5d068fe556244a3921e037cbf90d1f50f309b5111191367bfc6e8c4511bb0 (unchanged). The runs below used pre-scrub Variant B snapshots (0a04c1208aa7c08abce72d7cc825ce53e33abe96fc72f835f8bf49604cfe869d, 32,388 bytes); before committing to public Git (commit db978fd), docs.google.com URLs were scrubbed to plain doc titles (-2,816 bytes, URLs only; post-scrub Variant B prereq\_sha256 = c54164f20273f556a52293cae9b39879a8c811bbea2703f80f0d903f6e355b76). Caveat: the exported snapshots also included inline pending suggestion markup (\[-SUGGESTED\_DEL:...\] / \[+SUGGESTED\_INS:...\]), so Variant B carried that markup; future snapshots should export with PREVIEW\_SUGGESTIONS\_ACCEPTED or plain accepted export.
 
@@ -136,21 +136,21 @@ Efficiency Report (--later-calls 20; same ranking): claude-B CWC = 505,757; agy-
 
 ### 8.4 Conclusions and Break-Even
 
-1\. Scope & main result: These tasks are NN-specific by design, so this result shows that core NN reference docs (NN Glossary + NN Naming Rules) should be always-on for NN work — not that bigger always-on context wins in general. For NN work, always-on Glossary + Naming wins overwhelmingly on quality, latency, dollars, and ending context. With tools off (Regime A), adding Glossary + Naming doubled quality on both families (0.449 -\> 1.000 on Claude; 0.503 -\> 1.000 on agy), cut wall time roughly in half (5.9s -\> 3.1s Claude; 41.4s -\> 22.7s agy), cost only +$0.0017/call on Claude ($0.0115 -\> $0.0132), and caused zero quality regression on neutral\_control (1.000 across all runs).
+1\. Scope & main result: These tasks are NN-specific by design, so this result shows that core NN reference docs (NN\_glossary + naming\_rules) should be always-on for NN work — not that bigger always-on context wins in general. For NN work, always-on Glossary + Naming wins overwhelmingly on quality, latency, dollars, and ending context. With tools off (Regime A), adding Glossary + Naming doubled quality on both families (0.449 -\> 1.000 on Claude; 0.503 -\> 1.000 on agy), cut wall time roughly in half (5.9s -\> 3.1s Claude; 41.4s -\> 22.7s agy), cost only +$0.0017/call on Claude ($0.0115 -\> $0.0132), and caused zero quality regression on neutral\_control (1.000 across all runs).
 
 2\. Fetching core docs on demand via Drive MCP is dramatically worse than preloading them (Regime B). Across 12/12 completed Claude runs, always-on claude-B beat on-demand claude-A on every metric: higher quality (1.000 vs. 0.792), 56x cheaper ($0.0135 vs. $0.7573), 13x faster (4.2s vs. 55.1s), 14x fewer tokens spent (24.4k vs. 341.0k), and 3.2x smaller ending context (24.1k vs. 77.5k; peak 201.9k) because gdocs\_list\_folder + full JSON gdocs\_read responses + companion-doc browsing bloat the session far more than compact Markdown always-on context.
 
 3\. Break-even (Claude Sonnet): On neutral\_control, the always-on tax is +$0.0010/call ($0.0098 vs. $0.0088) and +11,846 tokens (1.2% of the 1M window). A single on-demand NN lookup averaged $0.91/task ($0.42–$1.50) and +65k context growth. Always-on Glossary + Naming pays for itself if an agent needs them even once in \~900 calls by dollars (or once in \~5–6 calls by unpriced context tokens).
 
-4\. Bonus finding (Target #1 — MCP schema always-on tax): Comparing claude-A with MCP off (4,281 start tokens) vs. MCP on (12,220 start tokens) shows registered MCP tool schemas alone consume \~7,940 always-on tokens on Claude — nearly 70% as large as NN Glossary + NN Naming Rules combined (11,846 tokens). Measuring and slimming MCP tool schemas and gdocs\_read payloads (Target #1) is the highest-leverage next A/B.
+4\. Bonus finding (Target #1 — MCP schema always-on tax): Comparing claude-A with MCP off (4,281 start tokens) vs. MCP on (12,220 start tokens) shows registered MCP tool schemas alone consume \~7,940 always-on tokens on Claude — nearly 70% as large as NN\_glossary + naming\_rules combined (11,846 tokens). Measuring and slimming MCP tool schemas and gdocs\_read payloads (Target #1) is the highest-leverage next A/B.
 
 ### 8.5 Target #1 — nn-gdocs MCP Read Trim A/B (commits 5407706..0efb1e5)
 
-Baseline payload audit (nn-gdocs main 4bb0b48): nn-gdocs's 15 MCP tool schemas total 10,414 B (\~2,600 tokens; the remaining \~5,300 of the \~7,940-token Claude MCP jump in §8.4 came from other loaded MCP servers). The much larger win was MCP tool outputs: gdocs\_list\_folder returned 14,453 B (44 docs with repeated mimeType and webViewLink), and gdocs\_read returned 7x–11x the doc's actual prose because it dumped every open and resolved comment, accepted/rejected suggestion\_threads, and duplicate links on every call (NN Glossary: 20 KB text -\> 151 KB JSON; NN Home: 10.5 KB -\> 114 KB; NN Naming Rules: 9.5 KB -\> 78 KB).
+Baseline payload audit (nn-gdocs main 4bb0b48): nn-gdocs's 15 MCP tool schemas total 10,414 B (\~2,600 tokens; the remaining \~5,300 of the \~7,940-token Claude MCP jump in §8.4 came from other loaded MCP servers). The much larger win was MCP tool outputs: gdocs\_list\_folder returned 14,453 B (44 docs with repeated mimeType and webViewLink), and gdocs\_read returned 7x–11x the doc's actual prose because it dumped every open and resolved comment, accepted/rejected suggestion\_threads, and duplicate links on every call (NN\_glossary: 20 KB text -\> 151 KB JSON; NN\_home: 10.5 KB -\> 114 KB; naming\_rules: 9.5 KB -\> 78 KB).
 
-Change tested (branch claude/gdocs-read-trim, commits 5407706..0efb1e5): gdocs\_read defaults to text (with inline suggestions) plus counts {open\_comments, open\_suggestion\_threads, inline\_suggestion\_ranges}; open-only include\_comments, include\_suggestions, and include\_links are opt-in, and section, outline\_only, and tail\_chars narrow the text (outline\_only + include\_comments fetches threads without re-reading text). gdocs\_list\_folder returns id, name, modifiedTime unless include\_links=true. Measured live: NN Glossary 151 KB -\> 21 KB default (1 KB outline); NN Home 114 KB -\> 11 KB; gdocs\_list\_folder 14.5 KB -\> 5.9 KB. Always-on schema delta: +377 tokens on Claude (9,356 -\> 9,733).
+Change tested (branch claude/gdocs-read-trim, commits 5407706..0efb1e5): gdocs\_read defaults to text (with inline suggestions) plus counts {open\_comments, open\_suggestion\_threads, inline\_suggestion\_ranges}; open-only include\_comments, include\_suggestions, and include\_links are opt-in, and section, outline\_only, and tail\_chars narrow the text (outline\_only + include\_comments fetches threads without re-reading text). gdocs\_list\_folder returns id, name, modifiedTime unless include\_links=true. Measured live: NN\_glossary 151 KB -\> 21 KB default (1 KB outline); NN\_home 114 KB -\> 11 KB; gdocs\_list\_folder 14.5 KB -\> 5.9 KB. Always-on schema delta: +377 tokens on Claude (9,356 -\> 9,733).
 
-Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=0, read-only MCP gdocs\_whoami + gdocs\_list\_folder + gdocs\_read only): 3 tasks x 2 runs — prose\_lookup (NN Glossary BAC types), explicit\_comment\_check (NN Glossary open the user comments), and implicit\_safety\_check (NN Naming Rules, prompt never used the word 'comment'; asked for all open concerns/feedback/suggestions before editing):
+Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=0, read-only MCP gdocs\_whoami + gdocs\_list\_folder + gdocs\_read only): 3 tasks x 2 runs — prose\_lookup (NN\_glossary BAC types), explicit\_comment\_check (NN\_glossary open the user comments), and implicit\_safety\_check (naming\_rules, prompt never used the word 'comment'; asked for all open concerns/feedback/suggestions before editing):
 
 \| Rank \| Variant \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Always-on \| Ctx end (%) \| Peak \| Wall s \| CWC (10) \| CWC (20) \|
 
@@ -158,7 +158,7 @@ Live read-only A/B on claude-code (claude-sonnet-5-5, 12 interleaved runs, seed=
 
 \| 2 \| A:old-nn-gdocs \| 6/0 \| 0.056 (0.000-0.333) \| 78,622 \| 0.2517 \| 9,356 \| 20,095 (2.0%) \| 50,818 \| 35.9 \| 279,569 \| 480,516 \|
 
-\*Key findings: (1) Safety confirmed — on implicit\_safety\_check (no mention of 'comment'), B read the tool description and passed include\_comments=true, include\_suggestions=true on turn 1 (2/2 runs, 1.000 quality, 9.0s, $0.013–$0.062), catching the user's 'NN weak names' comment and all pending suggestions. On explicit\_comment\_check (scored 0.667 only because B counted the user's 9 open comments rather than all 14 open comments), B read and quoted the user's comments accurately and spontaneously combined outline\_only=true + include\_comments=true on r2 (saving 8k context tokens). (2) MCP size-cap spillover bug uncovered — old gdocs\_read returned 65K chars on NN Naming Rules and 131K chars on NN Glossary, exceeding Claude Code's inline MCP tool-result size limit ('exceeds maximum allowed tokens; saved to tool-results/...'), forcing spillover retries or failure in Read-less/read-only flows and explaining the $1.50 multi-turn blowups in §8.3. Trimmed gdocs\_read fits inline on every call (\~4x cheaper, \~4x faster, zero spillover), and its +377-token schema cost pays back \~30x on the first read.
+\*Key findings: (1) Safety confirmed — on implicit\_safety\_check (no mention of 'comment'), B read the tool description and passed include\_comments=true, include\_suggestions=true on turn 1 (2/2 runs, 1.000 quality, 9.0s, $0.013–$0.062), catching the user's 'NN weak names' comment and all pending suggestions. On explicit\_comment\_check (scored 0.667 only because B counted the user's 9 open comments rather than all 14 open comments), B read and quoted the user's comments accurately and spontaneously combined outline\_only=true + include\_comments=true on r2 (saving 8k context tokens). (2) MCP size-cap spillover bug uncovered — old gdocs\_read returned 65K chars on naming\_rules and 131K chars on NN\_glossary, exceeding Claude Code's inline MCP tool-result size limit ('exceeds maximum allowed tokens; saved to tool-results/...'), forcing spillover retries or failure in Read-less/read-only flows and explaining the $1.50 multi-turn blowups in §8.3. Trimmed gdocs\_read fits inline on every call (\~4x cheaper, \~4x faster, zero spillover), and its +377-token schema cost pays back \~30x on the first read.
 
 ## 9. Where the Old Project's Money Went (Measured 2026-12-08)
 
@@ -180,7 +180,7 @@ Each transcript is labelled with its purpose, taken from its seat's folder name 
 | 6 | Experiments and benchmarks | 50 | 3% | 0.46 |  |
 | 7 | Testing (dedicated test sessions) | 35 | 2% | 0.32 | Most test runs happen inside review and rework sessions; see 9.2. |
 
-Review plus rework comes to $704/day: 47% of all spend, or $6.5 per merged PR. NN today (measured 2026-12-08 by code-review-manager over 19 PRs; NN Code Review\_\_hld §3) spends about $0.55 per PR on the Claude side: $0.23 for mini-agent review runs (2.1 per PR) and $0.31 for the author's fix rounds ($0.39 a round). That is over 90% less: about $11/day at 20 PRs/day, against $130/day the old way. The saving comes from the design: one stateless review run per head instead of long-lived review-seat loops ($2.81/PR in the old fleet), and fixes made in the author's own session instead of forked fix rounds ($1.51/PR). agy's review cost is not measured yet.
+Review plus rework comes to $704/day: 47% of all spend, or $6.5 per merged PR. NN today (measured 2026-12-08 by code-review-manager over 19 PRs; code\_review\_\_hld §3) spends about $0.55 per PR on the Claude side: $0.23 for mini-agent review runs (2.1 per PR) and $0.31 for the author's fix rounds ($0.39 a round). That is over 90% less: about $11/day at 20 PRs/day, against $130/day the old way. The saving comes from the design: one stateless review run per head instead of long-lived review-seat loops ($2.81/PR in the old fleet), and fixes made in the author's own session instead of forked fix rounds ($1.51/PR). agy's review cost is not measured yet.
 
 ### 9.2 By Tool Activity
 
