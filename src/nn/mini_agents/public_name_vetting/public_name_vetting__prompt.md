@@ -12,7 +12,7 @@ Then apply these tests. A name fails a test when:
 5. Rules: the name breaks naming_rules. Quote the rule. An existing name that breaks them stays valid until its system is renamed.
 6. Unguessable: a reader who knows the ordinary and software meanings of its words, plus NN_glossary, would guess wrong or not at all from the sentence where it first appears.
 
-Established glossary names are settled: never propose renaming one; flag only misuse. Clarity beats brevity: an extra word is cheap next to an agent misreading a name.
+Established glossary names are settled: never propose renaming one, unless the brief says its system is being renamed; otherwise flag only misuse. Clarity beats brevity: an extra word is cheap next to an agent misreading a name.
 
 For each failing name, give the best fix, in this order of preference: the name the glossary already has; a standard term; a better name the passage already uses; or a new name built by naming_rules, with a one-sentence definition, marked as a candidate for the user. When you can't tell what the author meant, ask a question instead of guessing.
 

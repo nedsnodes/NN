@@ -1,13 +1,7 @@
 {
   "files": {
     "docs/README.md": {
-      "applied_suggestion_ids": [
-        "suggest.juj5qrtgch9c",
-        "suggest.nb9kcxnz1lyo",
-        "suggest.vfzzovg5qykh",
-        "suggest.wt4y4d50hjor",
-        "suggest.wx0a1rozme90"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/agent-instructions.md": {
       "applied_suggestion_ids": []
@@ -88,13 +82,14 @@
     },
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
-        "suggest.2pbbtyjr887",
-        "suggest.68c6mjzh19jj",
         "suggest.6aavkoddkn3y",
+        "suggest.7h0iikshysvo",
         "suggest.9d85hw86muzx",
+        "suggest.c80quxsyf0u7",
         "suggest.etmmb62n9ot7",
         "suggest.jvc96heccs6d",
-        "suggest.nun35epbysov"
+        "suggest.nun35epbysov",
+        "suggest.oy5ypoubyj3a"
       ]
     },
     "docs/machine-setup.md": {
