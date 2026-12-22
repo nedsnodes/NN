@@ -1,0 +1,1 @@
+Only check the candidates; look for no new problems. Another reviewer decides on everything that is not a defect, so give those findings severity minor. Two kinds keep the brief's severity: secrets or private data the PR exposes, and an out-of-date Git & GitHub doc.

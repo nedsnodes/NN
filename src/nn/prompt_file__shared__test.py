@@ -8,6 +8,7 @@ from nn.mini_agents.cold_read_change_list_write import cold_read_change_list_wri
 from nn.mini_agents.mini_agent_start import mini_agent_start
 from nn.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.pull_requests.pull_request_mini_agent_review import pull_request_mini_agent_review
 from nn.pull_requests.pull_request_review import pull_request_review
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +27,11 @@ REAL_PROMPT_FILES = {
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
     cold_read.COLD_READ_ZERO_CONTEXT_PACK_FILE: {},
     pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
-    pull_request_review.CODEX_OPENING_PROMPT_FILE: {},
+    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH: {},
+    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
+    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
+    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
+    pull_request_review.CODEX_CHECK_ROLE_PROMPT_FILE: {},
 }
 
 
@@ -38,7 +43,7 @@ def test_each_zero_context_reader_prompt_has_a_master(path):
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
-    assert text.strip() and "{" not in text and "\n" not in text
+    assert text.strip() and "{" not in text and not text.endswith("\n")
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 
