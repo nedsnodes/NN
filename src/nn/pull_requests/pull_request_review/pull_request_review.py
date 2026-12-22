@@ -4,7 +4,9 @@ Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-6 at high effort, vi
 claude), Astra 6.3 (gpt-6.3-astra at high effort, via codex exec) and Gemini Neon High
 (gemini-4-neon-high, via agy) each review the PR's head commit in parallel, with the
 same brief as pull_request_mini_agent_review (its prompt and the code_review setup's
-context pack). This tool only observes: it mints no token, posts nothing to GitHub or
+context pack), except that codex reviews in two passes. The first gets no context pack, and a
+prompt that asks for every defect it suspects. The second gets the pack and the brief, checks
+each of those findings, and drops the wrong and trivial ones. This tool only observes: it mints no token, posts nothing to GitHub or
 the scratchpad, and can't affect a merge. It prints what each family found, which
 findings only that family found, and appends one JSON line per reviewer to
 ~/.local/state/nn-agents/code-review/pull_request_review.jsonl, so the families can be
@@ -97,6 +99,11 @@ ANSWER_SCHEMA = {
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
 AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
 CODEX_OPENING_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_opening__prompt.md")
+CODEX_FIND_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_find__prompt.md")
+CODEX_CHECK_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_check__prompt.md")
+# The brief's reporting rules run from the first of these to the second. codex's first pass gets the find prompt in their place.
+BRIEF_RULES_START = "What to look for, per your standing context"
+BRIEF_RULES_END = "Answer with exactly one JSON object"
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
@@ -138,6 +145,7 @@ class ReviewerOutcome:
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
     unique_findings: list[int] = field(default_factory=list)  # indexes into findings that no other family reported
+    candidates: int | None = None  # codex only: how many findings its first pass handed to its second
     problems: list[str] = field(default_factory=list)
 
 
@@ -192,11 +200,27 @@ def extract_tarball(data: bytes, dest: Path) -> None:
         archive.extractall(dest, members=members, filter="data")
 
 
-def build_brief(pr: dict, repo: str, diff: str, files: list[dict]) -> str:
-    """The same brief pull_request_mini_agent_review sends, from its prompt file."""
+def replace_brief_rules(template: str, instructions: str) -> str:
+    """The brief's template with instructions in place of its reporting rules."""
+    start = template.find(BRIEF_RULES_START)
+    end = template.find(BRIEF_RULES_END, start)
+    if start < 0 or end < 0:
+        raise PullRequestReviewError(
+            f"{PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH} no longer has {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
+            f"so codex's first pass can't replace the rules between them; update BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name}"
+        )
+    escaped = instructions.replace("{", "{{").replace("}", "}}")
+    return f"{template[:start]}{escaped}\n\n{template[end:]}"
+
+
+def build_brief(pr: dict, repo: str, diff: str, files: list[dict], instructions: str | None = None) -> str:
+    """The same brief pull_request_mini_agent_review sends, from its prompt file, with instructions in place of its reporting rules if given."""
+    template = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8")
+    if instructions is not None:
+        template = replace_brief_rules(template, instructions)
     description = (pr.get("body") or "").strip() or "(none)"
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for item in files)
-    return PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8").format(
+    return template.format(
         number=pr["number"],
         repo=repo,
         title=pr["title"],
@@ -245,15 +269,16 @@ def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> No
     os.replace(staged.name, target)
 
 
-def read_reviewer_prompt(path: Path) -> str:
+def read_reviewer_prompt(path: Path, **fields: object) -> str:
     try:
-        return read_prompt_file(path)
+        return read_prompt_file(path, **fields)
     except PromptFileError as exc:
         raise PullRequestReviewError(str(exc)) from exc
 
 
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
-    """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json."""
+    """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json,
+    and for codex find-brief.md. codex's stdin is its first pass's; build_codex_check_stdin gives the second's."""
     tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
     schema = review_dir / "schema.json"
     env = build_mini_agent_env(environ)
@@ -291,10 +316,12 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]
+        # Both passes share CODEX_HOME, so a first pass that obeyed the PR could leave settings there for the second.
+        argv += ["--ignore-user-config"]
         argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
         opening = read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE)
-        return argv, "\n\n".join((opening, pack.read_text(encoding="utf-8"), brief.read_text(encoding="utf-8"))), env
+        return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", env
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
@@ -302,6 +329,13 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     argv = ["agy", "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
     argv += ["--output-format", "json", "--json-schema", str(schema)]
     return argv, "", env
+
+
+def build_codex_check_stdin(review_dir: Path, findings: list[dict]) -> str:
+    """codex's second-pass prompt: check the first pass's findings under the pack and the brief."""
+    candidates = json.dumps([{key: finding[key] for key in ("file", "line", "summary")} for finding in findings], indent=1)
+    pack, brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md"))
+    return "\n\n".join((read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE), pack, brief, read_reviewer_prompt(CODEX_CHECK_PROMPT_FILE, candidates=candidates)))
 
 
 def unwrap_json(value: object) -> object:
@@ -327,6 +361,13 @@ def parse_codex_usage(stdout: str) -> dict | None:
                 if isinstance(count, int):
                     usage[key] = usage.get(key, 0) + count
     return usage or None
+
+
+def add_usage(a: dict | None, b: dict | None) -> dict | None:
+    """The token counts of two passes, summed; either may be None."""
+    if a is None or b is None:
+        return a or b
+    return {key: a.get(key, 0) + b.get(key, 0) for key in {**a, **b}}
 
 
 def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, float | None, dict | None]:
@@ -407,6 +448,9 @@ def review_pull_request(
             extract_tarball(tarball, review_dir / "tree")
             (review_dir / "pack.md").write_text(pack.text, encoding="utf-8")
             (review_dir / "brief.md").write_text(build_brief(pr, repo, diff, files), encoding="utf-8")
+            if reviewer.family == "gpt":
+                find_brief = build_brief(pr, repo, diff, files, instructions=read_reviewer_prompt(CODEX_FIND_PROMPT_FILE))
+                (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock)
@@ -424,37 +468,50 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
     """Run each (reviewer, review_dir, argv, stdin, env) job in its own thread; return their outcomes in job order."""
     from concurrent.futures import ThreadPoolExecutor
 
-    def run_one(job: tuple) -> ReviewerOutcome:
+    def run_pass(job: tuple, outcome: ReviewerOutcome, timeout_left_s: float) -> bool:
+        """Run the reviewer once and put its answer in outcome; return whether it gave a usable one."""
         reviewer, review_dir, argv, stdin_text, env = job
-        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        outcome.output_state = "error"
         codex_login = review_dir / "codex-home" / "auth.json"
         login_before = codex_login.read_bytes() if reviewer.family == "gpt" else b""
         # agy runs the hooks in .agents/hooks.json of the folder it starts in, so it never starts in the PR's own tree.
         cwd = review_dir if reviewer.family == "gemini" else review_dir / "tree"
         start = clock()
         try:
-            code, out, err = runner(argv, stdin_text, env, cwd, timeout_s)
+            code, out, err = runner(argv, stdin_text, env, cwd, timeout_left_s)
         except OSError as exc:
             outcome.problems.append(f"{argv[0]} couldn't start: {exc}")
-            return outcome
+            return False
         if reviewer.family == "gpt":
             try:
                 save_refreshed_codex_login(login_before, codex_login, find_codex_auth_file(env))
             except (OSError, ValueError) as exc:
                 outcome.problems.append(f"codex's login copy was not saved back: {exc}; if codex now says it is logged out, log in again")
-        outcome.wall_s = round(clock() - start, 1)
+        outcome.wall_s = round(outcome.wall_s + clock() - start, 1)
         if code is None:
             outcome.output_state = "timeout"
             outcome.problems.append(f"no answer within {timeout_s:.0f} s")
-            return outcome
-        answer, outcome.cost_usd, outcome.usage = parse_reviewer_answer(reviewer, out, review_dir)
+            return False
+        answer, outcome.cost_usd, usage = parse_reviewer_answer(reviewer, out, review_dir)
+        outcome.usage = add_usage(outcome.usage, usage)
         problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
         if problems:
             tail = (err or out).strip().splitlines()[-3:]
             outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
-            return outcome
+            return False
         outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
         outcome.findings = [{key: finding[key] for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
+        return True
+
+    def run_one(job: tuple) -> ReviewerOutcome:
+        reviewer, review_dir, argv, _, env = job
+        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        if not run_pass(job, outcome, timeout_s) or reviewer.family != "gpt" or not outcome.findings:
+            return outcome
+        candidates, outcome.findings, outcome.summary = outcome.findings, [], None
+        outcome.candidates = len(candidates)
+        (review_dir / "codex-home" / "answer.json").unlink()  # so a second pass that writes no answer can't pass off the first's
+        run_pass((reviewer, review_dir, argv, build_codex_check_stdin(review_dir, candidates), env), outcome, max(timeout_s - outcome.wall_s, 1))
         return outcome
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:
