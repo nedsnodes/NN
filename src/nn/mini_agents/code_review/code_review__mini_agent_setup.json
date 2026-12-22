@@ -1,6 +1,6 @@
 {
   "kind": "code-review",
-  "model": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-5",
   "files": [
     "AGENTS.md",
     "docs/code-review__runbook.md",
