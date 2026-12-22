@@ -31,7 +31,7 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 1. **Base tools (both machines):** Install `git`, `gh`, `uv`, Python 3.12+, and the AI CLIs (`agy`, `claude`, `codex`).
 2. **Clone `nedsnodes/NN` on local disk (both machines):**
    1. `git clone https://github.com/nedsnodes/NN.git ~/NN && mkdir -p ~/NN-worktrees`
-   2. Once on each machine, sign `gh` in as the Claude, Codex or Antigravity family account (`gh auth login`), then run `gh auth setup-git` so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
+   2. Once on each machine, sign gh in as nn-claude (gh auth login; never as nn-codex or nn-agy on ned-box, because their approvals count on merge gate files), then run `gh auth setup-git` so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
 3. **Install & copy `nn-gdocs` credentials:**
    1. Once per Google Cloud project, the user in a browser: enable the Google Docs and Drive APIs, publish the External app to In production (unverified), and save one Desktop `client_secret.json` (`0600`). Every click is in [nn-gdocs README step 1](https://github.com/nedsnodes/nn-gdocs#1-one-time-google-cloud-setup-long-lived-tokens-0).
    2. On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.

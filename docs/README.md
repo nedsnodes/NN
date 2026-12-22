@@ -8,7 +8,7 @@
 
 **Repositories:** [nedsnodes/NN](https://github.com/nedsnodes/NN) (main repo) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs) (Google Docs CLI/MCP tool) · [nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) (obsolete reference repo)
 
-Project Icon. [Balloons.PNG](https://drive.google.com/file/d/11jZaKM5twYahpZaIPjrxIOrJyit4bMUh/view?pli=1)
+Project Icon. Balloons.PNG (Drive only)
 
 How the doc system works (the doc graph, page titles and headers, statuses, and review tracking): [NN Documentation\_\_hld](./documentation__hld.md). Status and review tags are defined in [NN Tags\_\_glossary](./tags__glossary.md).
 

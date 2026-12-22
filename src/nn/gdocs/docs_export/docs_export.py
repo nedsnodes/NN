@@ -44,7 +44,10 @@ INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
-REAL_DRIVE_URL_RE = re.compile(r"docs\.google\.com/document/d/[A-Za-z0-9_-]{10,}")
+# Any other Drive item: an image or other file, a folder, a sheet or a slide deck. None of these is ever exported.
+_DRIVE_ITEM_PATH = r"(?:drive\.google\.com/(?:file/d/|open\?id=|drive/(?:u/\d+/)?folders/)|docs\.google\.com/(?:spreadsheets|presentation|forms|drawings)/d/)"
+DRIVE_ITEM_URL_RE = re.compile(rf"https?://{_DRIVE_ITEM_PATH}")
+REAL_DRIVE_URL_RE = re.compile(rf"(?:docs\.google\.com/document/d/|{_DRIVE_ITEM_PATH})[A-Za-z0-9_-]{{10,}}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -211,7 +214,7 @@ def rewrite_links(
     """Rewrite links to exported Google Docs as relative ``.md`` paths; turn links to any other Google Doc into plain text.
 
     A Google Doc is Drive-only when it is listed in ``drive_only_ids`` or has no path in ``doc_export_map`` or
-    ``redirect_map``. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
+    ``redirect_map``. Every other Drive item (an image, folder or sheet) is Drive-only too. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
     A bare Drive URL with no link text is left as is for the export gate to reject.
     When ``unlisted_ids_out`` is given, the ID of each Drive-only doc not listed in ``drive_only_ids`` is added
     to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
@@ -234,7 +237,7 @@ def rewrite_links(
     drive_only_refs: set[str] = set()
     for ref_id, url in ref_defs.items():
         dm = DOC_URL_RE.search(url)
-        if dm and _export_target(dm.group(1)) is None:
+        if DRIVE_ITEM_URL_RE.match(url) or (dm and _export_target(dm.group(1)) is None):
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
@@ -243,6 +246,8 @@ def rewrite_links(
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
         label, raw_url = m.group(1), _unwrap_google_redirect(m.group(2))
+        if DRIVE_ITEM_URL_RE.match(raw_url):
+            return label + DRIVE_ONLY_SUFFIX
         dm = DOC_URL_RE.search(raw_url)
         if not dm:
             return f"[{label}]({raw_url})"

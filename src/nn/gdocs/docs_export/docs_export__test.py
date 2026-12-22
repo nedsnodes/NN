@@ -114,6 +114,30 @@ def test_rewrite_links_drive_only_ids_win_over_export_map_and_bare_unexported_ur
     assert "docs.google.com/document/d/DOC_UNLISTED_1234567/edit" in out
 
 
+DRIVE_ITEM_URLS = [
+    "https://drive.google.com/file/d/FILE_ID_1234567890/view?pli=1",
+    "https://drive.google.com/open?id=FILE_ID_1234567890",
+    "https://drive.google.com/drive/folders/FILE_ID_1234567890",
+    "https://drive.google.com/drive/u/0/folders/FILE_ID_1234567890",
+    "https://docs.google.com/spreadsheets/d/FILE_ID_1234567890/edit",
+]
+
+
+@pytest.mark.parametrize("url", DRIVE_ITEM_URLS)
+def test_rewrite_links_turns_other_drive_items_into_drive_only_text(url: str) -> None:
+    raw = f"Icon [Balloons.PNG]({url}) and [Ref Icon][r1].\n\n[r1]: {url}\n"
+    out = rewrite_links(raw, from_repo_rel="docs/README.md", doc_export_map={})
+    assert out == "Icon Balloons.PNG (Drive only) and Ref Icon (Drive only).\n"
+
+
+@pytest.mark.parametrize("url", DRIVE_ITEM_URLS)
+def test_verify_export_gate_rejects_other_drive_item_urls(tmp_path: Path, url: str) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "README.md").write_text(f"See {url}\n", encoding="utf-8")
+    errors = verify_export_gate(repo_root=tmp_path)["errors"]
+    assert any(e.startswith("REAL DRIVE URL in docs/README.md") for e in errors)
+
+
 def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(tmp_path: Path) -> None:
     cfg = _sample_config()
     (tmp_path / "README.md").write_text("# Manifesto\n", encoding="utf-8")
