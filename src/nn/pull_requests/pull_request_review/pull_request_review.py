@@ -57,10 +57,13 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
+    PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    build_check_brief,
     build_code_fence,
+    build_find_brief_template,
     validate_pull_request_mini_agent_review_answer,
 )
 
@@ -98,12 +101,6 @@ ANSWER_SCHEMA = {
 }
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
 AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
-CODEX_OPENING_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_opening__prompt.md")
-CODEX_FIND_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_find__prompt.md")
-CODEX_CHECK_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_check__prompt.md")
-# The brief's reporting rules run from the first of these to the second. codex's first pass gets the find prompt in their place.
-BRIEF_RULES_START = "What to look for, per your standing context"
-BRIEF_RULES_END = "Answer with exactly one JSON object"
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
@@ -200,24 +197,11 @@ def extract_tarball(data: bytes, dest: Path) -> None:
         archive.extractall(dest, members=members, filter="data")
 
 
-def replace_brief_rules(template: str, instructions: str) -> str:
-    """The brief's template with instructions in place of its reporting rules."""
-    start = template.find(BRIEF_RULES_START)
-    end = template.find(BRIEF_RULES_END, start)
-    if start < 0 or end < 0:
-        raise PullRequestReviewError(
-            f"{PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH} no longer has {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
-            f"so codex's first pass can't replace the rules between them; update BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name}"
-        )
-    escaped = instructions.replace("{", "{{").replace("}", "}}")
-    return f"{template[:start]}{escaped}\n\n{template[end:]}"
-
-
-def build_brief(pr: dict, repo: str, diff: str, files: list[dict], instructions: str | None = None) -> str:
-    """The same brief pull_request_mini_agent_review sends, from its prompt file, with instructions in place of its reporting rules if given."""
+def build_brief(pr: dict, repo: str, diff: str, files: list[dict], *, find: bool = False) -> str:
+    """The same brief pull_request_mini_agent_review sends its second pass, or its first with find."""
     template = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8")
-    if instructions is not None:
-        template = replace_brief_rules(template, instructions)
+    if find:
+        template = build_find_brief_template(template)
     description = (pr.get("body") or "").strip() or "(none)"
     diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for item in files)
     return template.format(
@@ -269,9 +253,9 @@ def save_refreshed_codex_login(before: bytes, copy: Path, auth_file: Path) -> No
     os.replace(staged.name, target)
 
 
-def read_reviewer_prompt(path: Path, **fields: object) -> str:
+def read_reviewer_prompt(path: Path) -> str:
     try:
-        return read_prompt_file(path, **fields)
+        return read_prompt_file(path)
     except PromptFileError as exc:
         raise PullRequestReviewError(str(exc)) from exc
 
@@ -320,7 +304,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         argv += ["--ignore-user-config"]
         argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
-        opening = read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE)
+        opening = read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH)
         return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", env
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
@@ -333,9 +317,8 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
 
 def build_codex_check_stdin(review_dir: Path, findings: list[dict]) -> str:
     """codex's second-pass prompt: check the first pass's findings under the pack and the brief."""
-    candidates = json.dumps([{key: finding[key] for key in ("file", "line", "summary")} for finding in findings], indent=1)
     pack, brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md"))
-    return "\n\n".join((read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE), pack, brief, read_reviewer_prompt(CODEX_CHECK_PROMPT_FILE, candidates=candidates)))
+    return "\n\n".join((read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH), pack, build_check_brief(brief, findings)))
 
 
 def unwrap_json(value: object) -> object:
@@ -449,7 +432,7 @@ def review_pull_request(
             (review_dir / "pack.md").write_text(pack.text, encoding="utf-8")
             (review_dir / "brief.md").write_text(build_brief(pr, repo, diff, files), encoding="utf-8")
             if reviewer.family == "gpt":
-                find_brief = build_brief(pr, repo, diff, files, instructions=read_reviewer_prompt(CODEX_FIND_PROMPT_FILE))
+                find_brief = build_brief(pr, repo, diff, files, find=True)
                 (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))

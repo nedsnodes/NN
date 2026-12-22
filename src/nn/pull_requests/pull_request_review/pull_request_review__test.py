@@ -19,7 +19,6 @@ from nn.pull_requests.pull_request_review.pull_request_review import (
     mark_unique_findings,
     parse_codex_usage,
     parse_reviewer_answer,
-    replace_brief_rules,
     review_pull_request,
     run_pull_request_review_cli,
     run_reviewer,
@@ -233,11 +232,6 @@ def test_codexs_second_pass_gets_the_time_the_first_left(tmp_path, codex_home):
         clock=lambda: next(clock),
     )
     assert limits == [1000, 600] and result.reviewers[0].wall_s == 450
-
-
-def test_a_brief_without_its_reporting_rules_is_an_error():
-    with pytest.raises(PullRequestReviewError, match="no longer has"):
-        replace_brief_rules("What to look for, per your standing context, and nothing after", "find")
 
 
 def test_claude_and_agy_can_only_read(tmp_path, codex_home):
