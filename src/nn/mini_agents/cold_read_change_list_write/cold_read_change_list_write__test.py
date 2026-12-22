@@ -261,7 +261,7 @@ def test_bad_model_is_a_usage_error(tmp_path):
 def test_zero_context_brief_names_no_standing_context(reader):
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
     brief = build_cold_read_brief(reader, target, zero_context=True)
-    for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN Naming Rules"):
+    for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN_glossary", "NN Naming Rules", "naming_rules"):
         assert word not in brief
     assert "no standing context" in brief or "no repo, no glossary" in brief
     assert "Alpha beta gamma." in brief
