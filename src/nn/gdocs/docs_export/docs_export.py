@@ -45,9 +45,8 @@ INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
 # Any other Drive item: an image or other file, a folder, a sheet or a slide deck. None of these is ever exported.
-_DRIVE_ITEM_PATH = r"(?:drive\.google\.com/(?:file/d/|open\?id=|drive/(?:u/\d+/)?folders/)|docs\.google\.com/(?:spreadsheets|presentation|forms|drawings)/d/)"
-DRIVE_ITEM_URL_RE = re.compile(rf"https?://{_DRIVE_ITEM_PATH}")
-REAL_DRIVE_URL_RE = re.compile(rf"(?:docs\.google\.com/document/d/|{_DRIVE_ITEM_PATH})[A-Za-z0-9_-]{{10,}}")
+DRIVE_ITEM_URL_RE = re.compile(r"https?://(?:drive\.google\.com/|docs\.google\.com/(?:spreadsheets|presentation|forms|drawings)/)")
+REAL_DRIVE_URL_RE = re.compile(rf"docs\.google\.com/document/d/[A-Za-z0-9_-]{{10,}}|{DRIVE_ITEM_URL_RE.pattern}[^\s)\]>`]*[A-Za-z0-9_-]{{10,}}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -405,6 +404,11 @@ def _strip_inline_code(text: str) -> str:
     return INLINE_CODE_RE.sub("", text)
 
 
+def _drive_url_errors(rel: str, text: str) -> list[str]:
+    """Report the line of each Drive URL, never the URL: CI logs are public and it holds a Drive ID."""
+    return [f"REAL DRIVE URL in {rel}:{text.count(chr(10), 0, m.start()) + 1}" for m in REAL_DRIVE_URL_RE.finditer(text)]
+
+
 def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str]:
     errors = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -447,8 +451,7 @@ def verify_export_gate(
         rel = path.relative_to(repo_root).as_posix()
         text = path.read_text(encoding="utf-8")
 
-        for m in REAL_DRIVE_URL_RE.finditer(text):
-            errors.append(f"REAL DRIVE URL in {rel}: {m.group(0)}")
+        errors.extend(_drive_url_errors(rel, text))
         errors.extend(_privacy_errors(rel, text, forbidden))
         for m in SUG_MARKER_RE.finditer(text):
             errors.append(f"SUGGESTION MARKER in {rel}: {m.group(0)}")
@@ -478,8 +481,7 @@ def verify_export_gate(
         errors.append(f"MISSING MANIFEST: {MANIFEST_REL_PATH}")
     else:
         manifest_text = manifest_path.read_text(encoding="utf-8")
-        for m in REAL_DRIVE_URL_RE.finditer(manifest_text):
-            errors.append(f"REAL DRIVE URL in {MANIFEST_REL_PATH}: {m.group(0)}")
+        errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
         try:
             manifest_files = load_manifest(manifest_path)

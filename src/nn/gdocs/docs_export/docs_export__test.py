@@ -117,6 +117,7 @@ def test_rewrite_links_drive_only_ids_win_over_export_map_and_bare_unexported_ur
 DRIVE_ITEM_URLS = [
     "https://drive.google.com/file/d/FILE_ID_1234567890/view?pli=1",
     "https://drive.google.com/open?id=FILE_ID_1234567890",
+    "https://drive.google.com/uc?export=download&id=FILE_ID_1234567890",
     "https://drive.google.com/drive/folders/FILE_ID_1234567890",
     "https://drive.google.com/drive/u/0/folders/FILE_ID_1234567890",
     "https://docs.google.com/spreadsheets/d/FILE_ID_1234567890/edit",
@@ -135,7 +136,8 @@ def test_verify_export_gate_rejects_other_drive_item_urls(tmp_path: Path, url: s
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "README.md").write_text(f"See {url}\n", encoding="utf-8")
     errors = verify_export_gate(repo_root=tmp_path)["errors"]
-    assert any(e.startswith("REAL DRIVE URL in docs/README.md") for e in errors)
+    assert "REAL DRIVE URL in docs/README.md:1" in errors
+    assert "FILE_ID_1234567890" not in str(errors)
 
 
 def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(tmp_path: Path) -> None:
