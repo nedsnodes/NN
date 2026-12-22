@@ -86,6 +86,15 @@ def test_role_needs_the_switch_in_nn_agents_json_and_both_key_files(folders, tmp
     assert named_agent_github_app_role("nn-agent", config, folders["apps"]) == "nn-agent"
 
 
+def test_role_has_hyphens_where_the_agents_name_has_underscores(folders, tmp_path):
+    config = tmp_path / "underscore-agents.json"
+    config.write_text(json.dumps({"agents": {"test_systems_agent": {"github_account": "a", "github_app": True}}}))
+    folders["apps"].mkdir()
+    for ending in ("pem", "json"):
+        (folders["apps"] / f"nn-test-systems-agent.{ending}").write_text("x")
+    assert named_agent_github_app_role("test_systems_agent", config, folders["apps"]) == "nn-test-systems-agent"
+
+
 class BotUserRun:
     """Answers gh api users/ROLE%5Bbot%5D, recording the token it was given."""
 
