@@ -171,6 +171,7 @@ def test_codex_runs_jailed_with_a_cleared_environment_and_only_its_auth(tmp_path
     home = str(Path.home())
     assert argv[0] == "bwrap" and ["--tmpfs", home] == argv[argv.index(home) - 1 : argv.index(home) + 1]
     hidden = {argv[i + 1] for i, arg in enumerate(argv) if arg == "--tmpfs"}
+    assert "--unshare-pid" in argv  # hides other processes, and lets a timeout kill codex
     assert "--clearenv" in argv and hidden == {"/tmp", "/var/tmp", "/run", "/mnt", "/media", home}
     assert sorted(p.name for p in (review_dir / "codex-home").iterdir()) == ["auth.json"]
     assert argv[argv.index("project_doc_max_bytes=0") - 1] == "-c"  # codex doesn't take the PR's AGENTS.md as instructions
