@@ -1,6 +1,6 @@
-Index: [NN Machine Setup (Mac & ned-box)](./machine-setup.md) (this doc exports to docs/browser-use\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-11 · #last-fast-review: pending · #last-full-review: pending
+Index: [setup\_\_aa](./machine-setup.md) (this doc exports to docs/browser-use\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN GitHub Accounts and Tokens\_\_hld](./github-accounts-and-tokens__hld.md) §7
+Related: [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) §7
 
 ---
 

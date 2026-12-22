@@ -2,13 +2,11 @@
   "files": {
     "docs/README.md": {
       "applied_suggestion_ids": [
-        "suggest.86k3dyhefo6a",
-        "suggest.ez5i8sx4sjyr",
-        "suggest.gnl9rsxsze3n",
-        "suggest.hdml2vhpbl8u",
-        "suggest.lgr6qnv167i3",
+        "suggest.juj5qrtgch9c",
         "suggest.nb9kcxnz1lyo",
-        "suggest.pmcyhm7lajw4"
+        "suggest.vfzzovg5qykh",
+        "suggest.wt4y4d50hjor",
+        "suggest.wx0a1rozme90"
       ]
     },
     "docs/agent-instructions.md": {
@@ -49,15 +47,7 @@
       "applied_suggestion_ids": []
     },
     "docs/directory-structure.md": {
-      "applied_suggestion_ids": [
-        "suggest.3dgu0jrodovf",
-        "suggest.9rpoath0wu9j",
-        "suggest.cv9p1y27cz71",
-        "suggest.jol5bzxrf2uk",
-        "suggest.nulval6wg2x8",
-        "suggest.uf6wt9o26nlo",
-        "suggest.z1xzo43wbbmh"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/documentation-expert__hld.md": {
       "applied_suggestion_ids": []
@@ -82,68 +72,15 @@
     "docs/github-accounts-and-tokens__hld.md": {
       "applied_suggestion_ids": []
     },
-    "docs/github-identities-and-permissions.md": {
-      "applied_suggestion_ids": [
-        "suggest.29v02rn5g6l",
-        "suggest.6o8s60ysp5o0",
-        "suggest.8a38jjxo6rbr",
-        "suggest.axpne33hekow",
-        "suggest.m8ds8x3nk4du",
-        "suggest.rnsugidheczg",
-        "suggest.vfo99rnc2h44",
-        "suggest.w3v5okdwor0o",
-        "suggest.wdx7zvovp3j5"
-      ]
-    },
     "docs/glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.18rgg1ms429f",
-        "suggest.1yowf39cof10",
-        "suggest.2wdjs6wgynla",
-        "suggest.4qymnhgh0jt9",
-        "suggest.5vvld39emamk",
-        "suggest.9bjxcbjltwdo",
-        "suggest.9j0pzlhvduke",
-        "suggest.apuja9h0o54d",
-        "suggest.ay06mf833znb",
-        "suggest.bietg49hwqhe",
-        "suggest.bn8t9u6jgz4n",
-        "suggest.bx4h2xz2okd6",
-        "suggest.cdfam6x15pl9",
-        "suggest.ejz66lytwd3e",
-        "suggest.fn3yjqlovip0",
-        "suggest.grppp716tk7",
-        "suggest.hrlmozgnmwe8",
-        "suggest.ibg9lomuh7mm",
-        "suggest.jdgxfl63mey2",
-        "suggest.kq46rwq8k4ho",
-        "suggest.lmm789tv2ot9",
-        "suggest.lxu4o7czi6di",
-        "suggest.mcd0k0q105ls",
-        "suggest.mjnn8bmjsejn",
-        "suggest.ottnerl6g23",
-        "suggest.q72vp414eex4",
-        "suggest.r01siuzhxy5g",
-        "suggest.rqleawavfsm6",
-        "suggest.u3h5z3b4lii6",
-        "suggest.ujj5f8wjz5q3",
-        "suggest.uxeisg1kraq4",
-        "suggest.veikcz4xmwra",
-        "suggest.vfu6np8iztoy",
-        "suggest.x9k9x73pzdcc",
-        "suggest.z4ielbaueikn"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/glossary__hld.md": {
       "applied_suggestion_ids": []
     },
     "docs/goals.md": {
       "applied_suggestion_ids": [
-        "suggest.3jiacok1nol7",
-        "suggest.54massyko2o1",
-        "suggest.6akhylok3rpa",
-        "suggest.ji1dt17op839",
-        "suggest.mbuw85lkk48"
+        "suggest.ji1dt17op839"
       ]
     },
     "docs/google-docs-content-bridge__hld.md": {
@@ -152,23 +89,16 @@
     "docs/google-docs__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.2pbbtyjr887",
-        "suggest.36bal1gwsh67",
-        "suggest.36k5pgblsijz",
         "suggest.68c6mjzh19jj",
+        "suggest.6aavkoddkn3y",
         "suggest.9d85hw86muzx",
-        "suggest.c1430m6raxvp",
         "suggest.etmmb62n9ot7",
-        "suggest.igcbd0kpzdmn",
-        "suggest.nun35epbysov",
-        "suggest.oerq3wcvb7ld"
+        "suggest.jvc96heccs6d",
+        "suggest.nun35epbysov"
       ]
     },
     "docs/machine-setup.md": {
-      "applied_suggestion_ids": [
-        "suggest.64024r4tgjby",
-        "suggest.j8wmpfere92p",
-        "suggest.z7n7n322bsgl"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/maintenance__hld.md": {
       "applied_suggestion_ids": []
@@ -183,21 +113,24 @@
       "applied_suggestion_ids": []
     },
     "docs/mini-agent__hld.md": {
-      "applied_suggestion_ids": [
-        "suggest.5vznjn21kde"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/named-agent-lifecycle__hld.md": {
       "applied_suggestion_ids": [
+        "suggest.6meoywvqf3x3",
         "suggest.79olvkg4w33c",
         "suggest.7imtaqq0sb51",
+        "suggest.adhq28uwkkt7",
         "suggest.c3o6zutnwfei",
         "suggest.ckc599uh63c5",
+        "suggest.d3ob0mj7kotd",
         "suggest.dl8x6bwjgh2x",
         "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
         "suggest.h8llcs9xl74k",
         "suggest.n9c7fcfnz1y",
+        "suggest.q6ryfcz3vnxh",
+        "suggest.yll7942i030f",
         "suggest.ym915e7i8mjy",
         "suggest.z5ic2miprepe"
       ]
@@ -209,6 +142,7 @@
         "suggest.7g5pdmhck7hn",
         "suggest.bfux5lgj9xdm",
         "suggest.c7sj80dwhgb4",
+        "suggest.hb0uz1udbot2",
         "suggest.hh6zfyh80jnl",
         "suggest.m6kdnutl071v",
         "suggest.maei1ce22lfe",
@@ -226,6 +160,7 @@
         "suggest.a8qx5ostd88y",
         "suggest.aoy5f8uir1mr",
         "suggest.b8zmv4m9obaz",
+        "suggest.dmf30plq8dlp",
         "suggest.ghauh0xkqj2l",
         "suggest.gseybrdrvoxw",
         "suggest.hamv6swycaxe",
@@ -263,7 +198,10 @@
         "suggest.2j4xi0f83b7a",
         "suggest.5nw69qavh3i7",
         "suggest.eqw4eun6nnzx",
+        "suggest.ibaxd42499l",
+        "suggest.mrcxc2uidhxn",
         "suggest.myk5q6x727on",
+        "suggest.o13ckzi10uol",
         "suggest.q6h9jrxie2j0",
         "suggest.srr4te5f337g",
         "suggest.x5xb1kzdvwef"
@@ -277,22 +215,11 @@
     "docs/runbook-writing__runbook.md": {
       "applied_suggestion_ids": []
     },
-    "docs/setup-checklist.md": {
-      "applied_suggestion_ids": []
-    },
     "docs/skills-list.md": {
       "applied_suggestion_ids": []
     },
     "docs/tags__glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.4tv9bg6ea529",
-        "suggest.b04uyqqlf7ko",
-        "suggest.bfrgqcka0rhu",
-        "suggest.m3o1flrpuv02",
-        "suggest.nc0w92qe1dow",
-        "suggest.yqakqmlp5wol",
-        "suggest.zgn5n8v5iprt"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/test-systems__hld.md": {
       "applied_suggestion_ids": []
