@@ -34,6 +34,10 @@ def marker(sha=HEAD, base="main", verdict="approve"):
     return f"<!-- pull_request_mini_agent_review sha={sha} base={base} verdict={verdict} -->"
 
 
+def agy_marker(sha=HEAD, base="main", verdict="approve", model="gemini-4-neon-high"):
+    return f"**Agy review.**\n<!-- pull_request_agy_review sha={sha} base={base} verdict={verdict} model={model} -->"
+
+
 def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR", body=None):
     user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
     if login.endswith("[bot]"):
@@ -450,10 +454,17 @@ def test_running_inner_module_directly_refuses_with_exit_2_and_points_to_package
         ([], "blocked"),
         ([review("nedlern", "APPROVED", association="OWNER")], "blocked"),  # no person approves by hand
         ([review("nn-claude", "APPROVED")], "blocked"),  # the same model family as nn-review1
-        ([review("nn-agy", "APPROVED", commit="b" * 40)], "blocked"),
-        ([review("nn-agy", "APPROVED", association="NONE")], "blocked"),
+        ([review("nn-agy", "APPROVED", commit="b" * 40, body=agy_marker())], "blocked"),
+        ([review("nn-agy", "APPROVED", association="NONE", body=agy_marker())], "blocked"),
         ([review("nn-agy", "APPROVED"), review("nn-agy", "DISMISSED", at="2026-12-08T11:00:00Z")], "blocked"),
-        ([review("nn-agy", "APPROVED")], "merged"),
+        ([review("nn-agy", "APPROVED")], "blocked"),  # no marker: not posted by pull_request_agy_review
+        ([review("nn-agy", "APPROVED", body=agy_marker())], "merged"),
+        ([review("nn-agy", "APPROVED", body=agy_marker(sha="b" * 40))], "blocked"),
+        ([review("nn-agy", "APPROVED", body=agy_marker(base="release"))], "blocked"),
+        ([review("nn-agy", "APPROVED", body=agy_marker(verdict="request_changes"))], "blocked"),
+        ([review("nn-agy", "APPROVED", body=agy_marker(model="gemini-4-neon-low"))], "blocked"),
+        ([review("nn-agy", "APPROVED", body=agy_marker().replace(" model=gemini-4-neon-high", ""))], "blocked"),
+        ([review("nn-agy", "APPROVED"), review("nn-codex", "APPROVED")], "merged"),
         ([review("nn-codex", "APPROVED")], "merged"),
     ],
 )
