@@ -11,11 +11,13 @@ findings only that family found, and appends one JSON line per reviewer to
 compared before any of them gates a merge.
 
 Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local
-checkout) and can't read the machine's keys or tokens: claude has only Read, Grep and
-Glob in dontAsk mode, which refuses reads outside its folder; codex runs in bwrap with
-$HOME, temporary folders, /run and mounted disks hidden (CODEX_JAIL_HIDDEN_FOLDERS), a
-cleared environment and a private CODEX_HOME holding only a copy of its auth.json (a login codex refreshes there is saved back to the real file,
-since a refresh spends the old one); agy runs headless with reads allowed only inside the
+checkout), and the machine's keys and tokens are kept from it, except codex's own login:
+claude has only Read, Grep and Glob, and --restricted with dontAsk mode refuses reads
+outside its folder; codex runs in bwrap with $HOME, temporary folders, /run, mounted
+disks (CODEX_JAIL_HIDDEN_FOLDERS) and the machine's other processes hidden, a cleared
+environment and a private CODEX_HOME holding only a copy of its auth.json, which it can
+read (a login codex refreshes there is saved back to the real file, since a refresh
+spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run), and starts beside the PR's tree,
 not in it, so it doesn't run the PR's own .agents/hooks.json.
 
@@ -282,7 +284,9 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
             jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
         jail += ["--ro-bind", str(review_dir), str(review_dir), "--bind", str(codex_home), str(codex_home), "--chdir", str(tree)]
         jail += ["--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
-        jail += ["--die-with-parent", "--new-session"]
+        # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts codex
+        # outside the group run_reviewer kills, and codex dies with bwrap only when bwrap owns the process list.
+        jail += ["--unshare-pid", "--die-with-parent", "--new-session"]
         argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
@@ -458,7 +462,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
 
 
 def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResult, started_at: str) -> None:
-    """Append one JSON line per reviewer: when, which PR and head, the family's verdict, time, cost and finding counts."""
+    """Append one JSON line per reviewer: when, which PR and head, the family's verdict, findings, problems, time and cost."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as log:
         for outcome in result.reviewers:
