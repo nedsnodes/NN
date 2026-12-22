@@ -316,6 +316,8 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]
+        # Both passes share CODEX_HOME, so a first pass that obeyed the PR could leave settings there for the second.
+        argv += ["--ignore-user-config"]
         argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
         opening = read_reviewer_prompt(CODEX_OPENING_PROMPT_FILE)

@@ -11,7 +11,8 @@ gate files need, so this tool is a gate file itself. It:
      branch (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
   3. Runs pull_request_review's codex reviewer on the head commit: codex exec in bwrap, with the home folder
      hidden, a private CODEX_HOME holding only a copy of auth.json, and GitHub's tarball of the head as its only
-     tree. It gets the same brief and context pack as nn-review1.
+     tree. codex reviews in two passes: the first reports every problem it suspects, without the context pack or the
+     brief's reporting rules, and the second checks those findings with the same brief and pack as nn-review1.
   4. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
   5. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE,
      or COMMENT when the verdict is request_changes, pinned to the reviewed head, with a marker line naming that
