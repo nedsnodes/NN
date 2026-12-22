@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_create import NamedAgentCreatePaths, main, strip_google_markdown_escapes
+from nn.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main, strip_google_markdown_escapes
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
@@ -143,6 +143,17 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, *extra, name=name)
     assert code == 2 and output["output_state"] == "error" and world.commands == []
+
+
+@pytest.mark.parametrize("name", ["tools_agent", "information_architecture_agent", "code_review_agent_2", "nn-leader"])
+def test_system_agent_names_are_accepted(name):
+    check_named_agent_name(name, trial=False)
+
+
+@pytest.mark.parametrize("name", ["tools", "tools-agent", "Tools_agent", "tools__agent", "tools_agent-2"])
+def test_other_agent_names_are_refused(name):
+    with pytest.raises(ValueError, match="SYSTEM_agent"):
+        check_named_agent_name(name, trial=False)
 
 
 def test_trial_skips_the_roster_check(paths, capsys):

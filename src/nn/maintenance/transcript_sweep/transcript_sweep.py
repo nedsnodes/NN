@@ -129,7 +129,7 @@ _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # "NAME: please review ..." or "NAME: could you re-review ..." in a scratchpad entry. A watcher wakes an agent only for entries
 # addressed to it, so a request whose reviewer isn't in --to sits unseen.
-_REVIEW_ASK = re.compile(r"(?:^|\n|[\"']|[.;!?]\s)([a-z][a-z0-9-]+):\s*(?:please|could you)\s+(?:re-?)?review\b", re.IGNORECASE)
+_REVIEW_ASK = re.compile(r"(?:^|\n|[\"']|[.;!?]\s)([a-z][a-z0-9_-]+):\s*(?:please|could you)\s+(?:re-?)?review\b", re.IGNORECASE)
 _ENTRY_POST_TO = re.compile(r"\bentry-post\b.*?--to[ =]([\w,-]+)", re.DOTALL)
 _CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)

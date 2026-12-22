@@ -587,6 +587,7 @@ def test_cli_usage_error_exits_2(capsys):
         ('nn-gdocs entry-post PAD --from a --to nn-leader,agy "agy: please review NN PR 50."', []),
         ("nn-gdocs entry-post PAD --from a --to nn-leader - <<'EOF'\nDone.\nagy: please re-review the fix diff.\nEOF", ["agy"]),
         ('nn-gdocs entry-post PAD --from a --to agy "Thanks for the review: merged."', []),
+        ('nn-gdocs entry-post PAD --from a --to nn-leader "tools_agent: please review NN PR 50."', ["tools_agent"]),
         ('echo "agy: please review"', []),
         ("python3 - <<'EOF'\ntest = 'entry-post PAD --to x \"agy: please review\"'\nEOF", []),
         ('nn-gdocs entry-post PAD --from a --to agy "Result: review passed. Noted: reviews are fast."', []),

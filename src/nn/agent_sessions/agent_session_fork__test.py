@@ -311,3 +311,8 @@ def test_missing_fork_transcript_is_a_warning_not_a_failure(paths, capsys):
     code, output = run_main(capsys, paths, FakeRun())
     assert code == 0 and output["fork_own_usage"] is None
     assert any("could not read the fork transcript" in warning for warning in output["warnings"])
+
+
+def test_project_dir_replaces_underscores_as_claude_code_does(tmp_path):
+    paths = AgentSessionForkPaths(claude_projects=tmp_path)
+    assert paths.project_dir(Path("/home/a.b/NN-worktrees/tools_agent")) == tmp_path / "-home-a-b-NN-worktrees-tools-agent"

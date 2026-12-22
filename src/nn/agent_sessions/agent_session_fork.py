@@ -78,8 +78,8 @@ class AgentSessionForkPaths:
     forks_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "forks")
 
     def project_dir(self, folder: Path) -> Path:
-        """Claude Code's transcript folder for a working folder: the absolute path with every '/' and '.' made '-'."""
-        return self.claude_projects / re.sub(r"[/.]", "-", str(folder))
+        """Claude Code's transcript folder for a working folder: the absolute path with every character but letters and digits made '-'."""
+        return self.claude_projects / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
 
 
 class AgentSessionForkError(Exception):

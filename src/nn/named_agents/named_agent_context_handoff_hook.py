@@ -31,7 +31,7 @@ from pathlib import Path
 
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the
 # hook imports nothing from nn.
-NAMED_AGENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?")
+NAMED_AGENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_agent(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?")
 NAMED_AGENT_EXPERT_PATTERN = re.compile(r".*-expert(?:-\d+)?")
 CONTEXT_WINDOW_TOKENS = 1_000_000
 HANDOFF_THRESHOLD = 0.33
