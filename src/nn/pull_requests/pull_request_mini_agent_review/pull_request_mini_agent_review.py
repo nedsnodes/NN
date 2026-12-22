@@ -280,17 +280,23 @@ def find_modules_loaded_outside(allowed: Path, folder: Path) -> list[str]:
     return sorted(found)
 
 
-def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: Path, ref: str, working_folder: Path | None = None) -> None:
+def check_pull_request_mini_agent_review_source_is_main(
+    runner: Runner,
+    nn_dir: Path,
+    ref: str,
+    working_folder: Path | None = None,
+    command: str = f"{PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT",
+) -> None:
     """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref, and no module
-    was imported from the working folder instead."""
+    was imported from the working folder instead. command is what the error tells the caller to run."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
     # This tool's own src folder is where its NN code must come from; anything else under the working folder shadows it.
     shadowing = find_modules_loaded_outside((Path(__file__).resolve().parents[3]), (working_folder or Path.cwd()).resolve())
     if shadowing:
         raise PullRequestMiniAgentReviewError(
             f"Python loaded {', '.join(shadowing[:3])} from the working folder instead of NN's main code, and this tool's verdict gates "
-            f"merging; nothing was run or posted. Run {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT instead, keeping "
-            "your --repo and --repo-dir: -P keeps the working folder off the import path"
+            f"merging; nothing was run or posted. Run {command} instead, keeping "
+            "your other options: -P keeps the working folder off the import path"
         )
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
@@ -302,8 +308,8 @@ def check_pull_request_mini_agent_review_source_is_main(runner: Runner, nn_dir: 
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER "
-            "--gdocs-account ACCOUNT, keeping your --repo and --repo-dir"
+            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {command}, "
+            "keeping your other options"
         )
 
 

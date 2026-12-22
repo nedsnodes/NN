@@ -13,7 +13,9 @@ nn-merge, with a token minted for this run) or as the account whose token is in
     nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
   - changes to merge gate files also have an approval of the head commit from an
-    agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS);
+    agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS).
+    nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
+    the base and the pinned Gemini model (the user, 2026-12-22);
     no person approves by hand (the user, 2026-12-10).
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
@@ -41,7 +43,9 @@ from typing import NoReturn
 
 from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.pull_requests.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
+from nn.pull_requests.pull_request_second_family_review__shared import SecondFamilyReviewMarker, parse_second_family_review_marker
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -52,8 +56,10 @@ GATE_FILE_PREFIXES = (
     ".agents/skills/merge/",
     "src/nn/pull_requests/pull_request_merge/",
     "src/nn/pull_requests/pull_request_mini_agent_review/",
-    # Posts as nn-codex, whose approval counts as the other model family's, and the codex reviewer it runs.
+    # Post as nn-codex and nn-agy, whose approvals count as the other model family's, with the reviewers they run.
     "src/nn/pull_requests/pull_request_codex_review/",
+    "src/nn/pull_requests/pull_request_agy_review/",
+    "src/nn/pull_requests/pull_request_second_family_review__shared.py",
     "src/nn/pull_requests/pull_request_review/",
     # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
     "src/nn/pull_requests/pull_request_workflow_push/",
@@ -185,10 +191,18 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
-    if gate_files and not set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers):
+    other_family_approvers = set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers)
+    agy = PULL_REQUEST_AGY_REVIEW_TOOL
+    unpinned = ""
+    if agy.github_login in other_family_approvers:
+        pinned = SecondFamilyReviewMarker(head, pr["base"]["ref"], "approve", agy.reviewer.model)
+        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
+            other_family_approvers.remove(agy.github_login)
+            unpinned = f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
+    if gate_files and not other_family_approvers:
         blockers.append(
             f"changes to gate files need an approval of head {head[:7]} from another model family "
-            f"({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: {', '.join(gate_files)}"
+            f"({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: {', '.join(gate_files)}{unpinned}"
         )
     return blockers
 
