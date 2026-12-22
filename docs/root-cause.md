@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/root-cause.md) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/root-cause.md) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Code Review\_\_runbook](./code-review__runbook.md)
+Related: [NN\_glossary](./glossary.md) · [tags\_\_glossary](./tags__glossary.md) · [code\_review\_\_runbook](./code-review__runbook.md)
 
 ---
 
@@ -14,7 +14,7 @@ NN's rule: always fix the root cause. Fix only the case in front of you (a point
 
 | **Kind of fix** | **What it changes** | **When it is allowed** | **Tag** |
 | --- | --- | --- | --- |
-| hack | Not a defect fix: an intentional best-effort component that meets the hack conditions in [NN Glossary](./glossary.md) | When the conditions hold; isolate it in a \_\_hack file | #hack |
+| hack | Not a defect fix: an intentional best-effort component that meets the hack conditions in [NN\_glossary](./glossary.md) | When the conditions hold; isolate it in a \_\_hack file | #hack |
 | point fix | Only the case in front of you; the cause stays | Only to stop an active outage, or to repair what is still broken after the root-cause fix | #point-fix |
 | root-cause fix | The cause itself, so this defect and its siblings cannot recur | Always the default | #root-cause |
 | workaround | Neither the cause nor the case: it avoids triggering the defect (skip, retry, alternate path) | Only temporarily, tagged, and paired with a GitHub issue (GHI) for the root-cause fix | #workaround |
@@ -50,7 +50,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-Expected NN-cost counts the user's attention first (the most expensive resource), then agent tokens and time, then the risk of the NN-costly outcomes defined in NN Glossary. Open ruling requests are collected in one Drive working doc for the user, NN Review Queue. Record each answer as a user-ruling (the user's exact words and the date) in the doc it changes.
+Expected NN-cost counts the user's attention first (the most expensive resource), then agent tokens and time, then the risk of the NN-costly outcomes defined in NN\_glossary. Open ruling requests are collected in one Drive working doc for the user, review\_queue. Record each answer as a user-ruling (the user's exact words and the date) in the doc it changes.
 
 ## Gotchas
 

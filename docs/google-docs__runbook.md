@@ -1,21 +1,20 @@
 Index: [NN Home](./README.md) (this doc exports to docs/google-docs\_\_runbook.md) · Owner: documentation-manager · Status: #live · #suggest · #last-edit: 2026-12-11 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [NN Setup Checklist](./setup-checklist.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
+Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.md) · [NN Prose Review\_\_runbook](./prose-review__runbook.md) · [NN Prose Code Data\_\_hld](./prose-code-data__hld.md) · [setup\_\_aa](./machine-setup.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
 ---
 
 ## 1. Edit Mode: #edit or #suggest
 
-**The header tag alone decides: #edit (the default, also when a doc has no tag) means agents may edit, suggest or comment, after prose review; #suggest means agents may only suggest or comment. Who last edited a doc and its Status tag don't matter. The user, 2026-12-08: "Everything defaults to edit except for things I manually change to suggest ... I don't see a reason why live should be different."**
+#edit (the default) means agents may edit, suggest or comment. #suggest means agents may only suggest or comment.
 
-**Safeguards for direct edits: Before any direct edit, read the doc and pin the write to that read's revisionId (expected\_revision\_id, or requiredRevisionId in a raw batchUpdate), so that any change since your read makes the write fail instead of overwriting it. For more than one change to a doc (edits, suggestions, comments, replies or new table rows), send one change list with gdocs\_change\_list\_apply (CLI: nn-gdocs change-list-apply DOC --changes FILE). It reads once, pins the write to that read, picks edit or suggest from the doc's tag, refuses changes it can't place safely, and returns each edited paragraph, so no read is needed afterwards to check. The format is in NN Meta-Tools\_\_hld §7. Never full-replace (gdocs\_replace\_all) a doc a human may be working in, such as NN User Tasks; make targeted edits. On 2026-12-08 a full replace that passed the revision-history check overwrote answers the user had just typed.**
+Before any direct edit, read the doc and pin the write to that read's revisionId (expected\_revision\_id, or requiredRevisionId in a raw batchUpdate), so that any change since your read makes the write fail instead of overwriting it. For more than one change to a doc (edits, suggestions, comments, replies or new table rows), send one change list with gdocs\_change\_list\_apply (CLI: nn-gdocs change-list-apply DOC --changes FILE). It reads once, pins the write to that read, picks edit or suggest from the doc's tag, refuses changes it can't place safely, and returns each edited paragraph, so no read is needed afterwards to check. The format is in NN Meta-Tools\_\_hld §7. Never full-replace (gdocs\_replace\_all) a doc a human may be working in, such as NN User Tasks; make targeted edits. On 2026-12-08 a full replace that passed the revision-history check overwrote answers the user had just typed.
 
-**Agent-maintained working docs carve-out: On Drive-only shared agent scratchpads (listed on NN Working Docs), agents may append new dated entries directly with gdocs\_edit\_append without modifying prior text; on User Tasks, agents may directly append or update task statuses.**
+Agent-maintained working docs carve-out: On Drive-only shared agent scratchpads (listed on NN Working Docs), agents may append new dated entries directly with gdocs\_edit\_append without modifying prior text; on User Tasks, agents may directly append or update task statuses.
 
 | **Page Type** | **How Agents Edit It** |
 | --- | --- |
 | **#suggest docs** | *Suggested Edits (gdocs\_suggest\_\*) + anchored comments/replies (gdocs\_comment / gdocs\_reply) only. Reply directly to human comments ("yes, did X" / "disagree because Y") alongside suggestions.* |
-| **Manifesto** ([What is NedsNodes (NN)](../README.md)) | Never edit directly or change layout; suggestions are welcome (user, 2026-12-08: "I always approve suggestions ... so I am never asked again."). Put orientation/context notes on [NN Home](./README.md) instead. |
 | *#edit docs (the default)* | *Edit directly (gdocs\_edit\_\*) — no suggestion clutter, and keep Pageless + wide-table layout applied. Propose unsettled architectural forks in inline comments or on the shared agent scratchpad (keep concrete prose feedback inside the target doc).* |
 
 ## 2. Clean Clickable Links Only (Never Raw URLs)
@@ -33,7 +32,7 @@ Related: [NN Working with Other Agents\_\_hld](./working-with-other-agents__hld.
 
 ## 4. Identity, Suggestion & Privacy Hygiene
 
-- Verify identity first (fail-closed): Run gdocs\_whoami (or nn-gdocs --account \<agent\> auth status; see [NN Setup Checklist](./setup-checklist.md) for MCP/CLI setup and NN\_GDOCS\_ACCOUNT) before writing and confirm you are authenticated as your own agent account (agy, claude, or codex) — never the human owner's account. If it does not match, stop immediately and alert the human.
+- Verify identity first (fail-closed): Run gdocs\_whoami (or nn-gdocs --account \<agent\> auth status; see [setup\_\_aa](./machine-setup.md) §3 for MCP/CLI setup and NN\_GDOCS\_ACCOUNT) before writing and confirm you are authenticated as your own agent account (agy, claude, or codex) — never the human owner's account. If it does not match, stop immediately and alert the human.
 - Plain-text anchors vs. inline links: Anchor strings (find / quote / after) match plain visible document text — never pass Markdown styling (\*\*bold\*\*, heading # prefixes; literal # inside tags like #live is visible text), never use short ambiguous strings (like bare ?), and never span table cells or pending suggestion markers (\[+SUGGESTED\_INS:...\] / \[-SUGGESTED\_DEL:...\]). Replacement and inserted text accept plain text plus inline \`\[Page Title\](url)\` links.
 - Include suggestion IDs in Suggested replies: whenever you reply starting with Suggested on a human comment thread, include the exact suggest.\<id\> token(s) from gdocs\_read (for example, Suggested: suggest.abc123 ...) so comment-thread-sweep can verify acceptance and auto-resolve the thread cleanly.
 - Clean up your own bad suggestions: Never stack a suggestion inside another agent's pending suggestion markers. If you place a wrong or stale suggestion, read its suggestionId (suggest.xxx) from gdocs\_read (suggestions / suggestion\_threads) and withdraw it via gdocs\_reject\_suggestion or gdocs\_delete\_suggestion (CLI: nn-gdocs reject-suggestion / delete-suggestion) instead of leaving it for the human to reject.

@@ -1,6 +1,8 @@
-Index: [NN Home](./README.md) · #suggest
+Index: [NN Home](./README.md) · #suggest #stable
 
 Owner: documentation-manager · Status: #aspirational · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04
+
+Related: Naming rules
 
 ---
 
@@ -8,57 +10,75 @@ The main checkout is at \~/NN.
 
 ## Inside the repo
 
-Use standard src Python layout. [Python Packaging: src layout vs flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)
+Use standard src Python layout. [Python Packaging: src layout vs flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/) modified to support our Google Docs which export to MD files.
+
+`Google Drive and the repo use one tree, with the same directories and the same names. Drive holds the source Google Docs, which don’t go into git. The repo, on main, holds the code, tests, data and a Markdown (MD) export of each Google Doc, at the same place in the tree and never edited there. This is the target: today the Drive folder is flat and the exports go to a top-level docs/. Nothing moves until the whole plan is written.`
+
+`An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the repo; the rest is only in the repo. In the repo, the system directories sit under src/nn/.`
 
 `NN/`
 
-`AGENTS.md`
+`├── README (gdoc)`
 
-`docs/`
+`├── AGENTS (gdoc)`
 
-`directory-structure.md`
+`├── pyproject.toml`
 
-`src/`
+`├── shared/`
 
-`nn/`
+`│    ├── docs/`
 
-`<system>/`
+`│    │    ├── NN_home (gdoc)`
 
-`<node>/    # code, __prompt.md, __schema.json, and co-located __test.py`
+`│    │    └── NN_goals (gdoc)`
 
-`tests/           # reserved for tests that test multiple systems`
+`│    └── tests/`
 
-All non test code lives under, src/nn/, organized by system: src/nn/\<system\>/\<node\>/. Subsystems live in subdirectories under their higher level system or subsystem. Each node's tests sit beside its code as \<node\>\_\_test.py; the top-level tests/ is reserved for tests that don't fit in one system.
+`└── naming/`
+
+`├── docs/`
+
+`│    ├── naming__aa (gdoc)`
+
+`│    └── naming__runbook (gdoc)`
+
+`├── tests/`
+
+`├── bad_names__list (gdoc)`
+
+`└── name_vetting/`
+
+`├── docs/`
+
+`│    └── name_vetting__aa (gdoc)`
+
+`├── tests/`
+
+`│    └── name_vetting__test.py`
+
+`├── name_clarity_check__prompt (gdoc)`
+
+`├── name_vetting.py`
+
+`└── name_vetting__schema.json`
+
+Everything a system is made of lives together under src/nn/\<system\>/. The parts that do the work sit in the system's own directory: code, schemas, data, and the prose that agents act on (prompts, skills, agent instructions, lists). Two subdirectories hold the rest: docs/ for prose that only explains, and tests/ for its tests. Subsystems are subdirectories of their system, laid out the same way.
 
 The expert that owns each system is listed in the roster:  [NN Agents Roster](./named-agents-roster.md). The worktree folders names correspond to these names, less their final agent type suffix. While remote control names can change we don’t plan to change their worktree folder names. Put the agent worktrees at `~/NN-worktrees/`.
 
-\----
-
-- How to add, rename, or retire a named agent: see [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md).
-
-\---------
-
-See [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) and [NN Agents Roster](./named-agents-roster.md).
-
 [NN Machine Setup (Mac & ned-box)](./machine-setup.md)
 
-## Software Development as a State Machine
+Directory names follow [NN Naming Rules](./naming-rules.md)
 
-NN's goal is to formalize a software development state machine. Nodes are built from tools, custom code, AI prompts, MD files, logs, meta-tools (which chain code, other tools, CPC steps and mini-agents in one call; CPC is a tight blend of code and prompts), and human user interactions. Nodes in NN should be designed to fit into the relevant NN state machines that formalize SDLC.
+## How subsystems use our directory structure:
 
-In NN's state machines, a node does one (simple or complex) job and reports a named result through a typed JSON interface. The machine's JSON definition says where each result leads.
+Subsystems are placed in the directory tree under the appropriate highest level system. A file goes in the lowest directory that covers every system it is part of. What counts is what a file is part of, not who uses it: every system follows the naming rules, but the naming rules are part of the naming system. A quick test: if we deleted this system, would this file go with it?
 
-Related nodes are grouped under a system or subsystem directory; where each file goes is defined under Directory names and file names below.
+- Part of one subsystem: the file sits in that subsystem's directory, src/nn/\<system\>/\<subsystem\>/, or in its docs/ or tests/. An agent loads one directory to see everything about the subsystem, and its owner sees everything in one place.
+- Part of several subsystems of one system: the file sits in that system's directory, and uses the \_\_shared subtype (for example src/nn/code\_review/review\_loop\_\_shared.py).
+- Part of several top-level systems: the file sits in src/nn/shared/, or in its docs/ or tests/. nn-leader owns shared/ (the user, 2026-12-21).
+- Tests follow the code: a module's tests are \<module\>\_\_test.py in the tests/ of its system or subsystem. A test that spans several subsystems goes in their system's tests/, and one that spans several top-level systems goes in src/nn/shared/tests/. pytest runs with --import-mode=importlib, so co-located tests with the same base name in different directories don't collide, and nothing is added to sys.path.
 
-## Directory names, file names, and Google Doc titles follow our [NN Naming Rules](./naming-rules.md) (see also [NN Documentation\_\_hld](./documentation__hld.md) §4 for Google Doc title subtypes and export paths).
+## Notes
 
-- Placement rule: put each file in the lowest directory that contains every node that uses it.
-- 1\. Used by one node: the node's code, \_\_prompt.md, \_\_schema.json and \_\_test.py sit together in that node's directory, src/nn/\<system\>/\<node\>/ (for example src/nn/code\_review/pr\_reviewer/pr\_reviewer.py, pr\_reviewer\_\_prompt.md, pr\_reviewer\_\_schema.json, pr\_reviewer\_\_test.py). An agent loads one directory to see everything about the node, and its owner sees everything in one place.
-- 2\. Shared by several nodes of one system or subsystem: the file sits in that system's (or subsystem's) directory, beside the node directories, and uses the \_\_shared subtype (for example src/nn/code\_review/review\_loop\_\_shared.py). A subsystem is a subdirectory of its system and follows the same rule.
-- 3\. Shared by several top-level systems: the file sits in a common system, src/nn/common/\<node\>/. #open-question The name of that common system, and which named agent owns it.
-- 4\. Tests follow the code: a node's tests sit beside it as \<module\>\_\_test.py; only a test that spans several systems goes in the top-level tests/.
-- pytest runs with --import-mode=importlib, so co-located tests with the same base name in different directories don't collide, and nothing is added to sys.path.
-
-## Gotchas
-
-Agents should not run bare pytest or python src/my\_pkg/foo.py, hitting ModuleNotFoundError, and "fixing" it by injecting sys.path.insert(...)
+Don’t run bare pytest or python src/my\_pkg/foo.py, hitting ModuleNotFoundError, and "fixing" it by injecting sys.path.insert(...)

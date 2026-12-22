@@ -1,14 +1,10 @@
-Index: [NN Home](./README.md) (this doc exports to docs/dic\_\_best-practices.md) · Owner: tools-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10
+Index: [NN\_home](./README.md) (this doc exports to docs/dic\_\_best-practices.md) · Owner: tools-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21
 
-Related: [NN Agent Instructions](./agent-instructions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md)
-
-# NN DIC\_\_best-practices
-
-DIC (Detect-Instruct-Correct, in NN Glossary) means telling an agent a rule at the moment it is about to break it, or just after, instead of hoping it remembers a line of prose. This doc says which channel to use for which kind of rule, on each harness NN runs: Claude Code, Codex and Antigravity. It proposes changes; it builds nothing. Each proposal becomes an NN Agent Tasks row with an owner.
+Related: [agent\_instructions\_\_aa](./agent-instructions.md) · [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md) · [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [tools\_\_list](./tools-list.md) · [NN\_glossary](./glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
-NN Agent Instructions §2 says where each instruction belongs; this doc adds when and how it reaches the agent. Its §3 sets the order of strength, and this doc keeps it: structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose. The 2-condition guard rule (NN Glossary) decides whether a channel is worth adding at all: the failure has happened or is predictable, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is #paranoia.
+agent\_instructions\_\_aa §2 says where each instruction belongs; this doc adds when and how it reaches the agent. Its §3 sets the order of strength, and this doc keeps it: structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose. The 2-condition guard rule (NN\_glossary) decides whether a channel is worth adding at all: the failure has happened or is predictable, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is #paranoia.
 
 Two facts shape every choice below:
 
@@ -37,7 +33,7 @@ Notes:
 
 - After-the-fact detection means NN's sweeps and reviews: transcript\_sweep, the instructions drift check, and the PR review panel.
 - MCP proxying (an NN server that runs a third-party server as its own child process, so the inner one is never registered) puts a server's tools behind our refusals and descriptions. It doesn't help the CLI route.
-- A hook's semantics differ per harness, so NN Python Tooling & Pre-Tool Hooks still holds: enforce in one layer every harness shares (code, CI), and treat hooks as optional speed-ups. Codex and Antigravity now have hooks, which makes per-harness hooks possible but not shared.
+- A hook's semantics differ per harness, so python\_tooling\_\_hld still holds: enforce in one layer every harness shares (code, CI), and treat hooks as optional speed-ups. Codex and Antigravity now have hooks, which makes per-harness hooks possible but not shared.
 
 ## 3. Recommended Default per Kind of Rule
 
@@ -53,7 +49,7 @@ Notes:
 
 ## 4. Mini-Agents Get Minimal Context
 
-mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. That is already minimal by structure: a mini-agent gets only the files its recipe lists. AGENTS.md (493 words, about 660 tokens) is in the code\_review, cold\_read and public\_name\_vetting recipes. In dollars it is small (under $0.003 a job on Sonnet 5.5 even uncached); the cost is attention on rules a read-only job can't break. NN Glossary Tiers and Mini-Agent Context\_\_hld (Drive only) (owner documentation-manager) proposes dropping AGENTS.md from these recipes and giving each mini-agent only the glossary rows it needs, each change gated on an A/B test. This doc defers to it and proposes nothing more here.
+mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. That is already minimal by structure: a mini-agent gets only the files its setup lists. AGENTS.md (493 words, about 660 tokens) is in the code\_review, cold\_read and public\_name\_vetting setups. In dollars it is small (under $0.003 a job on Sonnet 5.5 even uncached); the cost is attention on rules a read-only job can't break. glossary\_tiers\_\_hld (Drive only) (owner documentation-manager) proposes dropping AGENTS.md from these setups and giving each mini-agent only the glossary rows it needs, each change gated on an A/B test. This doc defers to it and proposes nothing more here.
 
 ## 5. Worked Example: Google Docs
 
@@ -61,7 +57,7 @@ Today change-list-apply reads the doc's tag and picks edit or suggest. The singl
 
 | **Layer** | **Proposal** | **Owner** |
 | --- | --- | --- |
-| Shared client code | Single-change writes read the tag and pick the mode, as change-list-apply does. A direct edit on a #suggest doc becomes a suggestion, and the result says so; a suggestion on an #edit doc stays a suggestion; a doc with no tag counts as #edit. An explicit --mode edit override would exist only for direct edits the user has approved on #suggest docs, such as an approved bulk formatting sweep across #suggest docs, and the run says so on the scratchpad. The new code must honour the exceptions in NN Google Docs\_\_runbook §1: direct appends to the agent scratchpads, direct status updates on NN User Tasks, and suggestions only on the manifesto (What is NedsNodes (NN)). No direct edit on a #suggest doc has been seen yet; the failure is predicted, and the fix is cheap because the tag code exists. | tools-manager |
+| Shared client code | Single-change writes read the tag and pick the mode, as change-list-apply does. A direct edit on a #suggest doc becomes a suggestion, and the result says so; a suggestion on an #edit doc stays a suggestion; a doc with no tag counts as #edit. An explicit --mode edit override would exist only for direct edits the user has approved on #suggest docs, such as an approved bulk formatting sweep across #suggest docs, and the run says so on the scratchpad. The new code must honour the exceptions in gdocs\_tools\_\_runbook §1: direct appends to the agent scratchpads, direct status updates on user\_tasks\_\_list, and suggestions only on the manifesto (What is NedsNodes (NN)). No direct edit on a #suggest doc has been seen yet; the failure is predicted, and the fix is cheap because the tag code exists. | tools-manager |
 | Server instructions | Keep them short: account check, tag rule, change lists, reply-on-threads. The master is NN nn-gdocs MCP\_\_instructions; link it, don't copy it. | tools-manager |
 | Tool descriptions | Each single-change tool says it reads the tag once the client change lands; until then, it says it doesn't. | tools-manager |
 | Hooks | None. The CLI route makes an mcp\_\_nn-gdocs\_\_\* hook a partial guard, and the client change covers both routes. | none |
@@ -69,17 +65,17 @@ Today change-list-apply reads the doc's tag and picks edit or suggest. The singl
 
 ## 6. Worked Example: Cuts from AGENTS.md
 
-Each row moves a paragraph or row of main's AGENTS.md (2026-12-10) out of the always-on file, which keeps AGENTS.md lean (NN Agent Instructions §4). AGENTS.md reaches Claude Code, Codex and Antigravity, so cut a line only once its new channel is live on all three, or the rule can't arise on the ones without it.
+Each row moves a paragraph or row of main's AGENTS.md (2026-12-10) out of the always-on file, which keeps AGENTS.md lean (agent\_instructions\_\_aa §4). AGENTS.md reaches Claude Code, Codex and Antigravity, so cut a line only once its new channel is live on all three, or the rule can't arise on the ones without it.
 
 | **AGENTS.md rule** | **Move it to** | **Owner** |
 | --- | --- | --- |
 | Live Docs: never edit docs/\*.md except in an export | A CI check that fails a PR touching docs/\*.md outside an export run (every harness goes through CI); check first whether the export drift check already does this | documentation-manager |
-| Git & GitHub paragraph | The Git and GitHub meta-tool (NN Agent Tasks row git-github-meta-tool, NN issue 86); keep one pointer line | unclaimed |
+| Git & GitHub paragraph | The Git and GitHub meta-tool (agent\_tasks\_\_list row git-github-meta-tool, NN issue 86); keep one pointer line | unclaimed |
 | Google Docs paragraph (account check, #edit/#suggest) | The tag check in shared client code (§5) plus the server instructions and the Codex and Antigravity pointers (§7); cut once agy and codex confirm a new session sees the rules | tools-manager |
-| Vocabulary & Naming | Whatever NN Glossary Tiers and Mini-Agent Context\_\_hld decides | documentation-manager |
+| Vocabulary & Naming | Whatever glossary\_tiers\_\_hld decides | documentation-manager |
 | Writing Code and Prose | Stays: a habit with no single call to hook (§3) | none |
 | Router row 'Edit or create Google Docs' | The same pointers as the Google Docs paragraph; drop it with that paragraph | documentation-manager |
-| The other router rows | Skills, or a question to documentation-expert (NN Agent Tasks row router-rows-to-skills) | unclaimed |
+| The other router rows | Skills, or a question to documentation-expert (agent\_tasks\_\_list row router-rows-to-skills) | unclaimed |
 
 ## 7. Worked Example: Server Instructions Across Harnesses
 
