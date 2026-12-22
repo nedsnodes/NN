@@ -180,9 +180,9 @@ def test_approve_posts_an_approval_as_nn_review1_with_marker_and_logs_cost(env, 
     assert "entry-post" not in runner.call_kinds()
     assert Path(runner.claude_cwd, "src/nn/x.py").exists() is False  # temp folder is gone after the run
     log = json.loads(env["log"].read_text())
-    assert log["verdict"] == "approve" and log["cost_usd"] == 0.18 and log["number"] == 7 and log["findings"]["important"] == 0
+    assert log["verdict"] == "approve" and log["cost_usd"] == 0.36 and log["number"] == 7 and log["findings"]["important"] == 0
     assert log["effort"] == "high" and log["claude_version"] == "2.1.346 (Claude Code)"
-    assert log["output_tokens"] == 50 and log["thinking_tokens"] == 30
+    assert log["output_tokens"] == 100 and log["thinking_tokens"] == 60
 
 
 CANDIDATES = {
@@ -206,10 +206,12 @@ def test_the_second_pass_checks_what_the_first_found_and_only_it_is_posted(env, 
     assert (log["cost_usd"], log["output_tokens"], log["candidates"]) == (0.36, 100, 2)
 
 
-def test_a_first_pass_that_finds_nothing_is_the_review(env, capsys):
-    runner = FakeRunner()
-    code, _ = run(env, runner, capsys=capsys)
-    assert code == 0 and len(runner.briefs) == 1 and json.loads(env["log"].read_text())["candidates"] == 0
+def test_the_second_pass_applies_nns_rules_even_when_the_first_finds_nothing(env, capsys):
+    runner = FakeRunner(passes=[APPROVE, CHANGES])
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["output_state"] == "request_changes" and json.loads(env["log"].read_text())["candidates"] == 0
+    check = runner.briefs[1]
+    assert "also look yourself for" in check and "Another reviewer decides" not in check
 
 
 @pytest.mark.parametrize("passes", [[CANDIDATES, "not json"], ["not json"], [{"output_state": "maybe", "summary": "", "findings": []}]])
@@ -453,7 +455,7 @@ def test_error_after_the_run_keeps_head_cost_and_time(env, capsys):
 
 def test_post_failure_says_it_may_have_posted_and_changed_is_unknown(env, capsys):
     code, out = run(env, FakeRunner(fail={"gh-post"}), capsys=capsys)
-    assert code == 2 and out["changed"] is None and "GitHub may have saved it" in out["reasons"][0] and out["cost_usd"] == 0.18
+    assert code == 2 and out["changed"] is None and "GitHub may have saved it" in out["reasons"][0] and out["cost_usd"] == 0.36
 
 
 def test_pack_comes_from_nn_main_even_for_another_repo(env, tmp_path, capsys):

@@ -197,6 +197,7 @@ def test_codex_checks_its_first_passs_findings_in_a_second_pass(tmp_path, codex_
     assert "Answer with exactly one JSON object" in find and "missing tests" in find and "secrets" in find
     assert "What to look for" in check and all(f"problem at x.py:{line}" in check for line in (1, 9, 20))
     assert seen[0]["argv"] == seen[1]["argv"]
+    assert "Another reviewer decides" in check and "also look yourself for" not in check
 
 
 def test_codex_without_findings_runs_one_pass(tmp_path, codex_home):

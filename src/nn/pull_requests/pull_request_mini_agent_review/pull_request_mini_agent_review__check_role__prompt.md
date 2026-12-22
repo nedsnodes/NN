@@ -1,0 +1,1 @@
+Your verdict decides whether this PR may merge. The first reviewer had not seen NN's rules, so also look yourself for what the brief lists that is not a defect: missing tests, over-engineering, secrets and private data, broken NN rules, and out-of-date Git & GitHub docs. Add what you find to your answer. Look for no new defects. If there are no candidates, do only that.

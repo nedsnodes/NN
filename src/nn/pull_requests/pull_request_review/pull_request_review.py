@@ -101,6 +101,8 @@ ANSWER_SCHEMA = {
 }
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
 AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
+# codex's part in the second pass: it only checks, and its findings other than defects are minor.
+CODEX_CHECK_ROLE_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_check_role__prompt.md")
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
@@ -318,7 +320,13 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
 def build_codex_check_stdin(review_dir: Path, findings: list[dict]) -> str:
     """codex's second-pass prompt: check the first pass's findings under the pack and the brief."""
     pack, brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md"))
-    return "\n\n".join((read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH), pack, build_check_brief(brief, findings)))
+    return "\n\n".join(
+        (
+            read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH),
+            pack,
+            build_check_brief(brief, findings, read_reviewer_prompt(CODEX_CHECK_ROLE_PROMPT_FILE)),
+        )
+    )
 
 
 def unwrap_json(value: object) -> object:

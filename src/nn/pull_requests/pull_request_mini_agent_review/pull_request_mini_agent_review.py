@@ -20,7 +20,7 @@ except the review itself:
   4. Run the mini-agent (NN Mini-Agent__hld) twice, and check each answer against the answer shape before acting on it.
      The first pass gets no context pack, and the find prompt in place of the brief's reporting rules, so it reports
      every problem it suspects. The second gets the pack and the brief in pull_request_mini_agent_review__prompt.md,
-     checks those findings, and drops the wrong and trivial ones. If the first finds nothing, there is no second.
+     checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
      or REQUEST_CHANGES. pull_request_merge counts only nn-review1[bot]'s approval of the head commit (the user,
      2026-12-10), so this verdict is the one that lets a PR merge. Its body's last line is a marker naming the
@@ -100,10 +100,12 @@ PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn
 PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/mini_agents/code_review/code_review__mini_agent_setup.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
-# The first pass's standing context, and what it and the second pass are told to do. codex's review uses the same three.
+# The first pass's standing context, and what it and the second pass are told to do. codex's review uses these three too.
 PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__opening__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__find__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__check__prompt.md")
+# What this tool's second pass does beyond checking; codex's, whose verdict gates nothing, has its own.
+PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__check_role__prompt.md")
 # The brief's reporting rules run from the first of these to the second. The first pass gets the find prompt in their place.
 BRIEF_RULES_START = "What to look for, per your standing context"
 BRIEF_RULES_END = "Answer with exactly one JSON object"
@@ -405,10 +407,10 @@ def build_find_brief_template(template: str) -> str:
     return f"{template[:start]}{find}\n\n{template[end:]}"
 
 
-def build_check_brief(brief: str, findings: list[dict]) -> str:
-    """The second pass's brief: the whole brief, then the first pass's findings to check."""
+def build_check_brief(brief: str, findings: list[dict], role: str) -> str:
+    """The second pass's brief: the whole brief, then the first pass's findings to check, and role, what this reviewer does beyond that."""
     candidates = json.dumps([{key: finding.get(key) for key in ("file", "line", "summary")} for finding in findings], indent=1)
-    check = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH, candidates=candidates)
+    check = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH, candidates=candidates, role=role)
     return f"{brief}\n\n{check}"
 
 
@@ -424,9 +426,8 @@ def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pa
     if problems:
         return {**{k: v for k, v in first.items() if k != "answer"}, "output_state": "error", "reasons": [f"first pass: {p}" for p in problems]}
     candidates = first["answer"]["findings"]
-    if not candidates:
-        return {**first, "candidates": 0}
-    second = run_job(pack, build_check_brief(brief, candidates))
+    role = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH)
+    second = run_job(pack, build_check_brief(brief, candidates, role))
     totals = {k: (first.get(k) or 0) + (second.get(k) or 0) for k in PASS_TOTAL_KEYS if first.get(k) is not None or second.get(k) is not None}
     return {**second, **totals, "candidates": len(candidates)}
 
@@ -563,7 +564,7 @@ def review_pull_request_with_mini_agent(
             result.output_state = "planned"
             result.changed = True
             result.planned_actions = [
-                f"run the code_review mini-agent ({setup.model}) on {head_sha[:7]} with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
+                f"run the code_review mini-agent ({setup.model}) twice on {head_sha[:7]}, to find problems and then to check them with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
                 f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
                 if author_is_caller
