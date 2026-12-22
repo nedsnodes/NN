@@ -218,7 +218,7 @@ def agreement(a: dict[str, dict], b: dict[str, dict]) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--out-dir", type=Path, required=True)
-    p.add_argument("--judge-model", default="claude-opus-5-5")
+    p.add_argument("--judge-model", default="claude-opus-5-6")
     p.add_argument("--codex-judge-model", default="gpt-6.2-sol", help="cross-family value judge; pass '' to skip")
     p.add_argument("--seed", type=int, default=20261208)
     p.add_argument("--warm-up-run", default="", help="REP__DOC__ARM whose cost and time are left out (it paid the pack cache write)")

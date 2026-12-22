@@ -52,11 +52,13 @@ TOOL_MODES = ("none", "read_only_mcp")
 # Context window sizes used only when a harness log omits window size (checked 2026-12-08):
 # - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
 # - gpt-6.2-sol (475,000): verified from Codex rollout `model_context_window` (Codex normally emits this directly).
-# - claude-opus-5-5 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
+# - claude-opus-5-6 / claude-opus-5-5 / claude-sonnet-5-6 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
 #   documented defaults (unverified from log output because those logs omit window size); override via
 #   window_overrides if a provider changes a window.
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
+    "claude-opus-5-6": 1_000_000,
     "claude-opus-5-5": 1_000_000,
+    "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
     "opus": 1_000_000,
     "sonnet": 1_000_000,

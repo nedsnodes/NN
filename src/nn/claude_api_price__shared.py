@@ -9,10 +9,12 @@ from typing import Any
 
 # $ per 1M tokens: input, output, cache read. Cache writes cost 1.25x input (5 min) or 2x input (1 h).
 _RATES: dict[str, tuple[float, float, float]] = {
+    "claude-opus-5-6": (4, 20, 0.20),
     "claude-opus-5-5": (4, 20, 0.20),
     "claude-opus-5": (5, 25, 0.50),
     "claude-fable-5-2": (8, 40, 0.20),
     "claude-fable-5-1": (10, 50, 0.25),
+    "claude-sonnet-5-6": (2, 10, 0.10),
     "claude-sonnet-5-5": (2, 10, 0.10),
     "claude-sonnet-5": (2, 10, 0.20),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),

@@ -27,7 +27,9 @@ Runner = Callable[..., subprocess.CompletedProcess]
 DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_ask"
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh"
 # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
-DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-5"
+# Its successor Opus 5.6, at the same price, replaced it untested (the user, 2026-12-21: "any place where we say to use
+# 5.5, we should update to say use 5.6").
+DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-6"
 # Rebuild from scratch rather than add a diff that would take the warm context past this line. The user's 800,000
 # (2026-12-08) can't hold: Claude Code auto-compacts the session at its own window, about 400,000 tokens (it compacted
 # at 369,437 on 2026-12-10), and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
@@ -44,8 +46,10 @@ CORPUS_TOO_BIG = (
 )
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
-# List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (claude-api skill, 2026-11-03).
+# List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (Claude pricing page, 2026-12-21).
 MODEL_PRICES_PER_MILLION = {
+    "claude-sonnet-5-6": (2.0, 10.0, 0.10, 4.0),
+    "claude-opus-5-6": (4.0, 20.0, 0.20, 8.0),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
     "claude-opus-5-5": (4.0, 20.0, 0.20, 8.0),
 }
