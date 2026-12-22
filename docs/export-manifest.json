@@ -152,34 +152,7 @@
       ]
     },
     "docs/naming-rules.md": {
-      "applied_suggestion_ids": [
-        "suggest.4k6a7je79791",
-        "suggest.6ahotzmy4h0d",
-        "suggest.81vz8u2op6hh",
-        "suggest.8u8x23by1bx8",
-        "suggest.a8qx5ostd88y",
-        "suggest.aoy5f8uir1mr",
-        "suggest.b8zmv4m9obaz",
-        "suggest.dmf30plq8dlp",
-        "suggest.ghauh0xkqj2l",
-        "suggest.gseybrdrvoxw",
-        "suggest.hamv6swycaxe",
-        "suggest.iwrc0rekjvq0",
-        "suggest.jp0vf8x7zosr",
-        "suggest.lgpg6jq5abs3",
-        "suggest.migk7o1vx8kl",
-        "suggest.nn0jbhz4lbfr",
-        "suggest.ogy2eud9r3l8",
-        "suggest.pha6w4ef3ods",
-        "suggest.pzal02ma4oqy",
-        "suggest.qu7rjeliqbe0",
-        "suggest.r4sdzvam661d",
-        "suggest.rzj7o3oy2u3v",
-        "suggest.u7e5it4k7my0",
-        "suggest.v1sbvgjl8fu5",
-        "suggest.v8e6f84u9kbo",
-        "suggest.z7qgc7qukarg"
-      ]
+      "applied_suggestion_ids": []
     },
     "docs/peer-agents__hld.md": {
       "applied_suggestion_ids": []
