@@ -435,6 +435,8 @@ def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(command, expecte
 def test_label_transcript_named_agent_and_subagent(tmp_path):
     root = tmp_path / "projects"
     assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools-manager"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-agent" / "s.jsonl") == "ned-box:tools_agent"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-code-review-agent-2" / "s.jsonl") == "ned-box:code_review_agent_2"
     sub = root / "-Users-el-NN-worktrees-nn-leader" / "s" / "subagents" / "agent-abcdef1234.jsonl"
     assert label_transcript("mac", root, sub) == "mac:nn-leader subagent abcdef12"
     assert label_transcript("mac", root, root / "-Users-el-NN" / "s.jsonl") == "mac:NN"

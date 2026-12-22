@@ -409,6 +409,8 @@ def find_unaddressed_review_asks(tool_input: dict[str, Any]) -> list[str]:
 def label_transcript(machine: str, root: Path, path: Path) -> str:
     folder = path.relative_to(root).parts[0]
     agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
+    if re.fullmatch(r"[a-z0-9-]+-agent(?:-\d+)?", agent):
+        agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_agent as tools-agent in the folder's name
     label = f"{machine}:{agent}"
     if "subagents" in path.parts:
         label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
