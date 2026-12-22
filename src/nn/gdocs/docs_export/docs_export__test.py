@@ -121,7 +121,17 @@ DRIVE_ITEM_URLS = [
     "https://drive.google.com/drive/folders/FILE_ID_1234567890",
     "https://drive.google.com/drive/u/0/folders/FILE_ID_1234567890",
     "https://docs.google.com/spreadsheets/d/FILE_ID_1234567890/edit",
+    "https://docs.google.com/spreadsheets/u/1/d/FILE_ID_1234567890/edit",
+    "https://docs.google.com/document/u/1/d/FILE_ID_1234567890/edit",
+    "https://docs.google.com/a/example.com/document/d/FILE_ID_1234567890/edit",
+    "https://docs.google.com/document/d/e/FILE_ID_1234567890/pub",
 ]
+
+
+@pytest.mark.parametrize("prefix", ["document/u/1/d", "a/example.com/document/d"])
+def test_rewrite_links_links_an_exported_doc_whatever_its_address_form(prefix: str) -> None:
+    raw = f"[NN Goals](https://docs.google.com/{prefix}/DOC_GOALS_123456789/edit#heading=h.1)\n"
+    assert rewrite_links(raw, from_repo_rel="docs/README.md", doc_export_map={"DOC_GOALS_123456789": "docs/goals.md"}) == "[NN Goals](./goals.md)\n"
 
 
 @pytest.mark.parametrize("url", DRIVE_ITEM_URLS)

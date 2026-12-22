@@ -37,16 +37,18 @@ MANIFEST_REL_PATH = Path("docs/export-manifest.json")
 _TOOL_NAME = "docs_export"
 _SUBPROCESS_TIMEOUT_S = 120.0
 
-DOC_URL_RE = re.compile(r"https?://docs\.google\.com/document/d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
+# A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
+DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
 GOOGLE_REDIRECT_RE = re.compile(r"https://www\.google\.com/url\?[^\s\)\]>]+")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
 INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
-# Any other Drive item: an image or other file, a folder, a sheet or a slide deck. None of these is ever exported.
-DRIVE_ITEM_URL_RE = re.compile(r"https?://(?:drive\.google\.com/|docs\.google\.com/(?:spreadsheets|presentation|forms|drawings)/)")
-REAL_DRIVE_URL_RE = re.compile(rf"docs\.google\.com/document/d/[A-Za-z0-9_-]{{10,}}|{DRIVE_ITEM_URL_RE.pattern}[^\s)\]>`]*[A-Za-z0-9_-]{{10,}}")
+# Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
+DRIVE_URL_RE = re.compile(r"https?://(?:docs|drive)\.google\.com/")
+# Whatever the address's form, a run of 15 or more ID characters in it is taken as a Drive ID.
+REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?[A-Za-z0-9_-]{15,}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -236,7 +238,7 @@ def rewrite_links(
     drive_only_refs: set[str] = set()
     for ref_id, url in ref_defs.items():
         dm = DOC_URL_RE.search(url)
-        if DRIVE_ITEM_URL_RE.match(url) or (dm and _export_target(dm.group(1)) is None):
+        if (dm and _export_target(dm.group(1)) is None) or (not dm and DRIVE_URL_RE.match(url)):
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
@@ -245,9 +247,9 @@ def rewrite_links(
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
         label, raw_url = m.group(1), _unwrap_google_redirect(m.group(2))
-        if DRIVE_ITEM_URL_RE.match(raw_url):
-            return label + DRIVE_ONLY_SUFFIX
         dm = DOC_URL_RE.search(raw_url)
+        if not dm and DRIVE_URL_RE.match(raw_url):
+            return label + DRIVE_ONLY_SUFFIX
         if not dm:
             return f"[{label}]({raw_url})"
         target = _export_target(dm.group(1))
