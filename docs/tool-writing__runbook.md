@@ -1,14 +1,14 @@
-Index: [NN Home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [NN Naming Rules](./naming-rules.md) · NN Code Review\_\_runbook
+Related: [tools\_\_list](./tools-list.md) · [NN\_glossary](./glossary.md) · [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md) · [naming\_rules](./naming-rules.md) · code\_review\_\_runbook
 
 ---
 
-Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md)), and names (NN Naming Rules).
+Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md)), and names (naming\_rules).
 
 ## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools, CPC steps and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. In a CPC or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool and CPC in [NN Glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
+Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools, CPC steps and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. In a CPC or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool and CPC in [NN\_glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
 
 ## 2. One Entry Point
 
@@ -18,7 +18,7 @@ Each tool has one way to run it: uv run python -m nn.SYSTEM.TOOL (a package with
 
 ## 3. Output and Exit Codes
 
-A tool prints its result on stdout as one JSON object, whose output\_state field names the outcome: the tool's $state (a named result, defined in NN Glossary), without the $ (for example "merged", "blocked", "error"). The exceptions: --help prints text, and a usage error prints nothing on stdout. Messages for the caller (section 4) go inside that JSON, in a reasons list and a warnings list, with what was and wasn't done, so a caller reads stdout alone. Stderr carries progress and a one-line summary of any failure for people and logs; each line the tool itself writes there starts with its name as listed in NN Tools List (for example "pull\_request\_merge: "). Argparse's own usage line is exempt. A tool that streams events while it runs, such as nn-gdocs watch, prints each event as it arrives (watch separates entries with a blank line) instead of a single object, and may exit 130 when stopped with Ctrl-C. A tool that runs a command for its caller, such as github\_token\_mint ROLE -- COMMAND, follows these rules until the command starts, then hands that command its stdout and exit code: if it can't start the command, it prints its JSON object and exits 2. An MCP tool has no stdout or exit code: it returns the same dict, with output\_state, and raises on an error. Tools written before this guide move to it in one coordinated change per CLI, so that callers parsing their output don't break. A caller decides from the exit code and stdout alone, and never searches stderr.
+A tool prints its result on stdout as one JSON object, whose output\_state field names the outcome: the tool's $state (a named result, defined in NN\_glossary), without the $ (for example "merged", "blocked", "error"). The exceptions: --help prints text, and a usage error prints nothing on stdout. Messages for the caller (section 4) go inside that JSON, in a reasons list and a warnings list, with what was and wasn't done, so a caller reads stdout alone. Stderr carries progress and a one-line summary of any failure for people and logs; each line the tool itself writes there starts with its name as listed in tools\_\_list (for example "pull\_request\_merge: "). Argparse's own usage line is exempt. A tool that streams events while it runs, such as nn-gdocs watch, prints each event as it arrives (watch separates entries with a blank line) instead of a single object, and may exit 130 when stopped with Ctrl-C. A tool that runs a command for its caller, such as github\_token\_mint ROLE -- COMMAND, follows these rules until the command starts, then hands that command its stdout and exit code: if it can't start the command, it prints its JSON object and exits 2. An MCP tool has no stdout or exit code: it returns the same dict, with output\_state, and raises on an error. Tools written before this guide move to it in one coordinated change per CLI, so that callers parsing their output don't break. A caller decides from the exit code and stdout alone, and never searches stderr.
 
 The exit code answers one yes-or-no question about the call, the same convention as grep and diff:
 
@@ -34,7 +34,7 @@ Every entry point catches any Exception nothing else caught (Exception, not Base
 
 ## 4. Messages to Agents
 
-An error, a refusal or a warning is usually the agent's only account of what happened (a tool-message-to-agent in [NN Glossary](./glossary.md)). Write it so that a mini-agent who never saw the code does the right thing next:
+An error, a refusal or a warning is usually the agent's only account of what happened (a tool-message-to-agent in [NN\_glossary](./glossary.md)). Write it so that a mini-agent who never saw the code does the right thing next:
 
 1. What happened: name the command, file, branch, PR or value involved.
 2. Why it matters: the rule, or the cause of the error, so the agent can handle a case the message did not foresee.
@@ -59,7 +59,7 @@ Every tool that changes anything outside itself (a doc, a repo, a file another p
 
 ## 6. Guards and Secrets
 
-Add a check, retry or fallback only when the 2-condition guard rule in [NN Glossary](./glossary.md) says to: only when (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #paranoia. Never hide a missing or corrupt input behind a silent default.
+Add a check, retry or fallback only when the 2-condition guard rule in [NN\_glossary](./glossary.md) says to: only when (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #paranoia. Never hide a missing or corrupt input behind a silent default.
 
 Never put a secret on a command line, in an argument list another process can see, in a shell or tmux environment shared with other programs, or in output or logs. Read a token from its file in the process that uses it. To hand it to a child process, put it in that child's own environment (for example GH\_TOKEN in the env argument of subprocess.run or os.execvpe), never in argv or a shared shell or tmux environment. Keep personal email addresses, local paths and private document IDs out of the repo.
 
@@ -73,7 +73,7 @@ Never put a secret on a command line, in an argument list another process can se
 
 ## 8. Before It Merges
 
-Name it by [NN Naming Rules](./naming-rules.md), place it by [NN Directory Structure](./directory-structure.md), run the commands in [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md), add or update its row in [NN Tools List](./tools-list.md), and get it reviewed by [NN Code Review\_\_runbook](./code-review__runbook.md).
+Name it by [naming\_rules](./naming-rules.md), place it by [NN Directory Structure](./directory-structure.md), run the commands in [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md), add or update its row in [tools\_\_list](./tools-list.md), and get it reviewed by [code\_review\_\_runbook](./code-review__runbook.md).
 
 ## 9. Hooks
 
