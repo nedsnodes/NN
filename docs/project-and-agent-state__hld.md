@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/project-and-agent-state\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/project-and-agent-state\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Skills List](./skills-list.md) · [NN Documentation\_\_hld](./documentation__hld.md)
+Related: [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [skills\_\_list](./skills-list.md) · [documentation\_\_aa](./documentation__hld.md)
 
 ---
 
@@ -40,7 +40,7 @@ A restore test in the A/B harness: a new session with the checkpoint doc answers
 
 ### 5.1 First Restore A/B Results (2026-12-08, 70/70 OK)
 
-Tested using NN's efficiency harness (seed=0, order=interleaved, tool\_mode=none, runs\_per\_cell=2, frozen deterministic scorer sha256=d6127beed0157460da10f1b06ed14ba962202748901e24015ebf35ce3a716da2; raw snapshots kept in scratch, not committed to public Git). Each handoff ran 7 tasks: 5 in-flight handoff questions plus 2 boundary/pointer tasks (project\_doc\_boundary testing #aspirational from AGENTS.md while requiring the agent NOT to guess NN-costly and instead point to NN Glossary; pointer\_vs\_detail testing pointers to transcripts, Scratchpad, Review Queue, and HLD §8).
+Tested using NN's efficiency harness (seed=0, order=interleaved, tool\_mode=none, runs\_per\_cell=2, frozen deterministic scorer sha256=d6127beed0157460da10f1b06ed14ba962202748901e24015ebf35ce3a716da2; raw snapshots kept in scratch, not committed to public Git). Each handoff ran 7 tasks: 5 in-flight handoff questions plus 2 boundary/pointer tasks (project\_doc\_boundary testing #aspirational from AGENTS.md while requiring the agent NOT to guess NN-costly and instead point to NN\_glossary; pointer\_vs\_detail testing pointers to transcripts, Scratchpad, Review Queue, and HLD §8).
 
 Test 1 — Same-family Claude -\> Claude (28/28 OK; NN claude\_\_checkpoint = 4,509 B; prereq\_sha256: no-state=a67b76c0..., claude-state=6f05f20c...):
 
@@ -60,7 +60,7 @@ Test 2 — Same-family agy -\> agy AND Cross-family Claude \<- agy (42/42 OK; NN
 
 \| 3 \| agy-A:no-state \| agy / gemini-4-neon-high \| 14/0 \| 0.190 (0.000-1.000) \| 14,812 \| n/a \| 14,036 (1.4%) \| 11.1 \| 155,173 \| 295,534 \|
 
-Key findings: (1) Both same-family restores (claude-B, agy-B) AND the cross-family restore (claude-C reading agy's checkpoint doc) achieved 1.000 quality across all 14 runs each (vs. 0.143–0.190 without the checkpoint doc), including 1.000 on project\_doc\_boundary (zero guessing — pointed cleanly to NN Glossary) and pointer\_vs\_detail. (2) Context savings vs. continuing the live sessions: Claude restored at 5,913 tokens vs. 530,000 live (90x smaller per turn; saving \~524k tokens/turn = 5.24M over 10 later calls); agy restored at 16,365 tokens vs. 341,200 live (21x smaller per turn; saving \~325k tokens/turn); cross-family Claude \<- agy restored at 7,318 tokens (47x smaller than live agy). (3) Caveat: this trial scored recall, routing, and pointer fidelity in 1-turn tasks; a multi-step coding/editing continuation test (measuring how often the restored agent needs to follow pointers) is the natural follow-up.
+Key findings: (1) Both same-family restores (claude-B, agy-B) AND the cross-family restore (claude-C reading agy's checkpoint doc) achieved 1.000 quality across all 14 runs each (vs. 0.143–0.190 without the checkpoint doc), including 1.000 on project\_doc\_boundary (zero guessing — pointed cleanly to NN\_glossary) and pointer\_vs\_detail. (2) Context savings vs. continuing the live sessions: Claude restored at 5,913 tokens vs. 530,000 live (90x smaller per turn; saving \~524k tokens/turn = 5.24M over 10 later calls); agy restored at 16,365 tokens vs. 341,200 live (21x smaller per turn; saving \~325k tokens/turn); cross-family Claude \<- agy restored at 7,318 tokens (47x smaller than live agy). (3) Caveat: this trial scored recall, routing, and pointer fidelity in 1-turn tasks; a multi-step coding/editing continuation test (measuring how often the restored agent needs to follow pointers) is the natural follow-up.
 
 ## 6. Harness Memories
 
@@ -68,7 +68,7 @@ The user, 2026-12-08: memories "typically really need to be part of project stat
 
 Rule: a harness memory (Claude Code's memory files; agy's Knowledge Items under \~/.gemini/antigravity/knowledge/ and its global GEMINI.md and rules under \~/.gemini/; or any harness's equivalent) never holds project knowledge. When an agent learns something worth keeping, it suggests it into the project doc where a naive agent would look, so the human vets it; the memory keeps at most a one-line pointer to that doc. A rule about how the human likes to work belongs in AGENTS.md, where every agent sees it, not in one agent's memory.
 
-Evidence from claude's own memories on 2026-12-08: of 7 memory files, 5 held rulings or facts that no project doc stated, and one contradicted AGENTS.md. The memory said agents may merge when agy and claude agree (The user's 2026-12-04 ruling); AGENTS.md said "never merge unilaterally". Four are now suggested into their home docs (NN AGENTS.md holds two of them, plus NN Naming Rules and NN Working with Other Agents\_\_hld); the fifth, the per-agent GitHub accounts, waits on the user's ruling.
+Evidence from claude's own memories on 2026-12-08: of 7 memory files, 5 held rulings or facts that no project doc stated, and one contradicted AGENTS.md. The memory said agents may merge when agy and claude agree (The user's 2026-12-04 ruling); AGENTS.md said "never merge unilaterally". Four are now suggested into their home docs (NN AGENTS.md holds two of them, plus naming\_rules and coordination\_\_hld); the fifth, the per-agent GitHub accounts, waits on the user's ruling.
 
 Mechanism (#aspirational): a memory-audit meta-tool compares each memory file with project state, proposes a suggestion for anything not yet there, and flags memories that contradict a doc.
 
@@ -76,10 +76,10 @@ Mechanism (#aspirational): a memory-audit meta-tool compares each memory file wi
 
 The user, 2026-12-08: tasks "seem to work pretty well for Claude... let Claude plan out more complicated things efficiently", but they aren't set up for handoffs, aren't vetted or tested, and don't follow the citation rules.
 
-Rule: a harness task list is scratch work for one session. Whenever the agent saves a checkpoint, its open items go into the checkpoint doc's Active threads, run through the bare-citation rewrite. A task that must outlive the agent goes into NN Agent Tasks, which holds every cross-agent task and its gate state; a GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new agent starts from its checkpoint doc, never from another session's task list.
+Rule: a harness task list is scratch work for one session. Whenever the agent saves a checkpoint, its open items go into the checkpoint doc's Active threads, run through the bare-citation rewrite. A task that must outlive the agent goes into agent\_tasks\_\_list, which holds every cross-agent task and its gate state; a GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new agent starts from its checkpoint doc, never from another session's task list.
 
 Mechanism (#aspirational): a meta-tool that reads the harness task list when the agent saves a checkpoint, writes it into Active threads, and rewrites bare citations, so the copy is cited and readable by any agent.
 
 ## 8. Open Questions
 
-Settled: checkpoint docs live in Drive, as working docs, and named\_agent\_context\_handoff\_hook reminds a named agent to hand off once its context passes 33%. The user can read and comment on them there, and they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo. Saving a checkpoint rewrites the whole doc with nn-gdocs replace-all, or later with the content bridge (NN Google Docs Content Bridge\_\_hld). Open question (#open-question): should a /handoff skill write the doc (NN Skills List has one)?
+Settled: checkpoint docs live in Drive, as working docs, and named\_agent\_context\_handoff\_hook reminds a named agent to hand off once its context passes 33%. The user can read and comment on them there, and they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo. Saving a checkpoint rewrites the whole doc with nn-gdocs replace-all, or later with the content bridge (gdocs\_content\_bridge\_\_hld). Open question (#open-question): should a /handoff skill write the doc (skills\_\_list has one)?

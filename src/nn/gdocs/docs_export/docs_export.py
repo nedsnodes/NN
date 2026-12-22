@@ -37,14 +37,18 @@ MANIFEST_REL_PATH = Path("docs/export-manifest.json")
 _TOOL_NAME = "docs_export"
 _SUBPROCESS_TIMEOUT_S = 120.0
 
-DOC_URL_RE = re.compile(r"https?://docs\.google\.com/document/d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
+# A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
+DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
 GOOGLE_REDIRECT_RE = re.compile(r"https://www\.google\.com/url\?[^\s\)\]>]+")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
 INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
-REAL_DRIVE_URL_RE = re.compile(r"docs\.google\.com/document/d/[A-Za-z0-9_-]{10,}")
+# Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
+DRIVE_URL_RE = re.compile(r"https?://(?:docs|drive)\.google\.com/")
+# Whatever the address's form, a run of 15 or more ID characters in it is taken as a Drive ID.
+REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?[A-Za-z0-9_-]{15,}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -211,7 +215,7 @@ def rewrite_links(
     """Rewrite links to exported Google Docs as relative ``.md`` paths; turn links to any other Google Doc into plain text.
 
     A Google Doc is Drive-only when it is listed in ``drive_only_ids`` or has no path in ``doc_export_map`` or
-    ``redirect_map``. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
+    ``redirect_map``. Every other Drive item (an image, folder or sheet) is Drive-only too. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
     A bare Drive URL with no link text is left as is for the export gate to reject.
     When ``unlisted_ids_out`` is given, the ID of each Drive-only doc not listed in ``drive_only_ids`` is added
     to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
@@ -234,7 +238,7 @@ def rewrite_links(
     drive_only_refs: set[str] = set()
     for ref_id, url in ref_defs.items():
         dm = DOC_URL_RE.search(url)
-        if dm and _export_target(dm.group(1)) is None:
+        if (dm and _export_target(dm.group(1)) is None) or (not dm and DRIVE_URL_RE.match(url)):
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
@@ -244,6 +248,8 @@ def rewrite_links(
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
         label, raw_url = m.group(1), _unwrap_google_redirect(m.group(2))
         dm = DOC_URL_RE.search(raw_url)
+        if not dm and DRIVE_URL_RE.match(raw_url):
+            return label + DRIVE_ONLY_SUFFIX
         if not dm:
             return f"[{label}]({raw_url})"
         target = _export_target(dm.group(1))
@@ -400,6 +406,11 @@ def _strip_inline_code(text: str) -> str:
     return INLINE_CODE_RE.sub("", text)
 
 
+def _drive_url_errors(rel: str, text: str) -> list[str]:
+    """Report the line of each Drive URL, never the URL: CI logs are public and it holds a Drive ID."""
+    return [f"REAL DRIVE URL in {rel}:{text.count(chr(10), 0, m.start()) + 1}" for m in REAL_DRIVE_URL_RE.finditer(text)]
+
+
 def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str]:
     errors = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -442,8 +453,7 @@ def verify_export_gate(
         rel = path.relative_to(repo_root).as_posix()
         text = path.read_text(encoding="utf-8")
 
-        for m in REAL_DRIVE_URL_RE.finditer(text):
-            errors.append(f"REAL DRIVE URL in {rel}: {m.group(0)}")
+        errors.extend(_drive_url_errors(rel, text))
         errors.extend(_privacy_errors(rel, text, forbidden))
         for m in SUG_MARKER_RE.finditer(text):
             errors.append(f"SUGGESTION MARKER in {rel}: {m.group(0)}")
@@ -473,8 +483,7 @@ def verify_export_gate(
         errors.append(f"MISSING MANIFEST: {MANIFEST_REL_PATH}")
     else:
         manifest_text = manifest_path.read_text(encoding="utf-8")
-        for m in REAL_DRIVE_URL_RE.finditer(manifest_text):
-            errors.append(f"REAL DRIVE URL in {MANIFEST_REL_PATH}: {m.group(0)}")
+        errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
         try:
             manifest_files = load_manifest(manifest_path)

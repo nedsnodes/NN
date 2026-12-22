@@ -8,9 +8,11 @@
 
 **Repositories:** [nedsnodes/NN](https://github.com/nedsnodes/NN) (main repo) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs) (Google Docs CLI/MCP tool) · [nedsnodes/nedsnodes](https://github.com/nedsnodes/nedsnodes) (obsolete reference repo)
 
-Imagery ideas for the README, GitHub org and Apps: NN Imagery Ideas (Drive only) (proposal, #notes).
+Project Icon. Balloons.PNG (Drive only)
 
 How the doc system works (the doc graph, page titles and headers, statuses, and review tracking): [NN Documentation\_\_hld](./documentation__hld.md). Status and review tags are defined in [NN Tags\_\_glossary](./tags__glossary.md).
+
+The documentation system is intended to be a complete information architecture, designed to be agent friendly, and primarily agent maintained, more code like than a traditional IA. For instance the system should be somewhat recursive, if that overviews may contain sections, which may link to their own overviews, or if narrowly focused, a specific document subtype (other than overviews.
 
 ---
 
@@ -31,8 +33,7 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 | [NN Agents Roster](./named-agents-roster.md) | Mutable roster of long-lived named agents, areas of responsibility, and GitHub identities |
 | [NN Citations](./citations.md) | How to cite GHIs, PRs, commits, files, docs and rulings so a reader can find them in one step |
 | [NN Directory Structure](./directory-structure.md) | Checkout layout (\~/NN, \~/NN-worktrees/), src/nn/\<system\>/\<node\>/ package layout, co-located tests |
-|  |  |
-| [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) | Canonical \_\_\<subtype\> suffixes for Python, meta-tool, and Markdown files |
+| [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) | Canonical \_\_\<subtype\> suffixes for Python, meta-tool, and Markdown files, or anything that can be enhanced with a path scoped rule or by being easily GLOB’d. |
 | [NN Glossary\_\_hld](./glossary__hld.md) | Why and how NN builds its glossaries: single-definition rule, which glossary a term goes in, entry format |
 | [NN Naming Rules](./naming-rules.md) | Global grep/glob-unique naming rules (files, dirs, symbols, branches, PRs, \_\_subtypes, $states, #tags, GHIs) |
 | [NN Tags\_\_glossary](./tags__glossary.md) | Lowercase #kebab-case tag syntax, JSON stripping rules, and core NN 2.0 tags |
@@ -58,11 +59,10 @@ How the doc system works (the doc graph, page titles and headers, statuses, and 
 
 | **Document** | **Summary** |
 | --- | --- |
-| [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) | separation of duties enforced by GitHub, two main GitHub Rulesets, mac-agy, fine-grained PATs, gh auth setup-git |
-| [NN Machine Setup (Mac & ned-box)](./machine-setup.md) | Dual-machine topology (Mac + ned-box), canonical paths, per-worktree .venv/, and bootstrap order |
+| [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) | Which GitHub identity each agent and tool uses, what each may do, the two main rulesets, and where credentials live on each machine |
+| [NN Machine Setup (Mac & ned-box)](./machine-setup.md) | Dual-machine topology (Mac + ned-box), canonical paths, per-worktree .venv/, bootstrap order, what the user chooses first, and Google setup mistakes to avoid |
 | [NN Browser Use\_\_runbook](./browser-use__runbook.md) | How agents use a browser: Brave on the Mac (not the default browser), the Claude extension on Claude Code's account, and sign-ins left to the user |
 | [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) | uv workflow commands, pyproject.toml (--import-mode=importlib), ruff TID251 + CI enforcement; where each kind of test runs (CI, ned-box batch jobs, canaries): [NN Test Systems\_\_hld](./test-systems__hld.md) |
-| [NN Setup Checklist](./setup-checklist.md) | Human-only upfront choices, repo + OAuth/MCP bootstrap flow, and sharp gotchas (links to nedsnodes/nn-gdocs) |
 | [NN Skills List](./skills-list.md) | The /skills NN needs, what each does, and its status |
 | [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) | How to write an NN tool or meta-tool: one entry point, JSON output and exit codes, messages to agents, dry-runs, guards, secrets and tests |
 | [NN Tools List](./tools-list.md) | The programs, hooks and wrappers NN has or needs, with status and owner; the generic meta-tool runner, the meta-tools to build and the pilot that decides: [NN Meta-Tools\_\_hld](./meta-tools__hld.md) |
