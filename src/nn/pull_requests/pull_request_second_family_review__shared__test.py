@@ -106,7 +106,7 @@ def test_a_serious_finding_turns_an_approval_into_request_changes(tool, severity
 def test_dry_run_reviews_but_posts_nothing_and_returns_the_body(tool):
     gh = FakeGh()
     result = review_pull_request_with_second_family(tool, REPO, 7, gh, dry_run=True, review=fake_review())
-    assert (result.output_state, gh.posts) == ("planned", [])
+    assert (result.output_state, result.dry_run, gh.posts) == ("planned", True, [])
     assert result.body and result.body.endswith(f"<!-- {tool.name} sha={HEAD} base=main verdict=approve model={tool.reviewer.model} -->")
 
 

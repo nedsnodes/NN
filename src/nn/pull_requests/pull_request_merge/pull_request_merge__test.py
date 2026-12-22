@@ -18,10 +18,11 @@ HEAD = "a" * 40
 
 def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
     return {
+        "number": 7,
         "state": state,
         "changed_files": 1,
         "draft": draft,
-        "base": {"ref": "main", "sha": "b" * 40},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO}},
         "user": {"login": author},
         "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
     }
@@ -532,6 +533,13 @@ def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
     assert result.output_state == "blocked" and "from another model family" in result.reasons[0] and path in result.reasons[0]
+
+
+def test_an_unmarked_agy_approval_names_the_exact_command_for_the_prs_own_repo():
+    pull = pr()
+    pull["base"]["repo"]["full_name"] = "nedsnodes/nn-gdocs"
+    blockers = find_merge_blockers(pull, [review(BOT, "APPROVED"), review("nn-agy", "APPROVED")], [check()], gate_files=("uv.lock",))
+    assert len(blockers) == 1 and "python -P -m nn.pull_requests.pull_request_agy_review 7 --repo nedsnodes/nn-gdocs" in blockers[0]
 
 
 def test_every_nn_module_the_gate_tools_import_is_a_gate_file():

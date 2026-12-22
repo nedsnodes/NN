@@ -84,6 +84,7 @@ class SecondFamilyReviewResult:
     review_url: str | None = None
     body: str | None = None  # --dry-run only: what would be posted
     reasons: list[str] = field(default_factory=list)
+    dry_run: bool = False
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -156,7 +157,7 @@ def review_pull_request_with_second_family(
     nn_dir: Path = SECOND_FAMILY_REVIEW_NN_DIR,
     timeout_s: float = SECOND_FAMILY_REVIEW_TIMEOUT_S,
 ) -> SecondFamilyReviewResult:
-    result = SecondFamilyReviewResult("error", repo, number)
+    result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
     pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     head = result.head_sha = pr["head"]["sha"]
     base = result.base_ref = pr["base"]["ref"]
@@ -228,7 +229,7 @@ def run_second_family_review_cli(
     tool: SecondFamilyReviewTool, args: argparse.Namespace, build_gh: Callable[[], GhRunner], review: Review = review_pull_request
 ) -> int:
     """Review args.number in args.repo and print the result as JSON. build_gh returns a gh that acts as the tool's login, or raises."""
-    result = SecondFamilyReviewResult("error", args.repo, args.number)
+    result = SecondFamilyReviewResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
         if args.number <= 0:
             raise SecondFamilyReviewError(f"PR number {args.number} is not a positive number")
