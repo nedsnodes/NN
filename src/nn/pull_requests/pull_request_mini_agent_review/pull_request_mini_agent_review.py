@@ -111,7 +111,7 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
 # nn-review1's token is narrowed to the PR's repository and what reviewing needs: read the PR, post the review.
 PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
-HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 

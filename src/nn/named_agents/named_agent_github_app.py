@@ -47,7 +47,7 @@ class NamedAgentGitHubAppError(Exception):
 
 
 def named_agent_github_app_role(name: str, agents_config: Path, app_folder: Path = GITHUB_APP_FOLDER) -> str | None:
-    """NAME's App slug (nn-NAME, or NAME itself when it already starts with nn-) when agents_config switches NAME to it
+    """NAME's App slug (nn-NAME, or NAME itself when it already starts with nn-, with every "_" made "-") when agents_config switches NAME to it
     (agents[NAME].github_app is true); else None. Raises NamedAgentGitHubAppError when it does but the key isn't here."""
     if not agents_config.exists():
         return None
@@ -60,7 +60,8 @@ def named_agent_github_app_role(name: str, agents_config: Path, app_folder: Path
         raise NamedAgentGitHubAppError(f"{agents_config}: agents.{name}.github_app must be true or false, got {switched!r}; fix the file.")
     if not switched:
         return None
-    role = name if name.startswith("nn-") else f"nn-{name}"
+    slug = name.replace("_", "-")  # GitHub allows no underscore in an App slug
+    role = slug if slug.startswith("nn-") else f"nn-{slug}"
     if not ((app_folder / f"{role}.pem").is_file() and (app_folder / f"{role}.json").is_file()):
         raise NamedAgentGitHubAppError(
             f"{agents_config} switches {name} to the GitHub App {role}, but {app_folder} lacks {role}.pem or {role}.json. "

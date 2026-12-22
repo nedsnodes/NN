@@ -367,7 +367,9 @@ def test_validate_answer_accepts_null_line():
     assert validate_pull_request_mini_agent_review_answer({**CHANGES, "findings": [{**CHANGES["findings"][0], "line": None}]}) == []
 
 
-@pytest.mark.parametrize(("branch", "agent"), [("tools-manager/x", "tools-manager"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")])
+@pytest.mark.parametrize(
+    ("branch", "agent"), [("tools-manager/x", "tools-manager"), ("tools_agent/x", "tools_agent"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")]
+)
 def test_author_agent_comes_from_the_branch_prefix(branch, agent):
     assert find_pull_request_author_agent(branch) == agent
 
