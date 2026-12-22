@@ -53,7 +53,9 @@ def main(argv: list[str] | None = None, stdin=sys.stdin, stdout=sys.stdout, stde
         stderr.write(f"{NAMED_AGENT_GIT_CREDENTIAL_TOOL_NAME}: couldn't mint a token for {role}, so git gets no credentials: {error}\n")
         return 1
     except Exception as error:  # noqa: BLE001 - the required top-level catch: one prefixed line, exit 2
-        stderr.write(f"{NAMED_AGENT_GIT_CREDENTIAL_TOOL_NAME}: failed ({type(error).__name__}: {error}), so git gets no credentials; tell agent-ops-manager\n")
+        stderr.write(
+            f"{NAMED_AGENT_GIT_CREDENTIAL_TOOL_NAME}: failed ({type(error).__name__}: {error}), so git gets no credentials; tell agent_systems_manager\n"
+        )
         return 2
     return 0
 

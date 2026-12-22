@@ -65,7 +65,7 @@ def test_sidechain_and_zero_usage_entries_are_skipped(home):
     assert run(home, transcript) == ""
 
 
-@pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent-ops-manager-some-task", "NN-test"])
+@pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent_systems_manager-some-task", "NN-test"])
 def test_outside_named_agent_worktrees_is_silent(home, project_dir):
     folder = home / project_dir
     folder.mkdir(parents=True)

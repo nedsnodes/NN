@@ -250,7 +250,7 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     assert argv[argv.index("--to") + 1] == RECIPIENTS
     assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]
     assert "check whether a fix merged after its last call" in argv[-1]
-    assert "maintenance-manager: forward each to its owner" in argv[-1]
+    assert "maintenance_manager: forward each to its owner" in argv[-1]
     assert "ls | exit 2" in json.loads(paths.known_file.read_text())
 
     code, result = _run(paths, capsys, runner=runner, model=model)
@@ -265,7 +265,7 @@ def test_a_posted_mistake_in_new_wording_stays_quiet_but_a_new_mistake_posts(tmp
     drifted = [("ls ~/c", "Exit code 2 ⏎ ls: cannot open directory"), ("ls ~/d", "Exit code 2 ⏎ ls: cannot open directory")]
     other_home = tmp_path / "next-day"
     later = _home(other_home, drifted)
-    later.home.joinpath(".local/state/nn-agents/maintenance-manager").mkdir(parents=True)
+    later.home.joinpath(".local/state/nn-agents/maintenance_manager").mkdir(parents=True)
     paths.known_file.replace(later.known_file)
     any_repeat = _Model(answer={"output_state": "answered", "repeats": []})
     code, result = _run(later, capsys, runner=runner, model=any_repeat)

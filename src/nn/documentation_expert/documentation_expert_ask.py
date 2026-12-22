@@ -12,7 +12,7 @@ refresh in the background when there are any.
 
 Output is one JSON object on stdout, with answer, citations (each marked verified or not), corpus_commit, stale_files,
 cost_usd and warnings. output_state is "answered" (exit 0), "not_in_docs" (exit 1: the docs don't say),
-"docs_conflict" (exit 1: the docs disagree with themselves; recorded for documentation-manager) or "error" (exit 2:
+"docs_conflict" (exit 1: the docs disagree with themselves; recorded for documentation_manager) or "error" (exit 2:
 no answer; search the docs yourself and carry on).
 """
 
@@ -187,7 +187,7 @@ def ask_documentation_expert(
             fork_transcript.unlink(missing_ok=True)
     if fork_compacted:  # its answer came from a summary of the docs, not the docs
         raise DocumentationExpertError(
-            "Claude Code compacted this ask's fork, so its answer would come from a summary of the docs; tell documentation-manager. " + SEARCH_YOURSELF
+            "Claude Code compacted this ask's fork, so its answer would come from a summary of the docs; tell documentation_manager. " + SEARCH_YOURSELF
         )
     if fork_state != "forked":
         raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}). " + SEARCH_YOURSELF)
@@ -195,7 +195,7 @@ def ask_documentation_expert(
     problem = check_answer_shape(answer)
     if problem:
         raise DocumentationExpertError(
-            f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell documentation-manager. " + SEARCH_YOURSELF
+            f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell documentation_manager. " + SEARCH_YOURSELF
         )
     citations = []
     for citation in answer.get("citations", []):
@@ -209,12 +209,12 @@ def ask_documentation_expert(
     if output_state == "docs_conflict":
         added = record_conflict(paths, question, answer, state["corpus_commit"], now().isoformat(timespec="seconds"))
         output["reasons"].append(
-            f"the docs disagree with themselves; {'recorded in' if added else 'already recorded in'} {paths.conflicts_file} for documentation-manager. "
+            f"the docs disagree with themselves; {'recorded in' if added else 'already recorded in'} {paths.conflicts_file} for documentation_manager. "
             "Follow the answer, which names the version it trusts, and say in your work that the docs conflict."
         )
     elif output_state == "not_in_docs":
         output["reasons"].append(
-            "the docs don't answer this. Find the answer from the code or the owning agent; if it is a rule others will need, ask documentation-manager to add it to the docs."
+            "the docs don't answer this. Find the answer from the code or the owning agent; if it is a rule others will need, ask documentation_manager to add it to the docs."
         )
     latest = find_latest_corpus_commit(paths, DOCUMENTATION_EXPERT_CONFIG, run)
     stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, state["corpus_commit"], latest, run)
@@ -309,7 +309,7 @@ def main(
         _log_ask(paths, output, now, time.monotonic() - started)
         return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = f"unexpected {type(error).__name__}: {error}. {SEARCH_YOURSELF} Tell documentation-manager about this error."
+        reason = f"unexpected {type(error).__name__}: {error}. {SEARCH_YOURSELF} Tell documentation_manager about this error."
         output.update(output_state="error", reasons=[*output["reasons"], reason])
         return print_ask_output(output, f"error: {reason}")
 

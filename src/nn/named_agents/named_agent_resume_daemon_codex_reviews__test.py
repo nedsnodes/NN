@@ -10,7 +10,7 @@ import pytest
 from nn.named_agents import named_agent_resume_daemon_codex_reviews as codex
 from nn.named_agents.named_agent_scratchpad_entries import split_scratchpad_entries
 
-HEADER = "[2026-12-11 13:00 PST — agent-ops-manager → codex]"
+HEADER = "[2026-12-11 13:00 PST — agent_systems_manager → codex]"
 
 
 def entry(body: str, header: str = HEADER) -> Any:
@@ -113,7 +113,7 @@ def test_an_entry_to_codex_queues_each_pr_once_and_others_queue_nothing():
         [
             entry("review PR 151 and PR 151 again"),
             entry("PR 151", header="[2026-12-11 13:01 PST — nn-leader → codex, agy]"),
-            entry("PR 9", header="[2026-12-11 13:02 PST — agy → agent-ops-manager]"),
+            entry("PR 9", header="[2026-12-11 13:02 PST — agy → agent_systems_manager]"),
             entry("PR 9", header="[2026-12-11 13:03 PST — codex-review → codex]"),
             entry("PR 9", header="[2026-12-11 13:04 PST — codex → codex]"),
             entry("PR 9", header="[2026-12-11 13:05 PST — named-agent-resume-daemon → codex]"),
@@ -121,7 +121,7 @@ def test_an_entry_to_codex_queues_each_pr_once_and_others_queue_nothing():
             entry("no number here", header="[2026-12-11 13:07 PST — agy → codex]"),
         ]
     )
-    assert [(r.repo, r.number, r.requester, r.also_notify) for r in harness.queue] == [("nedsnodes/NN", 151, "agent-ops-manager", ["nn-leader"])]
+    assert [(r.repo, r.number, r.requester, r.also_notify) for r in harness.queue] == [("nedsnodes/NN", 151, "agent_systems_manager", ["nn-leader"])]
     assert harness.saves == 1
     assert [e["kind"] for e in harness.events] == ["codex_review_queued", "codex_review_skipped"]
 
@@ -134,7 +134,7 @@ def test_a_final_answer_is_posted_to_the_requester_and_leaves_the_queue(state):
     assert harness.commands == [["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "codex-review", "151", "--repo", "nedsnodes/NN"]]
     assert harness.queue == [] and harness.alerts == []
     ((to, text),) = harness.posts
-    assert to == "agent-ops-manager" and f"nedsnodes/NN PR 151 (asked in {HEADER}): {state}." in text
+    assert to == "agent_systems_manager" and f"nedsnodes/NN PR 151 (asked in {HEADER}): {state}." in text
     if state in ("approve", "request_changes"):
         assert "https://github.com/x/pull/1#r" in text
     else:
@@ -155,7 +155,7 @@ def test_a_retryable_answer_waits_and_retries_then_gives_up_with_an_alert(answer
         harness.run_one(now)
     assert len(harness.commands) == codex.CODEX_REVIEW_MAX_ATTEMPTS and harness.queue == []
     ((to, text),) = harness.posts
-    assert to == "agent-ops-manager" and ": failed." in text and f"gave up after {codex.CODEX_REVIEW_MAX_ATTEMPTS} runs" in text
+    assert to == "agent_systems_manager" and ": failed." in text and f"gave up after {codex.CODEX_REVIEW_MAX_ATTEMPTS} runs" in text
     assert "then run: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review " in text
     assert len(harness.alerts) == 1
 
@@ -164,7 +164,7 @@ def test_every_sender_who_asked_for_the_pr_hears_the_outcome():
     harness = Harness([("approve", 0)])
     harness.reviews.queue_from_entries([entry("PR 1"), entry("PR 1", header="[2026-12-11 13:01 PST — agy → codex]")])
     harness.run_one(1000.0)
-    assert [to for to, _ in harness.posts] == ["agent-ops-manager,agy"]
+    assert [to for to, _ in harness.posts] == ["agent_systems_manager,agy"]
 
 
 def test_a_review_past_the_timeout_is_killed_and_retried():

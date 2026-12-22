@@ -58,7 +58,7 @@ class FakeRunner:
         diff="+x = 1\n",
         fail=(),
         claude_result=None,
-        branch="agent-ops-manager/git-author",
+        branch="agent_systems_manager/git-author",
         checked_out="main",
         passes=None,
     ):
@@ -234,9 +234,9 @@ def test_request_changes_posts_review_and_tells_the_branch_owner(env, capsys):
     assert "`src/nn/x.py:3`: No test for the error path." in runner.posted_body
     assert "event=REQUEST_CHANGES" in next(c for c in runner.calls if FakeRunner.key(c) == "gh-post")
     entry = next(c for c in runner.calls if FakeRunner.key(c) == "entry-post")
-    assert entry[entry.index("--to") + 1] == "agent-ops-manager" and entry[entry.index("--from") + 1] == "code-review-mini-agent"
+    assert entry[entry.index("--to") + 1] == "agent_systems_manager" and entry[entry.index("--from") + 1] == "code-review-mini-agent"
     assert "SCRATCH" in entry and "rerun pull_request_mini_agent_review" in entry[-1]
-    assert out["scratchpad_entry"] == "posted to agent-ops-manager"
+    assert out["scratchpad_entry"] == "posted to agent_systems_manager"
 
 
 def test_no_scratchpad_entry_skips_the_entry_and_reads_no_config(env, capsys):
@@ -248,7 +248,7 @@ def test_no_scratchpad_entry_skips_the_entry_and_reads_no_config(env, capsys):
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and out["output_state"] == "request_changes" and "gh-post" in runner.call_kinds()
     assert "entry-post" not in runner.call_kinds()
-    assert out["scratchpad_entry"] == "skipped (--no-scratchpad-entry): tell agent-ops-manager yourself"
+    assert out["scratchpad_entry"] == "skipped (--no-scratchpad-entry): tell agent_systems_manager yourself"
 
 
 @pytest.mark.parametrize("entry_args", [[], ["--gdocs-account", "claude", "--no-scratchpad-entry"]])
@@ -258,22 +258,22 @@ def test_needs_exactly_one_of_gdocs_account_and_no_scratchpad_entry(env, entry_a
     assert exit_info.value.code == 2
 
 
-@pytest.mark.parametrize("checked_out", ["", "agent-ops-manager/other-task"])
+@pytest.mark.parametrize("checked_out", ["", "agent_systems_manager/other-task"])
 def test_detached_or_other_branch_checkout_still_tells_the_owner(env, capsys, checked_out):
     runner = FakeRunner(answer=CHANGES, checked_out=checked_out)
     code, out = run(env, runner, capsys=capsys)
-    assert code == 1 and "entry-post" in runner.call_kinds() and out["scratchpad_entry"] == "posted to agent-ops-manager"
+    assert code == 1 and "entry-post" in runner.call_kinds() and out["scratchpad_entry"] == "posted to agent_systems_manager"
 
 
 def test_author_running_from_the_pr_branch_gets_no_entry_to_itself(env, capsys):
-    runner = FakeRunner(answer=CHANGES, checked_out="agent-ops-manager/git-author")
+    runner = FakeRunner(answer=CHANGES, checked_out="agent_systems_manager/git-author")
     code, out = run(env, runner, capsys=capsys)
     assert code == 1 and out["output_state"] == "request_changes" and "gh-post" in runner.call_kinds()
     assert "entry-post" not in runner.call_kinds() and out["scratchpad_entry"].startswith("skipped:")
 
 
 def test_author_dry_run_plans_no_entry(env, capsys):
-    code, out = run(env, FakeRunner(checked_out="agent-ops-manager/git-author"), "--dry-run", capsys=capsys)
+    code, out = run(env, FakeRunner(checked_out="agent_systems_manager/git-author"), "--dry-run", capsys=capsys)
     assert code == 0 and any("post no scratchpad entry" in a for a in out["planned_actions"])
 
 
@@ -298,7 +298,7 @@ def marked_review(verdict="request_changes", user=BOT_USER, state="CHANGES_REQUE
 
 def test_a_review_against_another_base_does_not_stop_the_review(env, capsys):
     # A stacked PR retargeted onto main has a new diff, so its head needs a new review.
-    runner = FakeRunner(reviews=[marked_review(base="agent-ops-manager/stack-base")])
+    runner = FakeRunner(reviews=[marked_review(base="agent_systems_manager/stack-base")])
     code, out = run(env, runner, capsys=capsys)
     assert code == 0 and out["output_state"] == "approve" and "gh-post" in runner.call_kinds()
 
@@ -353,7 +353,7 @@ def test_dry_run_runs_no_mini_agent_and_posts_nothing(env, capsys):
 
 def test_scratchpad_failure_is_a_warning_after_posting(env, capsys):
     code, out = run(env, FakeRunner(answer=CHANGES, fail={"entry-post"}), capsys=capsys)
-    assert code == 1 and "tell agent-ops-manager yourself" in out["warnings"][0] and out["scratchpad_entry"] == "failed"
+    assert code == 1 and "tell agent_systems_manager yourself" in out["warnings"][0] and out["scratchpad_entry"] == "failed"
 
 
 def test_log_write_failure_is_a_warning(env, capsys):
@@ -423,9 +423,7 @@ def test_validate_answer_accepts_null_line():
     assert validate_pull_request_mini_agent_review_answer({**CHANGES, "findings": [{**CHANGES["findings"][0], "line": None}]}) == []
 
 
-@pytest.mark.parametrize(
-    ("branch", "agent"), [("tools-manager/x", "tools-manager"), ("tools_agent/x", "tools_agent"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")]
-)
+@pytest.mark.parametrize(("branch", "agent"), [("tools_manager/x", "tools_manager"), ("main-fix", "nn-leader"), ("Bad/x", "nn-leader")])
 def test_author_agent_comes_from_the_branch_prefix(branch, agent):
     assert find_pull_request_author_agent(branch) == agent
 

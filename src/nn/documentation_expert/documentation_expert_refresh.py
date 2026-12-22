@@ -273,7 +273,7 @@ def refresh_documentation_expert(
     if output["action"] == "rebuild" and int(new_state.get("context_tokens") or 0) > DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS:
         output["warnings"].append(
             f"the whole corpus fills {new_state['context_tokens']} tokens, past the {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}-token rebuild line, "
-            "so every changed doc now forces a rebuild; tell documentation-manager"
+            "so every changed doc now forces a rebuild; tell documentation_manager"
         )
     return "refreshed"
 
@@ -352,7 +352,7 @@ def main(
                 return print_refresh_output(output, f"error: {error}")
         return print_refresh_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = f"unexpected {type(error).__name__}: {error}. Run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild once; if it fails the same way, tell documentation-manager."
+        reason = f"unexpected {type(error).__name__}: {error}. Run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild once; if it fails the same way, tell documentation_manager."
         output.update(output_state="error", reasons=[*output["reasons"], reason])
         return print_refresh_output(output, f"error: {reason}")
 

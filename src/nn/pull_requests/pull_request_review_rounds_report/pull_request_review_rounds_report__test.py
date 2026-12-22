@@ -34,7 +34,7 @@ def pr_node(number=1, *, commits=("2026-12-08T09:00:00Z", "2026-12-08T11:00:00Z"
     )
     return {
         "number": number,
-        "headRefName": "tools-manager/x",
+        "headRefName": "tools_manager/x",
         "createdAt": "2026-12-08T10:00:00Z",
         "mergedAt": "2026-12-08T13:30:00Z",
         "author": {"login": "agent-author"},

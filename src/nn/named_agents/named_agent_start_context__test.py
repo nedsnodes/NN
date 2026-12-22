@@ -35,7 +35,7 @@ Second line of that entry.
 [2026-12-09 09:06 PST — trial → nn-leader] My own entry.
 [2026-12-09 09:07 PST — trial-park → nn-leader, trial] A park alert.
 [2026-12-09 09:08 PST — named-agent-resume-daemon → trial] A daemon alert.
-[2026-12-09 09:09 PST — tools-manager → nn-leader] Not for trial.
+[2026-12-09 09:09 PST — tools_manager → nn-leader] Not for trial.
 [2026-12-09 09:10 PST — nn-leader → Trial] Second entry for trial.
 """
 OPENING = "Start up as trial."

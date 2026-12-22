@@ -24,7 +24,7 @@ def _sample_read_doc() -> dict:
         "tab_id": "t.0",
         "text": (
             "# NN Naming Rules\n"
-            "Owner: [-SUGGESTED_DEL:documentation-expert][+SUGGESTED_INS:documentation-manager]\n"
+            "Owner: [-SUGGESTED_DEL:documentation-expert][+SUGGESTED_INS:documentation_manager]\n"
             "See [+SUGGESTED_INS:[NN Home](https://example.com/home) and ]details.\n"
             "Link: [+SUGGESTED_LINK:[Glossary](https://example.com/g)] and [-SUGGESTED_LINK:OldLink].\n"
         ),
