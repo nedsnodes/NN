@@ -1,4 +1,4 @@
-**Index:** [NN Home](./README.md) *(exports to `docs/machine-setup.md` in Git)* · `Owner: nn-setup-manager` · `Status: #live · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN Setup Checklist](./setup-checklist.md) · [NN Browser Use\_\_runbook](./browser-use__runbook.md) · [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Directory Structure](./directory-structure.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md) · [NN Python Tooling & Pre-Tool Hooks](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
+**Index:** [NN\_home](./README.md) *(exports to `docs/machine-setup.md` in Git)* · `Owner: nn-setup-manager` · `Status: #live · #edit` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 · `#last-edit`: 2026-12-22 Related: [browser\_use\_\_runbook](./browser-use__runbook.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [NN Directory Structure](./directory-structure.md) · [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) · [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md) · [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs)
 
 ---
 
@@ -8,8 +8,8 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 
 | **Machine** | **OS** | **Role in NN** | **Named Agents Hosted** |
 | --- | --- | --- | --- |
-| **Mac** | macOS | Human workstation, interactive UI/browser work (Brave; see [NN Browser Use\_\_runbook](./browser-use__runbook.md)), Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | Interactive agy, Claude Code, and Codex sessions (agy is not installed on ned-box; named agent roster is maintained exclusively in NN Agents Roster) |
-| **`ned-box`** | Ubuntu Linux | ned-box is NN's dedicated always-on headless Ubuntu Linux server on the local LAN hosting long-lived named managers, experts, and automated merge/CI workers | `Always-on named managers and experts from NN Agents Roster (plus automated Codex reviewers via ubuntu-codex and approved merges via ned-review-merge)` |
+| **Mac** | macOS | Human workstation, interactive UI/browser work (Brave; see [browser\_use\_\_runbook](./browser-use__runbook.md)), Antigravity IDE (`agy`), Mac-side Claude/Codex reviews | Interactive agy, Claude Code and Codex sessions (NN Agents Roster lists the named agents) |
+| **`ned-box`** | Ubuntu Linux | ned-box is NN's dedicated always-on headless Ubuntu Linux server on the local LAN hosting long-lived named managers, experts, and the review and merge tools | The live named managers and experts in NN Agents Roster. Reviews and merges run as the Unix user `nn-merge-gate` (see [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) §5) |
 
 - **SSH alias prerequisite:** Configure a `Host ned-box` entry in `~/.ssh/config` on the Mac (with key-based auth) so `ssh ned-box` works non-interactively.
 
@@ -18,7 +18,7 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 | **Path** | **Purpose** | **Notes** |
 | --- | --- | --- |
 | `~/.config/nn-gdocs/` | Google Docs OAuth client secret + per-agent token JSONs | `chmod 700` dir, `chmod 600` files; copy securely to `ned-box` (no browser needed on Ubuntu) |
-| `~/.config/nn-github/` | Per-agent fine-grained GitHub PAT files (`<account>.token`) | `chmod 700` dir, `chmod 600` files; injected via `GH_TOKEN` per agent process (see [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)) |
+| `~/.config/nedsnodes/` | GitHub credentials: each App's private key in `github-apps/`, and the family accounts' token files | `chmod 700` dir, `chmod 600` files. Which files each machine needs, and how agents use them: [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) §5 |
 | `$HOME/.local/share/nn-gdocs-venv/` | Dedicated local-disk venv for `nn-gdocs` | Mandatory when `nn-gdocs` checkout lives on an SMB share; invoke via full path `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs"` |
 | `~/NN/` | Clean local-disk `main` checkout of `nedsnodes/NN` | Local disk (NOT SMB), so standard per-worktree `.venv/` inside `~/NN` works cleanly |
 | `~/NN-worktrees/<worktree-name>/` | Permanent local-disk git worktrees for long-lived named agents | Each worktree has its own isolated local-disk `.venv/` so concurrent agents' editable installs never collide |
@@ -31,9 +31,29 @@ NedsNodes (**NN**) runs across two LAN machines connected over SSH and SMB:
 1. **Base tools (both machines):** Install `git`, `gh`, `uv`, Python 3.12+, and the AI CLIs (`agy`, `claude`, `codex`).
 2. **Clone `nedsnodes/NN` on local disk (both machines):**
    1. `git clone https://github.com/nedsnodes/NN.git ~/NN && mkdir -p ~/NN-worktrees`
-   2. Run `gh auth setup-git` once on each machine so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
+   2. Once on each machine, sign `gh` in as the Claude, Codex or Antigravity family account (`gh auth login`), then run `gh auth setup-git` so Git uses `gh auth git-credential` (making `GH_TOKEN` govern both `gh` and `git push` over HTTPS).
 3. **Install & copy `nn-gdocs` credentials:**
-   1. On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
-   2. On `ned-box`, clone `https://github.com/nedsnodes/nn-gdocs.git` to local disk, run `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`, copy `~/.config/nn-gdocs/` over SSH (`0700`/`0600`), and verify with `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status`.
-4. **Provision GitHub agent tokens & verify:** Populate `~/.config/nn-github/<account>.token` (`0600`) and verify per-account identity (`GH_TOKEN=... gh api user --jq .login`) per [NN GitHub Identities & Permissions](./github-identities-and-permissions.md).
-5. **Wire MCP per AI CLI:** Register `nn-gdocs-mcp` (and `approval_mode = "approve"` for Codex read/comment/suggest tools) per [NN Setup Checklist](./setup-checklist.md).
+   1. Once per Google Cloud project, the user in a browser: enable the Google Docs and Drive APIs, publish the External app to In production (unverified), and save one Desktop `client_secret.json` (`0600`). Every click is in [nn-gdocs README step 1](https://github.com/nedsnodes/nn-gdocs#1-one-time-google-cloud-setup-long-lived-tokens-0).
+   2. On Mac, complete the OAuth login flow in [nedsnodes/nn-gdocs](https://github.com/nedsnodes/nn-gdocs#2-install--authenticate-each-agent-once) using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
+   3. On `ned-box`, clone `https://github.com/nedsnodes/nn-gdocs.git` to local disk, run `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`, copy `~/.config/nn-gdocs/` over SSH (`0700`/`0600`), and verify with `"$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status`.
+4. **Provision GitHub agent tokens & verify:** Copy the App keys and token files into `~/.config/nedsnodes/`, then check which identity `gh` acts as. Both are in [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) §5.
+5. **Wire MCP per AI CLI:** Register `nn-gdocs-mcp` in Antigravity, Claude Code and Codex, each with its own `NN_GDOCS_ACCOUNT` (`agy`, `claude` or `codex`) and `NN_GDOCS_DEFAULT_FOLDER`, per [nn-gdocs README step 3](https://github.com/nedsnodes/nn-gdocs#3-wire-into-antigravity-claude-code-and-codex). That step also gives the `approval_mode` lines that headless `codex exec` needs. Then check `gdocs_whoami` and `gdocs_list_folder` in each client.
+
+## 4. What the User Chooses First
+
+An agent can do most of the setup, but it needs these from the user before it starts:
+
+| **Choice** | **What to provide** |
+| --- | --- |
+| Machines | One desktop, or a desktop plus a headless Linux server sharing files over SSH and SMB (§1 is NN's own setup) |
+| GitHub organization and repositories | The main repository (for NN, `nedsnodes/NN`) and the Google Docs tool's (`nedsnodes/nn-gdocs`) |
+| Where docs are published | `docs/` in the main repository, plus `README.md` and `AGENTS.md` at its root |
+| Gmail accounts | One free Gmail account per AI tool (`agy`, `claude`, `codex`), so each comment and suggestion shows which one made it |
+| Shared Drive folder | One folder the user owns, shared with each agent's Gmail account as Editor, or as Commenter to allow only comments and suggestions |
+
+## 5. Google Setup Mistakes to Avoid
+
+- **Don't use a Google Cloud service account for the agents.** Its comments show a robot `iam.gserviceaccount.com` address. A free Gmail account per agent supports suggestions and anchored comments cleanly.
+- **Don't leave the OAuth app in Testing.** Its sign-ins expire after 7 days. After publishing it to In production, run `nn-gdocs auth login` again for each agent, because a sign-in made during Testing still expires.
+- **Leave the App logo blank.** Uploading one starts Google's app verification.
+- **Sharing one `nn-gdocs` config folder shares every sign-in in it.** Any process that can read `~/.config/nn-gdocs/` (or the folder `NN_GDOCS_CONFIG_DIR` names) can act as every agent whose token is there.

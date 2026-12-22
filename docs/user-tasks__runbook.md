@@ -1,14 +1,14 @@
-Index: [NN Home](./README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: NN User Tasks (Drive only) · [NN Runbook Writing\_\_runbook](./runbook-writing__runbook.md) · [NN Google Docs\_\_runbook](./google-docs__runbook.md)
+Related: user\_tasks\_\_list (Drive only) · [runbook\_writing\_\_runbook](./runbook-writing__runbook.md) · [gdocs\_tools\_\_runbook](./google-docs__runbook.md)
 
 ---
 
-NN User Tasks is a digest the user reads when they like, not an approval queue: what agents did, plus the few items that need them. This runbook says how agents keep it, so that they can cold-read it in about two minutes, act on the most important item, and answer in the doc.
+user\_tasks\_\_list is a digest the user reads when they like, not an approval queue: what agents did, plus the few items that need them. This runbook says how agents keep it, so that they can cold-read it in about two minutes, act on the most important item, and answer in the doc.
 
-When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a checkpoint (the end of a round of work, before a compaction, or at half its context window, as in [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md)).
+When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a checkpoint (the end of a round of work, before a compaction, or at half its context window, as in [agent\_reincarnation\_\_runbook](./agent-reincarnation__runbook.md)).
 
-Who does it: nn-leader owns NN User Tasks and is the only agent that edits it, so edits never collide. Other agents send items to nn-leader on the scratchpad (NN AGY-Claude Scratchpad (Drive only), posted with nn-gdocs entry-post), already in the item format below; nn-leader confirms each one there. If nn-leader is offline (reincarnating, for example) and the item blocks work now, the sending agent tells the user directly in its own chat and posts it on the scratchpad for nn-leader to add when it wakes. Owner: nn-leader.
+Who does it: nn-leader owns user\_tasks\_\_list and is the only agent that edits it, so edits never collide. Other agents send items to nn-leader on the scratchpad (NN AGY-Claude Scratchpad (Drive only), posted with nn-gdocs entry-post), already in the item format below; nn-leader confirms each one there. If nn-leader is offline (reincarnating, for example) and the item blocks work now, the sending agent tells the user directly in its own chat and posts it on the scratchpad for nn-leader to add when it wakes. Owner: nn-leader.
 
 Done when: every open item is ready for the user, under its topic, in order of importance, in the item format, with every doc and file it names linked; nothing finished remains; and the review counts come from a live read.
 
@@ -16,9 +16,9 @@ Done when: every open item is ready for the user, under its topic, in order of i
 
 Why: the user thinks in topics, so related items sit together; the most important topic comes first, and within a topic the most important item comes first.
 
-1\. Header: NN User Tasks is a working doc, kept in Drive only and never exported to Git. Its header line is "Index: NN Working Docs · Owner: nn-leader · #edit (Drive only; never exported to Git) · #last-edit: DATE". The user and nn-leader both edit it directly.
+1\. Header: user\_tasks\_\_list is a working doc, kept in Drive only and never exported to Git. Its header line is "Index: working\_docs · Owner: nn-leader · #edit (Drive only; never exported to Git) · #last-edit: DATE". The user and nn-leader both edit it directly.
 
-2\. Top of the doc, two short lines: when it was refreshed (from the system clock) and how the doc is grouped; then "A = Approved. How this doc is kept up to date: NN User Tasks\_\_runbook." (the user's wording, 2026-12-10). Any other words on an Answer line are the user's answer too.
+2\. Top of the doc, two short lines: when it was refreshed (from the system clock) and how the doc is grouped; then "A = Approved. How this doc is kept up to date: user\_tasks\_\_runbook." (the user's wording, 2026-12-10). Any other words on an Answer line are the user's answer too.
 
 3\. Topics as Heading 2, numbered, most important first; keep about five, and add or merge topics as the work changes. Within a topic, order by importance: what blocks the most work first. Items that need care because they're irreversible or touch security go near the top of their topic, never below a long list.
 
@@ -36,7 +36,7 @@ Why: the user reads many items in one sitting; a fixed shape lets them jump stra
 
 3\. Link every doc, PR, issue and repo file it names, by type and title (never a bare number). Any doc to edit, trash or retire is always linked, so nobody searches Drive by title and trashes the wrong one. A command the user runs is given whole, ready to copy.
 
-4\. Every Question and Suggestion names the doc its answer changes ("Records in: NN Naming Rules").
+4\. Every Question and Suggestion names the doc its answer changes ("Records in: naming\_rules").
 
 5\. Optional "By: DATE" for a real deadline, or "After: ITEM TITLE" when it waits on another item.
 
@@ -52,7 +52,7 @@ Why: dense blocks are slow to cold-read; whitespace shows where one item ends.
 
 3\. Plain indented lines instead of tables, so the doc stays editable by text tools.
 
-4\. Paragraph styles can't be written as Markdown. Until NN Tools List's user-tasks formatter exists, nn-leader applies them with a GoogleDocsClient.batch\_update script (updateParagraphStyle and updateTextStyle).
+4\. Paragraph styles can't be written as Markdown. Until tools\_\_list's user-tasks formatter exists, nn-leader applies them with a GoogleDocsClient.batch\_update script (updateParagraphStyle and updateTextStyle).
 
 ## 4. Answers
 
@@ -70,11 +70,11 @@ Why: dense blocks are slow to cold-read; whitespace shows where one item ends.
 
 3\. Tell the user in nn-leader's chat, in one line, which items are new, until the watcher on their edits is running; after that the doc alone is enough.
 
-4\. Refresh at each checkpoint: recount Docs to Review from a live read (by script, never by hand; until NN Tools List's recount tool exists, nn-leader runs a GoogleDocsClient script over the NN folder), delete finished items, re-order, check every item against §2, update the refresh line from the system clock, and re-apply the formatting.
+4\. Refresh at each checkpoint: recount Docs to Review from a live read (by script, never by hand; until tools\_\_list's recount tool exists, nn-leader runs a GoogleDocsClient script over the NN folder), delete finished items, re-order, check every item against §2, update the refresh line from the system clock, and re-apply the formatting.
 
 ## 6. Gotchas
 
-Never full-replace NN User Tasks once it exists: a full replace orphans comments and overwrites anything the user typed, and nn-gdocs' sole-editor check can't be trusted to stop it, because Drive merges revisions and hides recent edits by others (on 2026-12-08 this lost a batch of their answers). Make targeted edits (edit-replace, edit-insert) with the revision ID from your last read, and if the revision changed, re-read before editing.
+Never full-replace user\_tasks\_\_list once it exists: a full replace orphans comments and overwrites anything the user typed, and nn-gdocs' sole-editor check can't be trusted to stop it, because Drive merges revisions and hides recent edits by others (on 2026-12-08 this lost a batch of their answers). Make targeted edits (edit-replace, edit-insert) with the revision ID from your last read, and if the revision changed, re-read before editing.
 
 Counts drift within hours, and a stale count sends the user into a doc for nothing. Recount at every refresh.
 
@@ -84,4 +84,4 @@ The user's answers are chat-like and can be personal: when one becomes a rule in
 
 ## 7. Changing This Runbook
 
-Changes are reviewed by every active agent from at least two model families, plus a Fable reviewer, keeping an odd number of reviewers. Each lists questions, concerns and suggestions; nn-leader tallies them and applies every point a majority agrees on, even when nn-leader voted against it; the rest go to the user as Questions in NN User Tasks.
+Changes are reviewed by every active agent from at least two model families, plus a Fable reviewer, keeping an odd number of reviewers. Each lists questions, concerns and suggestions; nn-leader tallies them and applies every point a majority agrees on, even when nn-leader voted against it; the rest go to the user as Questions in user\_tasks\_\_list.

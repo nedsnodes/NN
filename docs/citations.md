@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Glossary](./glossary.md) · [NN Tags\_\_glossary](./tags__glossary.md) · [NN Naming Rules](./naming-rules.md)
+Related: [NN\_glossary](./glossary.md) · [tags\_\_glossary](./tags__glossary.md) · [naming\_rules](./naming-rules.md)
 
 ---
 
@@ -15,10 +15,10 @@ Write the citation-type, then the item's title or name, and make it a clickable 
 | **Citation-type** | **Write it as** | **Example** |
 | --- | --- | --- |
 | commit | commit + short hash + subject line | commit b2caf54 "Tighten Git and GitHub multi-agent anti-collision rules in AGENTS.md" |
-| definition | the term, linked to its glossary | NN-costly in [NN Glossary](./glossary.md) |
+| definition | the term, linked to its glossary | NN-costly in [NN\_glossary](./glossary.md) |
 | file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | docs/naming-rules.md › Word order: "verb first" |
 | GHI | GHI + linked title | GHI \<linked issue title\> |
-| Google Doc | linked doc title › section heading | [NN Goals](./goals.md) › NN Principles |
+| Google Doc | linked doc title › section heading | [NN Goals](./goals.md) › NN\_principles |
 | PR | PR + linked title | PR \<linked PR title\> |
 | session | agent handle + session ID + turn, until session-snapshots exist | #open-question |
 | skill | the skill name with its leading slash | /cold-read |

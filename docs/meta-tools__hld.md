@@ -1,25 +1,25 @@
-Index: [NN Home](./README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Tools List](./tools-list.md) · [NN Glossary](./glossary.md) · [NN Tool Writing\_\_runbook](./tool-writing__runbook.md) · [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Experiments\_\_hld](./experiments__hld.md) · [NN Agent Tasks\_\_hld](./agent-tasks__hld.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md)
+Related: [tools\_\_list](./tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](./glossary.md) · [tool\_writing\_\_runbook](./tool-writing__runbook.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](./experiments__hld.md) · [agent\_tasks\_\_hld](./agent-tasks__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · meta\_tools\_\_aa (Drive only)
 
 ---
 
 Why (user, 2026-12-08): "The more focused the agent is, the smaller its context. Not only is it faster and cheaper, but it also does a better job because it seems like the extraneous factors or the interruptions is what kind of messes up judgment and makes mistakes more likely ... by moving things from prompts to stronger tools and simpler prompts or no prompts at all, it's just a improvement of everything: speed, efficiency, safety, testability, context size. It's a huge win."
 
-Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (NN Tool Writing\_\_runbook) and how experiments run (NN Experiments\_\_hld). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [NN Meta-Tool Plans\_\_hld](./meta-tool-plans__hld.md).
+Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (tool\_writing\_\_runbook) and how experiments run (benchmark\_systems\_\_aa). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [meta\_tool\_plans\_\_hld](./meta-tool-plans__hld.md).
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN Glossary](./glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN\_glossary](./glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
 
 The user's design (2026-12-08): one generic meta-tool framework, plus project-specific meta-tools.
 
 - The framework is a runner. It is fed a sequence of parts and runs them.
-- Each project meta-tool is a recipe for that runner.
+- Each project meta-tool is a list of steps, saved as data, that the runner runs.
 - A simple chain is a pipe: each step's output feeds the next.
 - A chain with branches or judgment is a small state machine.
 
-Tools and meta-tools are peer pages. [NN Tools List](./tools-list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
+Tools and meta-tools are peer pages. [tools\_\_list](./tools-list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
 
 Why a meta-tool saves money: every agent turn re-reads the agent's whole context. A real NN Opus tool turn re-reads 165K to 229K cached tokens and costs $0.127 to $0.158 (median and mean, NN transcripts 2026-12-03 to 12-09). A meta-tool removes the calling agent's turns between steps. Its own judgment steps run on a small model with a small context, at about $0.0005 each.
 
@@ -39,7 +39,7 @@ Savings scale with spend. If NN's daily spend grows, the dollar figure grows wit
 
 These figures exclude two things that other tools already capture:
 
-- Moving review subagents to cheaper models is mini-agent work ([NN Mini-Agent\_\_hld](./mini-agent__hld.md)), not meta-tool work.
+- Moving review subagents to cheaper models is mini-agent work ([mini\_agents\_\_hld](./mini-agent__hld.md)), not meta-tool work.
 - Old-fleet plumbing that NN replaced (idle sweeps, Yield polling) is gone already.
 
 ### 2.1 Evidence Against
@@ -49,7 +49,7 @@ These figures exclude two things that other tools already capture:
 - Margins are thin. Each removed turn saves $0.127 to $0.158 at NN. A meta-tool whose failure forces the calling agent to redo the work by hand loses money on that run.
 - Agents already chain shell commands. 84% of Bash calls were already compound commands. A meta-tool must cross tool boundaries, hide large outputs, or hold judgment or error handling to earn its keep.
 - A blind calling agent re-reads anyway. If a meta-tool drops a detail, the calling agent re-reads the raw files, and the saving is lost. Every result must name what it ran and where the raw output is.
-- A batch edit path has already failed once. In NN Experiments\_\_hld §4.1, editing through the Content Bridge cost more than plain nn-gdocs MCP calls and failed the 25% promotion bar. That test used mini-agents with small contexts, where a removed turn is cheap. A meta-tool must win where turns are expensive: in warm agents with large contexts.
+- A batch edit path has already failed once. In benchmark\_systems\_\_aa §4.1, editing through the Content Bridge cost more than plain nn-gdocs MCP calls and failed the 25% promotion bar. That test used mini-agents with small contexts, where a removed turn is cheap. A meta-tool must win where turns are expensive: in warm agents with large contexts.
 
 ## 3. What the Runner Must Do (#aspirational)
 
@@ -79,7 +79,7 @@ So the one runner needs:
 9. One return shape: ok with the answer, or problem with its kind, the failing step and its last output. Never report an empty or null value as success.
 10. A trace of every step on disk, so the calling agent can drill in without re-running.
 
-Recipes live on disk, not as separate MCP tools. One runner adds one tool schema to every agent. Twenty bespoke tools would add their schemas to every turn of every agent.
+Meta-tools built on the runner live on disk as data, not as separate MCP tools. One runner adds one tool schema to every agent. Twenty bespoke tools would add their schemas to every turn of every agent.
 
 ## 4. Ranked Candidates
 
@@ -135,15 +135,15 @@ Result:
 | Code Mode | One-off batching inside an interactive named agent | No code; experimental; hooks and resume limits |
 | Dynamic workflows | Chains that are mostly judgment | Every step is a paid agent |
 | Skills | Instructions plus scripts | The agent still steps through turn by turn |
-| Own runner plus recipes | Repeated, mostly mechanical chains with small judgment | The runner's and recipes' lines to maintain |
+| Own runner plus meta-tools | Repeated, mostly mechanical chains with small judgment | The lines of the runner and its meta-tools to maintain |
 
-Adopt Code Mode where it works, and build only what it cannot do: saved, tested recipes that headless and mini-agent callers can run. The pilot measures both.
+Adopt Code Mode where it works, and build only what it cannot do: saved, tested meta-tools that headless and mini-agent callers can run. The pilot measures both.
 
 ## 7. The gdocs Meta-Tool: change-list-apply
 
 The first meta-tool is the gdocs change-list applier, built in nn-gdocs as the change-list-apply CLI subcommand and the gdocs\_change\_list\_apply MCP tool (nn-gdocs PR 30). It is NN's largest candidate. It is plain code on top of nn-gdocs, not on a general runner, and it has no mini-agent step yet. Build the runner only when a second meta-tool needs one. The user, 2026-12-08: "agents would produce together a change list ... edit decision list or just change list, and it would have a list of comments and where they go, suggestions and where they go, edits and where they go ... and then the tool would just insert the changes in bulk, and then you'd probably have to check it".
 
-Its A/B is the queued "Meta tool vs. single calls" row in NN Experiments\_\_hld §4.
+Its A/B is the queued "Meta tool vs. single calls" row in benchmark\_systems\_\_aa §4.
 
 The change list is a JSON list. Each change is one of: {"op": "replace", "find": T, "text": NEW, "occurrence": N} (NEW "" deletes; occurrence is optional); {"op": "insert\_after", "find": T, "text": NEW}; {"op": "append", "text": NEW}; {"op": "comment", "find": T, "text": COMMENT}; {"op": "reply", "comment\_id" or "suggestion\_id": ID, "text": REPLY, "resolve": true}; {"op": "table\_row\_insert", "find": TEXT\_IN\_A\_ROW, "cells": \[CELL, ...\], "occurrence": N} (a new row below that row); {"op": "table\_cell\_set", "row\_key": FIRST\_CELL, "column": HEADER, "text": NEW, "expect": OLD} (one cell, by row and column; with expect, it writes only if the cell still holds OLD). A change may name its own "doc". Changes are grouped into one write per doc. For each doc, in one call:
 
@@ -160,15 +160,15 @@ Arms, all on disposable copies of real docs:
 - B: change-list-apply (MCP gdocs\_change\_list\_apply).
 - C: Code Mode, if it starts on this account.
 
-Realistic conditions (NN Experiments\_\_hld §3): run arms A and B on forks of a warm agent that already carries a large, real context. Arm C cannot fork a warm session, so it starts fresh with the same context loaded.
+Realistic conditions (benchmark\_systems\_\_aa §3): run arms A and B on forks of a warm agent that already carries a large, real context. Arm C cannot fork a warm session, so it starts fresh with the same context loaded.
 
-Measure, with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py): cost in dollars, wall time, failures (rubric accuracy, misplaced or stacked edits, problems returned), calling-agent turns and cache-read tokens. Reuse the three tasks from NN Experiments\_\_hld §4.1. Cap the run at about $10 and 30 minutes.
+Measure, with the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py): cost in dollars, wall time, failures (rubric accuracy, misplaced or stacked edits, problems returned), calling-agent turns and cache-read tokens. Reuse the three tasks from benchmark\_systems\_\_aa §4.1. Cap the run at about $10 and 30 minutes.
 
 Promotion bar: at least 25% lower cost than arm A with no loss of accuracy (the same bar as §4.1), and a measured cost-benefit ratio of at least 3.
 
 ### 7.1 Pilot Cost-Benefit
 
-In the NN Agent Tasks\_\_hld format, averaged over the project's 1,000 days, at projected volume (user, 2026-12-08: "we've got thousands of PRs coming up in the next 1,000 days. Probably maybe even 20,000 PRs. And so many edits. It seems like we're constantly hammering GDocs, so we really want to make that efficient."). agy projects $650 to $800/day of NN spend, about 14 to 17 times today's $46/day.
+In the agent\_tasks\_\_hld format, averaged over the project's 1,000 days, at projected volume (user, 2026-12-08: "we've got thousands of PRs coming up in the next 1,000 days. Probably maybe even 20,000 PRs. And so many edits. It seems like we're constantly hammering GDocs, so we really want to make that efficient."). agy projects $650 to $800/day of NN spend, about 14 to 17 times today's $46/day.
 
 Benefit: about $12 to $34/day (60% capture of a $20 to $56/day ceiling: 3 to 7% of projected spend) · Cost: about $2.5 to $11/day (about 150 lines of code and tests at about $0.005 per line per day, about $0.75/day; plus redo after failures, about 210 to 260 uses/day at about $0.4 per manual redo, which is $1.7 to $10/day at a 2 to 10% failure rate; plus mini-agent calls and the A/B run at under $0.05/day) · Ratio: about 5 to 12 at 2% failures, 2.3 to 5.6 at 5%, 1.3 to 3 at 10%.
 
@@ -183,4 +183,4 @@ The A/B (about $10 once, about $0.01/day) no longer decides whether to build. It
 
 - #live: nn-gdocs and its MCP tools; mini\_agent\_start (src/nn/mini\_agents/mini\_agent\_start); the A/B harness (src/nn/efficiency/); pull\_request\_merge (plain code, no model).
 - #live on main: bare\_citation\_rewrite, a meta-tool node (src/nn/citations/).
-- #live: change-list-apply and gdocs\_change\_list\_apply (nn-gdocs PR 30, merged 2026-12-08). #aspirational: the generic runner, its recipes, and the A/B.
+- #live: change-list-apply and gdocs\_change\_list\_apply (nn-gdocs PR 30, merged 2026-12-08). #aspirational: the generic runner, the meta-tools built on it, and the A/B.

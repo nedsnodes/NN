@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) (this doc exports to docs/meta-tool-plans\_\_hld.md) · Parent: [NN Meta-Tools\_\_hld](./meta-tools__hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/meta-tool-plans\_\_hld.md) · Parent: [meta\_tools\_\_hld](./meta-tools__hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
 ---
 
@@ -8,7 +8,7 @@ Scope: how an agent comes to use a meta-tool at the moment of need. Mining scrip
 
 The user's hypothesis: prime agents to write an action list before multi-step work, shaped like a small state machine, and run that list as the meta-tool. The logs support part of it.
 
-- Supported: a plan written for one task fits better than a mined recipe. Chain shapes do not repeat: 6,245 occurred once, and the top 34 hold 33% of chain cost.
+- Supported: a plan written for one task fits better than a meta-tool built from mined chains. Chain shapes do not repeat: 6,245 occurred once, and the top 34 hold 33% of chain cost.
 - Supported: for read-only steps a plan pays even when usually wrong.
 - Limited: only 30% of later steps used arguments the agent already held.
 - Untested by old logs: whether agents plan well. Their task lists were work queues, and thinking text is 99% redacted.
@@ -19,9 +19,9 @@ So: start sequences from code, teach one batching rule, and keep agent-written p
 
 ## 2. Plan Format
 
-A plan is a JSON list of typed steps. A saved plan is a recipe. Runner features: NN Meta-Tools\_\_hld §3; version 1 needs only items 1 to 3, for-each, 7, 9 and 10. The example writes the start checks as a plan; NN ships them as plain code.
+A plan is a JSON list of typed steps. A saved, tested plan is a meta-tool. Runner features: meta\_tools\_\_hld §3; version 1 needs only items 1 to 3, for-each, 7, 9 and 10. The example writes the start checks as a plan; NN ships them as plain code.
 
-`{"recipe": "named-agent-start-checks",`
+`{"meta_tool": "named-agent-start-checks",`
 
 `"inputs": ["agent", "gh_login", "agents_folder"],`
 
@@ -57,15 +57,15 @@ Break-even: a read-only chain of 2 to 4 steps pays when each step goes as planne
 
 Three triggers, in order of trust:
 
-1. Code starts the sequence. The start preload is the shipped case, as plain code with no runner. A pre-tool hook is another: DIC (Detect-Instruct-Correct, NN Glossary). The agent chooses nothing.
+1. Code starts the sequence. The start preload is the shipped case, as plain code with no runner. A pre-tool hook is another: DIC (Detect-Instruct-Correct, NN\_glossary). The agent chooses nothing.
 2. A prompt rule, best placed where it applies: "If you already know the next steps' arguments, send them in one turn. If they only read, send them even when unsure. Put writes last, behind a guard."
-3. A saved recipe picked by name. Each always-loaded 100-token recipe line costs $0.05/day now, $0.25/day at projected volume.
+3. A saved meta-tool picked by name. Each always-loaded 100-token meta-tool line costs $0.05/day now, $0.25/day at projected volume.
 
-Unlike Code Mode (NN Meta-Tools\_\_hld §6), a plan is data, not fresh JavaScript: it runs headless, is saved unchanged as a recipe, and can do only what its step types allow.
+Unlike Code Mode (meta\_tools\_\_hld §6), a plan is data, not fresh JavaScript: it runs headless, is saved unchanged as a meta-tool, and can do only what its step types allow.
 
 ## 4. How a Plan Executes
 
-The runner runs the steps in order, in one call, and stops at the first guard that fires or the first error. It returns ok with the named outputs, or a problem: {kind, step, last output, trace path}. Kinds: NN Meta-Tools\_\_hld §3 item 7.
+The runner runs the steps in order, in one call, and stops at the first guard that fires or the first error. It returns ok with the named outputs, or a problem: {kind, step, last output, trace path}. Kinds: meta\_tools\_\_hld §3 item 7.
 
 - A for-each step applies the items it can and returns the rest. The calling agent continues by hand from the failed step.
 - The trace marks each finished step done, so nothing is written twice.
@@ -124,7 +124,7 @@ Next, the change-list hook: $0.7 to $1.5/day now against about $0.6/day (60 line
 - No runner yet: no measured sequence needs one.
 - No plan compiler and no standing trace miner.
 - No parallel steps, until loops, retries, or plan approval step in version 1.
-- No recipe for exploration, or for writes without a guard.
+- No meta-tool for exploration, or for writes without a guard.
 
 ## 8. Open Questions for the User
 

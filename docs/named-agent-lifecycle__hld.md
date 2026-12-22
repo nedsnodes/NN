@@ -1,6 +1,6 @@
 # NN Named Agent Lifecycle\_\_hld
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agent-lifecycle__hld.md`)* · **Owner:** `agent-ops-manager` · `Status: #aspirational · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agent-lifecycle__hld.md`)* · **Owner:** `agent-ops-manager` · `Status: #aspirational · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)
 
 ---
 
@@ -82,13 +82,13 @@ Open question (#open-question): how do start, park and resume work on agy and co
 - **Worktree folder derivation:** Every named agent's permanent worktree folder at `~/NN-worktrees/<agent-name>`
 - **Helper agent numbering:** When additional helper agents share an area of responsibility, add a dash and a number after the name (for example code-review-manager-2).
 - **Per-task topic branch inside permanent worktree:** Each task starts a new topic branch from `origin/main` inside the agent's permanent worktree (never commit directly on `main`, and no need to create a throwaway worktree per task).
-- **Isolation:** Each permanent worktree keeps its own local-disk `.venv/` and its own injected `GH_TOKEN` identity (see [NN Machine Setup (Mac & ned-box)](./machine-setup.md) and [NN GitHub Identities & Permissions](./github-identities-and-permissions.md)).
+- **Isolation:** Each permanent worktree keeps its own local-disk `.venv/` and its own injected `GH_TOKEN` identity (see [NN Machine Setup (Mac & ned-box)](./machine-setup.md) and [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)).
 
 ## How to Create a Named Agent
 
 Tested 2026-12-08 by agy with a throwaway agent (nn-trial on claude): it started in 18 seconds for $0.12 and posted its hello. The fixes from that run are folded in below.
 
-Inputs: AGENT-NAME (its row in NN Agents Roster); HARNESS (claude, agy or codex); GITHUB-ACCOUNT for that harness (NN GitHub Identities & Permissions §4: mac-claude for claude, ubuntu-claude for agy, mac-codex for codex); FOLDER-ID (the shared NN Drive folder) and SCRATCHPAD-ID (NN AGY-Claude Scratchpad), both listed on NN Working Docs. The Google Docs account is the harness name. Below, NN-GDOCS means \~/.local/share/nn-gdocs-venv/bin/nn-gdocs, since nn-gdocs isn't on PATH.
+Inputs: AGENT-NAME (its row in NN Agents Roster); HARNESS (claude, agy or codex); GITHUB-ACCOUNT for that harness (github\_accounts\_and\_tokens\_\_hld §3: nn-claude for claude, nn-agy for agy, nn-codex for codex); FOLDER-ID (the shared NN Drive folder) and SCRATCHPAD-ID (NN AGY-Claude Scratchpad), both listed on NN Working Docs. The Google Docs account is the harness name. Below, NN-GDOCS means \~/.local/share/nn-gdocs-venv/bin/nn-gdocs, since nn-gdocs isn't on PATH.
 
 1\. Roster: check that AGENT-NAME has a row in NN Agents Roster. If not, add the row directly.
 
@@ -118,7 +118,7 @@ Identity notes: GH\_TOKEN controls git push only because \~/.gitconfig routes gi
 
 ### Harness-Specific Steps
 
-Claude: run uv run --project \~/NN python -m nn.named\_agents.named\_agent\_start AGENT-NAME GITHUB-ACCOUNT (both required; the module is src/nn/named\_agents/named\_agent\_start.py in NN, and \~/NN must be current with git -C \~/NN pull --ff-only). Nobody types anything: the launcher starts a detached tmux session named AGENT-NAME in \~/NN-worktrees/AGENT-NAME, reads GH\_TOKEN from the account's token file, marks the folder trusted in \~/.claude.json and sets IS\_DEMO=1 so no trust or onboarding screen blocks the start, and runs claude --remote-control=AGENT-NAME --name=AGENT-NAME --remote-control-session-name-prefix=AGENT-NAME --append-system-prompt-file \~/.config/nn-agents/AGENT-NAME\_\_instructions.md "Start up as AGENT-NAME." The first prompt is claude's last positional argument, followed by a line saying the user did not type it (the method old nedsnodes used). Watch with tmux attach -t AGENT-NAME (detach with Ctrl-b d), or open AGENT-NAME in claude.ai Remote Control. Tested 2026-12-08 with nn-trial: started with no screens, logged in as mac-claude, answered its first prompt in 4 seconds. The instructions file becomes a stable, cached prefix. Inside the session, the watcher runs as a background monitor.
+Claude: run uv run --project \~/NN python -m nn.named\_agents.named\_agent\_start AGENT-NAME GITHUB-ACCOUNT (both required; the module is src/nn/named\_agents/named\_agent\_start.py in NN, and \~/NN must be current with git -C \~/NN pull --ff-only). Nobody types anything: the launcher starts a detached tmux session named AGENT-NAME in \~/NN-worktrees/AGENT-NAME, reads GH\_TOKEN from the account's token file, marks the folder trusted in \~/.claude.json and sets IS\_DEMO=1 so no trust or onboarding screen blocks the start, moves the worktree to origin/main if it is detached, clean and has no commit main lacks, and runs claude --remote-control=AGENT-NAME --name=AGENT-NAME --remote-control-session-name-prefix=AGENT-NAME --append-system-prompt-file \~/.config/nn-agents/AGENT-NAME\_\_instructions.md "Start up as AGENT-NAME." The first prompt is claude's last positional argument, followed by a line saying the user did not type it (the method old nedsnodes used). Watch with tmux attach -t AGENT-NAME (detach with Ctrl-b d), or open AGENT-NAME in claude.ai Remote Control. Tested 2026-12-08 with nn-trial: started with no screens, logged in as mac-claude, answered its first prompt in 4 seconds. The instructions file becomes a stable, cached prefix. Inside the session, the watcher runs as a background monitor.
 
 agy: to be written with agy (#open-question): how to name the session, load the instructions file, set GH\_TOKEN, and run the watcher (watch --once in a loop).
 
@@ -126,7 +126,7 @@ Codex: codex has no session on ned-box to wake. Instead, with "codex\_review": t
 
 Watching agents in iTerm2 on the Mac: every interactive named agent runs in its own tmux session named for it (Mac agents in the Mac's tmux, ned-box agents in ned-box's). The launchd job com.nedsnodes.nn-follow-agent-tabs runs \~/.local/bin/nn-follow-agent-tabs every 10 seconds. It opens one iTerm2 tab per agent session as it starts, attached with tmux attach -t =AGENT-NAME (over ssh -t ned-box for ned-box agents). When an agent parks or hands off, its session ends, the attach exits, and iTerm2 closes the tab. Each start opens a tab only once (\~/.local/state/nn-agents/agent-tabs-opened.txt), so a tab you close stays closed until that agent starts again. The tabs are live terminals: typing in one types to that agent. Only interactive agents appear: parked agents have no session, and claude -p mini-agents and documentation-expert asks run without tmux. agy runs in Antigravity, not tmux. Check that it's running with launchctl print gui/$(id -u)/com.nedsnodes.nn-follow-agent-tabs; errors go to \~/.local/state/nn-agents/nn-follow-agent-tabs.log. To restart it: launchctl kickstart -k gui/$(id -u)/com.nedsnodes.nn-follow-agent-tabs. To reopen a tab you closed: open iTerm2 and run tmux attach -t =AGENT-NAME, or ssh -t ned-box 'tmux attach -t =AGENT-NAME'. iTerm2 must be running; the job skips a pass when it isn't.
 
-This page pulls together: NN Agents Roster (who exists), NN Agent Instructions (where instructions belong), NN Project and Agent State\_\_hld (the agent-state doc and restoring an agent), NN GitHub Identities & Permissions §4 (which account each harness uses), and NN Peer Agents\_\_hld and NN Mini-Agent\_\_hld (how agents work together).
+This page pulls together: NN Agents Roster (who exists), NN Agent Instructions (where instructions belong), NN Project and Agent State\_\_hld (the agent-state doc and restoring an agent), github\_accounts\_and\_tokens\_\_hld §3 (which account each harness uses), and NN Peer Agents\_\_hld and NN Mini-Agent\_\_hld (how agents work together).
 
 ## Planned Lifecycle Topics (To Flesh Out `When Promoted to #aspirational or #live`)
 
