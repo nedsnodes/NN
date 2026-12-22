@@ -1,6 +1,6 @@
-Index: [NN Home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Google Docs\_\_runbook](./google-docs__runbook.md) · [NN Token and Context Efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [NN Documentation\_\_hld](./documentation__hld.md)
+Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [documentation\_\_aa](./documentation__hld.md)
 
 ---
 
@@ -10,7 +10,7 @@ Scope: a tool (or meta-tool node) that separates what a Google Doc says from how
 
 The user, 2026-12-08: agents "only need to know the content, like if they were reading an MD file. They don't need to know the weird formatty stuff of GDocs." Reading and writing each have a thinking part and a mechanical part; today agents do both.
 
-What the mechanical part cost us in one day: suggestion markers mixed into the text; anchors that must be unique and can't span a suggestion; one tool call per edit; adjacent suggestions merging into one; inserted text picking up a neighbor's link; no API for horizontal lines; comments that can't anchor inside a suggested deletion; and full reads over Claude Code's tool-result size cap (see NN Google Docs\_\_runbook › Gotchas and NN Token and Context Efficiency\_\_hld §8.5).
+What the mechanical part cost us in one day: suggestion markers mixed into the text; anchors that must be unique and can't span a suggestion; one tool call per edit; adjacent suggestions merging into one; inserted text picking up a neighbor's link; no API for horizontal lines; comments that can't anchor inside a suggested deletion; and full reads over Claude Code's tool-result size cap (see gdocs\_tools\_\_runbook › Gotchas and efficiency\_\_hld §8.5).
 
 ## 2. Design
 
@@ -20,7 +20,7 @@ Write: the agent edits the working copy with ordinary file tools. To comment or 
 
 Mechanical steps are code. A prompt runs only when code can't map a change (for example a moved paragraph or an edited table), and returns $needs\_human when it can't decide either.
 
-Change lists instead of a working copy (2026-12-08). For most edits, agents now skip the working copy and send a change list to nn-gdocs change-list-apply (MCP gdocs\_change\_list\_apply). A change list is a JSON list of replace, insert\_after, append, comment and reply changes, each anchored on exact text and optionally naming its own doc. The tool reads each doc once, refuses the changes it can't place safely (a missing anchor, a repeated one, one on a pending suggestion, or one overlapping another change), and applies the rest in one batchUpdate pinned to the read's revision. It then re-reads to confirm, and returns each edited paragraph. The format and the tool's design are in NN Meta-Tools\_\_hld §7. It keeps three things from this design: the base revision pin, the refusal of edits on pending suggestions, and the mode taken from the doc's tag. It drops the Markdown working copy, the word diff and the three-way merge, which cost more than plain MCP calls in the §4.1 A/B. The bridge stays for large prose rewrites, where writing a whole section beats listing its edits.
+Change lists instead of a working copy (2026-12-08). For most edits, agents now skip the working copy and send a change list to nn-gdocs change-list-apply (MCP gdocs\_change\_list\_apply). A change list is a JSON list of replace, insert\_after, append, comment and reply changes, each anchored on exact text and optionally naming its own doc. The tool reads each doc once, refuses the changes it can't place safely (a missing anchor, a repeated one, one on a pending suggestion, or one overlapping another change), and applies the rest in one batchUpdate pinned to the read's revision. It then re-reads to confirm, and returns each edited paragraph. The format and the tool's design are in meta\_tools\_\_hld §7. It keeps three things from this design: the base revision pin, the refusal of edits on pending suggestions, and the mode taken from the doc's tag. It drops the Markdown working copy, the word diff and the three-way merge, which cost more than plain MCP calls in the §4.1 A/B. The bridge stays for large prose rewrites, where writing a whole section beats listing its edits.
 
 ## 3. Format: Markdown for Content, JSON for Metadata
 
@@ -28,9 +28,9 @@ Measured 2026-12-08: the same doc as JSON blocks is 1.19–1.23 times the bytes 
 
 ## 4. How We'll Know It's Better
 
-Run the A/B harness (NN Token and Context Efficiency\_\_hld) on real doc-editing tasks: today's MCP tools against the bridge, scored on correct edits, misplaced or failed edits, tokens spent, context filled and wall time.
+Run the A/B harness (efficiency\_\_hld) on real doc-editing tasks: today's MCP tools against the bridge, scored on correct edits, misplaced or failed edits, tokens spent, context filled and wall time.
 
-First A/B results (2026-12-08, 12 runs on claude-sonnet; full breakdown in [NN Experiments\_\_hld](./experiments__hld.md) §4.1): Direct nn-gdocs MCP beat the bridge overall (1.000 accuracy, $0.0753/run, 13.8s vs. Bridge 0.976, $0.2794/run, 46.1s). On prose-only multi-edit + comments (multi\_edit\_suggest), Bridge matched 1.000 accuracy and cut turns 70% (3.0 vs. 10.0) and cost 11% ($0.0944 vs. $0.1065) — short of the 25% bar on a 5-section doc. Root bottleneck found: gdocs\_bridge\_write returns needs\_human on appended Markdown headings (causing 15–18 turn / $0.65 retry loops on batch\_terminology\_edit). Next step before re-testing: add native appended-section/heading support to gdocs\_bridge\_write, then test larger prose batches (\>= 10 edits).
+First A/B results (2026-12-08, 12 runs on claude-sonnet; full breakdown in [benchmark\_systems\_\_aa](./experiments__hld.md) §4.1): Direct nn-gdocs MCP beat the bridge overall (1.000 accuracy, $0.0753/run, 13.8s vs. Bridge 0.976, $0.2794/run, 46.1s). On prose-only multi-edit + comments (multi\_edit\_suggest), Bridge matched 1.000 accuracy and cut turns 70% (3.0 vs. 10.0) and cost 11% ($0.0944 vs. $0.1065) — short of the 25% bar on a 5-section doc. Root bottleneck found: gdocs\_bridge\_write returns needs\_human on appended Markdown headings (causing 15–18 turn / $0.65 retry loops on batch\_terminology\_edit). Next step before re-testing: add native appended-section/heading support to gdocs\_bridge\_write, then test larger prose batches (\>= 10 edits).
 
 ## 5. Open Questions
 

@@ -2,7 +2,7 @@
 
 **Index:** [NN Home](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #live · #suggest · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 ·
 
-**Related:** [NN Directory Structure](./directory-structure.md) · [NN Glossary](./glossary.md)
+**Related:** [NN Directory Structure](./directory-structure.md) · [NN Glossary](./glossary.md) · NN Public Name Vetting\_\_hld (Drive only)
 
 **Predecessor Repo Detailed References:** [How to Choose a Name](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-how-to-choose-a-name-for-files-code-and-glossary-terms.md) · [File Naming & Location Standards](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md) · [Hashtag Glossary (72 legacy tags)](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md)
 

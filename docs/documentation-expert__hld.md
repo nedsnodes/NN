@@ -1,12 +1,12 @@
-Index: [NN Documentation\_\_hld](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-10 · #last-fast-review: pending · #last-full-review: pending
+Index: [documentation\_\_aa](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Mini-Agent\_\_hld](./mini-agent__hld.md) · [NN Experiments\_\_hld](./experiments__hld.md)
+Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](./experiments__hld.md)
 
 ---
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([NN Documentation\_\_hld](./documentation__hld.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](./documentation__hld.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
@@ -70,7 +70,7 @@ The schema has no oneOf, anyOf or allOf at its top level, because the API refuse
 
 The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
 
-documentation\_expert\_ask prints one JSON object, per [NN Tool Writing\_\_runbook](./tool-writing__runbook.md):
+documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](./tool-writing__runbook.md):
 
 | **output\_state** | **Exit** | **Meaning** |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ Estimated daily spend at 100 questions, 10 refreshes, 1 rebuild and 6 hours with
 
 The test in section 8 measures what an ask saves an agent that would otherwise read docs into its own large context.
 
-The model is Opus 5.5, chosen by that test (section 8). It answered every graded question correctly, at about $0.035 a question more than Sonnet 5.5. At 100 questions a day that is about $3.50 a day.
+The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5, we should update to say use 5.6"), which NN PR [Move NN's pinned Claude models from 5.5 to 5.6](https://github.com/nedsnodes/NN/pull/182) puts in place. The test (section 8) chose Opus 5.5, and its figures were measured on 5.5; Opus 5.6 costs the same and wasn't re-tested. Opus 5.5 answered every graded question correctly, at about $0.035 a question more than Sonnet 5.5. At 100 questions a day that is about $3.50 a day.
 
 ## 8. Testing
 
