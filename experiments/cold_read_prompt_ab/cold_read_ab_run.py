@@ -21,7 +21,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from nn.mini_agents.mini_agent_start.mini_agent_start import (
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     build_mini_agent_context_pack,
     read_mini_agent_setup,

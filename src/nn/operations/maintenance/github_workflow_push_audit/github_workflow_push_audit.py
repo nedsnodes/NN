@@ -44,9 +44,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
-from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
-from nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
+from nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
 
 _TOOL_NAME = "github_workflow_push_audit"
 ORGANIZATION = "nedsnodes"

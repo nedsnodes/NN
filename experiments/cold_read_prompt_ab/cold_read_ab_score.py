@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from nn.mini_agents.mini_agent_start.mini_agent_start import (
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     MiniAgentSetup,
     build_mini_agent_context_pack,

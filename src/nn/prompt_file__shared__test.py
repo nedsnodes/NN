@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.mini_agents.mini_agent_start import mini_agent_start
+from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
+from nn.design_to_main.code_review.pull_request_review import pull_request_review
 from nn.information_architecture.documentation.documentation_expert import documentation_expert_shared as expert
 from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.information_architecture.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write as cold_read
-from nn.mini_agents.mini_agent_start import mini_agent_start
 from nn.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
-from nn.pull_requests.pull_request_mini_agent_review import pull_request_mini_agent_review
-from nn.pull_requests.pull_request_review import pull_request_review
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
