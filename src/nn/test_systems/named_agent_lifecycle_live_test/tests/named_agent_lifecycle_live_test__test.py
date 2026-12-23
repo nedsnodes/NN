@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_park import build_named_agent_park_parser
+from nn.agent_systems.named_agents.named_agent_park import build_named_agent_park_parser
 from nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test import (
     LIVE_TEST_LATE_SENDER,
     LIVE_TEST_SENDER,
@@ -137,7 +137,7 @@ class FakeLifecycle:
                 elif not self.faults.get("daemon_no_wake") and NAME not in self.sessions and any(h not in self.daemon_seen for h in headers):
                     self.start()
                 return ok()
-        if cmd[2] == "nn.named_agents.send_named_agent_message":
+        if cmd[2] == "nn.agent_systems.named_agents.send_named_agent_message":
             self.alerts = getattr(self, "alerts", []) + [kwargs["input"]]
             return ok("{}")
         if "nn-gdocs" in cmd[0]:
@@ -408,7 +408,7 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
         assert body.endswith("`")
         command = body.rsplit("Command: `", 1)[1][:-1]
         argv = command.split()
-        args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.named_agents.named_agent_park") + 1 :])
+        args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.agent_systems.named_agents.named_agent_park") + 1 :])
         assert args.name == NAME and args.account == "nn-claude" and args.config == paths.checkout.parent / "test.json"
         assert args.hand_off == body.startswith("Hand off")
 
@@ -514,7 +514,7 @@ def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
     ],
 )
 def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, capsys, post, needle) -> None:
-    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "nn.named_agents.send_named_agent_message" in c, post))
+    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "nn.agent_systems.named_agents.send_named_agent_message" in c, post))
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail"
     assert any("couldn't send the alert to agent_systems_manager" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]

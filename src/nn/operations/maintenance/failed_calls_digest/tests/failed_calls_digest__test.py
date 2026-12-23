@@ -246,7 +246,7 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     assert result["by_kind"] == {"exit_status": 2, LINT: 1}
     assert "F401" not in model.briefs[0]  # routine lint stays out of the brief
     argv = runner.calls[0]
-    assert argv[2] == "nn.named_agents.send_named_agent_message"
+    assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER
     assert argv[argv.index("--to") + 1] == RECIPIENTS
     assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]

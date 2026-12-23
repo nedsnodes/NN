@@ -318,7 +318,13 @@ def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, caps
     out = _out(capsys)
     assert "HTTP 502" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0] and len(out["posted"]) == 1
     (post,) = [call for call in github.calls if call[0] != "gh"]
-    assert post[2:7] == ["nn.named_agents.send_named_agent_message", "--from", "github-workflow-push-audit", "--to", "maintenance_manager,code_review_manager"]
+    assert post[2:7] == [
+        "nn.agent_systems.named_agents.send_named_agent_message",
+        "--from",
+        "github-workflow-push-audit",
+        "--to",
+        "maintenance_manager,code_review_manager",
+    ]
     assert "Check error:" in post[-1]
     github = _GitHub(fail="orgs/")
     _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1))

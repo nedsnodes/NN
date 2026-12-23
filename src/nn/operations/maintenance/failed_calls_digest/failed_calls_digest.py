@@ -37,7 +37,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
-from nn.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,

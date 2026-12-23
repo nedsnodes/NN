@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.named_agent_scratchpad_entries import (
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     checkpoint_doc_first_body_line,
@@ -35,7 +35,7 @@ from nn.named_agents.named_agent_scratchpad_entries import (
     scratchpad_entry_time,
     split_scratchpad_entries,
 )
-from nn.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 
 _TOOL_NAME = "scratchpad_entries_archive"
 ARCHIVE_TITLE_PREFIX = "NN Scratchpad Archive"

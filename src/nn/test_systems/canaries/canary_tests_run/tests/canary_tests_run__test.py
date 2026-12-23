@@ -25,7 +25,7 @@ class FakePytestAndGdocs:
 
     def __call__(self, cmd, **kwargs):
         cmd = list(cmd)
-        if "nn.named_agents.send_named_agent_message" in cmd:
+        if "nn.agent_systems.named_agents.send_named_agent_message" in cmd:
             self.posts.append(cmd)
             return subprocess.CompletedProcess(cmd, self.post_exit, "", "")
         assert cmd[1:3] == ["-m", "pytest"], cmd

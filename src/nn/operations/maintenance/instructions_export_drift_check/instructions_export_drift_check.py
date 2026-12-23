@@ -65,14 +65,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_create import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
     export_plain_text_masters,
 )
-from nn.named_agents.named_agent_create import strip_google_markdown_escapes
-from nn.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 
 _TOOL_NAME = "instructions_export_drift_check"

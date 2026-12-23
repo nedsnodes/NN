@@ -97,7 +97,7 @@ def test_new_hard_stop_is_posted_once(tmp_path, capsys):
     code, out = _run(paths, runner, capsys=capsys)
     assert (code, out["output_state"]) == (1, "posted")
     argv = runner.calls[0]
-    assert argv[2] == "nn.named_agents.send_named_agent_message"
+    assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER and argv[argv.index("--to") + 1] == RECIPIENT
     assert "force-push" in argv[-1] and "judge them with Fable" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
@@ -205,7 +205,7 @@ def test_stuck_review_is_posted_for_agy_and_sent_to_agent_systems_manager_once(t
     assert [(pr["number"], pr["waiting_minutes"]) for pr in out["new_stuck_reviews"]] == [(7, 60)]
     post, message = runner.calls
     assert post[3:5] == ["entry-post", "PAD"] and post[post.index("--to") + 1] == "agy"
-    assert message[2] == "nn.named_agents.send_named_agent_message" and message[message.index("--to") + 1] == "agent_systems_manager"
+    assert message[2] == "nn.agent_systems.named_agents.send_named_agent_message" and message[message.index("--to") + 1] == "agent_systems_manager"
     for argv in runner.calls:
         assert "https://github.com/nedsnodes/NN/pull/7" in argv[-1] and "60 min" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)

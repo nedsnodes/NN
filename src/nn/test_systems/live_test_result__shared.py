@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from nn.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 
 TEST_ALERT_RECIPIENT = "agent_systems_manager"  # it passes on what nn-leader must see
 TEST_ALERT_STATES = ("fail", "no_answer", "error")

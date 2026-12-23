@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import (
     DriftPaths,
     find_duplicate_titles,
@@ -38,7 +38,7 @@ class _NnGdocs:
                 return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
             out.write_text(self.docs[doc_id])
             return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
-        if argv[2] == "nn.named_agents.send_named_agent_message":
+        if argv[2] == "nn.agent_systems.named_agents.send_named_agent_message":
             return subprocess.CompletedProcess(argv, self.post_returncode, stdout="{}", stderr="quota" if self.post_returncode else "")
         raise AssertionError(argv)
 
@@ -530,7 +530,7 @@ def _post_paths(tmp_path):
 
 
 def _posts(fake):
-    return [call for call in fake.calls if call[2] == "nn.named_agents.send_named_agent_message"]
+    return [call for call in fake.calls if call[2] == "nn.agent_systems.named_agents.send_named_agent_message"]
 
 
 def test_post_new_posts_each_unfixed_finding_once_and_again_after_a_doc_edit(tmp_path, capsys):

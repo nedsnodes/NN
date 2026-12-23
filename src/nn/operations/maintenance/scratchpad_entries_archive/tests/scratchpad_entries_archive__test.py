@@ -36,7 +36,7 @@ class FakeNnGdocs:
         self.calls: list[list[str]] = []
 
     def __call__(self, command: list[str], **options: Any) -> subprocess.CompletedProcess:
-        arguments = ["send", *command[3:], options["input"]] if command[2] == "nn.named_agents.send_named_agent_message" else command[3:]
+        arguments = ["send", *command[3:], options["input"]] if command[2] == "nn.agent_systems.named_agents.send_named_agent_message" else command[3:]
         self.calls.append(arguments)
         if arguments[0] in self.fail.split():
             return subprocess.CompletedProcess(command, 2, "{}", f"nn-gdocs: {arguments[0]} broke")
