@@ -1,7 +1,7 @@
 """Run the named-agent lifecycle live test: start, park with a late entry, park, resume, hand off, park.
 
 Usage (on ned-box):
-    uv run --project ~/NN python -m nn.live_tests.named_agent_lifecycle_live_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
+    uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_live_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
 
 Plain code drives a real trial agent (a name ending in -trial) through every lifecycle step and judges each
 step only by what it can observe: tmux sessions and their pane PIDs, hello entries on the test scratchpad,
@@ -43,14 +43,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn.live_tests.live_test_result__shared import (
-    TEST_ALERT_KINDS,
-    live_test_last_run_stamp,
-    live_test_results_file,
-    post_test_alert,
-    read_alert_scratchpad_id,
-    write_test_result,
-)
 from nn.named_agents.named_agent_park import (
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
@@ -59,6 +51,14 @@ from nn.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_KILL_WAIT_S,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
+)
+from nn.test_systems.live_test_result__shared import (
+    TEST_ALERT_KINDS,
+    live_test_last_run_stamp,
+    live_test_results_file,
+    post_test_alert,
+    read_alert_scratchpad_id,
+    write_test_result,
 )
 
 LIVE_TEST_TOOL_NAME = "named_agent_lifecycle_live_test"
@@ -605,7 +605,7 @@ def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, doc
         f"Live test {LIVE_TEST_SUITE} {TEST_ALERT_KINDS[output['output_state']]} on {output.get('sha', '')[:12] or 'an unknown SHA'}, "
         f"at step {output.get('failed_step')}: {'; '.join(output['reasons'])}. Results: {paths.results()}. Alert file: {alert}. "
         f"Park log: {paths.park_log(output['name'])}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.live_tests.named_agent_lifecycle_live_test --config {output['config']}"
+        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_live_test --config {output['config']}"
     )
     warning = post_test_alert(
         body, alert, nn_gdocs=paths.nn_gdocs, alert_config=paths.alert_config, docs_account=docs_account, sender=LIVE_TEST_SENDER, run=run
@@ -616,7 +616,7 @@ def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, doc
 
 def build_named_agent_lifecycle_live_test_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=f"uv run --project ~/NN python -m nn.live_tests.{LIVE_TEST_TOOL_NAME}",
+        prog=f"uv run --project ~/NN python -m nn.test_systems.{LIVE_TEST_TOOL_NAME}",
         allow_abbrev=False,
         description=(
             "Exit 0 if every lifecycle step passed (with --dry-run: if the preflight checks passed), 1 if a step failed, "
@@ -672,5 +672,5 @@ def main(arguments: Sequence[str], paths: LiveTestPaths | None = None, run: Runn
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{LIVE_TEST_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.live_tests.{LIVE_TEST_TOOL_NAME} --config CONFIG\n")
+    sys.stderr.write(f"{LIVE_TEST_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.test_systems.{LIVE_TEST_TOOL_NAME} --config CONFIG\n")
     sys.exit(2)

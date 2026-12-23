@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from nn.live_tests.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test import (
+from nn.named_agents.named_agent_park import build_named_agent_park_parser
+from nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test import (
     LIVE_TEST_LATE_SENDER,
     LIVE_TEST_SENDER,
     Clock,
     LiveTestPaths,
     main,
 )
-from nn.named_agents.named_agent_park import build_named_agent_park_parser
 
 NAME = "nn-lifecycle-trial"
 
@@ -276,7 +276,7 @@ def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypa
 
 
 def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys, monkeypatch) -> None:
-    monkeypatch.setattr("nn.live_tests.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_HELLO_TIMEOUT_S", 10**6)
+    monkeypatch.setattr("nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_HELLO_TIMEOUT_S", 10**6)
     world = FakeLifecycle(no_hello=True)
     _, out = _run(paths, world, capsys)
     assert "1800s limit ran out" in out["reasons"][0] and 30 * 60 <= world.t < 30 * 60 + 10

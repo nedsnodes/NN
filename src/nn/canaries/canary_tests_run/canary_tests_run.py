@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.live_tests.live_test_result__shared import TEST_ALERT_KINDS, live_test_results_file, post_test_alert, write_test_result
+from nn.test_systems.live_test_result__shared import TEST_ALERT_KINDS, live_test_results_file, post_test_alert, write_test_result
 
 CANARY_TOOL_NAME = "canary_tests_run"
 CANARY_SUITE = "canaries"
