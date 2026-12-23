@@ -18,7 +18,7 @@ import json
 import os
 import re
 import sys
-from collections import Counter
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +41,7 @@ INJECTED_TEXT_OPENINGS = (
     "<bash-stdout>",
     "<bash-stderr>",
     "Base directory for this skill:",
+    "[Cross-session ",  # delivery and idle notices
 )
 
 
@@ -54,7 +55,7 @@ class Turn:
 @dataclass
 class SessionDialog:
     turns: list[Turn] = field(default_factory=list)
-    unread: list[Turn] = field(default_factory=list)  # queued, but no later record shows the session reading them
+    unread: list[Turn] = field(default_factory=list)  # queued and not taken back, but no later record shows the session reading them
     subagent_calls: int = 0
     unreadable_lines: int = 0
 
@@ -68,16 +69,19 @@ def join_text(content: object) -> str:
     return "\n".join(texts).strip()
 
 
-def read_incoming_turn(text: str, timestamp: str, launch_provenance: str) -> Turn | None:
-    """The turn for text that reached the session from outside: the user's or another agent's; None for text that a program wrote."""
-    peer = PEER_MESSAGE_PATTERN.search(text) if text.startswith(("<cross-session-message", "Another Claude session sent a message:")) else None
+def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, *, is_human: bool = False) -> Turn | None:
+    """The turn for text that reached the session from outside: the user's or another agent's; None for text that a program wrote.
+
+    is_human: Claude Code recorded that the user typed it, so text they pasted from a program or an agent stays theirs.
+    """
+    peer = PEER_MESSAGE_PATTERN.search(text) if text.startswith(("<cross-session-message", "Another Claude session sent a message:")) and not is_human else None
     if peer:
         attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', peer.group(1)))
         return Turn(f"MESSAGE FROM {attributes.get('from-name') or attributes.get('from', 'an agent')}", peer.group(2).strip(), timestamp)
     if text.startswith(("<command-name>", "<command-message>")):
         name, arguments = SLASH_COMMAND_PATTERN.search(text), SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
         text = f"{name.group(1).strip() if name else ''} {arguments.group(1).strip() if arguments else ''}".strip()
-    if not text or text.startswith(INJECTED_TEXT_OPENINGS) or text.endswith(launch_provenance):
+    if not text or text.endswith(launch_provenance) or (text.startswith(INJECTED_TEXT_OPENINGS) and not is_human):
         return None
     return Turn("USER", text, timestamp)
 
@@ -86,7 +90,6 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
     launch_provenance = read_prompt_file(LAUNCH_PROVENANCE_PROMPT_FILE)
     peer_names: dict[str, str] = {}  # a reply goes to the sender's address, so this turns it back into a name
-    queued: list[Turn] = []
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             try:
@@ -99,12 +102,15 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             kind, timestamp = record.get("type"), str(record.get("timestamp") or "")
             message = record.get("message")
             content = message.get("content") if isinstance(message, dict) else None
-            if kind == "assistant":
-                add_agent_turns(dialog, content, timestamp, peer_names)
+            if kind == "assistant" and isinstance(message, dict):
+                if message.get("model") != "<synthetic>":  # Claude Code's own text, such as an API error
+                    add_agent_turns(dialog, content, timestamp, peer_names)
                 continue
             if kind == "queue-operation":
+                if record.get("operation") == "popAll":  # the user took every queued message back into the input box
+                    dialog.unread.clear()
                 turn = read_incoming_turn(join_text(record.get("content")), timestamp, launch_provenance) if record.get("operation") == "enqueue" else None
-                queued += [turn] if turn else []
+                dialog.unread += [turn] if turn else []
                 continue
             attachment = record.get("attachment")
             if kind == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command":  # sent while the agent worked
@@ -116,17 +122,14 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             origin = origin if isinstance(origin, dict) else {}
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
-            turn = read_incoming_turn(join_text(content), timestamp, launch_provenance)
+            turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
             if turn:
                 dialog.turns.append(turn)
+                delivered = next((queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)), None)
+                if delivered:
+                    dialog.unread.remove(delivered)
                 if origin.get("kind") == "peer" and origin.get("name"):
                     peer_names[str(origin.get("from"))] = str(origin["name"])
-    read_counts = Counter(turn.text for turn in dialog.turns)
-    for turn in queued:
-        if read_counts[turn.text]:
-            read_counts[turn.text] -= 1
-        else:
-            dialog.unread.append(turn)
     return dialog
 
 
@@ -155,7 +158,8 @@ def format_turn(turn: Turn) -> str:
 def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
     parts = [
         f"The dialog of session {transcript.stem}, written by a program from {transcript}.\n"
-        f"Left out: tool calls and results, thinking, task notifications, and what {dialog.subagent_calls} subagent and workflow calls were asked and reported."
+        f"Left out: tool calls and results, thinking, task notifications, and what {dialog.subagent_calls} subagent and workflow calls were asked and reported. "
+        "AGENT TO shows a message the agent tried to send; the transcript says whether it was refused."
         + (f" {dialog.unreadable_lines} transcript lines could not be read." if dialog.unreadable_lines else "")
         + "\n"
     ]
@@ -177,9 +181,9 @@ def write_previous_dialog_and_build_prompt(transcript: Path, dialog_file: Path) 
             raise ValueError("it holds no dialog")
         text = format_session_dialog(dialog, transcript)
         dialog_file.parent.mkdir(parents=True, exist_ok=True)
-        dialog_file.unlink(missing_ok=True)
-        with os.fdopen(os.open(dialog_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:  # private, like the transcript
-            file.write(text)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=dialog_file.parent, prefix=f".{dialog_file.name}.", delete=False) as file:
+            file.write(text)  # the temporary file is readable only by its owner, like the transcript
+        os.replace(file.name, dialog_file)
         return read_prompt_file(PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{len(text):,}", transcript=transcript)
     except Exception as error:  # noqa: BLE001 - see the docstring
         print(f"named_agent_start: previous dialog not written: {type(error).__name__}: {error}", file=sys.stderr)

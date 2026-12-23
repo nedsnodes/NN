@@ -585,6 +585,12 @@ def test_a_hand_off_passes_the_ended_sessions_transcript_to_the_new_one(paths, m
 
 
 def test_a_restart_after_a_park_passes_no_transcript(paths) -> None:
+    ended = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+    paths.state_folder.mkdir()
+    paths.session_record("trial").write_text(json.dumps({"session_id": ended, "resumed_at": None}))
+    transcript = paths.claude_projects_folder / "p" / f"{ended}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}")
     world = FakeWorld(scratchpad=SCRATCHPAD)
     code, _ = _helper(paths, world, hand_off=False)
     assert code == 0 and "--previous-transcript" not in next(call for call in world.calls if call[:2] == ["tmux", "new-session"])

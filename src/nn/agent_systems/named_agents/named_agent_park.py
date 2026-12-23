@@ -43,6 +43,7 @@ import json
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -318,7 +319,7 @@ def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: C
         live = find_live_session(name, paths.sessions_folder)
         session_id = live.get("sessionId") if live else None
         session_id = session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"]
-        transcript = find_session_transcript(str(session_id), paths.claude_projects_folder)
+        transcript = find_session_transcript(str(uuid.UUID(str(session_id))), paths.claude_projects_folder)
         problem = f"session {session_id} has no transcript"
     except (OSError, ValueError, KeyError, TypeError) as error:
         transcript, problem = None, f"{type(error).__name__}: {error}"

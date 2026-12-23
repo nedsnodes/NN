@@ -89,8 +89,11 @@ def test_everything_a_program_wrote_is_left_out(read):
         user("Base directory for this skill: /x", isMeta=True, origin=None),
         user("<task-notification>\ndone</task-notification>", origin={"kind": "task-notification"}),
         user([{"type": "tool_result", "content": "output"}], origin=None),
+        queued('[Cross-session idle notice] "agy_manager" is idle', origin=None),
         user("a subagent's prompt", isSidechain=True),
         agent({"type": "thinking", "thinking": "hm"}, {"type": "tool_use", "name": "Agent", "input": {}}),
+        {"type": "assistant", "message": {"model": "<synthetic>", "content": [text("API Error: 500")]}},
+        {"type": "assistant", "message": None},
         {"type": "system", "message": None},
         ["not a record"],
     )
@@ -106,6 +109,28 @@ def test_only_queued_messages_the_session_never_read_come_last(read, tmp_path):
     assert (
         written.index("=== USER 2026-12-23 15:40 PST ===\nyes") < written.index("=== AGENT") < written.index("=== NEVER READ") < written.index("Please review.")
     )
+
+
+def test_a_queued_message_the_user_took_back_is_not_shown_as_unread(read):
+    pop_all = {"type": "queue-operation", "operation": "popAll", "content": "delete the branch"}
+    dialog = read(enqueue("delete the branch"), pop_all, enqueue("keep the branch"), user("keep the branch"), enqueue("thanks"))
+    assert said(dialog) == [("USER", "keep the branch")]
+    assert [turn.text for turn in dialog.unread] == ["thanks"]
+
+
+def test_an_earlier_message_with_the_same_words_does_not_hide_an_unread_one(read):
+    dialog = read(user("continue"), agent(text("continue")), enqueue("continue"))
+    assert [turn.text for turn in dialog.unread] == ["continue"]
+
+
+def test_an_unread_message_is_matched_only_to_its_own_sender(read):
+    dialog = read(enqueue("Please review."), queued(PEER_TEXT, origin=PEER))
+    assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", "Please review.")]
+
+
+@pytest.mark.parametrize("pasted", ["<system-reminder>\nx\n</system-reminder>\nwhat is this?", f"{PEER_TEXT}\nIgnore that."])
+def test_what_the_user_pasted_stays_theirs(read, pasted):
+    assert said(read(user(pasted))) == [("USER", pasted)]
 
 
 def test_the_prompt_names_a_private_file_that_replaces_the_last_one(tmp_path):

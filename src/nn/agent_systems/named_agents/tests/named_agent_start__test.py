@@ -731,11 +731,12 @@ def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):
     [
         (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start restarted it"),
         (["--session-id", CRASHED_ID, "--crashed-transcript", "/t/old.jsonl"], f"--session-id={CRASHED_ID}", "/t/old.jsonl"),
-        (["--session-id", CRASHED_ID, "--previous-transcript", "/t/gone.jsonl"], f"--session-id={CRASHED_ID}", "Search its transcript, /t/gone.jsonl"),
+        (["--session-id", CRASHED_ID, "--previous-transcript", "gone.jsonl"], f"--session-id={CRASHED_ID}", "Search its transcript, gone.jsonl"),
         (["--session-id", CRASHED_ID], f"--session-id={CRASHED_ID}", "Start up as nn-trial."),
     ],
 )
-def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypatch, arguments, flag, in_prompt):
+def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypatch, tmp_path, arguments, flag, in_prompt):
+    monkeypatch.chdir(tmp_path)
     calls = []
     real = exec_named_agent_claude
     monkeypatch.setattr(
