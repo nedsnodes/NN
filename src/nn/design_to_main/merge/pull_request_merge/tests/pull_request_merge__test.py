@@ -522,6 +522,9 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/identity_and_security/github_token_mint/github_token_mint.py",
         "src/nn/identity_and_security/github_tokens__shared.py",
         "src/nn/github_tokens/github_token_mint/__main__.py",
+        "src/nn/design_to_main/git_and_github/__init__.py",
+        # Changed under its old path by a branch from before the move.
+        "src/nn/mini_agents/code_review/code_review__mini_agent_setup.json",
         "src/nn/design_to_main/merge/merge_gate/merge_gate_launch.py",
         "src/nn/design_to_main/code_review/pull_request_codex_review/pull_request_codex_review.py",
         "src/nn/design_to_main/code_review/pull_request_review/pull_request_review.py",
@@ -551,6 +554,7 @@ def test_an_unmarked_agy_approval_names_the_exact_command_for_the_prs_own_repo()
         "nn.pull_requests.pull_request_mini_agent_review",
         "nn.pull_requests.pull_request_codex_review",
         "nn.pull_requests.pull_request_agy_review",
+        "nn.pull_requests.pull_request_workflow_push",
         "nn.merge_gate.merge_gate_app_keys_validate",
         "nn.github_tokens.github_token_mint",
     ],
@@ -567,6 +571,8 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
         "import sys, pathlib\n"
         "import nn.design_to_main.merge.pull_request_merge.pull_request_merge, nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review\n"
         "import nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate, nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review\n"
+        "import nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_workflow_push\n"
+        "import nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review\n"
         "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
         "for m in list(sys.modules.values()):\n"
         "    f = getattr(m, '__file__', None)\n"

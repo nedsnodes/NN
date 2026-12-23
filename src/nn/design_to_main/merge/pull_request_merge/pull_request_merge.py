@@ -69,22 +69,25 @@ GATE_FILE_PREFIXES = (
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__shared.py",
     "src/nn/design_to_main/merge/merge_gate/",
-    # Forwarders at the old paths, which the installed launcher, agy's instructions and the gh shims still name.
+    # The old paths: forwarders that the installed launcher, agent instructions and the gh shims still name, and files a
+    # branch from before the move may change, which git's rename detection would apply to the moved files.
     "src/nn/pull_requests/",
     "src/nn/merge_gate/",
     "src/nn/github_tokens/",
+    "src/nn/mini_agents/",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/mac_requests/",
     # What the launcher's uv sync installs, as the user holding both App keys.
     "pyproject.toml",
     "uv.lock",
-    # Everything else the two tools import (a test keeps this list complete).
+    # Everything else the gate tools import (a test keeps this list complete).
     "src/nn/__init__.py",
     "src/nn/identity_and_security/__init__.py",
     "src/nn/agent_systems/__init__.py",
     "src/nn/agent_systems/mini_agents/__init__.py",
     "src/nn/design_to_main/__init__.py",
     "src/nn/design_to_main/code_review/__init__.py",
+    "src/nn/design_to_main/git_and_github/__init__.py",
     "src/nn/design_to_main/merge/__init__.py",
     "src/nn/claude_api_price__shared.py",
     "src/nn/prompt_file__shared.py",

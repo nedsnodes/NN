@@ -1,4 +1,4 @@
-"""Run pull_request_agy_review from its old path, while agy's instructions names it."""
+"""Run pull_request_agy_review from its old path, while agy's instructions name it."""
 
 import sys
 
