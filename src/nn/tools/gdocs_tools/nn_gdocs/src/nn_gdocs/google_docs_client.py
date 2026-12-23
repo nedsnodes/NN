@@ -42,6 +42,7 @@ from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
+    ApiServerError,
     DocFullError,
     ExportTargetExistsError,
     RenameRefusedError,
@@ -1786,6 +1787,8 @@ class GoogleDocsClient:
             raise RevisionConflictError(f"Revision changed during {operation} (HTTP 400); re-read the document before retrying.")
         if _is_precondition_refusal(resp):
             raise ApiPreconditionError(_safe_api_error_message(operation, resp))
+        if resp.status_code >= 500:
+            raise ApiServerError(_safe_api_error_message(operation, resp))
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.json() if resp.content else {}

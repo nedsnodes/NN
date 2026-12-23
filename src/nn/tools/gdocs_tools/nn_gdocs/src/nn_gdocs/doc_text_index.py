@@ -724,7 +724,7 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
     return header
 
 
-_HEADER_LINE_START_RE = re.compile(r"^(?:Index|Owner):")
+_HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
 
 
@@ -732,7 +732,7 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
     """Return ``[paragraph]`` for a ruleless doc's metadata line, or ``[]`` when it has none.
 
     The line is the first of the first ``_MAX_HEADER_PARAGRAPHS`` non-empty top-level
-    paragraphs whose accepted text starts with ``Index:`` or ``Owner:`` and carries a
+    paragraphs whose accepted text starts with ``Parent:``, ``Index:`` or ``Owner:`` and carries a
     ``#tag``, in a doc with no horizontal rule in its first paragraphs (a doc with one has
     a header rule, and the rule-based check governs). A table or table of contents before
     the line ends the search. Body prose that
@@ -772,7 +772,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
     # The header block ends at the first horizontal rule. Without one, the header is the doc's metadata line: the
-    # first of the first few paragraphs that starts with "Index:" or "Owner:" and carries a #tag. Body prose never
+    # first of the first few paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag. Body prose never
     # counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a checkpoint
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
     header_block = _extract_header_elements(body)
@@ -786,7 +786,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
 
 
 def _header_line_text(paragraphs: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the first "Index:"/"Owner:" line carrying a #tag, or "" when there is none."""
+    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag, or "" when there is none."""
     for el in paragraphs:
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()
@@ -827,7 +827,7 @@ def find_header_last_edit_range(
 
     Returns ``(value_text_range, current_value)`` when a live, contiguous header
     ``#last-edit`` metadata field is present in the header (the block before the
-    first horizontal rule, or a ruleless doc's ``Index:``/``Owner:`` line), or
+    first horizontal rule, or a ruleless doc's ``Parent:``/``Index:``/``Owner:`` line), or
     ``None`` when the header has no such field, the doc has no qualifying header,
     or the field sits inside a pending suggestion.
     """
