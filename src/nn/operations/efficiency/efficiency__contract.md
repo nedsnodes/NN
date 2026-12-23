@@ -1,0 +1,201 @@
+# efficiency__contract
+
+Owner: efficiency_manager · Covers: `src/nn/operations/efficiency/` and its `daily_spend_cap/`
+
+This is everything the efficiency system promises to its callers. Anything not listed here, including exact message wording, may change without notice. If a promise is unclear or missing, ask efficiency_manager.
+
+The system has three commands and the functions behind them:
+
+| Command (`uv run python -m nn.operations.efficiency.<name>`) | What it is for |
+| --- | --- |
+| `daily_spend_cap` | Refuses a job's run when a runaway loop has made that job spend too much in 24 hours |
+| `ab_benchmark_run` | Runs the same tasks under several variants (harness, model, settings) and records tokens, context, cost and quality |
+| `efficiency_report` | Ranks the variants in a file of recorded runs |
+
+A **harness** is the program that runs a model: `claude-code` (program `claude`), `codex` or `agy`.
+
+For all three commands:
+
+- **Exit 2** means the command could not do its job. Stderr then says why, naming the bad argument, file or field, with no Python traceback.
+- Bad arguments exit 2 with nothing on stdout. From the `..._cli` functions they raise `SystemExit(2)`; every other result is returned as an int.
+
+## 1. daily_spend_cap
+
+    daily_spend_cap JOB COST_USD [--cap-usd USD]
+
+Call it before each run, with the run's estimated cost. The default cap is 100. Costs and caps are finite numbers, 0 or more. JOB must not be blank.
+
+| Case | Exit | `output_state` | Is the run recorded? | Stderr |
+| --- | --- | --- | --- | --- |
+| Total is at or under the cap | 0 | `recorded` | yes | empty |
+| Total is over the cap | 1 | `over_cap` | no | one line: the reason |
+| Ledger is invalid, or can't be read or written | 2 | `error` | no | one line: the reason |
+| Bad argument | 2 | (no JSON) | no | usage and the reason |
+
+- The **total** is this run's cost plus the recorded costs of the same job in the last 24 hours. A run recorded exactly 24 hours ago, or with a time in the future, doesn't count. Other jobs never count.
+- Stdout is one JSON object: `output_state`, `reasons` (list of strings, empty when recorded) and `warnings` (list). Exits 0 and 1 also have `total_usd` and `cap_usd`, as decimal strings; `total_usd` includes this run even when it is refused. Compare them as numbers: `"1"` and `"1.00"` are equal.
+- Amounts are added exactly, as decimals: 0.1 + 0.2 is within a cap of 0.3.
+- Calls made at the same moment, from any number of processes, can't together pass the cap.
+- **Ledger:** `~/.local/state/nn-agents/spend/runs.jsonl`, created when missing. Each recorded run adds one line, a JSON object with `job` (string), `timestamp` (Unix seconds) and `cost_usd` (decimal string). Existing lines are never changed.
+- If any line of the ledger, for any job, is not a complete valid record, every call exits 2 and the reason gives the file and line number.
+
+Functions, in `nn.operations.efficiency.daily_spend_cap.daily_spend_cap`:
+
+- `reserve_daily_spend(job, cost_usd, cap_usd=Decimal(100), *, ledger_dir=None, now=None) -> dict` does the same and returns the same object for `recorded` and `over_cap`. `cost_usd` and `cap_usd` are `Decimal`. `ledger_dir` replaces the ledger's directory, and `now` (Unix seconds) replaces the clock. It raises `ValueError` for a bad argument or an invalid ledger, and `OSError` when the ledger can't be read or written.
+- `run_daily_spend_cap_cli(argv=None, *, ledger_dir=None) -> int` is the command.
+
+## 2. Run records
+
+A run record describes one benchmark run. A runs file (JSONL) holds one record per line. Functions and classes are in `nn.operations.efficiency.run_record__shared`.
+
+| Field | Value |
+| --- | --- |
+| `harness` | `claude-code`, `codex` or `agy` |
+| `status` | `ok`, `timed_out` or `error` |
+| `model`, `effort`, `variant`, `task_id`, `started_at`, `source_log` | string, may be empty |
+| `run_index`, `turns` | count |
+| `wall_s` | number |
+| `tokens` | object of counts: `input_uncached`, `cache_write`, `cache_read`, `output`, and optional `reasoning` |
+| `context` | object of counts, in tokens: `filled_start`, `filled_end`, `filled_peak`, `window`, `compactions` |
+| `quality` | object: `measure` (string) and optional `value` (number) |
+| `error`, `prereq_sha256` | optional string |
+| `cost_usd`, `inter_call_elapsed_s` | optional number |
+
+A count is an integer, 0 or more. A number is an int or float, 0 or more. `true` and `false` are neither. Optional fields may be null or absent; all others are required.
+
+Also: `context.window` is above 0; `filled_peak` is at least `filled_start` and `filled_end`; `error` is empty when `status` is `ok` and non-empty otherwise.
+
+- `parse_run_record(data: dict) -> RunRecord` checks all of the above. It raises `RunRecordError` (a `ValueError`) naming the field. The result has these fields as attributes, and `to_json()` returns a dict that parses back to an equal record.
+- `read_run_records(path)` yields the records in order and skips blank lines. At a bad line it raises `RunRecordError` with the file and line number, after yielding the records before it. A missing file raises `OSError`. Both are raised while iterating, not at the call.
+- `write_run_records(path, records)` appends the records, creating the file but not its directory.
+
+## 3. Log readers
+
+Each reads one session's log and returns a `HarnessLogReading` (in `run_record__shared`):
+
+- `claude_log_read.read_claude_log(path, since=None)`
+- `codex_log_read.read_codex_log(path, since=None)`
+- `agy_log_read.read_agy_log(path, since=None, *, started_at="")`
+
+| Attribute | Meaning |
+| --- | --- |
+| `harness`, `model`, `source_log` | the harness's name, the model the log names, the path as a string |
+| `started_at`, `wall_s` | the first counted timestamp, and the seconds from it to the last one |
+| `calls` | model calls in the main session |
+| `tokens` | everything spent, with the fields of a run record's `tokens`; `reasoning` is `None` when the log doesn't report it |
+| `filled_start`, `filled_end`, `filled_peak` | context (all input tokens, cached or not) of the first call, the last call and the largest call |
+| `compactions` | how many times the context was compacted |
+| `window` | the context window, or `None` when the log doesn't report it |
+
+- `since` (ISO 8601 with a time zone) counts only records at or after that time and ignores records with no time.
+- They raise `HarnessLogError` (a `ValueError`) naming the file when it can't be read, a line isn't a JSON object, a time they need isn't valid, or nothing in it reports usage. For a bad line the message also gives the line number.
+
+What each reads, one JSON object per line. Other records only add their timestamps.
+
+**claude** (`timestamp` on each record; `window` is always `None`)
+
+- A call: `{"type": "assistant", "requestId", "isSidechain", "message": {"id", "model", "usage": {"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "output_tokens_details": {"thinking_tokens"}}}}`. These map to `input_uncached`, `cache_write`, `cache_read`, `output` and `reasoning`.
+- Records with the same `message.id` and `requestId` are one call, and the last one counts.
+- A call with `isSidechain` true (a subagent) counts in `tokens` only, not in `calls`, `model` or context. A log with only such calls raises `HarnessLogError`.
+- A compaction: `{"type": "system", "subtype": "compact_boundary"}`.
+
+**codex** (`timestamp` on each record)
+
+- Usage: `{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage", "total_token_usage", "model_context_window"}}}`. Both usages hold `input_tokens` (which includes cached), `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens` and `reasoning_output_tokens`. An `info` without both usages raises `HarnessLogError`.
+- `tokens` is the last total, less what the session had spent before its first counted usage record. `input_uncached` excludes cached and cache-write tokens. A call's context is `last_token_usage.input_tokens`.
+- A call: `{"type": "token_usage_record", "payload": {"model"}}`. With none, `calls` is the number of usage records.
+- The model, when no call names it: `{"type": "turn_context", "payload": {"model"}}`.
+- A compaction: `{"type": "compacted"}`.
+
+**agy** (`cache_write` is always 0 and `window` always `None`; `input_tokens` excludes cached). It reads two formats, and a file that mixes them raises `HarnessLogError`:
+
+- Transcript, with `created_at` on each record. A call: `{"type": "PLANNER_RESPONSE", "model", "input_tokens", "cache_read_tokens", "output_tokens"}`, where every field is required. A compaction: `{"type": "CHECKPOINT"}`. `reasoning` is `None`.
+- Stream, which has no times, so `since` has no effect and `started_at` is the argument.
+  - The model: `{"event": "init", "init": {"model"}}`.
+  - A call: `{"event": "step_update", "step_update": {"step_type": "agent_response", "state": "DONE", "usage"}}`, where `usage` holds `input_tokens`, `cache_read_tokens`, `output_tokens` and optional `thinking_tokens`.
+  - The end, required: `{"event": "result", "result": {"status", "duration_seconds", "num_turns", "usage", "error"}}`. `wall_s` is `duration_seconds`. A `status` other than `SUCCESS` raises `HarnessLogError`. With no call records, `usage` and `num_turns` (default 1) stand in for them.
+
+## 4. ab_benchmark_run
+
+    ab_benchmark_run --plan PLAN.json --output RUNS.jsonl [--logs-dir DIR]
+
+It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. `--logs-dir` defaults to `logs` beside the output file.
+
+| Case | Exit | Stdout |
+| --- | --- | --- |
+| Every run is `ok` | 0 | JSON object: `plan` (its name), `total_runs`, `ok_runs`, `output` (path) |
+| All runs finished, and some are not `ok` | 1 | the same |
+| The plan can't be read or is invalid, or a model's context window is unknown | 2 | empty |
+
+**Plan.** A JSON object. A bad value raises `ABPlanError` (a `ValueError`) naming the field. Relative `prompt_file` and `prereq_files` paths start from the plan's directory.
+
+| Field | Value |
+| --- | --- |
+| `name` | non-blank string |
+| `runs_per_cell` | integer above 0, default 1 |
+| `seed` | integer, default 0 |
+| `order` | `interleaved` (default) or `grouped` |
+| `tasks` | non-empty list, with unique `task_id`s |
+| `tasks[].task_id`, `.quality_measure` | non-blank string |
+| `tasks[].prompt` or `.prompt_file` | exactly one of them: the text, or a file holding it |
+| `tasks[].expected_substring` | string or null |
+| `variants` | non-empty list, with unique `name`s |
+| `variants[].name`, `.model` | non-blank string |
+| `variants[].harness` | `claude-code`, `codex` or `agy` |
+| `variants[].effort` | string, default empty. Recorded for every harness, but only codex is run with it |
+| `variants[].prefix_text`, `.prereq_files` | string and list of paths: text the model gets before the prompt, files first |
+| `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). `fork`: in a base session that each run forks (claude-code and codex only). Elsewhere it acts as `stateless` |
+| `variants[].cwd` | directory to run in; default an empty git repo |
+| `variants[].timeout_s` | number above 0, default 180. A longer run is stopped, with status `timed_out` |
+| `variants[].tool_mode` | `none` (default) or `read_only_mcp`: only the tools in `allowed_mcp_tools`. Has no effect on codex |
+| `variants[].allowed_mcp_tools` | list of `<server>/<tool>`, no `*`; must be non-empty for `read_only_mcp` |
+
+**Runs.** Every variant runs every task `runs_per_cell` times.
+
+- `grouped` finishes one variant before the next, in plan order. `interleaved` goes through the run indexes, then the tasks, and runs all variants of each task in a shuffled order; the same `seed` gives the same order.
+- Each run appends one valid run record to the output file as soon as it ends, so stopping early loses no finished run. Existing lines are kept. A failed run is recorded too, and the rest still run.
+- `run_index` starts at 1. `quality.value` is 1 if the answer contains `expected_substring` and 0 if not. It is null when there is no `expected_substring` or the run is not `ok`.
+- Tokens, context and `turns` come from the harness's log, never from what the agent says. A run whose log is missing or unreadable is an `error`. When there is no reading, they are all 0.
+- `prereq_sha256` is null without `prereq_files`. Otherwise it is the same for the same files in the same order, and changes when their content does.
+- `inter_call_elapsed_s` is the time since the same variant's previous run ended, and null for its first.
+
+Functions, in `nn.operations.efficiency.ab_benchmark_run`:
+
+- `load_ab_plan(path) -> ABPlan` and `parse_ab_plan(data, *, base_dir=None) -> ABPlan` check a plan from a file or a dict. The result has the fields above as attributes, with lists as tuples.
+- `run_ab_benchmark(plan, *, output_jsonl, logs_dir, executor=None, log_readers=None, scorer=default_quality_scorer, window_overrides=None, base_dir=None, clock=time.monotonic) -> list[RunRecord]` runs a plan and returns the records it wrote, in order. It creates both directories. `base_dir` is where relative `prereq_files` paths start. The other arguments replace parts of it, so it can run without a real model:
+  - `executor(variant, task, run_index, logs_dir, prereq_sha256) -> ExecutionOutcome` replaces running the harness.
+  - `log_readers` maps a harness to a function called as `reader(path, since=...)`, replacing that harness's log reader.
+  - `scorer(task, response_text) -> RunQuality` replaces the quality rule. It is called only for `ok` runs.
+  - `window_overrides` maps a model to its context window.
+  - `clock() -> float` gives the seconds used for `inter_call_elapsed_s`.
+- `ExecutionOutcome(status, started_at, wall_s, log_path=None, response_text="", error=None, cost_usd=None, session_id=None, parent_session_id=None, fallback_reading=None)`: `wall_s` and `cost_usd` go into the record. The reading comes from `log_path`, or from `fallback_reading` (a `HarnessLogReading`) when `log_path` is `None`. An `ok` outcome with neither becomes an `error`.
+- `resolve_context_window(model, log_window, overrides=None) -> int` returns the first of these it has: the log's window, the override, the built-in window for the model. With none, or with an override of 0 or less, it raises `ABPlanError`.
+- `run_ab_benchmark_cli(argv=None) -> int` is the command.
+
+## 5. efficiency_report
+
+    efficiency_report RUNS.jsonl [--later-calls N] [--json]
+
+N is an integer, 0 or more, default 10.
+
+| Case | Exit | Stdout |
+| --- | --- | --- |
+| The file has at least one record, even if every run failed | 0 | the report |
+| The file is missing, empty or has a bad record, or N is negative | 2 | empty |
+
+- Only `ok` runs are averaged. Failed runs are counted and listed.
+- **Tokens spent** by a run is `input_uncached` + `cache_write` + `cache_read` + `output`. Its **context-weighted cost**, in tokens, is tokens spent + `filled_end` × N.
+- **Order, best first:** variants with an `ok` run; among those, variants with a quality score; then higher mean quality; then lower mean context-weighted cost.
+- Without `--json`, the report is a Markdown table with one row per variant in that order, then the failed runs with their errors. If no variant has a quality score, it says that the order is by cost alone.
+- With `--json`, it is an object: `later_calls`; `failures` (the failed run records); and `variants`, in order, each with:
+  - `variant`, `harness`, `model`, `ok_runs`, `failed_runs`
+  - `quality_mean`, `quality_min`, `quality_max`: over the scored runs, null when there are none
+  - `cost_usd_mean`: null unless every `ok` run has a cost
+  - means: `tokens_spent_mean`, `fresh_input_mean` (`input_uncached` + `cache_write`), `cache_read_mean`, `context_start_mean`, `context_end_mean`, `context_fraction_mean` (`filled_end` ÷ `window`), `context_growth_mean` (`filled_end` − `filled_start`), `wall_s_mean`, `context_weighted_cost_mean`
+  - `context_peak_max` (largest `filled_peak`) and `compactions_total`
+  - For a variant with no `ok` run, the quality and `cost_usd_mean` fields are null and the other numbers are 0.
+
+Functions, in `nn.operations.efficiency.efficiency_report`:
+
+- `summarize_variants(records: list[RunRecord], later_calls: int) -> list[VariantSummary]` returns the variants in that order, with the fields above as attributes.
+- `run_efficiency_report_cli(argv=None) -> int` is the command.
