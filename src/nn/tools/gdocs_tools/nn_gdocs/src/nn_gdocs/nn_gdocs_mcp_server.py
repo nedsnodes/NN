@@ -36,9 +36,9 @@ INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 def load_server_instructions() -> str:
     """The server instructions every client receives at initialize, from the packaged file.
 
-    The file is exported from its Google Doc master, NN nn-gdocs MCP__instructions, by NN's plain_text_masters_export
-    --repo nn-gdocs; edit the doc, never the file. A missing or empty file stops the server, so it never starts silently
-    without its instructions.
+    The file is exported from its Google Doc master, NN nn-gdocs MCP__instructions, by NN's
+    plain_text_masters_export; edit the doc, never the file. A missing or empty file stops the server, so it never starts
+    silently without its instructions.
     """
     text = importlib.resources.files("nn_gdocs").joinpath(INSTRUCTIONS_FILE).read_text(encoding="utf-8").strip()
     if not text:
