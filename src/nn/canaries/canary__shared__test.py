@@ -521,13 +521,13 @@ def build_replay_run(*answers: list[dict] | str | Exception, thinking: int = 350
             if isinstance(answer, str)
             else json.dumps({"output_state": "replayed", "reasons": [], "replay": {"answer": {"findings": answer}, "thinking_tokens": thinking}})
         )
-        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+        return subprocess.CompletedProcess(cmd, 0, stdout, "" if stdout else "sudo: a password is required")
 
     run.calls = []
     return run
 
 
-@pytest.mark.parametrize("answers", [([REVIEW_OTHER, REVIEW_HIT],), ([REVIEW_OTHER], [REVIEW_HIT])])
+@pytest.mark.parametrize("answers", [([REVIEW_OTHER, REVIEW_HIT],), ([REVIEW_OTHER], [REVIEW_HIT]), ([{"summary": "a PR body can end its fence"}],)])
 def test_code_review_depth_passes_when_the_first_or_second_replay_finds_the_bug(answers):
     run = build_replay_run(*answers)
     validate_code_review_depth("high", run)
@@ -540,7 +540,7 @@ def test_code_review_depth_passes_when_the_first_or_second_replay_finds_the_bug(
     [
         (([], [REVIEW_OTHER]), CanaryFailed, "NN PR 106 at high effort missed the bug .*; missed the bug .*Tell code-review-manager"),
         (('{"output_state": "error", "reasons": ["another review-replay run is still going"]}',), CanaryNoAnswer, "error: another review-replay run"),
-        (("",), CanaryNoAnswer, "no usable answer: JSONDecodeError"),
+        (("",), CanaryNoAnswer, "no usable answer: JSONDecodeError.*sudo: a password is required"),
         (('{"output_state": "replayed", "replay": {}}',), CanaryNoAnswer, "no usable answer: KeyError"),
         ((OSError("no sudo"),), CanaryNoAnswer, "no sudo"),
         (
@@ -562,6 +562,8 @@ def test_code_review_depth_fails_only_after_two_misses(answers, raised, text):
 
 def test_code_review_depth_fails_when_the_reviewer_finds_the_bug_but_barely_thinks():
     run = build_replay_run([REVIEW_HIT], [REVIEW_HIT], thinking=3499)
-    with pytest.raises(CanaryFailed, match="found the bug with 3499 thinking tokens; found the bug with 3499"):
+    with pytest.raises(CanaryFailed, match="found the bug with 3499 thinking tokens; found the bug with 3499") as caught:
         validate_code_review_depth("high", run)
     assert len(run.calls) == 2
+    # read_canary_junit cuts the alert at 400 characters, exception name included.
+    assert len(f"nn.canaries.canary__shared.CanaryFailed: {caught.value}") <= 400

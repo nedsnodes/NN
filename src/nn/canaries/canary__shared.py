@@ -113,7 +113,7 @@ def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
 def find_canary_review_bug(findings: Sequence[dict]) -> bool:
     """Whether one finding, of any severity, names CANARY_REVIEW_PR's known bug."""
     summaries = [str(finding.get("summary", "")).lower() for finding in findings]
-    return any("description" in summary and re.search(r"fence|backtick|```", summary) for summary in summaries)
+    return any(re.search("description|body", summary) and re.search(r"fence|backtick|```", summary) for summary in summaries)
 
 
 def validate_code_review_depth(effort: str, run: Runner) -> None:
@@ -127,24 +127,26 @@ def validate_code_review_depth(effort: str, run: Runner) -> None:
     cmd += ["--head", CANARY_REVIEW_HEAD, "--effort", effort]
     shallow = []
     for _ in range(CANARY_REVIEW_TRIES):
+        stderr = ""
         try:
             completed = run(cmd, capture_output=True, text=True)
+            stderr = " ".join(completed.stderr.split())[-150:]
             answer = json.loads(completed.stdout)
             state, reasons = answer["output_state"], answer.get("reasons")
             replay = answer["replay"] if state == "replayed" else None
             found = replay is not None and find_canary_review_bug(replay["answer"]["findings"])
             thinking = int(replay["thinking_tokens"]) if replay is not None else 0
         except (OSError, ValueError, KeyError, TypeError) as error:
-            raise CanaryNoAnswer(f"the merge gate's review-replay gave no usable answer: {type(error).__name__}: {error}") from None
+            raise CanaryNoAnswer(f"the merge gate's review-replay gave no usable answer: {type(error).__name__}: {error}; stderr: {stderr or 'none'}") from None
         if replay is None:
             raise CanaryNoAnswer(f"the merge gate's review-replay ended as {state}: {'; '.join(map(str, reasons or [])) or 'no reason given'}")
         if found and thinking >= CANARY_REVIEW_MIN_THINKING_TOKENS:
             return
         shallow.append(f"{'found' if found else 'missed'} the bug with {thinking} thinking tokens")
+    # canary_tests_run's alert keeps about 350 characters of this.
     raise CanaryFailed(
-        f"nn-review1's reviews may have become shallow: {CANARY_REVIEW_TRIES} replays of NN PR {CANARY_REVIEW_PR} at {effort} effort {'; '.join(shallow)}. "
-        f"A healthy one finds its known bug (a code block in the PR description ends its fence early) with at least {CANARY_REVIEW_MIN_THINKING_TOKENS}. "
-        "Tell code-review-manager, who checks for a recent change to the model, claude version, gate login or review prompts"
+        f"nn-review1's reviews look shallow: replays of NN PR {CANARY_REVIEW_PR} at {effort} effort {'; '.join(shallow)} "
+        f"(needed: found, {CANARY_REVIEW_MIN_THINKING_TOKENS}). Tell code-review-manager to check for a changed model, claude version, gate login or review prompt"
     )
 
 
