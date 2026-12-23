@@ -239,6 +239,7 @@ def test_helper_hand_off_restarts_and_reports_failure(paths) -> None:
     assert code == 2 and any("FAILED: restart for hand-off failed" in line for line in lines)
     alert = next(c for c in world.calls if ALERT_MODULE in c)
     assert "--about=trial" in alert and alert[alert.index("--from") + 1] == "trial-park"
+    assert alert[alert.index("--detach") + 1] == str(paths.state_folder / "named-agent-alerts.log")
 
 
 def test_helper_reports_session_that_wont_die(paths) -> None:

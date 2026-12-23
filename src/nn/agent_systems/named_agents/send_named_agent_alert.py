@@ -2,7 +2,7 @@
 
 Usage:
     uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_alert --from SENDER --config PATH
-        --scratchpad ID --nn-gdocs PATH --docs-account NAME [--about AGENT] [--detach LOG] TEXT
+        --scratchpad ID --nn-gdocs PATH --docs-account NAME [--about AGENT] [--detach LOG] [--dry-run] TEXT
 
 It messages the managers in ALERT_RECIPIENTS in turn (send_named_agent_message, which starts a parked one) and stops at
 the first whose session has the message. It skips --about, the agent in trouble, and any manager that --config doesn't
@@ -14,6 +14,7 @@ start_named_agent_alert, because a send can take minutes: the resume daemon must
 own alert is for, and a park helper's session keeps its agent from being started for as long as it lives.
 
 Output is one JSON object on stdout: output_state "sent" or "started" (exit 0), "not_sent" (exit 1) or "error" (exit 2).
+--dry-run sends and writes nothing. It lists who would be tried, but can't tell which of them can be reached.
 """
 
 from __future__ import annotations
@@ -36,7 +37,8 @@ MODULE = f"nn.agent_systems.named_agents.{TOOL_NAME}"
 # agent_systems_manager owns these tools; coordination_manager is for when that one can't be started or is in trouble.
 ALERT_RECIPIENTS = ("agent_systems_manager", "coordination_manager")
 ALERT_FALLBACK_RECIPIENT = "nn-leader"
-DEFAULT_LOG = Path.home() / ".local" / "state" / "nn-agents" / "named-agent-alerts.log"
+ALERTS_LOG_NAME = "named-agent-alerts.log"
+DEFAULT_LOG = Path.home() / ".local" / "state" / "nn-agents" / ALERTS_LOG_NAME
 LAUNCH_TIMEOUT_S = 30
 SCRATCHPAD_POST_TIMEOUT_S = 30
 EXIT_CODES = {"sent": 0, "started": 0, "not_sent": 1}
@@ -105,12 +107,20 @@ def read_configured_agents(config: Path) -> dict[str, Any]:
     return agents if isinstance(agents, dict) else {}
 
 
+def list_managers_to_try(config: Path, about: str) -> list[str]:
+    configured = read_configured_agents(config)
+    return [name for name in ALERT_RECIPIENTS if name != about and name in configured]
+
+
+def plan_named_agent_alert(route: AlertRoute, about: str) -> dict[str, Any]:
+    actions = [f"message {name}, starting it if it is parked" for name in list_managers_to_try(route.config, about)]
+    actions.append(f"post on the scratchpad to {ALERT_FALLBACK_RECIPIENT}")
+    return {"output_state": "sent", "changed": True, "planned_actions": [" or, if that fails, ".join(actions)], "reasons": []}
+
+
 def send_named_agent_alert(sender: str, text: str, route: AlertRoute, *, about: str, run: Runner) -> dict[str, Any]:
-    configured = read_configured_agents(route.config)
     reasons = []
-    for recipient in ALERT_RECIPIENTS:
-        if recipient == about or recipient not in configured:
-            continue
+    for recipient in list_managers_to_try(route.config, about):
         outcome = run_send_named_agent_message(sender, recipient, text, run)
         if outcome.reached:
             return {"output_state": "sent", "changed": True, "recipient": recipient, "reasons": reasons}
@@ -145,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--docs-account", required=True, help="the Google Docs account that posts the fallback entry")
     parser.add_argument("--about", default="", help="the agent in trouble, which doesn't get the alert")
     parser.add_argument("--detach", type=Path, metavar="LOG", help="send in the background, logging to LOG")
+    parser.add_argument("--dry-run", action="store_true", help="show who would be tried; send and write nothing")
     parser.add_argument("text", metavar="TEXT", help="the alert")
     return parser
 
@@ -154,12 +165,15 @@ def main(arguments: Sequence[str], run: Runner = subprocess.run) -> int:
     output: dict[str, Any]
     try:
         route = AlertRoute(args.config, args.scratchpad, args.nn_gdocs, args.docs_account)
-        if args.detach is not None:
+        if args.dry_run:
+            output = plan_named_agent_alert(route, args.about)
+        elif args.detach is not None:
             output = detach_command(build_alert_command(args.sender, args.text, route, about=args.about), args.detach)
         else:
             output = send_named_agent_alert(args.sender, args.text, route, about=args.about, run=run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
+    output["dry_run"] = args.dry_run
     print(json.dumps(output, ensure_ascii=False))
     for reason in output["reasons"]:
         print(f"{TOOL_NAME}: {' '.join(reason.split())}", file=sys.stderr)

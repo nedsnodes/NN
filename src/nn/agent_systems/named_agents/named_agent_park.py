@@ -70,7 +70,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     check_named_agent_start_inputs,
     start_named_agent,
 )
-from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, start_named_agent_alert
+from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, AlertRoute, start_named_agent_alert
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
@@ -326,7 +326,15 @@ def report_named_agent_park_helper_failure(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not send the alert: {error}")
     else:
         route = AlertRoute(paths.config, config["scratchpad_id"], str(paths.nn_gdocs), docs_account)
-        start_named_agent_alert(f"{name}-park", text, route, lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"), about=name, run=run)
+        start_named_agent_alert(
+            f"{name}-park",
+            text,
+            route,
+            lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"),
+            about=name,
+            run=run,
+            log_file=paths.state_folder / ALERTS_LOG_NAME,
+        )
     if platform == "darwin":
         notification = f"{name} park/hand-off failed; see {paths.log(name)}"
         script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"

@@ -121,3 +121,12 @@ def test_an_unwritable_log_is_an_error_so_that_the_caller_posts(tmp_path, capsys
     a_file.write_text("", encoding="utf-8")
     code = main(build_alert_command("daemon", "tmux broke", make_route(tmp_path), about="", detach=a_file / "log")[3:])
     assert code == 2 and json.loads(capsys.readouterr().out)["output_state"] == "error"
+
+
+def test_a_dry_run_lists_who_would_be_tried_and_sends_and_writes_nothing(tmp_path, capsys) -> None:
+    run, log_file = FakeRun(MANAGERS), tmp_path / "log"
+    command = build_alert_command("daemon", "tmux broke", make_route(tmp_path), about="agent_systems_manager", detach=log_file)
+    code = main(["--dry-run", *command[3:]], run=run)
+    output = json.loads(capsys.readouterr().out)
+    assert code == 0 and output["dry_run"] is True and run.tried == [] and not log_file.exists()
+    assert output["planned_actions"] == ["message coordination_manager, starting it if it is parked or, if that fails, post on the scratchpad to nn-leader"]
