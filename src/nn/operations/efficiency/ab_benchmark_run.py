@@ -269,8 +269,8 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         if not isinstance(prereqs, list) or not all(isinstance(x, str) and x.strip() for x in prereqs):
             raise ABPlanError(f"variants[{i}].prereq_files must be a list of non-empty path strings")
         cwd = item.get("cwd")
-        if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
-            raise ABPlanError(f"variants[{i}].cwd must be a non-empty string or null")
+        if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
+            raise ABPlanError(f"variants[{i}].cwd must be an absolute path or null, got {cwd!r}")
         timeout_s = item.get("timeout_s", 180.0)
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ABPlanError(f"variants[{i}].timeout_s must be a positive, finite number")
