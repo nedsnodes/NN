@@ -15,7 +15,8 @@ either way, as the record.
 Output is one JSON object on stdout: output_state "sent" (every recipient's session has the message, which isn't
 proof that its agent read it), "not_sent" (at least one refused; see refused) or "error" (at least one unknown; see
 sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes, starts and sends
-nothing: it reports not_sent if a recipient has no tmux session here and isn't an agent that can be started here.
+nothing. It reports not_sent if a recipient has no tmux session here and can't be started here, or else would_start
+(exit 2, since it can't tell) if one is parked: the real send starts it, or is refused if a start cap is reached.
 """
 
 from __future__ import annotations
@@ -163,16 +164,20 @@ def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, w
     startable = [name for name in stopped if is_named_agent(name, wake_paths.config) and is_daemon_running(wake_paths.requests)]
     unreachable = [name for name in stopped if name not in startable]
     return {
-        "output_state": "not_sent" if unreachable else "sent",
+        "output_state": "not_sent" if unreachable else "would_start" if startable else "sent",
         "changed": True,
         "planned_actions": [
             f"save the text in {folder}",
-            *(f"start {name}, through named_agent_resume_daemon, if its start caps allow it now" for name in startable),
+            *(f"start {name}, through named_agent_resume_daemon" for name in startable),
             *(f"message {name}" for name in recipients),
         ],
         "reasons": [
             f"{name} would be refused: it has no tmux session here, and it isn't in {wake_paths.config}'s agents or named_agent_resume_daemon isn't running."
             for name in unreachable
+        ]
+        + [
+            f"{name} is parked. A real send starts it first, and is refused if a start cap is reached or the start fails; this dry run doesn't check the caps."
+            for name in startable
         ],
     }
 

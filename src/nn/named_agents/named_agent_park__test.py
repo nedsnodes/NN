@@ -214,8 +214,9 @@ def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_repo
     assert "run named_agent_park again" in alert and "start it by hand" not in alert
 
 
-def test_helper_does_not_restart_for_an_entry_handled_while_it_waited(paths, monkeypatch) -> None:
-    states = iter(["busy", "shell"])
+@pytest.mark.parametrize("states", [["shell"], ["busy", "shell"]])
+def test_helper_does_not_restart_for_an_entry_handled_in_the_last_turn(paths, monkeypatch, states) -> None:
+    states = iter(states)
     monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": next(states)})
     late = "[2026-12-08 15:54 PST — agy → nn-leader, trial]"
     world = FakeWorld(scratchpad=SCRATCHPAD, state_line=STATE_LINE.replace(CURSOR, late))

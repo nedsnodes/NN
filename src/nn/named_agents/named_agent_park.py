@@ -277,9 +277,9 @@ def run_named_agent_park_helper(
     if not hand_off:
         try:
             config = read_named_agent_park_config(paths)
-            if waited_s:  # its last turn may have handled a late entry and moved its cursor past it
-                cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run))
-                cursor = cursor_match.group(1) if cursor_match else cursor
+            # Its last turn may have handled a late entry and moved its cursor past it.
+            cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run))
+            cursor = cursor_match.group(1) if cursor_match else cursor
             text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
         except NamedAgentParkError as error:
             return report_named_agent_park_helper_failure(name, f"parked, but couldn't check for late entries: {error}", paths, docs_account, run, log)
