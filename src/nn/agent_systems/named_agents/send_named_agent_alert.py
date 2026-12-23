@@ -98,29 +98,30 @@ def _tail(done: subprocess.CompletedProcess) -> str:
     return " ".join((done.stderr or done.stdout or "").split())[-300:]
 
 
-def read_configured_agents(config: Path) -> dict[str, Any]:
-    """Empty if config can't be read, which sends the alert to the scratchpad: a broken config may be what it is about."""
+def list_managers_to_try(config: Path, about: str) -> tuple[list[str], list[str]]:
+    """The managers, and why there are none if config is unusable.
+
+    That doesn't stop the alert, which goes to the scratchpad: a broken config may be what it is about.
+    """
     try:
         agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
-    return agents if isinstance(agents, dict) else {}
-
-
-def list_managers_to_try(config: Path, about: str) -> list[str]:
-    configured = read_configured_agents(config)
-    return [name for name in ALERT_RECIPIENTS if name != about and name in configured]
+        if not isinstance(agents, dict):
+            raise TypeError('"agents" is not an object')
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [], [f"can't read the agents in {config} ({type(error).__name__}: {error}), so no manager was tried"]
+    return [name for name in ALERT_RECIPIENTS if name != about and name in agents], []
 
 
 def plan_named_agent_alert(route: AlertRoute, about: str) -> dict[str, Any]:
-    actions = [f"message {name}, starting it if it is parked" for name in list_managers_to_try(route.config, about)]
+    managers, reasons = list_managers_to_try(route.config, about)
+    actions = [f"message {name}, starting it if it is parked" for name in managers]
     actions.append(f"post on the scratchpad to {ALERT_FALLBACK_RECIPIENT}")
-    return {"output_state": "sent", "changed": True, "planned_actions": [" or, if that fails, ".join(actions)], "reasons": []}
+    return {"output_state": "sent", "changed": True, "planned_actions": [" or, if that fails, ".join(actions)], "reasons": reasons}
 
 
 def send_named_agent_alert(sender: str, text: str, route: AlertRoute, *, about: str, run: Runner) -> dict[str, Any]:
-    reasons = []
-    for recipient in list_managers_to_try(route.config, about):
+    managers, reasons = list_managers_to_try(route.config, about)
+    for recipient in managers:
         outcome = run_send_named_agent_message(sender, recipient, text, run)
         if outcome.reached:
             return {"output_state": "sent", "changed": True, "recipient": recipient, "reasons": reasons}

@@ -77,7 +77,11 @@ def test_an_unusable_config_sends_the_alert_to_the_scratchpad(tmp_path, capsys, 
     route = make_route(tmp_path)
     route.config.unlink() if config is None else route.config.write_text(config, encoding="utf-8")
     run = FakeRun(MANAGERS)
-    assert send(run, route, capsys)[0] == 0 and run.tried == ["scratchpad:nn-leader"]
+    code, output = send(run, route, capsys)
+    assert code == 0 and run.tried == ["scratchpad:nn-leader"]
+    assert len(output["reasons"]) == 1 and str(route.config) in output["reasons"][0] and "no manager was tried" in output["reasons"][0]
+    assert main(["--dry-run", *build_alert_command("daemon", "tmux broke", route, about="")[3:]], run=run) == 0
+    assert json.loads(capsys.readouterr().out)["reasons"] == output["reasons"]
 
 
 def test_an_alert_nobody_got_exits_1_with_every_reason(tmp_path, capsys) -> None:

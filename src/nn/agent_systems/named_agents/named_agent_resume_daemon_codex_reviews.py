@@ -9,9 +9,9 @@ background process it checks once a tick, so a review of a few minutes never hol
 
 Each outcome is posted to the entry's sender as CODEX_REVIEW_SENDER, which wakes a parked sender like any entry but
 never queues a review. head_moved, error, a timeout or output that isn't the tool's JSON is retried, up to
-CODEX_REVIEW_MAX_ATTEMPTS runs; then the sender and nn-leader are told. Every other answer is final. A rerun is safe:
+CODEX_REVIEW_MAX_ATTEMPTS runs; then the sender and a manager are told. Every other answer is final. A rerun is safe:
 pull_request_codex_review stops at a head nn-codex already reviewed. At most CODEX_REVIEW_MAX_PER_DAY reviews start in
-24 hours; past that a request is dropped, and its sender and nn-leader are told.
+24 hours; past that a request is dropped, and its sender and a manager are told.
 """
 
 from __future__ import annotations
@@ -341,7 +341,7 @@ class CodexReviews:
             recipients = ",".join(everyone[start : start + CODEX_REVIEW_MAX_RECIPIENTS_PER_POST])
             try:
                 self._post(recipients, " ".join(message.split()))
-            except Exception as exc:  # noqa: BLE001 - a failed report must not stop the daemon; nn-leader hears of it
+            except Exception as exc:  # noqa: BLE001 - a failed report must not stop the daemon; a manager hears of it
                 self._alert("Resume daemon couldn't post a codex review result", f"to {recipients}: {' '.join(str(exc).split())}; result was: {message}")
 
     def stop(self) -> None:
