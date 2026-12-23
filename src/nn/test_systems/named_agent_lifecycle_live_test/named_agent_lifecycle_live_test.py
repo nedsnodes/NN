@@ -44,13 +44,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_park import (
-    CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_PARK_KILL_WAIT_S,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
+    describe_handoff_doc_titles,
+    find_handoff_doc_ids,
 )
 from nn.test_systems.live_test_result__shared import (
     TEST_ALERT_KINDS,
@@ -343,10 +344,11 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
             f"named_agent_start would write ~/.claude.json for {settings.name}; unattended runs must never write it. "
             f"Start {settings.name} once by hand (named_agent_start {settings.name} {settings.account}), then kill it, and run again"
         )
-    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=settings.name)
-    ids = [f["id"] for f in live.nn_gdocs(["list-folder", live.folder_id]).get("files", []) if f.get("name") == title]
+    ids = find_handoff_doc_ids(live.nn_gdocs(["list-folder", live.folder_id]).get("files", []), settings.name)
     if len(ids) != 1:
-        raise LiveTestInputError(f"found {len(ids)} docs titled {title!r} in the test folder {live.folder_id}; expected exactly one")
+        raise LiveTestInputError(
+            f"found {len(ids)} docs titled {describe_handoff_doc_titles(settings.name)} in the test folder {live.folder_id}; expected exactly one"
+        )
     live.checkpoint_doc_id = ids[0]
     return [
         f"start {settings.name} on {live.sha[:12]} and wait for its hello",

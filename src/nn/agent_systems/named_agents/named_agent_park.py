@@ -8,7 +8,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin (other agents' branches in the shared repository don't count);
-  - the first line of NAME's checkpoint doc ("NN NAME__checkpoint") says "Status: parked" (park) or
+  - the first line of NAME's checkpoint doc ("NN NAME__handoff") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
@@ -50,7 +50,6 @@ from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_liv
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_STATUS_PATTERN,
-    CHECKPOINT_DOC_TITLE_TEMPLATE,
     HORIZONTAL_RULE_PATTERN,
     NAMED_AGENT_NEVER_PARKS,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
@@ -58,6 +57,8 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # no
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
     checkpoint_doc_first_body_line,
+    describe_handoff_doc_titles,
+    find_handoff_doc_ids,
     find_scratchpad_entries_for,
     is_scratchpad_cursor_usable,
 )
@@ -153,11 +154,12 @@ def run_nn_gdocs_json(paths: NamedAgentParkPaths, docs_account: str, arguments: 
 
 
 def read_named_agent_checkpoint_doc_first_line(name: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> str:
-    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
     listing = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)
-    ids = [f["id"] for f in listing.get("files", []) if f.get("name") == title]
+    ids = find_handoff_doc_ids(listing.get("files", []), name)
     if len(ids) != 1:
-        raise NamedAgentParkError(f"found {len(ids)} docs titled {title!r} in folder {config['folder_id']} (from {paths.config}); expected exactly one")
+        raise NamedAgentParkError(
+            f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in folder {config['folder_id']} (from {paths.config}); expected exactly one"
+        )
     text = run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run).get("text", "")
     return checkpoint_doc_first_body_line(text)
 
@@ -194,7 +196,7 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     wanted = "active" if hand_off else "parked"
     status_match = CHECKPOINT_DOC_STATUS_PATTERN.search(first_line)
     if not status_match or status_match.group(1) != wanted:
-        reasons.append(f"the first line of {CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)} must say 'Status: {wanted}'; rewrite the checkpoint doc first")
+        reasons.append(f"the first line of {name}'s checkpoint doc must say 'Status: {wanted}'; rewrite that doc first")
     cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(first_line)
     if not cursor_match:
         reasons.append("the checkpoint doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")

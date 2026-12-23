@@ -66,7 +66,7 @@ class FakeWorld:
         if cmd[0] == "git" and "log" in cmd:
             return ok(self.unpushed)
         if "list-folder" in cmd:
-            return ok(json.dumps({"files": [{"id": "STATE", "name": "NN trial__checkpoint"}, {"id": "X", "name": "Other"}]}))
+            return ok(json.dumps({"files": [{"id": "STATE", "name": "NN trial__handoff"}, {"id": "X", "name": "Other"}]}))
         if "read" in cmd:
             text = self.scratchpad if cmd[-1] == "SCRATCH" else f"{self.bullet}Index: header\n\n{self.bullet}{self.state_line}\n## 0. First Actions"
             return ok(json.dumps({"text": text}))
@@ -136,7 +136,7 @@ def test_nn_leader_never_parks(paths, capsys, tmp_path) -> None:
 
     def run(cmd, **kw):
         if "list-folder" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"files": [{"id": "S", "name": "NN nn-leader__checkpoint"}]}), "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"files": [{"id": "S", "name": "NN nn-leader__handoff"}]}), "")
         return world_list(cmd, **kw)
 
     code = main(["nn-leader", "mac-claude"], paths=paths, run=run, python="PY")
