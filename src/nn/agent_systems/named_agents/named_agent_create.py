@@ -350,12 +350,13 @@ def create_named_agent(
         progress.planned.append(f"start {name} with named_agent_start {name} {account}")
         return
     try:
-        start_named_agent(name, account, paths, run=run)
+        started = start_named_agent(name, account, paths, run=run)
     except NamedAgentAlreadyRunningError:
         progress.skipped.append(f"start {name} (its tmux session is already running)")
         return
     except NamedAgentStartError as error:
         raise NamedAgentCreateError(f"named_agent_start failed: {error}") from error
+    progress.warnings += started.warnings
     progress.done.append(f"start {name}: tmux attach -t {name}, or open {name} in claude.ai Remote Control")
 
 

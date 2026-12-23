@@ -712,8 +712,9 @@ def test_a_failed_tmux_start_keeps_the_crashed_session_for_the_next_try(paths):
 
 def test_a_session_that_cannot_be_recorded_still_starts(paths, capsys):
     paths.state_folder.write_text("a file where the folder should be")
-    start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun())
-    assert f"Delete {paths.session_record('nn-trial')}" in capsys.readouterr().err
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun())
+    assert code == 0 and output["output_state"] == "started"
+    assert f"Delete {paths.session_record('nn-trial')}" in output["warnings"][0]
 
 
 def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):

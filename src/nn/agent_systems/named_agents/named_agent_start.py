@@ -137,6 +137,7 @@ class NamedAgentStartResult:
     git_author_written: bool = False
     worktree_refreshed: bool = False
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
+    warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
 
 
 def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
@@ -264,6 +265,7 @@ def start_named_agent(
     session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     worktree_refreshed = False
+    warnings: list[str] = []
     if not dry_run:
         if not session.is_resume:  # a resumed session remembers its files as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
@@ -278,10 +280,9 @@ def start_named_agent(
         try:
             write_session_record(paths.session_record(name), session)
         except OSError as error:  # NAME runs; only a resume after a crash is lost
-            print(
-                f"{NAMED_AGENT_START_TOOL_NAME}: could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
-                f"Delete {paths.session_record(name)} if it exists: it names an older session",
-                file=sys.stderr,
+            warnings.append(
+                f"could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
+                f"Delete {paths.session_record(name)} if it exists: it names an older session"
             )
     return NamedAgentStartResult(
         presets_written=presets_written,
@@ -290,6 +291,7 @@ def start_named_agent(
         git_author_written=git_author_written,
         worktree_refreshed=worktree_refreshed,
         github_app_role=role,
+        warnings=warnings,
     )
 
 
@@ -458,6 +460,7 @@ def main(
             github_app_role=result.github_app_role,
             session_id=result.session.session_id,
             resumed=result.session.is_resume,
+            warnings=result.warnings,
         )
         if not args.dry_run:
             output.update(

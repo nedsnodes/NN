@@ -125,6 +125,15 @@ def test_a_new_agent_does_not_resume_an_earlier_one_of_its_name(paths, capsys):
     assert code == 0 and not record.exists()
 
 
+def test_a_warning_from_the_start_is_reported(paths, capsys, monkeypatch):
+    def fail(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_start.write_session_record", fail)
+    code, output = run_main(capsys, paths, FakeWorld(paths))
+    assert code == 0 and "disk full" in output["warnings"][0]
+
+
 def test_second_run_writes_nothing(paths, capsys):
     world = FakeWorld(paths)
     run_main(capsys, paths, world)

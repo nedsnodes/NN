@@ -294,12 +294,14 @@ def run_named_agent_park_helper(
         return 0
     sleep(5)
     try:
-        start_named_agent(name, account, paths, run=run)
+        started = start_named_agent(name, account, paths, run=run)
     except NamedAgentAlreadyRunningError:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else) before the {restart_reason} restart; nothing to do")
         return 0
     except NamedAgentStartError as error:
         return report_named_agent_park_helper_failure(name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log)
+    for warning in started.warnings:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
 

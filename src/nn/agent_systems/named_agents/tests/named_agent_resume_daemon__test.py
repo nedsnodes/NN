@@ -805,6 +805,12 @@ def test_fresh_process_start_turns_each_outcome_into_the_daemons_errors(stdout, 
         mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=_start_output_runner(stdout, returncode, stderr))
 
 
+def test_fresh_process_start_logs_the_starts_warnings(capsys):
+    started = json.dumps({"output_state": "started", "tmux_command": ["tmux"], "warnings": ["Delete x-session.json"]})
+    assert mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=_start_output_runner(started)) == ["tmux"]
+    assert "Delete x-session.json" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 180)])
 def test_fresh_process_start_that_cannot_run_is_a_start_error(failure):
     def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
