@@ -18,7 +18,7 @@ Different things get different names, and the same thing has the same name every
 
 When a second thing of the same sort appears, both names must say which one they mean. Don't assume the old name was right: it was specific enough for one thing, and may not be for two.
 
-A system, the agent that owns it, that agent's worktree and its branches share a name: `tools__AA`, `tools_agent`, `~/NN-worktrees/tools_agent`, `tools_agent/rename_commands`. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
+A system, the agent that owns it, that agent's worktree and its branches share a name: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
 
 ## 3. This covers every name
 

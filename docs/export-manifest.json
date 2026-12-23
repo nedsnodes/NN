@@ -148,7 +148,9 @@
       ]
     },
     "docs/naming-rules.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.zamlvp4eyinf"
+      ]
     },
     "docs/peer-agents__hld.md": {
       "applied_suggestion_ids": []
