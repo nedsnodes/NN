@@ -9,7 +9,6 @@ from nn.information_architecture.glossaries.glossary_validate import glossary_va
 
 TAGS = "| **Tag** | **Definition** |\n| --- | --- |\n| **#edit** | Agents may edit. |\n"
 SKILLS = "| **Skill** | **What it does** |\n| --- | --- |\n| **/cold-read** | Runs a cold read. |\n"
-WEAK = "| **Weak Name** | **Conflict** |\n| --- | --- |\n| `hack` | Three meanings. |\n"
 
 
 def glossary(*rows: tuple[str, str, str]) -> str:
@@ -18,7 +17,7 @@ def glossary(*rows: tuple[str, str, str]) -> str:
 
 
 def write_repo(tmp_path: Path, glossaries: dict[str, str], docs: dict[str, str] | None = None) -> Path:
-    files = {"docs/tags__glossary.md": TAGS, "docs/skills-list.md": SKILLS, "docs/weak-names.md": WEAK, **glossaries, **(docs or {})}
+    files = {"docs/tags__glossary.md": TAGS, "docs/skills-list.md": SKILLS, **glossaries, **(docs or {})}
     for rel, text in files.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -26,7 +25,7 @@ def write_repo(tmp_path: Path, glossaries: dict[str, str], docs: dict[str, str] 
         {"system": Path(rel).stem.split("__")[0].title(), "path": rel, "docs": [d for d in (docs or {}) if Path(rel).stem.split("__")[0] in d]}
         for rel in glossaries
     ]
-    sources = {"system_glossaries": systems, "companion_lists": ["docs/tags__glossary.md", "docs/skills-list.md"], "weak_names": "docs/weak-names.md"}
+    sources = {"system_glossaries": systems, "companion_lists": ["docs/tags__glossary.md", "docs/skills-list.md"]}
     (tmp_path / "sources.json").write_text(json.dumps(sources))
     return tmp_path / "sources.json"
 
@@ -115,20 +114,16 @@ def test_tag_name_matches_without_its_hash(tmp_path, capsys):
     assert code == 1 and result["failures"][0]["rule"] == "companion_list_clash"
 
 
-def test_weak_name_and_long_meaning(tmp_path, capsys):
+def test_long_meaning_fails_unless_it_ends_in_a_link(tmp_path, capsys):
     long_meaning = " ".join(["word"] * 61)
     write_repo(
         tmp_path,
-        {
-            "docs/tools__glossary.md": glossary(
-                ("quick fix", "A patch.", "hacks"), ("drift", long_meaning, ""), ("linked", long_meaning + " [more](./x.md)", "")
-            )
-        },
+        {"docs/tools__glossary.md": glossary(("drift", long_meaning, ""), ("linked", long_meaning + " [more](./x.md)", ""))},
     )
     code, result = run_cli(tmp_path, capsys)
     rules = {(f["rule"], f["term"]) for f in result["failures"]}
     assert code == 1
-    assert rules == {("weak_name", "quick fix"), ("meaning_too_long", "drift")}
+    assert rules == {("meaning_too_long", "drift")}
 
 
 def test_missing_terms_are_reported_without_failing(tmp_path, capsys):
@@ -153,7 +148,7 @@ def test_no_system_glossaries_passes_with_a_warning(tmp_path, capsys):
     [
         (lambda p: (p / "sources.json").write_text("{"), "can't read the sources file"),
         (lambda p: (p / "sources.json").write_text("{}"), "needs system_glossaries"),
-        (lambda p: (p / "docs/weak-names.md").unlink(), "can't read"),
+        (lambda p: (p / "docs/skills-list.md").unlink(), "can't read"),
         (lambda p: (p / "docs/tools__glossary.md").write_text("| Term | Also Written |\n| --- | --- |\n| x | y |\n"), "has no Meaning column"),
     ],
 )
@@ -168,7 +163,7 @@ def test_unusable_inputs_exit_2(tmp_path, capsys, setup, expected):
 def test_drive_reads_each_doc_with_suggestions_applied(tmp_path, capsys):
     write_repo(tmp_path, {"docs/tools__glossary.md": glossary(SHARED)})
     config = tmp_path / "export.json"
-    paths = ["docs/tools__glossary.md", "docs/tags__glossary.md", "docs/skills-list.md", "docs/weak-names.md"]
+    paths = ["docs/tools__glossary.md", "docs/tags__glossary.md", "docs/skills-list.md"]
     config.write_text(json.dumps({"doc_export_map": {f"ID{i}": p for i, p in enumerate(paths)}}))
     calls = []
 
@@ -181,7 +176,7 @@ def test_drive_reads_each_doc_with_suggestions_applied(tmp_path, capsys):
     code = gv.run_glossary_validate_cli(["--sources", str(tmp_path / "sources.json"), "--source", "drive", "--export-config", str(config)], run=fake_run)
     assert code == 0
     assert all(c[c.index("--pending-suggestions") + 1] == "apply" for c in calls)
-    assert len(calls) == 4
+    assert len(calls) == 3
 
     def failing_run(command, **_):
         return subprocess.CompletedProcess(command, 1, "", "HTTP 429")
@@ -215,7 +210,7 @@ def test_running_the_module_directly_refuses():
 def test_drive_inputs_that_cannot_be_read_exit_2(tmp_path, capsys, doc_map, run_effect, expected):
     write_repo(tmp_path, {"docs/tools__glossary.md": glossary(SHARED)})
     config = tmp_path / "export.json"
-    paths = ["docs/tools__glossary.md", "docs/tags__glossary.md", "docs/skills-list.md", "docs/weak-names.md"]
+    paths = ["docs/tools__glossary.md", "docs/tags__glossary.md", "docs/skills-list.md"]
     if doc_map == "all":
         config.write_text(json.dumps({"doc_export_map": {f"ID{i}": p for i, p in enumerate(paths)}}))
     elif doc_map is not None:
