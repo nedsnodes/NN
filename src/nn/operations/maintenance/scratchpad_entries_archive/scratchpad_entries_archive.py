@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.named_agent_scratchpad_entries import (
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     checkpoint_doc_first_body_line,
