@@ -21,8 +21,8 @@ agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
-The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fails, posts an entry
-addressed to nn-leader and, on macOS, shows a notification.
+The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fails, alerts a manager
+(named_agent_alert_send) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
 {"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
@@ -46,6 +46,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.named_agents.named_agent_alert_send import send_named_agent_alert
 from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_STATUS_PATTERN,
@@ -295,13 +296,18 @@ def report_named_agent_park_helper_failure(
     text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. To start it by hand: {NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} GITHUB-ACCOUNT"
     try:
         config = read_named_agent_park_config(paths)
-        run(
-            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", config["scratchpad_id"], "--from", f"{name}-park", "--to", "nn-leader", text],
-            capture_output=True,
-            timeout=120,
+        send_named_agent_alert(
+            f"{name}-park",
+            text,
+            nn_gdocs=str(paths.nn_gdocs),
+            docs_account=docs_account,
+            scratchpad_id=config["scratchpad_id"],
+            log=lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: alert: {line}"),
+            run=run,
+            messages_folder=paths.state_folder / "messages",
         )
-    except (NamedAgentParkError, OSError, subprocess.TimeoutExpired) as error:
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not post the alert: {error}")
+    except NamedAgentParkError as error:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not send the alert: {error}")
     if platform == "darwin":
         notification = f"{name} park/hand-off failed; see {paths.log(name)}"
         script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"

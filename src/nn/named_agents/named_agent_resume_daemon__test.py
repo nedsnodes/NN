@@ -151,7 +151,7 @@ def _drive_daemon(
             read_scratchpad=fake_read,
             start=_in_process_start(paths, tmux),
             run=tmux,
-            alert=lambda title, msg: recorded_alerts.append((title, msg)),
+            alert=lambda title, msg: recorded_alerts.append((title, msg)) or True,
             wake_mac=wake_mac,
             interval=1.0,
             alert_after_errors=alert_after_errors,
@@ -603,24 +603,23 @@ def test_errors_state_corruption_single_flight_lock_and_persistence_across_resta
     assert rc2 == 0 and len(ev2) == 1 and ev2[0]["kind"] == "woke" and ev2[0]["agent"] == "agent-a"
 
 
-def test_alerter_posts_to_nn_leader_and_notifies_macos_only_on_darwin() -> None:
-    calls: list[list[str]] = []
+def test_alerter_says_whether_it_was_delivered_and_notifies_macos_only_on_darwin(tmp_path: Path) -> None:
+    calls: list[str] = []
+    post_exit = [0]
 
     def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
-        calls.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        calls.append(Path(cmd[0]).name)
+        return subprocess.CompletedProcess(cmd, post_exit[0], "", "")
 
-    err_buf = io.StringIO()
-    darwin_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="darwin", err=err_buf)
-    darwin_alerter("Resume daemon failed", "tmux crashed")
-    assert calls[0][:8] == ["/bin/nn-gdocs", "--account", "claude", "entry-post", "DOC_1", "--from", "named-agent-resume-daemon", "--to"]
-    assert calls[0][8] == "nn-leader"
-    assert calls[1][0] == "osascript" and "tmux crashed" in calls[1]
+    def alerter(platform: str) -> Any:
+        return make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform=platform, err=io.StringIO(), messages_folder=tmp_path)
 
+    assert alerter("darwin")("Resume daemon failed", "tmux crashed") is True
+    assert calls == ["claude", "claude", "nn-gdocs", "osascript"]  # no manager answered, so the scratchpad got it
     calls.clear()
-    linux_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="linux", err=err_buf)
-    linux_alerter("Resume daemon failed", "tmux crashed")
-    assert len(calls) == 1 and calls[0][0] == "/bin/nn-gdocs"
+    post_exit[0] = 1
+    assert alerter("linux")("Resume daemon failed", "tmux crashed") is False
+    assert calls == ["claude", "claude", "nn-gdocs"]
 
 
 def test_config_validation_reader_errors_top_level_exception_and_cli_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1378,7 +1377,7 @@ def test_keep_agents_running_goes_on_through_a_scratchpad_outage_at_boot_and_the
     agents = ["agent-a", "agent-b"]
     paths = _make_start_paths(tmp_path, agents)
     state_file = tmp_path / "state.json"
-    init = "[2026-12-22 15:00 PST — agy] init\n"
+    init = "[2026-12-22 15:00 PST — agy → nn-leader] Handled before the outage, so it must not wake anyone again.\n"
     _drive_daemon([init], config=_make_config(agents), paths=paths, tmux=_FakeTmuxRunner(), state_file=state_file)
 
     down = NamedAgentResumeDaemonError("no network")
@@ -1422,7 +1421,7 @@ def test_keep_agents_running_spaces_failed_starts_by_the_cooldown_and_alerts_onc
         [init] * 5, config=_keep_running_config(["agent-a"]), paths=paths, tmux=tmux, times=[1000.0, 1030.0, 1060.0, 1301.0, 1330.0], alerts=alerts
     )
     assert [e["kind"] for e in events if e["kind"] in ("wake_failed", "woke")] == ["wake_failed", "wake_failed"]
-    assert len(alerts) == 1 and "failed to wake agent-a" in alerts[0][0]
+    assert len(alerts) == 1 and "agent-a couldn't be started" in alerts[0][1]
 
 
 def test_failed_starts_do_not_use_up_the_hourly_cap_so_an_agent_comes_back_when_the_outage_ends(tmp_path: Path) -> None:
@@ -1444,7 +1443,7 @@ def test_failed_starts_do_not_use_up_the_hourly_cap_so_an_agent_comes_back_when_
         alerts=alerts,
     )
     assert tmux.started_order == ["agent-a"]
-    assert [title for title, _ in alerts] == ["Resume daemon failed to wake agent-a"]
+    assert [title for title, _ in alerts] == ["Resume daemon can't keep agent-a running"]
 
 
 def test_keep_agents_running_alerts_once_when_an_agents_session_keeps_ending(tmp_path: Path) -> None:
@@ -1462,7 +1461,7 @@ def test_keep_agents_running_alerts_once_when_an_agents_session_keeps_ending(tmp
         alerts=alerts,
     )
     assert tmux.started_order == ["agent-a"] * 4
-    assert [title for title, _ in alerts] == ["agent-a keeps stopping"]
+    assert len(alerts) == 1 and "agent-a was started 2 times in the last hour" in alerts[0][1]
 
 
 def test_keep_agents_running_survives_a_tmux_failure_and_a_dry_run_starts_nothing(tmp_path: Path) -> None:
@@ -1554,3 +1553,31 @@ def test_a_tmux_failure_at_startup_stops_the_daemon_only_without_keep_agents_run
     config = dataclasses.replace(_make_config(["agent-a"]), keep_agents_running=keep_running)
     rc, _, _ = _drive_daemon([entry] * 2, config=config, paths=paths, tmux=run, on_step=recover, state_file=state_file)
     assert (rc, tmux.started_order) == (code, started)
+
+
+def test_agents_that_loop_or_fail_together_share_one_alert_which_is_retried_until_delivered(tmp_path: Path) -> None:
+    agents = ["agent-a", "agent-b", "agent-c"]
+    paths = _make_start_paths(tmp_path, agents)
+    tmux = _FakeTmuxRunner(fail_start_for={"agent-c"})
+    attempts: list[str] = []
+
+    class Undelivered(list):
+        """The recording list _drive_daemon appends to; the first delivery fails."""
+
+        def append(self, item: tuple[str, str]) -> None:
+            attempts.append(" ".join(item))
+            if len(attempts) == 1:
+                raise RuntimeError("nobody running")
+
+    _drive_daemon(
+        ["[2026-12-22 15:00 PST — agy] init\n"] * 4,
+        config=_keep_running_config(agents, max_live=5, max_total=6),  # the total cap is reached before any agent's own
+        paths=paths,
+        tmux=tmux,
+        times=[1000.0, 1301.0, 1602.0, 1903.0],
+        on_step=lambda _step, fake_tmux: fake_tmux.sessions.clear(),
+        alerts=Undelivered(),
+    )
+    assert len(attempts) == 2
+    assert "agent-c couldn't be started" in attempts[0] and "agent-a" not in attempts[0]
+    assert all(text in attempts[1] for text in ("agent-a was started 2 times", "agent-b was started 2 times", "agent-c couldn't be started"))

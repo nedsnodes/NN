@@ -69,6 +69,8 @@ class FakeWorld:
         if "read" in cmd:
             text = self.scratchpad if cmd[-1] == "SCRATCH" else f"{self.bullet}Index: header\n\n{self.bullet}{self.state_line}\n## 0. First Actions"
             return ok(json.dumps({"text": text}))
+        if cmd[0] == "claude":  # send_named_agent_message: no manager is running, so alerts fall back to the scratchpad
+            return fail("not running")
         if "entry-post" in cmd or cmd[0] == "osascript":
             return ok("{}")
         raise AssertionError(f"unexpected command {cmd}")

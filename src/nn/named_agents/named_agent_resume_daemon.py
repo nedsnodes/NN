@@ -28,8 +28,9 @@ Keeping agents running: with ``"keep_agents_running": true`` in the config's
 tmux session, so all of them come back after a reboot or a crash. These starts obey
 the same caps and the same ``NAME-park`` interlock as a wake, and they go on while the
 scratchpad can't be read, even at the daemon's own start (once a state file exists).
-An agent that can't be started, or that reaches its hourly cap because its session
-keeps ending, is alerted at most once in 24 hours. It sees only a missing session, not
+An agent that can't be started, or that is started more than once in an hour because
+its session keeps ending, is alerted about at most once in 24 hours, with all such
+agents of a tick in one alert. It sees only a missing session, not
 one that is up but stuck.
 
 Interlocks with ``named_agent_park``:
@@ -55,7 +56,7 @@ Safety guards:
     they keep going.
   - Survives transient poll outages without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
-  - Posts alerts to ``nn-leader`` on the scratchpad (and shows a macOS
+  - Sends alerts to a manager through named_agent_alert_send (and shows a macOS
     notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
     and fatal errors (self-clearing cooldown/hourly-cap deferrals are logged
     only, not alerted).
@@ -89,6 +90,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
+from nn.named_agents.named_agent_alert_send import send_named_agent_alert
 from nn.named_agents.named_agent_resume_daemon_codex_reviews import (
     CODEX_REVIEW_RECIPIENT,
     CODEX_REVIEW_SENDER,
@@ -106,11 +108,11 @@ from nn.named_agents.named_agent_start import (
     NamedAgentStartError,
     check_named_agent_start_argument,
 )
+from nn.named_agents.send_named_agent_message import DEFAULT_MESSAGES_FOLDER
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
 NAMED_AGENT_RESUME_DAEMON_MODULE = "nn.named_agents.named_agent_resume_daemon"
 DAEMON_ALERT_SENDER = "named-agent-resume-daemon"
-DEFAULT_ALERT_RECIPIENT = "nn-leader"
 DEFAULT_NN_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_RESUME_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json"
 
@@ -157,7 +159,7 @@ ResumeDaemonCommandRunner = Callable[..., subprocess.CompletedProcess]
 NamedAgentStarter = Callable[..., list[str]]
 NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
 ScratchpadTextReader = Callable[[], str]
-ResumeDaemonAlerter = Callable[[str, str], None]
+ResumeDaemonAlerter = Callable[[str, str], bool]  # (title, message) -> whether it was delivered
 # (recipient, text) -> None; raises NamedAgentResumeDaemonError when the post fails.
 ScratchpadPoster = Callable[[str, str], None]
 
@@ -425,39 +427,26 @@ def make_resume_daemon_alerter(
     account: str,
     scratchpad_id: str,
     *,
-    recipient: str = DEFAULT_ALERT_RECIPIENT,
     run: ResumeDaemonCommandRunner = subprocess.run,
     platform: str = sys.platform,
     err: TextIO = sys.stderr,
+    messages_folder: Path = DEFAULT_MESSAGES_FOLDER,
 ) -> ResumeDaemonAlerter:
-    """Create a best-effort alerter that posts to ``nn-leader`` and notifies macOS on Darwin."""
+    """Create a best-effort alerter that messages a manager (named_agent_alert_send) and notifies macOS on Darwin."""
 
-    def _alert(title: str, message: str) -> None:
+    def _alert(title: str, message: str) -> bool:
         clean_title = _one_line(title)
         clean_msg = _one_line(message)
-        post_cmd = [
-            nn_gdocs_bin,
-            "--account",
-            account,
-            "entry-post",
-            scratchpad_id,
-            "--from",
+        delivered = send_named_agent_alert(
             DAEMON_ALERT_SENDER,
-            "--to",
-            recipient,
             f"{clean_title}: {clean_msg}",
-        ]
-        try:
-            proc = run(post_cmd, capture_output=True, text=True, check=False, timeout=_ALERT_TIMEOUT_S)
-            if proc.returncode != 0:
-                detail = _one_line(proc.stderr or proc.stdout or f"exit {proc.returncode}")
-                print(
-                    f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post failed ({proc.returncode}): {detail[:200]}",
-                    file=err,
-                    flush=True,
-                )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post error: {_one_line(exc)}", file=err, flush=True)
+            nn_gdocs=nn_gdocs_bin,
+            docs_account=account,
+            scratchpad_id=scratchpad_id,
+            log=lambda line: print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: alert: {_one_line(line)}", file=err, flush=True),
+            run=run,
+            messages_folder=messages_folder,
+        )
 
         if platform == "darwin":
             notify_cmd = [
@@ -476,6 +465,7 @@ def make_resume_daemon_alerter(
                 run(notify_cmd, capture_output=True, text=True, check=False, timeout=_NOTIFY_TIMEOUT_S)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+        return delivered
 
     return _alert
 
@@ -753,13 +743,14 @@ def run_named_agent_resume_daemon(
     def _log_err(msg: str) -> None:
         print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: {_one_line(msg)}", file=err, flush=True)
 
-    def _send_alert(title: str, msg: str) -> None:
+    def _send_alert(title: str, msg: str) -> bool:
         if dry_run or alert is None:
-            return
+            return False
         try:
-            alert(title, msg)
+            return alert(title, msg)
         except Exception as exc:  # noqa: BLE001 - best-effort alerting must never crash the daemon
             _log_err(f"warning: alert callback failed: {exc}")
+            return False
 
     # Load persisted state (fail loudly with exit 2 on corrupt or mismatched state file).
     state = _load_resume_daemon_state(state_file, config.scratchpad_id) if state_file is not None else None
@@ -807,13 +798,11 @@ def run_named_agent_resume_daemon(
             spawn=spawn_codex_review_process,
         )
 
-    def _send_agent_alert(agent_name: str, title: str, msg: str, now_ts: float) -> None:
-        """Alert about one agent; with keep_agents_running, which retries it for good, at most once in 24 hours."""
-        if config.keep_agents_running:
-            if now_ts - keep_running_alerted_at.get(agent_name, -math.inf) < _ONE_DAY_S:
-                return
-            keep_running_alerted_at[agent_name] = now_ts
-        _send_alert(title, msg)
+    def _send_keep_running_alert(problems: dict[str, str], now_ts: float) -> None:
+        """Send one alert for all of a tick's {agent: problem}, leaving out agents already alerted about within 24 hours."""
+        due = {name: text for name, text in problems.items() if now_ts - keep_running_alerted_at.get(name, -math.inf) >= _ONE_DAY_S}
+        if due and _send_alert(f"Resume daemon can't keep {', '.join(due)} running", " ".join(due.values()) + " Still retrying, within the caps."):
+            keep_running_alerted_at.update(dict.fromkeys(due, now_ts))
 
     def _clear_reported(agent_name: str) -> None:
         reported_pending.difference_update({k for k in reported_pending if k[0] == agent_name})
@@ -919,6 +908,7 @@ def run_named_agent_resume_daemon(
 
             # Count currently live managed sessions once, then increment as we start agents sequentially.
             live_sessions: set[str] = set()
+            keep_running_problems: dict[str, str] = {}
             for agent_name in sorted(config.agents):
                 if _tmux_session_exists(agent_name, run=run):
                     live_sessions.add(agent_name)
@@ -1037,13 +1027,6 @@ def run_named_agent_resume_daemon(
                                 "timestamp_utc": _utc_now_iso(),
                             }
                         )
-                        if config.keep_agents_running:  # nobody parks then, so repeated starts mean its session keeps ending
-                            _send_agent_alert(
-                                agent_name,
-                                f"{agent_name} keeps stopping",
-                                f"{agent_name} was started {len(agent_ts)} times in the last hour and its session ended each time. Still retrying, within the caps.",
-                                now_ts,
-                            )
                         emitted_any = True
                     continue
 
@@ -1120,7 +1103,9 @@ def run_named_agent_resume_daemon(
                     )
                     if config.keep_agents_running and not dry_run:  # the next tick queues it again
                         keep_running_start_failed_at[agent_name] = now_ts
-                    _send_agent_alert(agent_name, f"Resume daemon failed to wake {agent_name}", err_msg, now_ts)
+                        keep_running_problems[agent_name] = f"{agent_name} couldn't be started: {err_msg}."
+                    else:
+                        _send_alert(f"Resume daemon failed to wake {agent_name}", err_msg)
                     emitted_any = True
                     continue
 
@@ -1130,6 +1115,9 @@ def run_named_agent_resume_daemon(
                 if not dry_run:
                     state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
                     state.global_wake_timestamps.append(now_ts)
+                    starts = len(state.wake_timestamps[agent_name])  # in the last hour: pruned above
+                    if config.keep_agents_running and starts > 1:  # nobody parks then, so its session ended by itself
+                        keep_running_problems[agent_name] = f"{agent_name} was started {starts} times in the last hour because its session kept ending."
                 _emit(
                     {
                         "kind": "woke",
@@ -1150,6 +1138,7 @@ def run_named_agent_resume_daemon(
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 emitted_any = True
 
+            _send_keep_running_alert(keep_running_problems, now_ts)
             return emitted_any
 
         def _queue_agents_to_keep_running() -> None:
