@@ -18,18 +18,19 @@ import hashlib
 import json
 import math
 import os
+import queue
 import random
-import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 
 from nn.operations.efficiency.agy_log_read import read_agy_log
 from nn.operations.efficiency.claude_log_read import read_claude_log
@@ -726,6 +727,7 @@ def _run_agy_subprocess(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
             start_new_session=True,
             cwd=str(cwd),
         )
@@ -737,12 +739,26 @@ def _run_agy_subprocess(
             error=f"failed to launch agy: {exc}",
         )
 
+    # Threads do the reading and writing: select() misses a line that is already in Python's read buffer, and a
+    # large prompt can block. A None line means the stream ended.
+    output: queue.Queue[tuple[IO[str], str | None]] = queue.Queue()
+
+    def read_lines(stream: IO[str]) -> None:
+        for line in stream:
+            output.put((stream, line))
+        output.put((stream, None))
+
+    def write_prompt(stream: IO[str]) -> None:
+        try:
+            stream.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+            stream.close()
+        except BrokenPipeError:
+            pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
+
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    try:
-        proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
+    readers = [threading.Thread(target=read_lines, args=(stream,), daemon=True) for stream in (proc.stdout, proc.stderr)]
+    for thread in [*readers, threading.Thread(target=write_prompt, args=(proc.stdin,), daemon=True)]:
+        thread.start()
 
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -750,32 +766,28 @@ def _run_agy_subprocess(
     deadline = t0 + variant.timeout_s
     timed_out = False
     try:
-        while True:
+        while result_ev is None:
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            try:
+                if remaining <= 0:  # checked here too, because an agy that never stops printing never empties the queue
+                    raise queue.Empty
+                stream, line = output.get(timeout=remaining)
+            except queue.Empty:
                 timed_out = True
                 break
-            ready, _, _ = select.select([proc.stdout, proc.stderr], [], [], min(1.0, remaining))
-            got_data = False
-            for stream in ready:
-                line = stream.readline()
-                if not line:
-                    continue
-                got_data = True
-                if stream is proc.stderr:
+            if stream is proc.stderr:
+                if line is not None:
                     stderr_lines.append(line.rstrip())
-                else:
-                    stdout_lines.append(line)
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if ev.get("event") == "result":
-                        result_ev = ev.get("result")
-                        break
-            if result_ev is not None:
+                continue
+            if line is None:
                 break
-            if proc.poll() is not None and not got_data:
+            stdout_lines.append(line)
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict) and ev.get("event") == "result":
+                result_ev = ev.get("result")
                 break
     finally:
         try:
@@ -788,6 +800,13 @@ def _run_agy_subprocess(
             proc.kill()
 
     wall_s = round(time.monotonic() - t0, 3)
+    for thread in readers:
+        thread.join(timeout=3)
+    while not output.empty():  # what agy wrote to stderr just before it stopped, which may explain a failure
+        stream, line = output.get()
+        if stream is proc.stderr and line is not None:
+            stderr_lines.append(line.rstrip())
+
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text("".join(stdout_lines), encoding="utf-8")
 
