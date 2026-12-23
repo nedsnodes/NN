@@ -62,7 +62,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
 def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     try:
         raw_lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise HarnessLogError(f"{path}: could not read log: {exc}") from exc
 
     records: list[tuple[int, dict]] = []
@@ -99,7 +99,7 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str 
             try:
                 if datetime.fromisoformat(clean_stamp) < cutoff:
                     continue
-            except ValueError as exc:
+            except (TypeError, ValueError) as exc:
                 raise HarnessLogError(f"{path}:{line_no}: invalid created_at timestamp: {exc}") from exc
         if clean_stamp:
             timestamps.append(clean_stamp)
@@ -133,7 +133,7 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str 
 
     try:
         wall_s = seconds_between(timestamps[0], timestamps[-1])
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise HarnessLogError(f"{path}: invalid created_at timestamp: {exc}") from exc
     if wall_s < 0:
         raise HarnessLogError(f"{path}: timestamps go backward ({timestamps[0]} -> {timestamps[-1]})")

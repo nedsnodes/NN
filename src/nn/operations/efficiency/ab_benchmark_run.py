@@ -42,6 +42,7 @@ from nn.operations.efficiency.run_record__shared import (
     RunRecord,
     RunTokens,
     parse_run_record,
+    read_log_lines,
     write_run_records,
 )
 
@@ -52,6 +53,7 @@ TOOL_MODES = ("none", "read_only_mcp")
 # Context window sizes used only when a harness log omits window size (checked 2026-12-08):
 # - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
 # - gpt-6.2-sol (475,000): verified from Codex rollout `model_context_window` (Codex normally emits this directly).
+# - claude-haiku-5-5 / haiku / claude-fable-5-2 / fable (1,000,000): Anthropic's model pages, 2026-12-22.
 # - claude-opus-5-6 / claude-opus-5-5 / claude-sonnet-5-6 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
 #   documented defaults (unverified from log output because those logs omit window size); override via
 #   window_overrides if a provider changes a window.
@@ -60,6 +62,10 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-opus-5-5": 1_000_000,
     "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
+    "claude-fable-5-2": 1_000_000,
+    "haiku": 1_000_000,
+    "fable": 1_000_000,
     "opus": 1_000_000,
     "sonnet": 1_000_000,
     "gemini-4-neon": 1_000_000,
@@ -170,7 +176,7 @@ def compute_prereq_bundle(prereq_files: tuple[str, ...], *, base_dir: Path | Non
             p = base_dir / p
         try:
             content = p.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise ABPlanError(f"could not read prerequisite file {p}: {exc}") from exc
         parts.append(f"===== PREREQUISITE: {p.name} =====\n{content}")
     body = "\n\n".join(parts)
@@ -220,7 +226,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 p = base_dir / p
             try:
                 prompt = p.read_text(encoding="utf-8")
-            except OSError as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 raise ABPlanError(f"tasks[{i}].prompt_file {p}: {exc}") from exc
         elif not isinstance(prompt, str) or not prompt.strip():
             raise ABPlanError(f"tasks[{i}].prompt must be a non-empty string")
@@ -306,7 +312,7 @@ def load_ab_plan(path: Path) -> ABPlan:
     """Load and validate an ABPlan from a JSON file on disk."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ABPlanError(f"{path}: could not load plan: {exc}") from exc
     return parse_ab_plan(data, base_dir=path.parent)
 
@@ -327,6 +333,7 @@ class _SubprocessExecutor:
 
     base_dir: Path | None = None
     _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
+    _base_costs: dict[str, float] = field(default_factory=dict)  # by claude base session ID
 
     def __call__(
         self,
@@ -344,7 +351,7 @@ class _SubprocessExecutor:
 
         if variant.harness == "agy":
             prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
-            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}.stream.jsonl", started_at)
+            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
             return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
         if variant.harness == "codex":
@@ -392,6 +399,7 @@ class _SubprocessExecutor:
                     if base_out.status != "ok" or not base_out.session_id:
                         return base_out
                     self._base_sessions[key] = base_out.session_id
+                    self._base_costs[base_out.session_id] = base_out.cost_usd or 0.0
                 parent_sid = self._base_sessions[key]
                 cmd.extend(["--resume", parent_sid, "--fork-session"])
             else:
@@ -434,17 +442,9 @@ class _SubprocessExecutor:
                 except OSError:
                     pass
 
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400],
-            )
-        try:
-            payload = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude JSON: {exc}")
+        payload, error = _read_claude_answer(proc)
+        if payload is None:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
 
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
@@ -485,14 +485,18 @@ class _SubprocessExecutor:
                 window=None,
                 source_log=str(log_path) if log_path else "claude-cli-json",
             )
-        cost = payload.get("total_cost_usd")
+        cost = _claude_cost(payload)
+        base_cost = self._base_costs.get(parent_sid or "", 0.0)
+        if cost is not None and cost >= base_cost:
+            cost -= base_cost  # claude's cost for a fork includes its base session's
         return ExecutionOutcome(
-            status="ok",
+            status="error" if error else "ok",
+            error=error,
             started_at=started_at,
             wall_s=wall_s,
             log_path=log_path,
             response_text=str(payload.get("result", "")),
-            cost_usd=float(cost) if isinstance(cost, int | float) else None,
+            cost_usd=cost,
             session_id=sid if isinstance(sid, str) else None,
             parent_session_id=parent_sid,
             fallback_reading=fallback,
@@ -530,15 +534,17 @@ class _SubprocessExecutor:
                 error=f"claude base prime failed: {exc}",
             )
         wall_s = round(time.monotonic() - t0, 3)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout)[:400])
-        try:
-            sid = json.loads(proc.stdout).get("session_id")
-        except json.JSONDecodeError as exc:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude base JSON: {exc}")
-        if not isinstance(sid, str) or not sid:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error="claude base prime returned no session_id")
-        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid)
+        payload, error = _read_claude_answer(proc)
+        sid = payload.get("session_id") if payload else None
+        if error or not isinstance(sid, str) or not sid:
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error=error or "claude base prime returned no session_id",
+                cost_usd=_claude_cost(payload) if payload else None,
+            )
+        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid, cost_usd=_claude_cost(payload))
 
     def _run_codex_subprocess(
         self,
@@ -662,6 +668,26 @@ class _SubprocessExecutor:
         )
 
 
+def _claude_cost(payload: dict) -> float | None:
+    cost = payload.get("total_cost_usd")
+    return float(cost) if isinstance(cost, int | float) else None
+
+
+def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
+    """Return claude's JSON answer and its error; a failed run can have both, and then the answer still holds its cost."""
+    exit_error = (proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return None, exit_error if proc.returncode != 0 or not proc.stdout.strip() else f"bad claude JSON: {exc}"
+    if not isinstance(payload, dict):
+        return None, f"bad claude JSON: expected an object, got {type(payload).__name__}"
+    if payload.get("is_error"):
+        reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or proc.stderr.strip() or payload.get("subtype") or "no reason given"
+        return payload, f"claude reported an error: {reason}"[:400]
+    return payload, exit_error if proc.returncode != 0 else None
+
+
 def _run_agy_subprocess(
     variant: ABVariant,
     prompt: str,
@@ -706,9 +732,11 @@ def _run_agy_subprocess(
         )
 
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
-    proc.stdin.flush()
-    proc.stdin.close()
+    try:
+        proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
 
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -1004,16 +1032,11 @@ def _find_codex_rollout_log(thread_id: str) -> Path | None:
 def _read_codex_forked_from_id(path: Path) -> str | None:
     """Read session_meta.payload.forked_from_id from a Codex rollout JSONL."""
     try:
-        with path.open(encoding="utf-8") as lines:
-            for line in lines:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                if rec.get("type") == "session_meta":
-                    payload = rec.get("payload") or {}
-                    val = payload.get("forked_from_id")
-                    return val if isinstance(val, str) else None
-    except (OSError, json.JSONDecodeError):
+        for _, record in read_log_lines(path):
+            if record.get("type") == "session_meta":
+                value = (record.get("payload") or {}).get("forked_from_id")
+                return value if isinstance(value, str) else None
+    except HarnessLogError:
         return None
     return None
 
@@ -1028,9 +1051,20 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--logs-dir", type=Path, help="Directory for raw per-run logs (default: <output dir>/logs)")
     args = parser.parse_args(argv)
 
-    plan = load_ab_plan(args.plan)
     logs_dir = args.logs_dir or (args.output.parent / "logs")
-    records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+    try:
+        plan = load_ab_plan(args.plan)
+    except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
+        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (no run was started)", file=sys.stderr)
+        return 2
+    try:
+        records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+    except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
+        print(
+            f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: any runs already recorded are in {args.output}, but the last one may be missing, so check that file, if it exists, before you run the plan again)",
+            file=sys.stderr,
+        )
+        return 2
     ok_count = sum(1 for r in records if r.status == "ok")
     summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}
     json.dump(summary, sys.stdout, indent=2)
