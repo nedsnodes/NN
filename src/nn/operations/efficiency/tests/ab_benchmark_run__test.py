@@ -157,6 +157,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
         ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
         ({"variants": [variant(warm_mode="hot")]}, "warm_mode"),
+        ({"variants": [variant(cwd="relative/dir")]}, "cwd"),
         ({"variants": [variant(timeout_s=0)]}, "timeout_s"),
         ({"variants": [variant(tool_mode="all")]}, "tool_mode"),
         ({"variants": [variant(tool_mode="read_only_mcp")]}, "allowed_mcp_tools"),
