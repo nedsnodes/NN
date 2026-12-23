@@ -18,6 +18,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import NoReturn
 
+from nn.agent_systems.named_agents.send_named_agent_message import COMMAND as SEND_MESSAGE_COMMAND
+
 _COMMAND = "uv run python -m nn.operations.efficiency.daily_spend_cap"
 _DEFAULT_CAP = Decimal(100)  # normal jobs spend at most about $11 a day (4 Fable judge runs at $2.77)
 _DAY_SECONDS = 24 * 60 * 60
@@ -83,7 +85,8 @@ def reserve_daily_spend(
             result["output_state"] = "over_cap"
             result["reasons"].append(
                 f"Job {job} would spend USD {total} in 24 hours, exceeding the USD {cap_usd} cap, which suggests a runaway loop. "
-                f'Skip this run and message agent_systems_manager: "daily_spend_cap refused {job}: ..." (a program sends it with send_named_agent_message).'
+                f'Skip this run and message agent_systems_manager: "daily_spend_cap refused {job}: ...". Without SendMessage, run: '
+                f'{SEND_MESSAGE_COMMAND} --from YOUR-NAME --to agent_systems_manager "daily_spend_cap refused {job}: ..."'
             )
             return result
 
