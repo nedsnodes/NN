@@ -35,7 +35,7 @@ Call it before each run, with the run's estimated cost. The default cap is 100. 
 
 - The **total** is this run's cost plus the recorded costs of the same job in the last 24 hours. A run recorded exactly 24 hours ago, or with a time in the future, doesn't count. Other jobs never count.
 - Stdout is one JSON object: `output_state`, `reasons` (list of strings, empty when recorded) and `warnings` (always empty). Exits 0 and 1 also have `total_usd` and `cap_usd`, as decimal strings; `total_usd` includes this run even when it is refused. Compare them as numbers: `"1"` and `"1.00"` are equal.
-- Amounts are added exactly, as decimals: 0.1 + 0.2 is within a cap of 0.3.
+- Amounts are added exactly, as decimals of up to 28 digits: 0.1 + 0.2 is within a cap of 0.3.
 - Calls made at the same moment, from any number of processes, can't together pass the cap, if they use the same ledger and cap.
 - **Ledger:** `~/.local/state/nn-agents/spend/runs.jsonl`, created when missing. Each recorded run adds one line, a JSON object with `job` (string), `timestamp` (Unix seconds) and `cost_usd` (decimal string). The command never changes existing lines.
 - Every line must hold those three fields with valid values and end with a newline; a blank line is invalid. If any line is invalid, for any job, every call exits 2 and the reason gives the file and line number, until a person or agent repairs the file.
@@ -82,7 +82,7 @@ Each reads one session's log and returns a `HarnessLogReading` (in `run_record__
 
 | Attribute | Meaning |
 | --- | --- |
-| `harness`, `model`, `source_log` | the harness's name, the model of the last call in the main session, the path as a string |
+| `harness`, `model`, `source_log` | the harness's name, the model of the last call in the main session that names one, the path as a string |
 | `started_at`, `wall_s` | the time of the first record of any kind, and the seconds from it to the last one |
 | `calls` | model calls in the main session |
 | `tokens` | a `RunTokens` of everything spent; `reasoning` is `None` when the log doesn't report it |
@@ -104,19 +104,19 @@ What each reads, one JSON object per line. Any other record counts only for `sta
 
 **codex** (`timestamp` on each record)
 
-- Usage: `{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage", "total_token_usage", "model_context_window"}}}`. Both usages hold `input_tokens` (which includes cached), `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens` and `reasoning_output_tokens`. A null or missing `info` is skipped, and an `info` without both usages raises `HarnessLogError`.
+- Usage: `{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage", "total_token_usage", "model_context_window"}}}`. Both usages hold `input_tokens` (which includes cached), `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens` and `reasoning_output_tokens`. A null, missing or empty `info` is skipped, and an `info` without both usages raises `HarnessLogError`.
 - `tokens` is the last total, less what the session had spent before (the first counted total minus its own `last_token_usage`). `input_uncached` excludes cached and cache-write tokens. A call's context is `last_token_usage.input_tokens`.
 - A call: `{"type": "token_usage_record", "payload": {"model"}}`. With none, `calls` is the number of `token_count` records.
-- The model, when no call names it: `{"type": "turn_context", "payload": {"model"}}`.
+- The model, when no call names it, is that of the first `{"type": "turn_context", "payload": {"model"}}`.
 - A compaction: `{"type": "compacted"}`.
 
 **agy** (`cache_write` is always 0 and `window` always `None`; `input_tokens` excludes cached). It reads two formats, and a file that mixes them raises `HarnessLogError`:
 
 - Transcript, with `created_at` on each record. A call: `{"type": "PLANNER_RESPONSE", "model", "input_tokens", "cache_read_tokens", "output_tokens"}`. `model` is required too. A compaction: `{"type": "CHECKPOINT"}`. `reasoning` is `None`.
 - Stream, which has no times: every record counts, whatever `since` is, and `started_at` is the argument.
-  - The model: `{"event": "init", "init": {"model"}}`.
+  - The model, required: `{"event": "init", "init": {"model"}}`, or else `model` in the result.
   - A call: `{"event": "step_update", "step_update": {"step_type": "agent_response", "state": "DONE", "usage"}}`, where `usage` holds `input_tokens`, `cache_read_tokens`, `output_tokens` and optional `thinking_tokens`.
-  - The end, required: `{"event": "result", "result": {"status", "duration_seconds", "num_turns", "usage", "error"}}`. `wall_s` is `duration_seconds`. A missing `result`, or a `status` other than `SUCCESS`, raises `HarnessLogError`. With no call records, `calls` is `num_turns` (default 1), `tokens` is the result's `usage`, and all three context values are its `input_tokens` + `cache_read_tokens`.
+  - The end, required: `{"event": "result", "result": {"status", "duration_seconds", "num_turns", "usage", "error"}}`. `duration_seconds` and `usage` are required, and `wall_s` is `duration_seconds` to 3 decimals. A missing `result`, or a `status` other than `SUCCESS`, raises `HarnessLogError`. With no call records, `calls` is `num_turns` (default 1), `tokens` is the result's `usage`, and all three context values are its `input_tokens` + `cache_read_tokens`.
 
 ## 4. ab_benchmark_run
 
@@ -128,7 +128,7 @@ It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Pr
 | --- | --- | --- |
 | Every run is `ok` | 0 | JSON object: `plan` (its name), `total_runs`, `ok_runs`, `output` (path) |
 | All runs finished, and some are not `ok` | 1 | the same |
-| The plan, or a file it names, can't be read or is invalid | 2, before any run | empty |
+| The plan, or a file it names, can't be read or is invalid | 2 | empty |
 | The output or logs can't be written, or a run's context window is unknown | 2, at that point; runs already recorded are kept | empty |
 
 **Plan.** A JSON object. A bad value, or a file that can't be read, raises `ABPlanError` (a `ValueError`) naming the field or file. Relative `prompt_file` and `prereq_files` paths start from the plan's directory.
@@ -141,26 +141,26 @@ It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Pr
 | `order` | `interleaved` (default) or `grouped` |
 | `tasks` | non-empty list, with unique `task_id`s |
 | `tasks[].task_id`, `.quality_measure` | non-blank string |
-| `tasks[].prompt` or `.prompt_file` | exactly one of them: the text, or a file holding it |
+| `tasks[].prompt` or `.prompt_file` | exactly one of them: non-blank text, or a file whose text becomes `prompt` |
 | `tasks[].expected_substring` | string or null |
 | `variants` | non-empty list, with unique `name`s |
 | `variants[].name`, `.model` | non-blank string |
 | `variants[].harness` | `claude-code`, `codex` or `agy` |
 | `variants[].effort` | string, default empty. Recorded for every harness, but only codex is run with it † |
 | `variants[].prefix_text`, `.prereq_files` | string and list of paths: text the model gets before the prompt, files first † |
-| `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). `fork`: in a base session that each run forks (claude-code and codex only); the base session's own tokens and cost are in no record. A mode the harness doesn't support acts as `stateless` † |
-| `variants[].cwd` | directory to run in; default an empty git repo † |
-| `variants[].timeout_s` | number above 0, default 180. A longer run is stopped, with status `timed_out` † |
-| `variants[].tool_mode` | `none` (default): no MCP tools. `read_only_mcp`: only the MCP tools in `allowed_mcp_tools`; nothing checks that they are read-only. Has no effect on codex † |
+| `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). `fork`: in a base session that each run forks (claude-code and codex only); the base session's own tokens and cost are in no record. A mode the harness doesn't support, or any mode with no text to give, acts as `stateless` † |
+| `variants[].cwd` | absolute path of the directory to run in. The default is one git repo that all runs share and nothing clears, so name a fresh directory when isolation matters † |
+| `variants[].timeout_s` | number above 0, default 180. A longer run is stopped, with status `timed_out`. Making a `fork` base session has its own limit of the same length, and a claude-code one that runs over makes the run an `error` † |
+| `variants[].tool_mode` | `none` (default): no MCP tools. `read_only_mcp`: allows the MCP tools in `allowed_mcp_tools`; nothing checks that they are read-only. It is not a sandbox: on claude-code, tools the user's own settings already allow stay allowed. Has no effect on codex † |
 | `variants[].allowed_mcp_tools` | list of `<server>/<tool>`, no `*`; must be non-empty for `read_only_mcp` |
 
-**Runs.** Every variant runs every task `runs_per_cell` times.
+**Runs.** Every variant runs every task `runs_per_cell` times. The plan and all its files are checked before the first run. Don't change `prereq_files` until the last one ends.
 
 - `grouped` finishes one variant before the next, in plan order, and within it goes through the run indexes, then the tasks. `interleaved` goes through the run indexes, then the tasks, and runs all variants of each task in a shuffled order; the same `seed` gives the same order.
 - Each run appends one valid run record to the output file as soon as it ends, so stopping early loses no finished run. Existing lines are kept. A failed run is recorded too, and the rest still run.
-- `run_index` starts at 1. `quality.value` is 1 if the answer contains `expected_substring` exactly (case matters) and 0 if not. It is null when there is no `expected_substring` or the run is not `ok`.
+- `run_index` starts at 1. `quality.value` is 1 if the answer contains `expected_substring` exactly (case matters) and 0 if not. For codex the answer is all the agent's messages, joined by newlines. It is null when there is no `expected_substring` or the run is not `ok`.
 - `tokens`, `context`, `turns` (the reading's `calls`), `model` and `started_at` come from the reading of the harness's log, never from what the agent says. If the log has no model or start time, the plan's model and the outcome's start time are used.
-- An `ok` run whose log is missing or unreadable becomes an `error`; a `timed_out` run stays `timed_out`. Without a reading, tokens, context and `turns` are 0, except `context.window`.
+- An `ok` run whose log is missing or unreadable becomes an `error`, except that a claude-code run of one turn with no log file uses the usage `claude` itself printed; a `timed_out` run stays `timed_out`. Without a reading, tokens, context and `turns` are 0, except `context.window`.
 - `context.window` comes from `resolve_context_window`, below. If it can't tell, `ABPlanError` stops the benchmark, and that run isn't recorded.
 - A program that is missing or fails makes that run an `error`. †
 - `prereq_sha256` is null without `prereq_files`. Otherwise it is the same for the same files in the same order, and changes when their content does.
@@ -168,7 +168,7 @@ It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Pr
 
 Functions, in `nn.operations.efficiency.ab_benchmark_run`:
 
-- `load_ab_plan(path) -> ABPlan` and `parse_ab_plan(data, *, base_dir=None) -> ABPlan` check a plan from a file or a dict. The result has the fields above as attributes, with lists as tuples.
+- `load_ab_plan(path) -> ABPlan` and `parse_ab_plan(data, *, base_dir=None) -> ABPlan` check a plan from a file or a dict. The result has the fields above as attributes (except `prompt_file`), with lists as tuples. `prereq_files` are read by `run_ab_benchmark`, not here.
 - `run_ab_benchmark(plan, *, output_jsonl, logs_dir, executor=None, log_readers=None, scorer=default_quality_scorer, window_overrides=None, base_dir=None, clock=time.monotonic) -> list[RunRecord]` runs a plan and returns the records it wrote, in order. It creates both directories. `base_dir` is where relative `prereq_files` paths start; pass the plan's directory, because the plan doesn't remember it. In both functions `None` means the current directory. The other arguments replace parts of it, so it can run without a real model:
   - `executor(variant, task, run_index, logs_dir, prereq_sha256) -> ExecutionOutcome` replaces running the harness. An exception from it, or from the two below, stops the benchmark, except `HarnessLogError` from a log reader, which means an unreadable log.
   - `log_readers` maps a harness to a function called as `reader(path, since=...)`, replacing that harness's log reader. `since` is the outcome's `started_at` for a claude-code outcome with a `parent_session_id` (a fork), and otherwise `None`.
@@ -176,7 +176,7 @@ Functions, in `nn.operations.efficiency.ab_benchmark_run`:
   - `window_overrides` maps a model to its context window.
   - `clock() -> float` gives the seconds used for `inter_call_elapsed_s`.
 - `ExecutionOutcome(status, started_at, wall_s, log_path=None, response_text="", error=None, cost_usd=None, session_id=None, parent_session_id=None, fallback_reading=None)`: `wall_s` and `cost_usd` go into the record. The reading comes from `log_path`, or from `fallback_reading` (a `HarnessLogReading`) when `log_path` is `None`. An `ok` outcome with neither becomes an `error`. A status other than `ok` needs an `error` text. `session_id` is not used.
-- `resolve_context_window(model, log_window, overrides=None) -> int` returns `log_window` if it is above 0, else the model's override, else the built-in window for the model. With none of these, or if it reaches an override of 0 or less, it raises `ABPlanError`. Built-in windows cover the models NN uses; the command has no way to add one.
+- `resolve_context_window(model, log_window, overrides=None) -> int` returns `log_window` if it is above 0, else the model's override, else the built-in window for the model. With none of these, or if it reaches an override of 0 or less, it raises `ABPlanError`. A built-in window also covers names that start with its model's name (`gemini-4-neon-high`). There are built-in windows for `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `opus`, `sonnet`, `haiku`, `fable`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gpt-6.2-sol` and `gpt-6.2-astra`. The command has no way to add one.
 - `run_ab_benchmark_cli(argv=None) -> int` is the command.
 
 ## 5. efficiency_report
