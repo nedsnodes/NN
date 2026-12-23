@@ -1,0 +1,843 @@
+import json
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import (
+    DriftPaths,
+    find_duplicate_titles,
+    finding_key,
+    run_instructions_export_drift_check_cli,
+)
+from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
+
+DOC_TEXT = "Run \\~/.local/bin/x with NN Maintenance\\_\\_hld.\n"
+CLEAN_TEXT = "Run ~/.local/bin/x with NN Maintenance__hld.\n"
+
+
+class _NnGdocs:
+    """Fake nn-gdocs: list-folder returns files; export writes each doc's text."""
+
+    def __init__(self, files, docs, fail_export=None):
+        self.files, self.docs, self.fail_export, self.calls, self.post_returncode = files, docs, fail_export, [], 0
+
+    def __call__(self, argv, **kwargs):
+        if argv[0] == "git":
+            return subprocess.run(argv, check=False, **kwargs)
+        self.calls.append(argv)
+        command = argv[3]
+        if command == "list-folder":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files}), stderr="")
+        if command == "export":
+            doc_id, out = argv[4], Path(argv[argv.index("-o") + 1])
+            if doc_id == self.fail_export:
+                return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
+            out.write_text(self.docs[doc_id])
+            return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+        if command == "entry-post":
+            return subprocess.CompletedProcess(argv, self.post_returncode, stdout="{}", stderr="quota" if self.post_returncode else "")
+        raise AssertionError(argv)
+
+
+def _paths(tmp_path: Path, folder_id="FOLDER") -> DriftPaths:
+    paths = DriftPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": folder_id}))
+    paths.mac_folder.mkdir(parents=True)
+    return paths
+
+
+def _files(*names):
+    return [{"id": f"id-{name}", "name": f"NN {name}__instructions"} for name in names]
+
+
+def _clean_masters(repo, repo_root, masters_paths, docs_account, run):
+    return {"output_state": "clean", "files": []}
+
+
+def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters, platform=lambda: "linux"):
+    code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, platform=platform, masters_check=masters_check)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_matching_copies_are_clean(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text(CLEAN_TEXT)
+    (paths.mac_folder / "a__instructions.md").write_text(CLEAN_TEXT)
+    fake = _NnGdocs(_files("a", "b") + [{"id": "x", "name": "NN Goals"}], {"id-a": DOC_TEXT})
+    code, out = _run(paths, fake, [], capsys)
+    assert (code, out["output_state"], out["checked_agents"]) == (0, "clean", ["a"])  # b has no copy, so it isn't exported
+    assert fake.calls[0][3:] == ["list-folder", "FOLDER"]
+
+
+def test_escaped_and_drifted_copies_are_reported_not_rewritten(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text(DOC_TEXT)
+    (paths.mac_folder / "a__instructions.md").write_text("old text\n")
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), [], capsys)
+    assert (code, out["output_state"], out["dry_run"], out["changed"]) == (1, "drift", True, False)
+    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [("escaped", "ned-box"), ("content_drift", "mac")]
+    assert "rerun with --apply" in out["reasons"][0]
+    assert "nn-leader re-exports it on the Mac" in out["reasons"][1]
+    assert (paths.ned_box_folder / "a__instructions.md").read_text() == DOC_TEXT
+
+
+def test_apply_rewrites_only_ned_box_copies_and_keeps_previous(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.ned_box_folder / "a__instructions.md"
+    copy.write_text("old text\n")
+    copy.chmod(0o600)
+    (paths.mac_folder / "a__instructions.md").write_text("old text\n")
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys)
+    assert (code, out["changed"], out["fixed"]) == (1, True, [str(copy)])
+    assert copy.read_text() == CLEAN_TEXT and copy.stat().st_mode & 0o777 == 0o600
+    assert copy.with_name("a__instructions.md.previous").read_text() == "old text\n"
+    assert (paths.mac_folder / "a__instructions.md").read_text() == "old text\n"
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys)
+    assert [f["machine"] for f in out["findings"]] == ["mac"] and out["fixed"] == []
+
+
+def test_duplicate_titles_are_flagged_and_not_compared(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("anything\n")
+    files = [{"id": "1", "name": "NN a__instructions"}, {"id": "2", "name": "NN a__instructions"}]
+    fake = _NnGdocs(files, {})
+    code, out = _run(paths, fake, [], capsys)
+    assert code == 1 and out["findings"] == [{"kind": "duplicate_title", "title": "NN a__instructions", "doc_ids": ["1", "2"]}]
+    assert "look them up by ID" in out["reasons"][0]
+    assert all(call[3] != "export" for call in fake.calls)
+
+
+def test_export_failure_exits_2_and_says_what_was_rewritten(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    for name in ("a", "b"):
+        (paths.ned_box_folder / f"{name}__instructions.md").write_text("old\n")
+    fake = _NnGdocs(_files("a", "b"), {"id-a": DOC_TEXT}, fail_export="id-b")
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["output_state"]) == (2, "error")
+    assert "API error 503" in out["reasons"][0] and "already rewritten" in out["reasons"][0] and "a__instructions.md" in out["reasons"][0]
+    assert (out["changed"], out["fixed"]) == (True, [str(paths.ned_box_folder / "a__instructions.md")])
+
+
+def test_empty_export_exits_2_without_rewriting(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": "  \n"}), ["--apply"], capsys)
+    assert code == 2 and "is empty" in out["reasons"][0]
+    assert (paths.ned_box_folder / "a__instructions.md").read_text() == "old\n"
+
+
+@pytest.mark.parametrize("host", ["Mac", "Mac.local", "laptop.lan"])
+def test_another_host_is_refused_before_reading_or_writing_anything(tmp_path, capsys, host):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    claude = tmp_path / ".claude" / "CLAUDE.md"
+    claude.write_text("the Mac's own CLAUDE.md\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "h\n---\nned-box text\n"})
+    code, out = _run(paths, fake, ["--apply"], capsys, hostname=lambda: host)
+    assert (code, out["output_state"]) == (2, "error") and "runs only on ned-box or the Mac" in out["reasons"][0]
+    assert fake.calls == [] and claude.read_text() == "the Mac's own CLAUDE.md\n"
+
+
+@pytest.mark.parametrize("host", ["ned-box.lan", "NED-BOX"])
+def test_ned_box_fqdn_or_any_case_counts_as_ned_box(tmp_path, capsys, host):
+    code, out = _run(_paths(tmp_path), _NnGdocs([], {}), [], capsys, hostname=lambda: host)
+    assert (code, out["output_state"]) == (0, "clean")
+
+
+def test_missing_config_exits_2(tmp_path, capsys):
+    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs([], {}), [], capsys)  # on ned-box
+    assert code == 2 and "can't read folder_id" in out["reasons"][0]
+
+
+def test_find_duplicate_titles_sorted():
+    files = [{"id": "b", "name": "X"}, {"id": "a", "name": "X"}, {"id": "c", "name": "Y"}]
+    assert find_duplicate_titles(files) == [{"kind": "duplicate_title", "title": "X", "doc_ids": ["a", "b"]}]
+
+
+def test_usage_error_exits_2():
+    with pytest.raises(SystemExit) as exc:
+        run_instructions_export_drift_check_cli(["--nope"])
+    assert exc.value.code == 2
+
+
+def test_tool_level_masters_compare_their_mapped_copies(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    ned_box_claude = tmp_path / ".claude" / "CLAUDE.md"
+    ned_box_claude.write_text("old\n")
+    (paths.mac_folder / "gemini-GEMINI.md").write_text(CLEAN_TEXT)
+    files = [
+        {"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"},
+        {"id": "g", "name": "NN agy GEMINI.md__instructions"},
+        {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"},
+    ]
+    ruled = "Index: NN Agent Instructions\n\n---\n\n" + DOC_TEXT
+    fake = _NnGdocs(files, {"nb": ruled, "g": ruled})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and out["checked_agents"] == ["agy GEMINI.md", "ned-box Claude CLAUDE.md"]
+    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [("content_drift", "ned-box")]
+    assert ned_box_claude.read_text() == CLEAN_TEXT and out["fixed"] == [str(ned_box_claude)]
+    # the Mac CLAUDE.md copy hasn't been pushed yet: listed, not exported, not a finding
+    assert out["unchecked"] == [str(paths.mac_folder / "claude-CLAUDE.md")]
+    assert all(call[4] != "mc" for call in fake.calls if call[3] == "export")
+
+
+def test_tool_level_master_is_not_looked_up_as_an_agent_copy(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    # a stray file named like an agent copy of the master's title is ignored: the mapping decides the copy
+    (paths.ned_box_folder / "ned-box Claude CLAUDE.md__instructions.md").write_text("stray\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "h\n---\n" + DOC_TEXT})
+    code, out = _run(paths, fake, [], capsys)
+    assert (code, out["checked_agents"], out["unchecked"]) == (0, [], [str(tmp_path / ".claude" / "CLAUDE.md")])
+    assert all(call[3] != "export" for call in fake.calls)
+
+
+def test_tool_level_copy_holds_the_body_below_the_rule_and_ignores_trailing_spaces(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    copy = tmp_path / ".claude" / "CLAUDE.md"
+    copy.write_text("# Rules  \n- Run \\~/x  \n- Keep it.")  # hard-break spaces, no final newline; escapes count as drift
+    doc = "Index: NN Agent Instructions · #edit\n\n---\n\n# Rules\n- Run \\~/x\n- Keep it.\n"
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": doc})
+    code, out = _run(paths, fake, [], capsys)
+    assert [f["kind"] for f in out["findings"]] == ["content_drift"]
+    copy.write_text("# Rules  \n- Run ~/x  \n- Keep it.")
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["output_state"], out["fixed"]) == (0, "clean", [])
+    copy.write_text("# Rules\n- Run ~/x\n- Changed.\n")
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and copy.read_text() == "# Rules\n- Run ~/x\n- Keep it.\n"  # rewritten without the doc's header
+
+
+def test_drifted_mac_tool_level_copy_says_to_export_only_the_body(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.mac_folder / "codex-AGENTS.md"
+    copy.write_text("old\n")
+    doc = "Index: NN Agent Instructions\n\n---\n\nUse uv run.\n"
+    fake = _NnGdocs([{"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"}], {"cx": doc})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, []) and copy.read_text() == "old\n"  # Mac copies are never rewritten here
+    reason = out["reasons"][0]
+    assert str(copy) in reason and "NN Mac Codex AGENTS.md__instructions" in reason and "below its first horizontal rule" in reason
+
+
+def test_ned_box_codex_agents_md_is_rewritten_from_the_body_while_the_mac_copy_is_only_reported(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    mac_copy = paths.mac_folder / "codex-AGENTS.md"
+    mac_copy.write_text("old\n")
+    (tmp_path / ".codex").mkdir()
+    copy = tmp_path / ".codex" / "AGENTS.md"
+    copy.write_text("old\n")
+    doc = "Index: NN Agent Instructions\n\n---\n\nUse uv run.\n"
+    fake = _NnGdocs([{"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"}], {"cx": doc})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, [str(copy)])
+    assert copy.read_text() == "Use uv run.\n" and mac_copy.read_text() == "old\n"
+
+
+def test_tool_level_doc_without_a_header_rule_exits_2_without_rewriting(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (tmp_path / ".claude").mkdir()
+    copy = tmp_path / ".claude" / "CLAUDE.md"
+    copy.write_text("old\n")
+    fake = _NnGdocs([{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}], {"nb": "Index: header\nbody\n"})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 2 and "no horizontal rule" in out["reasons"][0] and "NN ned-box Claude CLAUDE.md__instructions" in out["reasons"][0]
+    assert copy.read_text() == "old\n"
+
+
+def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewritten(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    seen = []
+
+    def masters(repo, repo_root, masters_paths, docs_account, run):
+        seen.append((repo, repo_root, masters_paths.home, docs_account))
+        if repo == "NN":  # nn-gdocs's answer has no digests, as an older plain_text_masters_export would give
+            return {"output_state": "differs", "files": ["src/nn/x/x__prompt.md"], "master_digests": {"src/nn/x/x__prompt.md": "abc123"}}
+        return {"output_state": "differs", "files": ["src/nn_gdocs/x__instructions.md"]}
+
+    code, out = _run(paths, _NnGdocs([], {}), ["--apply"], capsys, masters_check=masters)
+    assert seen == [("NN", tmp_path / "NN", tmp_path, "claude"), ("nn-gdocs", tmp_path / "Projects" / "nn-gdocs", tmp_path, "claude")]
+    assert code == 1 and out["findings"] == [
+        {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": "NN", "file": str(tmp_path / "NN" / "src/nn/x/x__prompt.md"), "doc_digest": "abc123"},
+        {
+            "kind": "plain_text_master_drift",
+            "machine": "ned-box",
+            "repo": "nn-gdocs",
+            "file": str(tmp_path / "Projects" / "nn-gdocs" / "src/nn_gdocs/x__instructions.md"),
+            "doc_digest": "",
+        },
+    ]
+    edited = {**out["findings"][0], "doc_digest": "def456"}  # a new edit to the master is posted again
+    assert finding_key(out["findings"][0]) != finding_key(edited)
+    command = "'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {}' from a worktree of {}"
+    assert command.format("NN", "NN") in out["reasons"][0] and command.format("nn-gdocs", "nn-gdocs") in out["reasons"][1]
+    assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
+
+
+def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, capsys):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    (paths.mac_folder / "a__instructions.md").write_text("old\n")
+
+    def masters(repo, repo_root, masters_paths, docs_account, run):
+        if repo == "nn-gdocs":
+            return {"output_state": "differs", "files": ["src/nn_gdocs/x__instructions.md"]}
+        raise PlainTextMastersError("NN merge SKILL.md__instructions has pending suggestions")
+
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys, masters_check=masters)
+    assert (code, out["output_state"]) == (2, "error")
+    assert [(f["kind"], f["machine"]) for f in out["findings"]] == [
+        ("content_drift", "ned-box"),
+        ("content_drift", "mac"),
+        ("plain_text_master_drift", "ned-box"),
+    ]
+    assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and out["checked_agents"] == ["a"]
+    assert "--repo NN failed, so NN's plain-text master files went unchecked: NN merge SKILL.md__instructions has pending suggestions" in out["reasons"][-1]
+
+
+def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
+    from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"files": []}), stderr="")
+
+    paths = MastersPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": "F"}))
+    with pytest.raises(PlainTextMastersError, match="no doc titled"):
+        check_plain_text_masters("NN", tmp_path / "NN", paths, "claude", run)
+    assert calls[0][3:] == ["list-folder", "F"]
+
+
+def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths
+    from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+
+    repo = tmp_path / "NN"
+    for relative in PLAIN_TEXT_MASTERS.values():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text("file text\n")
+    header = "Index: x · #edit\n\n\n"
+
+    def run(argv, **kwargs):
+        if argv[3] == "list-folder":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"files": [{"id": t, "name": t} for t in PLAIN_TEXT_MASTERS]}), stderr="")
+        read = {"header_before_first_hr": header, "text": header + "master text", "suggestions": [], "links": []}
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(read), stderr="")
+
+    paths = MastersPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": "F"}))
+    result = check_plain_text_masters("NN", repo, paths, "claude", run)
+    assert sorted(result["files"]) == sorted(PLAIN_TEXT_MASTERS.values())
+    assert all((repo / relative).read_text() == "file text\n" for relative in PLAIN_TEXT_MASTERS.values())
+
+
+def test_a_labelled_title_maps_to_the_agent_after_the_dash(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.ned_box_folder / "nn-lifecycle-trial__instructions.md"
+    copy.write_text("old\n")
+    files = [{"id": "t", "name": "NN Test — nn-lifecycle-trial__instructions"}]
+    code, out = _run(paths, _NnGdocs(files, {"t": DOC_TEXT}), ["--apply"], capsys)
+    assert (code, out["checked_agents"], out["fixed"]) == (1, ["nn-lifecycle-trial"], [str(copy)])
+    assert copy.read_text() == CLEAN_TEXT
+
+
+def test_docs_with_no_copy_are_listed_as_unmapped_unless_a_plain_text_master(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    files = _files("nn-trial") + [{"id": "m", "name": "NN merge SKILL.md__instructions"}, {"id": "g", "name": "NN agy GEMINI.md__instructions"}]
+    files.append({"id": "mcp", "name": "NN nn-gdocs MCP__instructions"})  # an nn-gdocs plain-text master
+    code, out = _run(paths, _NnGdocs(files, {}), [], capsys)
+    assert (code, out["unmapped"]) == (0, ["NN nn-trial__instructions"])  # the GEMINI.md master is mapped, just not pushed yet
+
+
+def test_a_copy_with_no_doc_is_an_orphan_on_either_machine(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "gone__instructions.md").write_text("x\n")
+    (paths.ned_box_folder / "gone__instructions.md.previous").write_text("x\n")
+    (paths.mac_folder / "gone__instructions.md").write_text("x\n")
+    (paths.mac_folder / "nn-lifecycle-trial__instructions.md").write_text(CLEAN_TEXT)
+    files = [{"id": "t", "name": "NN Test — nn-lifecycle-trial__instructions"}]
+    code, out = _run(paths, _NnGdocs(files, {"t": DOC_TEXT}), ["--apply"], capsys)
+    assert code == 1 and [(f["kind"], f["machine"], f["agent"]) for f in out["findings"]] == [
+        ("orphan_copy", "ned-box", "gone"),
+        ("orphan_copy", "mac", "gone"),
+    ]
+    assert "has no NN …gone__instructions doc" in out["reasons"][0] and (paths.ned_box_folder / "gone__instructions.md").exists()
+
+
+MAIN_CHANGED = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+def _git(cwd, *arguments, when=MAIN_CHANGED - timedelta(days=5)):
+    stamp = when.isoformat()
+    env = {"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+    env |= {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", "-C", str(cwd), *arguments], check=True, capture_output=True, env=env)
+
+
+def _worktrees(tmp_path: Path) -> Path:
+    """An origin whose main changed AGENTS.md at MAIN_CHANGED, and worktrees cut before that: detached, a plain branch,
+    a branch that edits AGENTS.md itself, and one already synced. Returns the worktrees folder."""
+    origin, seed, folder = tmp_path / "origin.git", tmp_path / "seed", tmp_path / "NN-worktrees"
+    _git(tmp_path, "init", "--quiet", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "--quiet", str(origin), str(seed))
+    (seed / "AGENTS.md").write_text("rule v1\n")
+    (seed / "code.py").write_text("x = 1\n")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "--quiet", "-m", "v1")
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    for name in ("detached", "plain", "edits-rules", "synced"):
+        _git(tmp_path, "clone", "--quiet", str(origin), str(folder / name))
+    _git(folder / "detached", "checkout", "--quiet", "--detach")
+    _git(folder / "plain", "checkout", "--quiet", "-b", "plain-agent/task")
+    _git(folder / "edits-rules", "checkout", "--quiet", "-b", "rules-agent/task")
+    (folder / "edits-rules" / "AGENTS.md").write_text("my rule\n")
+    (seed / "AGENTS.md").write_text("rule v2\n")
+    (seed / "code.py").write_text("x = 2\n")
+    _git(seed, "commit", "--quiet", "-am", "v2", when=MAIN_CHANGED)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    _git(folder / "synced", "pull", "--quiet", "origin", "main")
+    (folder / "not-a-repo").mkdir()
+    return folder
+
+
+@pytest.mark.parametrize(("hours_after", "flagged"), [(1, ["detached"]), (25, ["detached", "edits-rules", "plain"])])
+def test_worktrees_behind_main_wait_a_day_on_a_branch_but_not_when_detached(tmp_path, hours_after, flagged):
+    folder = _worktrees(tmp_path)
+    findings, unchecked, errors = find_behind_worktrees(folder, subprocess.run, MAIN_CHANGED + timedelta(hours=hours_after))
+    assert [Path(f["file"]).name for f in findings] == flagged
+    assert all(f["paths"] == ["AGENTS.md"] and f["kind"] == "worktree_behind_main" for f in findings)
+    owners = {Path(f["file"]).name: (f["agent"], f["branch"]) for f in findings}
+    assert owners["detached"] == ("detached", "HEAD")
+    assert len(unchecked) == 1 and "not-a-repo (not a git worktree" in unchecked[0] and errors == []
+
+
+def _tmux(returncode, stderr="", error=None):
+    """A run that answers tmux has-session as given and runs everything else for real."""
+
+    def run(argv, **kwargs):
+        if argv[0] != "tmux":
+            return subprocess.run(argv, check=False, **kwargs)
+        assert argv == ["tmux", "has-session", "-t", "=detached"]
+        if error:
+            raise error
+        return subprocess.CompletedProcess(argv, returncode, stdout="", stderr=stderr)
+
+    return run
+
+
+PARKED = _tmux(1, "can't find session: detached\n")
+
+
+def _flagged(folder, run, agents=("detached",)):
+    findings, _, errors = find_behind_worktrees(folder, run, MAIN_CHANGED + timedelta(hours=1), agents)
+    assert errors == []
+    return [Path(f["file"]).name for f in findings]
+
+
+@pytest.mark.parametrize("run", [PARKED, _tmux(1, "no server running on /tmp/tmux-1000/default\n")])
+def test_a_worktree_the_start_refresh_will_move_is_left_out(tmp_path, run):
+    folder = _worktrees(tmp_path)
+    assert _flagged(folder, run) == []
+    assert refresh_named_agent_worktree(folder / "detached") is True  # the real refresh does move it
+    assert (folder / "detached" / "AGENTS.md").read_text() == "rule v2\n"
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _tmux(0),
+        _tmux(1, "error connecting to /tmp/tmux-1000/default (Permission denied)\n"),
+        _tmux(1, error=FileNotFoundError("tmux")),
+        _tmux(1, error=subprocess.TimeoutExpired("tmux", 15)),
+    ],
+)
+def test_a_detached_worktree_is_flagged_unless_tmux_says_its_agent_is_parked(tmp_path, run):
+    assert _flagged(_worktrees(tmp_path), run) == ["detached"]
+
+
+def test_a_detached_worktree_of_no_startable_agent_is_flagged(tmp_path):
+    assert _flagged(_worktrees(tmp_path), PARKED, agents=("other",)) == ["detached"]
+
+
+@pytest.mark.parametrize("change", ["edited", "untracked", "committed"])
+def test_a_parked_worktree_the_refresh_will_not_move_is_flagged(tmp_path, change):
+    folder = _worktrees(tmp_path)
+    worktree = folder / "detached"
+    (worktree / ("new.py" if change == "untracked" else "code.py")).write_text("x = 3\n")
+    if change == "committed":
+        _git(worktree, "commit", "--quiet", "-am", "local")
+    assert _flagged(folder, PARKED) == ["detached"]
+    assert refresh_named_agent_worktree(worktree) is False
+
+
+def test_the_check_leaves_out_parked_agents_named_in_nn_agents_json(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _worktrees(tmp_path)
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {"detached": {}}}))
+
+    def run(argv, **kwargs):
+        return (PARKED if argv[0] == "tmux" else _NnGdocs([], {}))(argv, **kwargs)
+
+    code = run_instructions_export_drift_check_cli(
+        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+    )
+    assert (code, json.loads(capsys.readouterr().out)["findings"]) == (0, [])
+
+
+@pytest.mark.parametrize(("failing", "timeout"), [("fetch", False), ("log", False), ("fetch", True)])
+def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp_path, capsys, failing, timeout):
+    paths = _paths(tmp_path)
+    _worktrees(tmp_path)
+    (paths.ned_box_folder / "gone__instructions.md").write_text("x\n")
+
+    def run(argv, **kwargs):
+        if argv[0] == "git" and argv[3] == failing:
+            if timeout:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return subprocess.CompletedProcess(argv, 128, stdout="", stderr="fatal: unable to access")
+        return _NnGdocs([], {})(argv, **kwargs)
+
+    code = run_instructions_export_drift_check_cli(
+        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert (code, out["output_state"]) == (2, "error")
+    assert "orphan_copy" in [f["kind"] for f in out["findings"]]
+    expected = f"git {failing}: TimeoutExpired: Command" if timeout else f"git {failing} exited 128: fatal: unable to access"
+    assert any(expected in reason and "went unchecked" in reason for reason in out["reasons"])
+
+
+def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _worktrees(tmp_path)
+    detached = paths.worktrees_folder / "detached" / "AGENTS.md"
+    code = run_instructions_export_drift_check_cli(
+        ["--apply"], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and [f["kind"] for f in out["findings"]] == ["worktree_behind_main"]
+    assert "detached: merge origin/main" in out["reasons"][0] and detached.read_text() == "rule v1\n"
+    assert any("not-a-repo" in item for item in out["unchecked"])
+
+
+def _post_paths(tmp_path):
+    paths = _paths(tmp_path)
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "PAD"}))
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    (paths.mac_folder / "a__instructions.md").write_text("old\n")
+    return paths
+
+
+def _posts(fake):
+    return [call for call in fake.calls if call[3] == "entry-post"]
+
+
+def test_post_new_posts_each_unfixed_finding_once_and_again_after_a_doc_edit(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    (post,) = _posts(fake)
+    assert code == 1 and post[4:9] == ["PAD", "--from", "instructions-drift-check", "--to", "maintenance_manager"]
+    assert "Mac copy of a's instructions" in post[-1] and "ned-box copy" not in post[-1]  # the fixed ned-box copy isn't posted
+    assert len(out["posted"]) == 1
+    fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, _posts(fake), out["posted"]) == (1, [], [])
+    fake = _NnGdocs(_files("a"), {"id-a": "new rule\n"})  # the doc changed, so the Mac copy drifted anew
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert len(_posts(fake)) == 1
+
+
+def test_post_new_reposts_after_seven_days(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    for days, posts in ((0, 1), (6, 0), (8, 1)):
+        fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+        when = MAIN_CHANGED + timedelta(days=days)
+        run_instructions_export_drift_check_cli(
+            ["--post-new"], paths=paths, run=fake, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda w=when: w
+        )
+        capsys.readouterr()
+        assert len(_posts(fake)) == posts, days
+
+
+def test_failed_post_exits_2_and_the_next_run_retries(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    fake.post_returncode = 1
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, out["output_state"]) == (2, "error") and not paths.seen_file.exists()
+    assert "entry-post exited 1: quota" in out["reasons"][-1] and "the next run retries" in out["reasons"][-1]
+    assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and len(out["findings"]) == 2  # what the run did is kept
+    fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    code, out = _run(paths, fake, ["--post-new"], capsys)
+    assert len(_posts(fake)) == 1 and len(out["posted"]) == 1 and (out["dry_run"], out["changed"]) == (False, True)
+
+
+@pytest.mark.parametrize(("text", "problem"), [("[]", "is not a JSON object"), ('{"half', "is not valid JSON")])
+def test_a_corrupt_seen_file_exits_2_naming_it(tmp_path, capsys, text, problem):
+    paths = _post_paths(tmp_path)
+    paths.seen_file.parent.mkdir(parents=True)
+    paths.seen_file.write_text(text)
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--post-new"], capsys)
+    assert code == 2 and f"{paths.seen_file} {problem}" in out["reasons"][-1] and len(out["findings"]) == 2
+
+
+def test_a_trial_title_with_an_inner_nn_maps_to_the_agent(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "x-trial__instructions.md").write_text(CLEAN_TEXT)
+    files = [{"id": "t", "name": "NN Test — NN x-trial__instructions"}]  # as named_agent_create --trial titles it
+    code, out = _run(paths, _NnGdocs(files, {"t": DOC_TEXT}), [], capsys)
+    assert (code, out["checked_agents"], out["findings"], out["unmapped"]) == (0, ["x-trial"], [], [])
+
+
+def test_two_titles_for_one_agent_are_a_finding_and_its_copies_are_left_alone(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.ned_box_folder / "x__instructions.md"
+    copy.write_text("live\n")
+    files = [{"id": "1", "name": "NN x__instructions"}, {"id": "2", "name": "NN Old — x__instructions"}]
+    fake = _NnGdocs(files, {})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and out["findings"] == [{"kind": "duplicate_agent", "agent": "x", "titles": ["NN Old — x__instructions", "NN x__instructions"]}]
+    assert "both map to x" in out["reasons"][0] and copy.read_text() == "live\n" and all(call[3] != "export" for call in fake.calls)
+
+
+def test_post_new_without_apply_is_not_a_dry_run(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--post-new"], capsys)
+    assert (code, out["dry_run"], out["changed"], len(out["posted"])) == (1, False, True, 2)
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), [], capsys)
+    assert (out["dry_run"], out["changed"]) == (True, False)
+
+
+def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
+    broken = tmp_path / "NN-worktrees" / "broken"
+    broken.mkdir(parents=True)
+    (broken / ".git").write_text("gitdir: /nowhere/.git/worktrees/broken\n")
+    findings, unchecked, errors = find_behind_worktrees(tmp_path / "NN-worktrees", subprocess.run, MAIN_CHANGED)
+    assert (findings, unchecked) == ([], []) and len(errors) == 1 and "broken (git rev-parse exited" in errors[0]
+
+
+def test_post_new_posts_check_errors_once(tmp_path, capsys):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+
+    paths = _post_paths(tmp_path)
+
+    def masters(repo, repo_root, masters_paths, docs_account, run):
+        raise PlainTextMastersError("pending suggestions")
+
+    for posts in (1, 0):
+        fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+        code, _out = _run(paths, fake, ["--apply", "--post-new"], capsys, masters_check=masters)
+        assert code == 2 and len(_posts(fake)) == posts
+    first = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    paths.seen_file.unlink()
+    _run(paths, first, ["--apply", "--post-new"], capsys, masters_check=masters)
+    assert "Check error: plain_text_masters_export --check --repo NN failed" in _posts(first)[0][-1]
+
+
+def test_an_aborted_check_is_still_posted_under_post_new(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {}, fail_export="id-a")
+    code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, out["output_state"], out["findings"]) == (2, "error", [])
+    (post,) = _posts(fake)
+    assert "Check error: DriftCheckError: nn-gdocs export exited 2: API error 503" in post[-1] and len(out["posted"]) == 1
+
+
+def test_a_new_change_on_main_reposts_a_worktree_finding(tmp_path):
+    folder = _worktrees(tmp_path)
+    now = MAIN_CHANGED + timedelta(hours=1)
+    (before,), _, _ = find_behind_worktrees(folder, subprocess.run, now)
+    seed = tmp_path / "seed"
+    (seed / "AGENTS.md").write_text("rule v3\n")
+    _git(seed, "commit", "--quiet", "-am", "v3", when=MAIN_CHANGED)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    (after,), _, _ = find_behind_worktrees(folder, subprocess.run, now)
+    assert before["main_change"] != after["main_change"] and finding_key(before) != finding_key(after)
+
+
+def test_a_skill_renamed_on_main_flags_the_worktree_that_still_has_the_old_name(tmp_path):
+    folder = _worktrees(tmp_path)
+    seed = tmp_path / "seed"
+    (seed / ".agents" / "skills" / "a").mkdir(parents=True)
+    (seed / ".agents" / "skills" / "a" / "SKILL.md").write_text("skill\n")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "--quiet", "-m", "add a")
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    worktree = folder / "synced"
+    _git(worktree, "pull", "--quiet", "origin", "main")
+    _git(worktree, "checkout", "--quiet", "--detach")
+    _git(seed, "mv", ".agents/skills/a", ".agents/skills/b")
+    _git(seed, "commit", "--quiet", "-m", "rename a to b", when=MAIN_CHANGED)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+    findings, _, errors = find_behind_worktrees(folder, subprocess.run, MAIN_CHANGED + timedelta(hours=1))
+    synced = [f for f in findings if Path(f["file"]).name == "synced"]
+    assert errors == [] and synced[0]["paths"] == [".agents/skills/a/SKILL.md", ".agents/skills/b/SKILL.md"]
+
+
+def test_any_abort_after_a_rewrite_still_reports_the_rewrite(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    (paths.ned_box_folder / "b__instructions.md").write_bytes(b"\xff\xfe not utf-8")
+    code, out = _run(paths, _NnGdocs(_files("a", "b"), {"id-a": DOC_TEXT, "id-b": DOC_TEXT}), ["--apply"], capsys)
+    assert (code, out["output_state"], out["changed"]) == (2, "error", True)
+    assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and "UnicodeDecodeError" in out["reasons"][0]
+
+
+def test_the_default_masters_check_passes_the_repo_through(tmp_path):
+    from nn.gdocs.plain_text_masters_export.plain_text_masters_export import NN_GDOCS_PLAIN_TEXT_MASTERS, MastersPaths
+    from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+
+    repo = tmp_path / "Projects" / "nn-gdocs"
+    for relative in NN_GDOCS_PLAIN_TEXT_MASTERS.values():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text("file text\n")
+    header = "Index: x · #edit\n\n\n"
+    reads = []
+
+    def run(argv, **kwargs):
+        if argv[3] == "list-folder":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"files": [{"id": t, "name": t} for t in NN_GDOCS_PLAIN_TEXT_MASTERS]}), stderr="")
+        reads.append(argv[4])
+        read = {"header_before_first_hr": header, "text": header + "master text", "suggestions": [], "links": []}
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(read), stderr="")
+
+    paths = MastersPaths(home=tmp_path)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.write_text(json.dumps({"folder_id": "F"}))
+    result = check_plain_text_masters("nn-gdocs", repo, paths, "claude", run)
+    assert result["files"] == ["src/nn_gdocs/nn_gdocs_mcp__instructions.md"] and reads == list(NN_GDOCS_PLAIN_TEXT_MASTERS)
+
+
+def _mac_run(paths, fake, argv, capsys, masters_check=_clean_masters):
+    code = run_instructions_export_drift_check_cli(
+        argv, paths=paths, run=fake, hostname=lambda: "Some-MacBook", platform=lambda: "darwin", masters_check=masters_check
+    )
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_mac_apply_never_crosses_masters(tmp_path, capsys):
+    """Both CLAUDE.md masters resolve to ~/.claude/CLAUDE.md; on the Mac only the Mac master may write it."""
+    paths = _paths(tmp_path)
+    claude = _write(tmp_path / ".claude" / "CLAUDE.md", "mac rules\n")
+    files = [{"id": "nb", "name": "NN ned-box Claude CLAUDE.md__instructions"}, {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"}]
+    fake = _NnGdocs(files, {"nb": "h\n---\nned-box rules\n", "mc": "h\n---\nmac rules\n"})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert (code, out["output_state"], out["fixed"]) == (0, "clean", []) and claude.read_text() == "mac rules\n"
+    assert [call[4] for call in fake.calls if call[3] == "export"] == ["mc"]  # the ned-box master maps to nothing here
+    fake = _NnGdocs(files, {"nb": "h\n---\nned-box rules\n", "mc": "h\n---\nnew mac rules\n"})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert (code, out["fixed"]) == (1, [str(claude)]) and claude.read_text() == "new mac rules\n"
+    assert [(f["kind"], f["machine"], f["file"]) for f in out["findings"]] == [("content_drift", "mac", str(claude))]
+
+
+def test_mac_apply_rewrites_the_macs_own_copies_and_ignores_mac_state(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    leader = _write(paths.ned_box_folder / "nn-leader__instructions.md", "old\n")  # ~/.config/nn-agents on the Mac
+    gemini = _write(tmp_path / ".gemini" / "config" / "GEMINI.md", "old\n")
+    codex = _write(tmp_path / ".codex" / "AGENTS.md", "old\n")
+    _write(paths.mac_folder / "nn-leader__instructions.md", "stale\n")  # a mac-state folder isn't the Mac's own
+    files = _files("nn-leader", "nn-trial") + [
+        {"id": "g", "name": "NN agy GEMINI.md__instructions"},
+        {"id": "cx", "name": "NN Mac Codex AGENTS.md__instructions"},
+        {"id": "mc", "name": "NN Mac Claude CLAUDE.md__instructions"},
+    ]
+    ruled = "h\n---\n" + DOC_TEXT
+    fake = _NnGdocs(files, {"id-nn-leader": DOC_TEXT, "g": ruled, "cx": ruled})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys)
+    assert code == 1 and sorted(out["fixed"]) == sorted(map(str, (leader, gemini, codex)))
+    assert {(f["machine"], f["file"]) for f in out["findings"]} == {("mac", str(p)) for p in (leader, gemini, codex)}
+    assert all(p.read_text() == CLEAN_TEXT for p in (leader, gemini, codex))
+    assert all("rewritten from the doc" in reason for reason in out["reasons"])
+    assert out["unmapped"] == [] and out["unchecked"] == [str(tmp_path / ".claude" / "CLAUDE.md")]
+
+
+def test_mac_dry_run_says_to_rerun_with_apply(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = _write(paths.ned_box_folder / "nn-leader__instructions.md", "old\n")
+    code, out = _mac_run(paths, _NnGdocs(_files("nn-leader"), {"id-nn-leader": DOC_TEXT}), [], capsys)
+    assert (code, out["fixed"]) == (1, []) and copy.read_text() == "old\n"
+    assert out["reasons"][0].startswith(f"Mac copy {copy} differs") and "rerun with --apply" in out["reasons"][0]
+
+
+def test_mac_runs_only_the_copy_comparison(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _write(paths.ned_box_folder / "gone__instructions.md", "x\n")  # would be an orphan on ned-box
+    _write(tmp_path / "NN-worktrees" / "x" / "AGENTS.md", "x\n")
+    called = []
+
+    def masters(*args):
+        called.append(args)
+        return {"output_state": "clean", "files": []}
+
+    dupes = [{"id": "1", "name": "NN a__instructions"}, {"id": "2", "name": "NN a__instructions"}]
+    fake = _NnGdocs(dupes, {})
+    code, out = _mac_run(paths, fake, ["--apply"], capsys, masters_check=masters)
+    assert code == 1 and called == [] and [f["kind"] for f in out["findings"]] == ["duplicate_title"]
+    assert all(call[3] != "export" for call in fake.calls) and out["unchecked"] == []
+
+
+def test_an_unknown_linux_host_is_refused_even_with_a_mac_like_name(tmp_path, capsys):
+    fake = _NnGdocs(_files("a"), {})
+    code, out = _run(_paths(tmp_path), fake, ["--apply"], capsys, hostname=lambda: "MacBook-Air.local", platform=lambda: "linux")
+    assert (code, out["output_state"], fake.calls) == (2, "error", [])
+
+
+def test_mac_post_new_exits_2_before_reading_anything(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    fake = _NnGdocs(_files("nn-leader"), {})
+    code, out = _mac_run(paths, fake, ["--apply", "--post-new"], capsys)
+    assert (code, out["output_state"]) == (2, "error") and "--post-new" in out["reasons"][0] and fake.calls == []
+
+
+def test_mac_reasons_seen_from_ned_box_say_the_mac_job_re_exports(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    _write(paths.mac_folder / "nn-leader__instructions.md", "old\n")
+    code, out = _run(paths, _NnGdocs(_files("nn-leader"), {"id-nn-leader": DOC_TEXT}), [], capsys)
+    assert code == 1 and "the Mac's daily drift-check job" in out["reasons"][0] and "instructions-drift-check.log" in out["reasons"][0]
+
+
+def test_both_machines_map_the_same_tool_level_masters():
+    from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import MACHINE_FILE_COPIES_BY_MACHINE
+
+    ned_box, mac = MACHINE_FILE_COPIES_BY_MACHINE["ned-box"], MACHINE_FILE_COPIES_BY_MACHINE["mac"]
+    assert set(ned_box) == set(mac)
+    assert all(label == "mac" for copies in mac.values() for label, _ in copies)  # the Mac writes only its own files
+    assert all(relative.startswith(".local/state/nn-agents/mac-state/") for copies in ned_box.values() for label, relative in copies if label == "mac")
+    targets = [relative for copies in mac.values() for _, relative in copies]
+    assert len(targets) == len(set(targets))  # no two masters write one Mac file
+
+
+def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
+    import plistlib
+
+    template = Path(__file__).parents[1] / "nn-instructions-drift-check.plist"
+    text = template.read_text()
+    assert "Users/" not in text and "ned-box" not in text.split("-->")[-1]
+    job = plistlib.loads(text.replace("__HOME__", "/home/u").replace("__UV__", "/home/u/.local/bin/uv").encode())
+    assert job["Label"] == "com.nedsnodes.nn-instructions-drift-check"
+    assert job["ProgramArguments"] == [
+        "/home/u/.local/bin/uv", "run", "--frozen", "--project", "/home/u/NN", "python", "-m", "nn.operations.maintenance.instructions_export_drift_check", "--apply",
+    ]  # fmt: skip
+    assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 20}  # before ned-box's 07:45 run and the Mac's 10-minute push
+    assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job
