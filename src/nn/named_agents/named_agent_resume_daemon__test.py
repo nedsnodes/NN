@@ -1335,3 +1335,64 @@ def test_mac_wakes_go_on_while_the_daily_cap_holds_tmux_starts(tmp_path: Path) -
     )
     assert rc == 0 and tmux.started_order == ["tools_manager"] and woken == ["agy"]
     assert [e["agent"] for e in events if e.get("reason") == "daily_cap_reached"] == ["tools_manager"] and len(alerts) == 1
+
+
+def _save_state_after_one_handled_entry(tmp_path: Path, config: ResumeDaemonConfig, paths: NamedAgentStartPaths) -> tuple[Path, str]:
+    state_file = tmp_path / "state.json"
+    handled = "[2026-12-22 15:00 PST — agy → agent-a] Handled before the reboot.\n"
+    _drive_daemon([handled], config=config, paths=paths, tmux=_FakeTmuxRunner(), state_file=state_file)
+    return state_file, handled
+
+
+def test_a_scratchpad_outage_at_startup_is_survived_and_only_new_entries_wake_agents(tmp_path: Path) -> None:
+    config, paths = _make_config(["agent-a", "agent-b"]), _make_start_paths(tmp_path, ["agent-a", "agent-b"])
+    state_file, handled = _save_state_after_one_handled_entry(tmp_path, config, paths)
+    down = NamedAgentResumeDaemonError("no network")
+    new = handled + "[2026-12-22 16:00 PST — agy → agent-b] Arrived while down.\n"
+    alerts: list[tuple[str, str]] = []
+    tmux = _FakeTmuxRunner()
+    rc, events, err = _drive_daemon([down, down, new], config=config, paths=paths, tmux=tmux, state_file=state_file, alert_after_errors=2, alerts=alerts)
+    assert rc == 0 and "first read failed" in err
+    assert tmux.started_order == ["agent-b"]
+    assert [event["kind"] for event in events] == ["poll_outage", "woke", "poll_recovered"]
+    assert len(alerts) == 1  # the failed first read counts towards the outage
+
+
+def test_a_wake_saved_before_a_reboot_waits_for_the_first_successful_read(tmp_path: Path) -> None:
+    config, paths = _make_config(["agent-a"]), _make_start_paths(tmp_path, ["agent-a"])
+    state_file, handled = _save_state_after_one_handled_entry(tmp_path, config, paths)
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    saved["pending_wakes"] = {"agent-a": handled.split("] ")[0] + "]"}
+    state_file.write_text(json.dumps(saved), encoding="utf-8")
+    tmux = _FakeTmuxRunner(fail_start_for={"agent-a"})  # no start can work until the network is back
+    seen_while_down: list[tuple[list[str], dict[str, str]]] = []
+
+    def on_step(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 2:
+            seen_while_down.append((list(fake_tmux.started_order), json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
+            fake_tmux.fail_start_for.clear()
+
+    down = NamedAgentResumeDaemonError("no network")
+    _, events, _ = _drive_daemon([down, down, handled], config=config, paths=paths, tmux=tmux, state_file=state_file, on_step=on_step)
+    assert seen_while_down == [([], saved["pending_wakes"])]
+    assert tmux.started_order == ["agent-a"] and [event["kind"] for event in events] == ["woke"]
+
+
+def test_a_failed_first_read_alerts_on_the_next_failure_when_one_is_enough(tmp_path: Path) -> None:
+    config, paths = _make_config(["agent-a"]), _make_start_paths(tmp_path, ["agent-a"])
+    state_file, _ = _save_state_after_one_handled_entry(tmp_path, config, paths)
+    down = NamedAgentResumeDaemonError("no network")
+    alerts: list[tuple[str, str]] = []
+    _drive_daemon([down, down, down], config=config, paths=paths, tmux=_FakeTmuxRunner(), state_file=state_file, alert_after_errors=1, alerts=alerts)
+    assert len(alerts) == 1
+
+
+@pytest.mark.parametrize(("has_state", "once"), [(False, False), (True, True)])
+def test_a_failed_first_read_still_fails_without_saved_state_or_with_once(tmp_path: Path, has_state: bool, once: bool) -> None:
+    config, paths = _make_config(["agent-a"]), _make_start_paths(tmp_path, ["agent-a"])
+    state_file = _save_state_after_one_handled_entry(tmp_path, config, paths)[0] if has_state else tmp_path / "none.json"
+    alerts: list[tuple[str, str]] = []
+    rc, events, _ = _drive_daemon(
+        [NamedAgentResumeDaemonError("no network")], config=config, paths=paths, tmux=_FakeTmuxRunner(), state_file=state_file, once=once, alerts=alerts
+    )
+    assert rc == 2 and [event["kind"] for event in events] == ["error"] and len(alerts) == 1

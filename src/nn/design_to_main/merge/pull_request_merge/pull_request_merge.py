@@ -1,0 +1,371 @@
+"""Merge a pull request as the merge identity, only when it is ready. Plain code, no model.
+
+Agents push branches and open PRs but never merge (NN GitHub Accounts and
+Tokens__hld). This tool merges for them, as the GitHub App nn-merge (--app
+nn-merge, with a token minted for this run) or as the account whose token is in
+--token-file, once a PR is ready:
+  - it is open and not a draft;
+  - every status check on its head commit has passed (at least one must exist,
+    unless --no-checks-required is given for a repo with no CI);
+  - the review tool's App, nn-review1[bot], has approved the current head
+    commit (its latest review); no other approval counts (the user,
+    2026-12-10). No reviewer's latest review asks for changes. Besides
+    nn-review1[bot], only reviews by the repo's owner, org members and
+    collaborators count: on a public repo anyone can leave a review.
+  - changes to merge gate files also have an approval of the head commit from an
+    agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS).
+    nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
+    the base and the pinned Gemini model (the user, 2026-12-22);
+    no person approves by hand (the user, 2026-12-10).
+It squash-merges with the head commit pinned (so a push after the checks
+can't slip in), then deletes the branch if it lives in the same repo.
+
+The token (minted for --app, or read from --token-file) is passed to gh as
+GH_TOKEN for this process only and never printed. Output is one JSON object on
+stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
+"error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
+for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
+line on stderr. --dry-run runs every readiness check and reports what it would
+merge and delete, without calling either.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import NoReturn
+
+from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
+from nn.design_to_main.code_review.pull_request_second_family_review__shared import SecondFamilyReviewMarker, parse_second_family_review_marker
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
+from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+
+GhRunner = Callable[[list[str], dict[str, str]], str]
+TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
+# Changes here also need an approval from another model family (GATE_FILE_OTHER_FAMILY_APPROVERS): the merge tool, CI, the merge skill, and the review tool whose approval is
+# the only one that counts, with the mini-agent runner, setup and token minter it depends on.
+GATE_FILE_PREFIXES = (
+    ".github/",
+    ".agents/skills/merge/",
+    "src/nn/design_to_main/merge/pull_request_merge/",
+    "src/nn/design_to_main/code_review/pull_request_mini_agent_review/",
+    # Post as nn-codex and nn-agy, whose approvals count as the other model family's, with the reviewers they run.
+    "src/nn/design_to_main/code_review/pull_request_codex_review/",
+    "src/nn/design_to_main/code_review/pull_request_agy_review/",
+    "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
+    "src/nn/design_to_main/code_review/pull_request_review/",
+    # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
+    "src/nn/design_to_main/git_and_github/pull_request_workflow_push/",
+    "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
+    "src/nn/agent_systems/mini_agents/mini_agent_start/",
+    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
+    "src/nn/identity_and_security/github_token_mint/",
+    "src/nn/identity_and_security/github_tokens__shared.py",
+    "src/nn/design_to_main/merge/merge_gate/",
+    # The old paths: forwarders that the installed launcher, agent instructions and the gh shims still name, and files a
+    # branch from before the move may change, which git's rename detection would apply to the moved files.
+    "src/nn/pull_requests/",
+    "src/nn/merge_gate/",
+    "src/nn/github_tokens/",
+    "src/nn/mini_agents/",
+    # The Mac's ssh forced command: what ned-box may make the user's Mac do.
+    "src/nn/mac_requests/",
+    # What the launcher's uv sync installs, as the user holding both App keys.
+    "pyproject.toml",
+    "uv.lock",
+    # Everything else the gate tools import (a test keeps this list complete).
+    "src/nn/__init__.py",
+    "src/nn/identity_and_security/__init__.py",
+    "src/nn/agent_systems/__init__.py",
+    "src/nn/agent_systems/mini_agents/__init__.py",
+    "src/nn/design_to_main/__init__.py",
+    "src/nn/design_to_main/code_review/__init__.py",
+    "src/nn/design_to_main/git_and_github/__init__.py",
+    "src/nn/design_to_main/merge/__init__.py",
+    "src/nn/claude_api_price__shared.py",
+    "src/nn/prompt_file__shared.py",
+)
+# The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
+REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
+# nn-review1's reviewer is a Claude model, so a gate change also needs one of these: agents of other model families
+# (Gemini, GPT). The stand-in until code-review-manager's review-and-release design replaces it.
+GATE_FILE_OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
+# The --app token is narrowed to the PR's repository and what merging needs: read checks, merge, delete the branch.
+PULL_REQUEST_MERGE_TOKEN_PERMISSIONS = {"checks": "read", "contents": "write", "pull_requests": "write"}
+PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
+PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.design_to_main.merge.pull_request_merge"
+PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
+
+
+class GhError(Exception):
+    """A gh call failed."""
+
+
+class GhTimeoutError(GhError):
+    """A gh call did not finish in time, so whether it took effect is unknown."""
+
+
+@dataclass
+class PullRequestMergeResult:
+    output_state: str  # "merged", "blocked" or "error"
+    repo: str
+    number: int
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    dry_run: bool = False
+    # Whether the PR was merged (with --dry-run: whether a real run would merge it);
+    # None when a merge request timed out and the outcome is unknown.
+    changed: bool | None = False
+    planned_actions: list[str] = field(default_factory=list)
+    merged_sha: str | None = None
+    branch_deleted: bool = False
+
+    def to_json(self) -> dict:
+        return self.__dict__.copy()
+
+
+def run_gh(args: list[str], env: dict[str, str]) -> str:
+    """Run gh with the given environment and return stdout; raise GhError on failure."""
+    try:
+        done = subprocess.run(["gh", *args], check=False, capture_output=True, text=True, timeout=60, env=env)
+    except FileNotFoundError as exc:
+        raise GhError("gh CLI not found") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GhTimeoutError(f"gh {' '.join(args[:3])} timed out") from exc
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise GhError(f"gh {' '.join(args[:3])} failed: {lines[-1] if lines else 'no output'}")
+    return done.stdout
+
+
+def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True, gate_files: tuple[str, ...] = ()) -> list[str]:
+    """Return why a PR can't merge yet; an empty list means it's ready."""
+    blockers: list[str] = []
+    if pr.get("state") != "open":
+        blockers.append(f"PR is {pr.get('state')}, not open")
+    if pr.get("draft"):
+        blockers.append("PR is a draft")
+    head = pr["head"]["sha"]
+    # GitHub gives "user": null for a deleted account, on the PR and on its reviews.
+    author = None if pr["user"] is None else pr["user"]["login"]
+
+    if checks_required and not checks:
+        blockers.append("no status checks ran on the head commit")
+    for check in checks:
+        if check.get("status") != "completed":
+            blockers.append(f"check {check['name']} is still {check.get('status')}")
+        elif check.get("conclusion") not in ("success", "skipped", "neutral"):
+            blockers.append(f"check {check['name']} concluded {check.get('conclusion')}")
+
+    latest: dict[str, dict] = {}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        # On a public repo anyone can leave a review; only people with access count, and NN's own Apps: the review
+        # tool's and each named agent's (nn-NAME[bot]), whose reviews GitHub marks NONE. Only an App installed on the
+        # repo can review, and only the user installs Apps; a bot's login ends in [bot], which no user account can have.
+        user = review["user"]
+        if user is None:
+            continue  # A deleted account's review neither approves nor blocks.
+        login = user["login"]
+        is_nn_app = login.startswith("nn-") and login.endswith("[bot]") and user.get("type") == "Bot"
+        if not is_nn_app and review.get("author_association") not in TRUSTED_REVIEWERS:
+            continue
+        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[login] = review
+    for login, review in latest.items():
+        if review["state"] == "CHANGES_REQUESTED":
+            blockers.append(f"{login} requested changes")
+    approvers = [login for login, review in latest.items() if login != author and review["state"] == "APPROVED" and review.get("commit_id") == head]
+    if REVIEW_APPROVER_LOGIN in approvers:
+        # The approval covers the diff against the base it names; a retargeted PR (a stacked PR moved onto main)
+        # brings in commits it never saw, though its head is unchanged.
+        marker = parse_pull_request_mini_agent_review_marker(latest[REVIEW_APPROVER_LOGIN].get("body"))
+        base = pr["base"]["ref"]
+        if marker is None:
+            problem = "has no readable marker on its last line"
+        elif marker[1] != base:
+            problem = f"was made against {marker[1]}, not the current base {base}"
+        elif marker != (head, base, "approve"):
+            problem = "has a marker naming another commit or verdict"
+        if marker != (head, base, "approve"):
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval {problem}: run pull_request_mini_agent_review on the head {head[:7]}")
+    else:
+        review = latest.get(REVIEW_APPROVER_LOGIN)
+        if review is not None and review["state"] == "APPROVED":
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}")
+        elif review is None:
+            blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
+        elif review["state"] == "DISMISSED":
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
+    other_family_approvers = set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers)
+    agy = PULL_REQUEST_AGY_REVIEW_TOOL
+    unpinned = ""
+    if agy.github_login in other_family_approvers:
+        pinned = SecondFamilyReviewMarker(head, pr["base"]["ref"], "approve", agy.reviewer.model)
+        if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
+            other_family_approvers.remove(agy.github_login)
+            unpinned = f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
+    if gate_files and not other_family_approvers:
+        blockers.append(
+            f"changes to gate files need an approval of head {head[:7]} from another model family "
+            f"({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: {', '.join(gate_files)}{unpinned}"
+        )
+    return blockers
+
+
+def merge_pull_request(
+    repo: str,
+    number: int,
+    token: str,
+    *,
+    checks_required: bool = True,
+    dry_run: bool = False,
+    gh: GhRunner = run_gh,
+) -> PullRequestMergeResult:
+    """Merge one PR as the token's account if it's ready; otherwise report why not.
+
+    With dry_run, run every readiness check and list what a real run would do,
+    without merging or deleting anything.
+    """
+    env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
+    result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
+    try:
+        pr_path = f"repos/{repo}/pulls/{number}"
+        pr = json.loads(gh(["api", pr_path], env))
+        head = pr["head"]["sha"]
+        reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
+        reviews = [r for page in reviews for r in page]
+        checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
+        file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
+        files = [item for page in file_pages for item in page]
+        current_pr = json.loads(gh(["api", pr_path], env))
+        if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
+            raise GhError(f"PR {number} head or base changed while checking gate files. Run the merge check again.")
+        if len({item["filename"] for item in files}) != current_pr["changed_files"]:
+            raise GhError(f"GitHub returned an incomplete changed-file list for PR {number}. Verify its changed files before merging.")
+        gate_files = tuple(
+            sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
+        )
+        result.reasons = find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+        if result.reasons:
+            result.output_state = "blocked"
+            return result
+        deletes_branch = (pr["head"].get("repo") or {}).get("full_name") == repo
+        if dry_run:
+            result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
+            if deletes_branch:
+                result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
+            result.changed = True
+            result.output_state = "merged"
+            return result
+        try:
+            merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
+        except GhTimeoutError as exc:
+            result.changed = None
+            raise GhTimeoutError(
+                f"{exc}, so the merge may already have happened. Check before running this again: gh pr view {number} --repo {repo} --json state"
+            ) from exc
+        result.merged_sha = merged.get("sha")
+        result.output_state = "merged"
+        result.changed = True
+        if deletes_branch:
+            try:
+                gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
+                result.branch_deleted = True
+            except GhError as exc:
+                result.warnings.append(
+                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
+                )
+    except (GhError, json.JSONDecodeError, KeyError) as exc:
+        result.output_state = "error"
+        result.reasons.append(str(exc))
+    return result
+
+
+class PullRequestMergeArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{PULL_REQUEST_MERGE_TOOL_NAME}: error: {message}\n")
+
+
+def print_pull_request_merge_failure(message: str) -> None:
+    """Print a one-line failure summary on stderr, starting with the tool's name."""
+    print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
+
+
+def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None, mint_token: Callable[..., GitHubToken] = mint_github_token) -> int:
+    parser = PullRequestMergeArgumentParser(
+        prog=PULL_REQUEST_MERGE_COMMAND,
+        description=(
+            "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
+            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} has approved its head commit and its checks pass."
+        ),
+    )
+    parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
+    parser.add_argument("number", type=int, help="PR number")
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--app", metavar="ROLE", help="merge as this GitHub App (nn-merge), with a token minted for this run")
+    identity.add_argument("--token-file", type=Path, help="merge as the account whose token is in this file")
+    parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI)")
+    parser.add_argument("--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing")
+    # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
+    args = parser.parse_args(argv)
+    try:
+        if args.app is not None:
+            try:
+                token = mint_token(args.app, [args.repo.rpartition("/")[2]], PULL_REQUEST_MERGE_TOKEN_PERMISSIONS).token
+            except GitHubTokenMintError as exc:
+                return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
+        else:
+            try:
+                token = args.token_file.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError) as exc:
+                return print_pull_request_merge_error(f"can't read token file {args.token_file}: {exc}", args)
+            if not token:
+                return print_pull_request_merge_error(f"token file {args.token_file} is empty", args)
+        result = merge_pull_request(
+            args.repo,
+            args.number,
+            token,
+            checks_required=not args.no_checks_required,
+            dry_run=args.dry_run,
+            gh=gh or run_gh,
+        )
+        if result.output_state != "merged":
+            print_pull_request_merge_failure(f"{result.output_state}: {'; '.join(result.reasons)}")
+        for warning in result.warnings:
+            print_pull_request_merge_failure(f"warning: {warning}")
+        json.dump(result.to_json(), sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return PULL_REQUEST_MERGE_EXIT_CODES.get(result.output_state, 2)
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = f"unexpected {type(exc).__name__}: {exc}"
+        if args.dry_run:
+            return print_pull_request_merge_error(reason, args)
+        return print_pull_request_merge_error(
+            f"{reason}. The PR may or may not have been merged; check before running this again: gh pr view {args.number} --repo {args.repo} --json state",
+            args,
+            changed=None,
+        )
+
+
+def print_pull_request_merge_error(reason: str, args: argparse.Namespace, changed: bool | None = False) -> int:
+    """Report a failure before or around the merge: one line on stderr, error JSON on stdout; return 2."""
+    print_pull_request_merge_failure(f"error: {reason}")
+    result = PullRequestMergeResult(output_state="error", repo=args.repo, number=args.number, reasons=[reason], dry_run=args.dry_run, changed=changed)
+    json.dump(result.to_json(), sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{PULL_REQUEST_MERGE_TOOL_NAME}: Run the package instead: {PULL_REQUEST_MERGE_COMMAND}\n")
+    sys.exit(2)

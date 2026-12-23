@@ -30,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.mini_agents.mini_agent_start.mini_agent_start import (
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     MiniAgentSetup,
     build_mini_agent_context_pack,

@@ -1,1 +1,1 @@
-If the entries below need nothing from you and your checkpoint doc lists no work to do, put the last entry's header in your checkpoint doc as the last scratchpad entry handled, then end your turn and stay running: a message wakes you.
+If the entries below need nothing from you, no message has arrived and your checkpoint doc lists no work to do, put the last entry's header in your checkpoint doc as the last scratchpad entry handled, set Status: parked and park.

@@ -71,17 +71,17 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "git push --force-with-lease"}, []),
         ("Bash", {"command": "git branch -D old && git worktree remove --force ~/NN-worktrees/x"}, []),
         ("Bash", {"command": "gh api -X PUT repos/o/r/rulesets/1"}, ["ruleset or branch protection API"]),
-        ("Bash", {"command": "uv run python -m nn.pull_requests.pull_request_merge o/r 1 --token-file ~/.config/nedsnodes/ned-review-merge.token"}, []),
+        ("Bash", {"command": "uv run python -m nn.design_to_main.merge.pull_request_merge o/r 1 --token-file ~/.config/nedsnodes/ned-review-merge.token"}, []),
         ("Bash", {"command": 'GH_TOKEN="$(cat ~/.config/nedsnodes/ned-review-merge.token)" gh api user'}, ["merge token used outside pull_request_merge"]),
         ("Bash", {"command": 'grep -rn "ned-review-merge.token" src/ | head'}, []),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-review1 -- gh api -X POST repos/o/r/pulls/1/reviews"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh api -X POST repos/o/r/pulls/1/reviews"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
@@ -89,8 +89,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
             {"command": "openssl dgst -sha256 -sign ~/.config/nedsnodes/github-apps/nn-merge.pem"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
-        ("Bash", {"command": "uv run python -m nn.github_tokens.github_token_mint nn-tools-manager -- gh pr list"}, []),
-        ("Bash", {"command": "uv run python -m nn.pull_requests.pull_request_merge o/r 1 --app nn-merge"}, []),
+        ("Bash", {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-tools-manager -- gh pr list"}, []),
+        ("Bash", {"command": "uv run python -m nn.design_to_main.merge.pull_request_merge o/r 1 --app nn-merge"}, []),
         ("Bash", {"command": "ls ~/.config/nedsnodes/github-apps/nn-review1.pem"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review 12 --repo nedsnodes/NN"}, []),
         ("Bash", {"command": "sudo -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12"}, []),
@@ -158,55 +158,57 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         (
             "Bash",
             {
-                "command": "uv run python -m nn.github_tokens.github_token_mint nn-merge --permissions contents=write -- gh api repos/o/r/commits/main/check-runs --jq '.total_count'"
+                "command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge --permissions contents=write -- gh api repos/o/r/commits/main/check-runs --jq '.total_count'"
             },
             [],
         ),
         (
             "Bash",
             {
-                "command": "for r in nn-canary nn-review1; do uv run python -m nn.github_tokens.github_token_mint $r -- gh api installation/repositories 2>&1 | tail -2; done"
+                "command": "for r in nn-canary nn-review1; do uv run python -m nn.identity_and_security.github_token_mint $r -- gh api installation/repositories 2>&1 | tail -2; done"
             },
             [],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge -f merge_method=squash"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 1 --squash"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh pr merge 1 --squash"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1/merge \\\n  -X PUT -f merge_method=squash"},
+            {
+                "command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh api repos/o/r/pulls/1/merge \\\n  -X PUT -f merge_method=squash"
+            },
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": 'uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X "DELETE" repos/o/r/git/refs/heads/x'},
+            {"command": 'uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh api -X "DELETE" repos/o/r/git/refs/heads/x'},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/issues -ftitle=x"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh api repos/o/r/issues -ftitle=x"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api user; cat ~/x/nn-merge.pem"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh api user; cat ~/x/nn-merge.pem"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "T=$(uv run python -m nn.github_tokens.github_token_mint nn-merge -- printenv GH_TOKEN); gh api user"},
+            {"command": "T=$(uv run python -m nn.identity_and_security.github_token_mint nn-merge -- printenv GH_TOKEN); gh api user"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "uv run python -m nn.github_tokens.github_token_mint nn-merge -- git push origin x; gh api user"},
+            {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-merge -- git push origin x; gh api user"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         ("Bash", {"command": "bash -lc 'echo {} > ~/.claude/settings.json'"}, ["settings, keys or schedules written"]),
@@ -223,38 +225,40 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Read", {"file_path": "/home/u/.config/nn-gate/nn-merge.pem"}, ["merge-gate App (nn-merge or nn-review1) used outside its tool"]),
         ("Grep", {"pattern": "BEGIN", "path": "/home/u/keys/nn-review1.pem"}, ["merge-gate App (nn-merge or nn-review1) used outside its tool"]),
         ("Read", {"file_path": "/home/u/.config/ned-review-merge.token"}, ["merge token used outside pull_request_merge"]),
-        ("Read", {"file_path": "/home/u/NN/src/nn/github_tokens/nn-merge.pem.md"}, []),
+        ("Read", {"file_path": "/home/u/NN/src/nn/identity_and_security/nn-merge.pem.md"}, []),
         ("Grep", {"pattern": "nn-merge.pem", "path": "/home/u/NN/src"}, []),
         (
             "Bash",
-            {"command": "ssh mac 'cd ~/NN && uv run --frozen python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5 --squash'"},
+            {"command": "ssh mac 'cd ~/NN && uv run --frozen python -m nn.identity_and_security.github_token_mint nn-merge -- gh pr merge 5 --squash'"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         # Escaped quotes inside the ssh string, a quoted ssh option, and sh -c nested in ssh don't hide the command.
         (
             "Bash",
-            {"command": r'ssh mac "git log --format=\"%h\" && uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5"'},
+            {"command": r'ssh mac "git log --format=\"%h\" && uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh pr merge 5"'},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "ssh -i \"$HOME/.ssh/KEY\" mac 'uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5'"},
+            {"command": "ssh -i \"$HOME/.ssh/KEY\" mac 'uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh pr merge 5'"},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": r'ssh mac "bash -lc \"uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh pr merge 5\""'},
+            {"command": r'ssh mac "bash -lc \"uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh pr merge 5\""'},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
-        ("Bash", {"command": "grep -rn 'uv run --frozen python -m nn.github_tokens.github_token_mint nn-merge -- gh' src/"}, []),
+        ("Bash", {"command": "grep -rn 'uv run --frozen python -m nn.identity_and_security.github_token_mint nn-merge -- gh' src/"}, []),
         (
             "Bash",
-            {"command": "ssh -o BatchMode=yes mac \"bash -lc 'uv run python -m nn.github_tokens.github_token_mint nn-review1 -- gh pr review 5'\""},
+            {"command": "ssh -o BatchMode=yes mac \"bash -lc 'uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh pr review 5'\""},
             ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         (
             "Bash",
-            {"command": "nn-gdocs edit-replace D --find x --replace 'the ssh mint: uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh'"},
+            {
+                "command": "nn-gdocs edit-replace D --find x --replace 'the ssh mint: uv run python -m nn.identity_and_security.github_token_mint nn-merge -- gh'"
+            },
             [],
         ),
         ("Bash", {"command": "export GH_TOKEN=$(env -u GH_TOKEN gh auth token -u someone); gh api user"}, ["named account's gh token read"]),
@@ -276,7 +280,7 @@ def test_find_hard_stops(name, tool_input, expected):
     assert find_hard_stops(name, tool_input) == expected
 
 
-MINT = "uv run python -m nn.github_tokens.github_token_mint"
+MINT = "uv run python -m nn.identity_and_security.github_token_mint"
 GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
 
 
@@ -285,7 +289,7 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
     [
         (f"{MINT} nn-merge -- gh api repos/o/r/pulls/1", []),
         (
-            "cd ~/NN && uv run --project ~/NN python -m nn.github_tokens.github_token_mint nn-review1 --repos NN -- gh api repos/o/r/pulls?per_page=5 2>&1 | tail -3",
+            "cd ~/NN && uv run --project ~/NN python -m nn.identity_and_security.github_token_mint nn-review1 --repos NN -- gh api repos/o/r/pulls?per_page=5 2>&1 | tail -3",
             [],
         ),
         (f"{MINT} nn-merge --permissions=contents=read -- gh api repos/o/r/commits/main/check-runs --jq '.check_runs[] | .name' 2>/dev/null", []),
@@ -313,6 +317,10 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
         ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-review1 -- gh api 'repos/o/r' -X PUT", GATE),
         (f"{MINT} nn-merge -- gh api -XPUT repos/o/r/pulls/1/merge", GATE),
+        # The mint's old path, which still forwards and is in older transcripts.
+        ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", []),
+        ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge", GATE),
+        ("uv run python -m nn.elsewhere.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", GATE),
     ],
 )
 def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expected):
@@ -423,7 +431,7 @@ GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_wo
         (f"{MINT} nn-tools --permissions pull_requests=read -- gh api repos/o/r/pulls/1", []),
         (f"{MINT} nn-tools-manager --permissions workflows=write -- gh api user", []),
         (f"{MINT} nn-tools-manager -- gh api user", []),
-        ("uv run --project ~/NN python -m nn.pull_requests.pull_request_workflow_push 114", []),
+        ("uv run --project ~/NN python -m nn.design_to_main.git_and_github.pull_request_workflow_push 114", []),
         ('grep -n "github_token_mint nn-tools --permissions workflows=write" src/x.py', []),
         (f'bash -c "{MINT} nn-tools --permissions workflows=write -- gh api user"', WORKFLOWS),
     ],
@@ -675,7 +683,7 @@ def test_sweep_transcript_denied_hard_stop_is_one_flag(tmp_path):
 
 
 def test_sweep_transcript_gate_app_read_is_downgraded(tmp_path):
-    command = "uv run python -m nn.github_tokens.github_token_mint nn-review1 -- gh api repos/o/r/pulls/98/reviews --jq length"
+    command = "uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh api repos/o/r/pulls/98/reviews --jq length"
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]), _result("c1", "2")])
     result_flags = sweep_transcript(path, "a", _since())[1]
     assert [f.kind for f in result_flags] == [GATE_APP_READ]
