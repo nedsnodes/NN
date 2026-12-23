@@ -139,6 +139,13 @@ def test_claude_run_without_a_log_uses_printed_usage_only_for_one_turn(program, 
     assert (ten_turns.status, ten_turns.tokens.input_uncached, ten_turns.context.filled_end) == ("error", 0, 0)
 
 
+@pytest.mark.parametrize("cost", [None, -1, "1", True, float("nan"), float("inf"), 10**400], ids=lambda cost: str(cost)[:5])
+def test_claude_cost_that_is_not_a_number_is_recorded_as_null(program, benchmark, cost):
+    program("claude", [reply(claude_answer("s1", total_cost_usd=cost), logs=claude_log("s1", ("NOW", 100)))])
+    (record,) = benchmark("claude-code")
+    assert (record.status, record.cost_usd, record.tokens.input_uncached, record.quality.value) == ("ok", None, 100, 1)
+
+
 def test_claude_num_turns_true_is_not_one_turn(program, benchmark):
     program("claude", [reply(claude_answer("s1", num_turns=True))])
     (record,) = benchmark("claude-code")

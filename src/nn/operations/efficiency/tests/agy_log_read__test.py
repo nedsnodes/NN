@@ -138,6 +138,12 @@ def test_stream_without_calls_uses_the_result(read, turns, calls):
     assert (reading.calls, reading.filled_start, reading.filled_end, reading.filled_peak) == (calls, 18881, 18881, 18881)
 
 
+@pytest.mark.parametrize("bad", [None, -1, "1", True, float("nan"), float("inf"), 10**400], ids=lambda bad: str(bad)[:5])
+def test_stream_duration_that_is_not_a_number_is_an_error(read, bad):
+    with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
+        read([INIT, result(duration_seconds=bad)])
+
+
 def test_stream_model_may_come_from_the_result(read):
     assert read([result(model=MODEL)]).model == MODEL
 

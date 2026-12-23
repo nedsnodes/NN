@@ -125,8 +125,8 @@ def test_plan_defaults():
 
 @pytest.mark.parametrize(
     "given, used",
-    [(0.5, 0.5), (999_999.5, 999_999.5), (1_000_000, 1_000_000), (1_000_000.5, 1_000_000), (1e308, 1_000_000), (10**400, 1_000_000)],
-    ids=["small", "just under", "at the cap", "just over", "huge float", "huge integer"],
+    [(0.5, 0.5), (999_999.5, 999_999.5), (1_000_000, 1_000_000), (1_000_000.5, 1_000_000), (1e308, 1_000_000)],
+    ids=["small", "just under", "at the cap", "just over", "huge"],
 )
 def test_timeout_above_1_000_000_counts_as_1_000_000(given, used):
     assert parse_ab_plan(plan_data(variants=[variant(timeout_s=given)])).variants[0].timeout_s == used
@@ -169,7 +169,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
         ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
         ({"variants": [variant(warm_mode="hot")]}, "warm_mode"),
-        *[({"variants": [variant(timeout_s=bad)]}, "timeout_s") for bad in (0, -1, "9", True, float("nan"), float("inf"))],
+        *[({"variants": [variant(timeout_s=bad)]}, "timeout_s") for bad in (0, -1, "9", True, float("nan"), float("inf"), 10**400)],
         *[({"variants": [variant(cwd=bad)]}, "cwd") for bad in ("work", "./work", "", 5)],
         ({"variants": [variant(tool_mode="all")]}, "tool_mode"),
         ({"variants": [variant(tool_mode="read_only_mcp")]}, "allowed_mcp_tools"),
