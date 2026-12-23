@@ -216,6 +216,12 @@ def test_cursor_is_read_from_the_first_body_line_only():
     assert find_named_agent_checkpoint_doc_cursor(f"Index: x\nFirst line.\nLast scratchpad entry handled: {CURSOR}") is None
 
 
+def test_cursor_is_read_below_a_parent_line_as_below_an_index_line():
+    # Headers are changing from "Index:" to "Parent:"; a checkpoint doc may have either.
+    for word in ("Parent", "Index"):
+        assert find_named_agent_checkpoint_doc_cursor(f"{word}: x\n\nLast updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
+
+
 def test_find_named_agent_checkpoint_doc_cursor_reads_bulleted_header_lines():
     # nn-gdocs read shows Docs bullets as "- item"; the Index line and the first body line may both be bullets.
     assert find_named_agent_checkpoint_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR

@@ -96,7 +96,7 @@ GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
-CHECKPOINT_DOC_MARKDOWN_TEMPLATE = """Index: NN Working Docs · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
+CHECKPOINT_DOC_MARKDOWN_TEMPLATE = """Parent: NN Agents Roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
 
 Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry addressed to {name} · Last scratchpad entry handled: {cursor}
 
