@@ -30,6 +30,7 @@ from nn.operations.efficiency.run_record__shared import (
 )
 
 _COUNTERS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
+_REASONING = "reasoning_output_tokens"  # optional: None unless every counted usage reports it
 
 
 def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
@@ -37,7 +38,8 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     filled: list[int] = []
     before: dict | None = None  # what the session had spent before its first counted response
     last_total: dict | None = None
-    has_reasoning = started_with_reasoning = False
+    reported: set[str] | None = None  # the numbers this log reports, without reasoning
+    has_reasoning = True
     window: int | None = None
     model = ""
     calls = 0
@@ -62,15 +64,20 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             last, total = info.get("last_token_usage"), info.get("total_token_usage")
             if not isinstance(last, dict) or not isinstance(total, dict):
                 raise HarnessLogError(f"{path}:{number}: token_count without last_token_usage and total_token_usage")
-            has_reasoning = total.get("reasoning_output_tokens") is not None
+            for usage in (last, total):
+                names = {name for name in _COUNTERS if usage.get(name) is not None}
+                has_reasoning = has_reasoning and _REASONING in names
+                names.discard(_REASONING)
+                if reported is None:
+                    reported = names
+                elif names != reported:  # a number that is only sometimes there can't be added up
+                    raise HarnessLogError(f"{path}:{number}: usage reports {sorted(names)}, but earlier usage {sorted(reported)}")
             last, total = ({name: log_count(usage, name, f"{path}:{number}") for name in _COUNTERS} for usage in (last, total))
             if before is None:
-                # The total includes this response. A total can leave out a number that its response reports, hence the 0.
-                started_with_reasoning = has_reasoning
-                before = {name: max(total[name] - last[name], 0) for name in _COUNTERS}
+                before = {name: total[name] - last[name] for name in _COUNTERS}  # the total includes this response
             for name in _COUNTERS:
-                if total[name] < before[name] and (name != "reasoning_output_tokens" or has_reasoning):
-                    raise HarnessLogError(f"{path}:{number}: total {name} is below what the session had before its first counted response")
+                if total[name] < max(before[name], last[name]) and (name != _REASONING or has_reasoning):
+                    raise HarnessLogError(f"{path}:{number}: total {name} is below its own response, or what was spent before the first one")
             last_total = total
             filled.append(last["input_tokens"])
             window = info.get("model_context_window") or window
@@ -91,8 +98,7 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             cache_write=written,
             cache_read=cached,
             output=spent["output_tokens"],
-            # Without a first number, what the session had spent before is unknown.
-            reasoning=spent["reasoning_output_tokens"] if started_with_reasoning and has_reasoning else None,
+            reasoning=spent[_REASONING] if has_reasoning else None,
         ),
         filled_start=filled[0],
         filled_end=filled[-1],
