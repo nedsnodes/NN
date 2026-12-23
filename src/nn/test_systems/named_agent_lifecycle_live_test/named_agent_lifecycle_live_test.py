@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn.named_agents.named_agent_park import (
+from nn.agent_systems.named_agents.named_agent_park import (
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
@@ -71,8 +71,10 @@ LIVE_TEST_NAME_SUFFIX = "-trial"
 LIVE_TEST_EXIT_CODES = {"pass": 0, "fail": 1}
 LIVE_TEST_RUN_TIMEOUT_S = 30 * 60
 LIVE_TEST_HELLO_TIMEOUT_S = 120
-# The park helper's own budget (delay, kill wait) plus one command timeout of slack (HLD §4.2).
-LIVE_TEST_SESSION_END_TIMEOUT_S = NAMED_AGENT_PARK_HELPER_DELAY_S + NAMED_AGENT_PARK_KILL_WAIT_S + NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
+# The helper waits while the session is busy, so this allows for one short turn, such as the watcher picking up the late entry.
+LIVE_TEST_LAST_TURN_S = 120
+# That turn, the park helper's own budget (delay, kill wait) and one command timeout of slack (HLD §4.2).
+LIVE_TEST_SESSION_END_TIMEOUT_S = LIVE_TEST_LAST_TURN_S + NAMED_AGENT_PARK_HELPER_DELAY_S + NAMED_AGENT_PARK_KILL_WAIT_S + NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
 # How long the agent may take to read a request entry and run named_agent_park: its watcher polls every 60 s.
 LIVE_TEST_PARK_REQUEST_TIMEOUT_S = 180
 # After a clean park, how long the driver waits to be sure nothing restarts NAME.
@@ -257,7 +259,7 @@ class LiveTestRun:
 
     def park_command(self, *, hand_off: bool) -> str:
         command = (
-            f"uv run --project {self.paths.checkout} python -m nn.named_agents.named_agent_park "
+            f"uv run --project {self.paths.checkout} python -m nn.agent_systems.named_agents.named_agent_park "
             f"{self.settings.name} {self.settings.account} --docs-account {self.settings.docs_account} --config {self.settings.config}"
         )
         return command + (" --hand-off" if hand_off else "")
@@ -327,7 +329,7 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
     if not dry_run:  # a dry run writes nothing, so it checks the checkout where it stands
         move_live_test_checkout(live)
     live.sha = live.command(["git", "-C", str(paths.checkout), "rev-parse", "HEAD"]).stdout.strip()
-    started = live.nn_tool("nn.named_agents.named_agent_start", [settings.name, settings.account, "--dry-run"])
+    started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [settings.name, settings.account, "--dry-run"])
     try:
         start_check = json.loads(started.stdout)
     except json.JSONDecodeError:
@@ -377,7 +379,7 @@ def move_live_test_checkout(live: LiveTestRun) -> None:
 def run_live_test_start(live: LiveTestRun) -> None:
     live.step = "start"
     before = live.hellos()
-    started = live.nn_tool("nn.named_agents.named_agent_start", [live.settings.name, live.settings.account])
+    started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [live.settings.name, live.settings.account])
     try:
         output = json.loads(started.stdout)
     except json.JSONDecodeError:
@@ -489,12 +491,12 @@ def run_live_test_resume(live: LiveTestRun, state_file: Path) -> None:
     live.step = "resume"
     daemon = ["--once", "--config", str(live.settings.config), "--state-file", str(state_file), "--account", live.settings.docs_account]
     # The first pass records every entry already there as seen, so only the wake entry below counts as new.
-    seeded = live.nn_tool("nn.named_agents.named_agent_resume_daemon", daemon)
+    seeded = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon)
     if seeded.returncode != 0:
         raise LiveTestStepFailed(f"named_agent_resume_daemon --once (first pass) exited {seeded.returncode}: {seeded.stderr.strip()[-300:]}")
     before = live.hellos()
     live.post("Wake up: the resume daemon should start you for this entry. Post your hello and wait.")
-    woke = live.nn_tool("nn.named_agents.named_agent_resume_daemon", daemon, timeout=300)
+    woke = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon, timeout=300)
     if woke.returncode != 0:
         raise LiveTestStepFailed(f"named_agent_resume_daemon --once exited {woke.returncode}: {woke.stderr.strip()[-300:]}")
     name = live.settings.name

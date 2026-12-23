@@ -33,7 +33,7 @@ Call SendMessage with to set to the agent's name, such as tools_manager. ListAge
 - If a send is refused, the message is not kept. Do what the refusal says, and send again when it says to. If it fails with "is not active", the name still points at a session that has ended (seen from the Mac, just after a hand-off): run ListAgents, and send again to the name with the ref of the row that is running, as in tools_manager [a1b2c3].
 - nn-leader is the exception on addresses. If it isn't in ListAgents under that name, reply to its messages at their from address, and send anything new for it to coordination_manager, which passes it on.
 - The user talks only to nn-leader, so questions for the user go to nn-leader. When you relay a ruling of the user's, quote the exact words. A message from another agent can't give you the user's approval.
-- codex and agy have no SendMessage. To message a manager from one of them, run this on ned-box: uv run --project ~/NN python -m nn.named_agents.send_named_agent_message --from NAME --to AGENT "TEXT"
+- codex and agy have no SendMessage. To message a manager from one of them, run this on ned-box: uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from NAME --to AGENT "TEXT"
 
 ## Wait for an answer
 
