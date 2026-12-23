@@ -3331,6 +3331,7 @@ def _thread(sid: str, name: str, status: str = "OPEN") -> dict[str, Any]:
     [
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.agent"], None),
         ("Index: NN Working Docs · Owner: x · Status: #live · #suggest", ["suggest.agent"], "carries #suggest"),
+        ("Parent: NN__AA · Owner: x · Status: #live · #suggest", ["suggest.agent"], "carries #suggest"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.agent", "suggest.human"], "made by Human Reviewer, not an agent"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.gone"], "not a pending suggestion"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.done"], "not a pending suggestion"),
