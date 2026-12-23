@@ -107,6 +107,10 @@ class SuggestionSnapshot:
     inserted_text: str
     author: dict[str, Any]
 
+    def has_same_text(self, other: SuggestionSnapshot) -> bool:
+        """Compare without the author, which a suggestion restored from the state file doesn't have."""
+        return (self.deleted_text, self.inserted_text) == (other.deleted_text, other.inserted_text)
+
 
 @dataclass(frozen=True)
 class DocSnapshot:
@@ -1109,6 +1113,12 @@ def watch_human_edits(
                 # and blank Answer: lines, but NEVER swallow a new or changed non-empty Answer: line
                 # into emitted_answers (live Drive coalesces rapid human+agent edits within ~15-30s
                 # into a single +1 version bump attributed to the agent).
+                # The same bump can hold a person's suggestion, which names its own author.
+                for sid, sug in current.suggestions_by_id.items():
+                    known = last_read.suggestions_by_id.get(sid)
+                    if sug.author and not ignored_accounts.matches(sug.author) and not (known and sug.has_same_text(known)):
+                        prose_dirty = True
+                        last_human_change_at = tick_now
                 if not prose_dirty:
                     emitted_baseline = current
                 else:
@@ -1228,8 +1238,7 @@ def watch_human_edits(
             if last_read.suggestions_sha != emitted_baseline.suggestions_sha:
                 for sid, sug in last_read.suggestions_by_id.items():
                     prev_sug = emitted_baseline.suggestions_by_id.get(sid)
-                    # A suggestion restored from the state file has no author, so compare only its text.
-                    if prev_sug and (prev_sug.deleted_text, prev_sug.inserted_text) == (sug.deleted_text, sug.inserted_text):
+                    if prev_sug and sug.has_same_text(prev_sug):
                         continue
                     if ignored_accounts.matches(sug.author):
                         continue

@@ -25,6 +25,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
+
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     ChangeMode,
@@ -54,7 +56,7 @@ from nn_gdocs.google_docs_client import (
     parse_write_text,
     plan_last_edit_stamp,
 )
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, ApiServerError, RevisionConflictError, WriteUnconfirmedError
 
 CHANGE_OPS = ("replace", "insert_after", "append", "comment", "reply", "table_row_insert", "table_cell_set")
 _CONTEXT_CHARS = 60
@@ -317,9 +319,10 @@ def plan_doc_changes(
     return plan
 
 
-def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int]]:
-    text, starts, ends, *_ = _build_char_index_map_with_links(cell.get("content") or [], skip_suggested_insertions=is_edit)
-    return text, starts, ends
+def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], bool]:
+    """The cell's text, each character's start and end index, and whether any of it is a link."""
+    text, starts, ends, *_, links = _build_char_index_map_with_links(cell.get("content") or [], skip_suggested_insertions=is_edit)
+    return text, starts, ends, any(links)
 
 
 def _plan_table_cell_set(
@@ -348,12 +351,14 @@ def _plan_table_cell_set(
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
-    old, starts, ends = _cell_text(cell, is_edit=is_edit)
+    old, starts, ends, has_link = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
     expect = change.get("expect")
     if expect is not None and (not isinstance(expect, str) or old_body.strip() != expect.strip()):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
+    if new_plain == old_body and not links and not has_link:
+        return {"index": i, "op": op, "status": "would_apply"}  # the cell already reads this, so there is nothing to write
     if old_body:
         target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab)
         reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False)["requests"]
@@ -449,6 +454,11 @@ def apply_doc_changes(
                 f"(this batch replies to {', '.join(map(str, threads))}); nothing from this batch was written. Read the doc "
                 "with include_comments to get the right IDs, then send the batch again."
             ) from exc
+        except (httpx.TransportError, ApiServerError) as exc:
+            raise WriteUnconfirmedError(
+                f"Google gave no clear answer to the write to doc {doc_id} ({type(exc).__name__}: {' '.join(str(exc).split())}), so it may have "
+                "landed; read the doc before sending any of these changes again, or they may be made twice."
+            ) from exc
         except RevisionConflictError:
             if attempt == 2:
                 raise RevisionConflictError(
@@ -465,6 +475,7 @@ def apply_doc_changes(
     if written:
         try:
             after = client.get_raw_doc(doc_id, include_comments=False)
+            after_text = _visible_text(after, effective_tab, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
         except Exception as exc:  # noqa: BLE001 - the write already landed, so the caller must hear that, not only this error
             reread_failed = True
             new_revision = write_result.revision_id
@@ -474,7 +485,6 @@ def apply_doc_changes(
             )
         else:
             new_revision = after.get("revisionId") or new_revision
-            after_text = _visible_text(after, effective_tab, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
     whole_doc_matches = after_text == expected
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
@@ -482,7 +492,7 @@ def apply_doc_changes(
         res["index"] = index_map[local] if index_map else local
         if res["status"] != "would_apply":
             continue
-        res["status"] = "applied" if written else "would_apply"
+        res["status"] = "would_apply" if dry_run else "applied"
         loc = edits_by_index.get(local)
         if loc is None or loc.text_pos is None:
             continue
@@ -543,7 +553,8 @@ def apply_change_list(
     """Apply a change list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
     One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
-    "index" is its position in the caller's list. A doc that fails is reported and the other docs still run.
+    "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
+    where a write may or may not have landed.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -563,6 +574,8 @@ def apply_change_list(
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
         except RevisionConflictError as exc:
             out = {"output_state": "conflict", "changed": False, "document_id": doc, "reasons": [" ".join(str(exc).split())]}
+        except WriteUnconfirmedError as exc:
+            out = {"output_state": "error", "changed": None, "document_id": doc, "reasons": [str(exc)]}
         except Exception as exc:  # noqa: BLE001 - one doc's failure must not hide what the other docs did
             out = {"output_state": "error", "changed": False, "document_id": doc, "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"]}
         docs.append(out)
@@ -577,7 +590,7 @@ def apply_change_list(
         state = "partly_applied"
     return {
         "output_state": state,
-        "changed": any(d.get("changed") for d in docs),
+        "changed": True if any(d["changed"] for d in docs) else None if any(d["changed"] is None for d in docs) else False,
         "dry_run": dry_run,
         "docs": docs,
         "reasons": [f"{d['document_id']}: {r}" for d in docs for r in d.get("reasons", [])],

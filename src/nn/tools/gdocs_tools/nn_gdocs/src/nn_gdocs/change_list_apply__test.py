@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Self
 
+import httpx
 import pytest
 
 from nn_gdocs.change_list_apply import apply_change_list, apply_doc_changes, plan_doc_changes, resolve_write_mode
-from nn_gdocs.google_docs_client import WriteResult
-from nn_gdocs.nn_gdocs_errors import RevisionConflictError
+from nn_gdocs.google_docs_client import GoogleDocsClient, WriteResult
+from nn_gdocs.nn_gdocs_errors import ApiServerError, RevisionConflictError, WriteUnconfirmedError
 
 HEADER_EDIT = "Index: x · #edit · #last-edit: 2026-01-01\n"
 HEADER_SUGGEST = "Index: x · #suggest\n"
@@ -260,6 +262,31 @@ def test_a_failed_reread_still_reports_the_write_that_landed() -> None:
     assert out["changed"] is True and out["output_state"] == "partly_applied" and out["revision_id"] == "rev2"
     assert [c["status"] for c in out["changes"]] == ["unverified", "not_found"]
     assert len(out["warnings"]) == 1 and "The write went through" in out["warnings"][0] and "HTTP 503" in out["warnings"][0]
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("timed out"), ApiServerError("docs.documents.batchUpdate failed (HTTP 503)")])
+def test_a_write_without_a_clear_answer_is_never_reported_as_not_made(error: Exception) -> None:
+    class _NoAnswer(_FakeClient):
+        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+            raise error
+
+    doc = _doc(HEADER_SUGGEST, "Alpha beta.\n")
+    change = {"op": "replace", "find": "beta", "text": "B"}
+    with pytest.raises(WriteUnconfirmedError, match="may have landed; read the doc before sending"):
+        apply_doc_changes(_NoAnswer([doc]), "doc1", [change])  # type: ignore[arg-type]
+    out = apply_change_list(_NoAnswer([doc, doc]), [{**change, "doc": "a"}, {**change, "doc": "b", "find": "omega"}])  # type: ignore[arg-type]
+    assert out["output_state"] == "error" and out["changed"] is None
+    assert [d["changed"] for d in out["docs"]] == [None, False] and "may have landed" in out["reasons"][0]
+
+
+def test_the_client_tells_a_server_error_from_a_refused_request() -> None:
+    client = GoogleDocsClient.__new__(GoogleDocsClient)
+    client._creds = SimpleNamespace(token="fake-token")  # type: ignore[assignment]
+    for status, unclear in ((503, True), (400, False)):
+        client._http = httpx.Client(transport=httpx.MockTransport(lambda _r, status=status: httpx.Response(status, json={"error": {"message": "x"}})))
+        with pytest.raises(RuntimeError) as caught:
+            client.batch_update("DOC12345678901234567", {"requests": []}, map_revision_conflict=True)
+        assert isinstance(caught.value, ApiServerError) is unclear
 
 
 def test_apply_rejects_an_empty_change_list() -> None:
@@ -555,6 +582,22 @@ def test_table_cell_set_writes_exactly_the_cell_text_and_keeps_its_newline() -> 
     delete = plan_doc_changes(raw, [{"op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": ""}])
     (delete_write,) = [loc.requests for loc in delete.located if loc.indices == [0]]
     assert delete_write == [{"deleteContentRange": {"range": {"startIndex": para["startIndex"], "endIndex": para["endIndex"] - 1}}}]
+
+
+@pytest.mark.parametrize("value", ["live", ""])
+def test_table_cell_set_writes_nothing_when_the_cell_already_reads_the_text(value: str) -> None:
+    client = _FakeClient([_table_doc((["Tool", "Status"], ["alpha", value]))])
+    out = apply_doc_changes(client, "doc1", [{"op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": value}], mode="edit")  # type: ignore[arg-type]
+    assert not client.writes and out["output_state"] == "applied" and out["changed"] is False
+    assert out["changes"] == [{"index": 0, "op": "table_cell_set", "status": "applied"}] and out["last_edit"] is None
+
+
+def test_table_cell_set_still_writes_when_only_the_link_differs() -> None:
+    raw = _table_doc()
+    _cell(raw, 1, 1)["paragraph"]["elements"][0]["textRun"]["textStyle"] = {"link": {"url": "https://example.com"}}
+    unlink = {"op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": "live"}
+    assert plan_doc_changes(raw, [unlink]).requests
+    assert plan_doc_changes(_table_doc(), [{**unlink, "text": "[live](https://example.com)"}]).requests
 
 
 def test_table_cell_set_fills_an_empty_cell_matched_by_an_empty_expect() -> None:

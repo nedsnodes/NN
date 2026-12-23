@@ -868,6 +868,14 @@ def _two_suggestions(second_text: str | None) -> dict[str, Any]:
     )
 
 
+def test_a_suggestion_merged_into_an_agents_version_bump_is_still_reported() -> None:
+    merged = _two_suggestions("second")
+    merged["tabs"][0]["documentTab"]["body"]["content"].append(_para("Agent housekeeping line"))
+    steps = [{"at": 10.0, "version": "2", "user": _agent_user(), "doc": merged}, {"at": 100.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_two_suggestions(None))
+    assert [(e["kind"], e.get("suggestion_id")) for e in events] == [("suggestion", "suggest.human2")]
+
+
 def test_a_restart_after_an_agent_edited_last_still_reports_what_changed_while_down(tmp_path: Path) -> None:
     """The user edited while the watcher was down, then an agent did; only new changes are sent, not the suggestion already known."""
     state_file = tmp_path / "watch-state.json"
