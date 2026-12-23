@@ -6,12 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from nn.canaries.canary_tests_run.canary_tests_run import CANARY_TEST_FILES, CanaryPaths, main
+from nn.test_systems.canaries.canary_tests_run.canary_tests_run import CANARY_TEST_FILES, CanaryPaths, main
 
 PASS = '<testcase classname="github_tokens__canary_test" name="test_github_token[mac-claude]" />'
-FAIL = '<testcase classname="x.github_tokens__canary_test" name="test_github_token[x]"><failure message="nn.canaries.canary__shared.CanaryFailed: token gone">tb</failure></testcase>'
-NO_ANSWER = '<testcase classname="live_suite_stamps__canary_test" name="t"><failure message="nn.canaries.canary__shared.CanaryNoAnswer: HTTP 502">tb</failure></testcase>'
-NAMED_NO_ANSWER = '<testcase classname="c" name="n"><failure message="nn.canaries.canary__shared.CanaryFailed: about CanaryNoAnswer">tb</failure></testcase>'
+FAIL = '<testcase classname="x.github_tokens__canary_test" name="test_github_token[x]"><failure message="nn.test_systems.canaries.canary__shared.CanaryFailed: token gone">tb</failure></testcase>'
+NO_ANSWER = '<testcase classname="live_suite_stamps__canary_test" name="t"><failure message="nn.test_systems.canaries.canary__shared.CanaryNoAnswer: HTTP 502">tb</failure></testcase>'
+NAMED_NO_ANSWER = (
+    '<testcase classname="c" name="n"><failure message="nn.test_systems.canaries.canary__shared.CanaryFailed: about CanaryNoAnswer">tb</failure></testcase>'
+)
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 
 

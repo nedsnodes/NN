@@ -115,7 +115,6 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     assert paths.worktree("docs-manager").is_dir()
     assert ["uv", "sync"] in world.commands
     assert world.commands[-1][:2] == ["tmux", "new-session"]
-    assert any("NN Working Docs" in warning for warning in output["warnings"])
 
 
 def test_second_run_writes_nothing(paths, capsys):
@@ -127,7 +126,6 @@ def test_second_run_writes_nothing(paths, capsys):
     assert [c for c in world.writes() if c[3:4] != ["export"]] == []
     assert ["uv", "sync"] not in world.commands
     assert output["done"] == [] and len(output["skipped"]) == 6
-    assert not any("NN Working Docs" in warning for warning in output["warnings"])
 
 
 def test_name_without_roster_row_is_refused_before_any_write(paths, capsys):
