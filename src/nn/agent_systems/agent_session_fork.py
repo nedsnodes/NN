@@ -1,7 +1,7 @@
 """Fork a warm agent session and run one prompt in the fork, for realistic A/B tests.
 
 Usage (from any folder):
-    uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork (--agent NAME | --transcript PATH) --prompt TEXT
+    uv run --project ~/NN python -m nn.agent_systems.agent_session_fork (--agent NAME | --transcript PATH) --prompt TEXT
         [--allow-docs] [--keep] [--timeout SECONDS] [--dry-run] [-- CLAUDE-ARGS...]
 
 A fork starts with the source session's whole context (a named agent's real,
@@ -60,7 +60,7 @@ from nn.claude_api_price__shared import price_turn
 from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
-AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_sessions.agent_session_fork"
+AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.agent_session_fork"
 AGENT_SESSION_FORK_EXIT_CODES = {"forked": 0, "fork_failed": 1}
 DEFAULT_FORK_TIMEOUT_S = 1800
 GIT_TIMEOUT_S = 120

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
     AgentTasksError,
     find_agent_tasks_next_unblocked,
     parse_agent_tasks_table,
