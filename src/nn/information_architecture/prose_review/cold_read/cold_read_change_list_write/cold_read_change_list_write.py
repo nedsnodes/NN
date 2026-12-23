@@ -1,13 +1,13 @@
 """Cold-read one doc with reader mini-agents and write their findings as a change list of comments.
 
 Usage:
-    uv run python -m nn.mini_agents.cold_read_change_list_write (--doc DOC | --file PATH) --change-list-file OUT
+    uv run python -m nn.information_architecture.prose_review.cold_read.cold_read_change_list_write (--doc DOC | --file PATH) --change-list-file OUT
         [--reader fast-clarify] [--reader defect-hunt] [--zero-context] [--account claude] [--model MODEL] [--dry-run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text: inline links keep only their
 text and heading marks are dropped, because the change-list applier matches anchors against visible text. --file
 reviews a local text file as it stands. Each --reader (default: fast-clarify) is one mini-agent cold read with the
-cold-read setup (src/nn/mini_agents/cold_read/), run in parallel. Their findings become
+cold-read setup (src/nn/information_architecture/prose_review/cold_read/), run in parallel. Their findings become
 {"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, in document order, for nn-gdocs
 change-list-apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
 from the text or occurs more than once are listed under unplaced instead.
@@ -55,8 +55,8 @@ from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
-REPO_ROOT = Path(__file__).resolve().parents[4]
-COLD_READ_DIR = REPO_ROOT / "src" / "nn" / "mini_agents" / "cold_read"
+REPO_ROOT = Path(__file__).resolve().parents[6]
+COLD_READ_DIR = Path(__file__).resolve().parents[1]
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read__answer_format__prompt.md"
 COLD_READ_READERS = {
@@ -242,7 +242,7 @@ def findings_from_record(record: dict) -> list[dict] | None:
 
 def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="uv run python -m nn.mini_agents.cold_read_change_list_write",
+        prog="uv run python -m nn.information_architecture.prose_review.cold_read.cold_read_change_list_write",
         description=(
             "Cold-read one doc with reader mini-agents and write their findings as a change list of comments. "
             "Exit 0 if the doc read clean, 1 if findings were written to the change list, 2 on any error."
@@ -368,5 +368,5 @@ def run_cold_read_change_list_write_cli(
 
 
 if __name__ == "__main__":
-    print("run this tool as: uv run python -m nn.mini_agents.cold_read_change_list_write", file=sys.stderr)
+    print("run this tool as: uv run python -m nn.information_architecture.prose_review.cold_read.cold_read_change_list_write", file=sys.stderr)
     sys.exit(2)

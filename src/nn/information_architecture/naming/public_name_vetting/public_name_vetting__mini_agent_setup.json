@@ -5,7 +5,7 @@
     "AGENTS.md",
     "docs/naming-rules.md",
     "docs/glossary.md",
-    "src/nn/mini_agents/public_name_vetting/public_name_vetting__prompt.md"
+    "src/nn/information_architecture/naming/public_name_vetting/public_name_vetting__prompt.md"
   ],
   "tools": ["Read", "Grep", "Glob"],
   "timeout_s": 600

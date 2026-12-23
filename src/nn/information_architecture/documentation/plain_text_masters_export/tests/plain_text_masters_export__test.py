@@ -14,7 +14,7 @@ from nn.information_architecture.documentation.plain_text_masters_export.plain_t
 HEADER = "Index: [NN Agent Instructions](https://docs.google.com/document/d/AI/edit) · #edit\n\n\n"
 HEADER_LINK = {"text": "NN Agent Instructions", "url": "https://docs.google.com/document/d/AI/edit"}
 MERGE = ".agents/skills/merge/SKILL.md"
-PROMPT = "src/nn/mini_agents/cold_read/cold_read__defect_hunt__prompt.md"
+PROMPT = "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__prompt.md"
 
 
 def _source(relative: str) -> str:
