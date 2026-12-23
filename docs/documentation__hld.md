@@ -1,12 +1,12 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_\_AA](./README.md) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_aa](./glossary__hld.md) · [prose\_review\_\_aa](./prose-review__runbook.md) · [prose\_code\_data\_\_hld](./prose-code-data__hld.md) · [tags\_\_glossary](./tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
+Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_AA](./glossary__hld.md) · [prose\_review\_\_AA](./prose-review__runbook.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [tags\_\_glossary](./tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
 
 ---
 
 ## 1. Summary
 
-This page covers prose information and documents:  how they link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_aa](./glossary__hld.md).
+This page covers prose information and documents:  how they link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
 
 When info changes, update every doc it affects, in the same PR, to minimize duplication and potential drift.
 
@@ -30,15 +30,15 @@ Aspirational content is welcome, but it should be marked #aspirational.
 | --- | --- |
 | temp-docs | Temporary docs including: logs, reviews, message queues, scratchpads, one-off briefs, … |
 | Docs export | docs/\*.md in nedsnodes/NN: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
-| [NN\_home](./README.md) | The root of the doc graph and the index of top-level publishable docs |
+| [NN\_\_AA](./README.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
 | published docs | Docs that have been properly cleaned, formatted, and pushed to main. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
 
 ## 3. The Doc Graph
 
-- Every publishable doc fits into one graph that ultimately connects to [NN\_home](./README.md).
-- Every page except [NN\_home](./README.md) has exactly one parent page, linked in its header (Index:). Top-level docs have [NN\_home](./README.md) as their parent; a subsystem doc's parent is its system's page.
-- NN\_home lists every top-level doc, the docs a newcomer needs first (Start Here) at the top, then the rest grouped by topic. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](./README.md).
+- Every page except [NN\_\_AA](./README.md) has exactly one parent page, linked in its header (Index:). Top-level docs have [NN\_\_AA](./README.md) as their parent; a subsystem doc's parent is its system's page.
+- NN\_\_AA lists the top-level systems, each with its agent, and the foundational documents. Other docs are linked from their system's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that builds other pages (for example a runbook or HLD that defines a kind of page) links to the pages it builds, and they link back.
 
@@ -46,7 +46,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 
 - The Drive file name is the page title. Do not repeat it as a heading at the top of the page.
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
-- The Git export file name is listed only in the page's own header, not on [NN\_home](./README.md).
+- The Git export file name is listed only in the page's own header, not on [NN\_\_AA](./README.md).
 - Export naming rule: the title plus .md. A title follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: today's titles still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](./root-cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
 - Suggestions on Git export: docs/\*.md exports use nn-gdocs export --pending-suggestions apply (Docs API PREVIEW\_SUGGESTIONS\_ACCEPTED) and record every doc's applied\_suggestion\_ids in a committed manifest (docs/export-manifest.json), updated by the export tool (nn.gdocs.docs\_export) and diffed against the previous manifest at each export so any rejected suggestion is caught, reported, and reverted on purpose. AGENTS.md (loaded by every agent) stays accepted-only (--pending-suggestions exclude).
@@ -62,23 +62,23 @@ The owner is a named agent from [NN Agents Roster](./named-agents-roster.md). Th
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
 
-## 6. Document Statuses. See [tags\_\_glossary](./tags__glossary.md)
+## 6. Document Statuses. See [NN\_glossary](./glossary.md)
 
 Every page's header carries exactly one status, which says how ready the page is. From most to least ready:
 
-- #live when most of what it describes works on main today;
-- #aspirational when some of it works on main but much of it doesn't yet;
-- #notes when it holds real material worth keeping that isn't ready to build from (about as developed as a useful GitHub issue);
+- #live when the user approved it and most of what it describes works on main today;
+- #aspirational when the user approved it but much of it doesn't work on main yet;
+- #raw, the default, when it holds real material that the user hasn't approved;
 - #placeholder when it says what the page should become but isn't that yet.
 
 who may edit a page is set by its #edit or #suggest tag. Pages created by agents are initially set to #edit, and pages reviewed by the user, the user may set to #suggest.
 
-Users or agents can promote #notes to #aspirational as they see fit (user's rule in tags\_\_glossary). Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet with its own status (#aspirational, #notes or #placeholder); in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status.
+Only the user's approval moves a page from #raw to #aspirational or #live. Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet with its own status (#aspirational, #raw or #placeholder); in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status.
 
 ## 7. Reviews and How They Are Tracked
 
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Since users do not set their #last-edit this should be updated by some tool.
-- Docs marked #notes or #placeholder do not need to be reviewed until promoted. See [prose\_review\_\_aa](./prose-review__runbook.md).
+- Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](./prose-review__runbook.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live
@@ -87,9 +87,9 @@ Users or agents can promote #notes to #aspirational as they see fit (user's rule
 | --- | --- |
 | Citing docs, files, PRs and other evidence | [citations\_\_best\_practices](./citations.md) |
 | Editing a page (who may edit what, links, suggestions, privacy) | [gdocs\_tools\_\_runbook](./google-docs__runbook.md) |
-| Glossaries | [glossaries\_\_aa](./glossary__hld.md) |
-| Prose vs code tracks | [prose\_code\_data\_\_hld](./prose-code-data__hld.md) |
-| Reviewing prose | [prose\_review\_\_aa](./prose-review__runbook.md) |
+| Glossaries | [glossaries\_\_AA](./glossary__hld.md) |
+| Prose vs code tracks | [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) |
+| Reviewing prose | [prose\_review\_\_AA](./prose-review__runbook.md) |
 | The doc system as a whole | This page |
 
 ## 9. Gotchas Sections
@@ -98,7 +98,7 @@ When a page has traps a reader would otherwise fall into, end it with a Gotchas 
 
 ## 10. Exporting Instruction Files: The Extra Scrub
 
-Some exported Markdown files are functional: agents load them and follow them as instructions. These include AGENTS.md, CLAUDE.md, SKILL.md files and \_\_prompt.md files. They are on the code track (see prose\_code\_data\_\_hld), so on top of the usual link rewrite and privacy grep, their export adds a scrub:
+Some exported Markdown files are functional: agents load them and follow them as instructions. These include AGENTS.md, CLAUDE.md, SKILL.md files and \_\_prompt.md files. They are on the code track (see prose\_code\_data\_\_HLD), so on top of the usual link rewrite and privacy grep, their export adds a scrub:
 
 Drop the header block and the Related line. In their place, put one line naming the source doc by title. Keep a SKILL.md file's YAML front matter (name and description), which skill discovery needs.
 
@@ -108,10 +108,14 @@ Drop text whose only reader is a human designer: history, open questions and lon
 
 Replace Google Docs links with links to the exported docs/\*.md files, and never link a Drive-only working doc.
 
-Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_aa › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
+Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_AA › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
 The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.gdocs.docs\_export) exports AGENTS.md with accepted text only and checks the result with --verify-gate; an agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 
 - The Google Docs API can suggest new table rows and tables (writeMode SUGGEST), but the nn-gdocs MCP tools cannot yet. Fixing this is a priority. Until they can, a new table row on a #suggest page needs a small script or an anchored comment naming the row.
+
+\## Notes
+
+- From the old home page, marked important by the user: The documentation system is intended to be a complete information architecture, designed to be agent friendly, and primarily agent maintained, more code like than a traditional IA. For instance the system should be somewhat recursive, if that overviews may contain sections, which may link to their own overviews, or if narrowly focused, a specific document subtype (other than overviews.

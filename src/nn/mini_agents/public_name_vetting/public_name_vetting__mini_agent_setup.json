@@ -5,8 +5,6 @@
     "AGENTS.md",
     "docs/naming-rules.md",
     "docs/glossary.md",
-    "docs/tags__glossary.md",
-    "docs/file-subtypes__glossary.md",
     "src/nn/mini_agents/public_name_vetting/public_name_vetting__prompt.md"
   ],
   "tools": ["Read", "Grep", "Glob"],

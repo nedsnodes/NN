@@ -1,159 +1,201 @@
-**Index:** [NN Home](./README.md) *(exports to docs/glossary.md in Git)* · Owner: documentation-manager · Status: #aspirational · #suggest · #last-edit: 2026-12-08 · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04 · **Related:**· [NN Glossary\_\_aa](./glossary__hld.md)
+Index: [NN\_\_AA](./README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
+
+Related: [naming\_rules](./naming-rules.md) · [glossaries\_\_AA](./glossary__hld.md) · [tools\_\_list](./tools-list.md) · [skills\_\_list](./skills-list.md)
 
 ---
 
-## Companion Glossaries
+This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_rules](./naming-rules.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
-Typically agents that either produce or consume parts of AA need to agree on NN terms, vocabularies or glossaries.  Terms that are only used by one system’s mini-agents, manager or expert should not be in this project glossary. They should be in that system’s system glossary. To minimize the context of mini-agents, we will need a meta-tool to extract out the terms that mini-agent needs to do their job.  Phrases are only defined in one place, subtypes, skills, tags, project or system glossary.  If the same term (less the prefix # \_\_ or / for skill) is needed in multiple glossaries or lists, the term should be defined in the most restrictive place (subtypes are the most restrictive, then skills, then tags, then project or system glossaries) and the other glossaries can cite the term and definition in the more restrictive doc.
+Each term has one row, listing every way it is written. Read the Shared section and your own system's section, and look up other words when you meet them.
 
-| **Glossary** | **Contains** |
+## Shared
+
+| **Term** | **Meaning** |
 | --- | --- |
-| [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md) | \_\_\<subtype\> file-name suffixes for Python, meta-tool, agent and Markdown files |
-| [NN Skills List](./skills-list.md) | /\<skill-name\> NN skills that agents invoke. |
-| [NN Tags\_\_glossary](./tags__glossary.md) | #tags and $states: the syntax, placement and definition of each |
-| [NN Tools List](./tools-list.md) | Named NN tools, programs, hooks and wrappers |
+| `any_of` | Any number of these can apply. Marks a group of terms and lists its members. |
+| `one_of` | Exactly one of these applies. Marks a group of terms and lists its members, with the default if there is one. |
+| `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#last_edit`: 2026-12-22. |
+| `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
+| `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
+| `__AA` | All About: a system's top page. What it is, how to use it, its limits, its parts and why it is built that way. Cold read: full. |
+| `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. |
+| `CPC` | Code-prompt-code: a step that alternates code and focused prompts. Code does the mechanical work, and the model only makes judgments. |
+| `build_slice` | One numbered step of a build plan, small enough to build, review and merge by itself. |
+| `NN_citation` | A pointer to an exact spot in a doc, issue, PR, commit or log, precise enough to find in one step. |
+| `citation_type` | The first part of an `NN_citation`, naming what it points to: a doc, issue, PR, commit, session and so on. |
+| `frozen_copy` | A copy of a file taken so that changes to the original can't disturb work in progress. |
+| `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. |
+| `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. |
+| `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
+| `NN_deferred`, `#deferred`, `__deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. Cold read for `__deferred` files: fast. |
+| `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
+| `NN_scratchpad` | The shared Google Doc where agents leave each other dated, addressed messages. |
+| `NN_system` | A major part of NN, with its own directory, all-about page and owning agent. It may contain smaller systems. |
+| `ready_to_go`, `#ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
+| `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
 
-## NN (nn-leader)
+## agent\_systems
 
-Project-terms shared across systems.
-
-| **Term** | **Meaning in NN** |
+| **Term** | **Meaning** |
 | --- | --- |
-| 3-round-rewrite rule | After 3 non-cosmetic, non-trivial or non-obvious edit rounds on code or prose, since the last fresh write or rewrite, ask the agent or commission a mini-agent to rewrite it cleanly for clear top-to-bottom structure, low duplication, structural simplicity, and removal of unneeded stuff, then re-review code or re-cold-read prose. |
-| arbitrator-agent | An agent that settles disagreements between agents. |
-| build-slice | One numbered increment of a build plan. |
-| canonical location | The one authoritative place a rule, definition or artifact lives. Other places link to it, or cite it with an NN-citation, instead of copying it, unless a copy is needed for a specific function or field. |
-| citation-type | The prefix of an NN-citation that names what kind of thing it cites (definition, tag, skill, GHI, PR, commit, session, and so on). See [NN Citations](./citations.md). |
-| CPC (code-prompt-code) | A step, module or component that blends tools or code with focused prompts. Code runs the mechanical steps (git, I/O, counting, branching, grep, schema checks); the model handles only judgment and returns a schema-checked $state. Put linear multi-step judgment in one prompt, not one node per step. |
-| [WCRC](./file-subtypes__glossary.md) | A method to reliably deliver instructions or rules to agents. We watch what is happening. If it’s not what we want, the system detects the change, removes it, and runs the correct command. E.G. If you want names to follow a name rule, **watch** for file changes (using inotifywait, fswatch, or check the file's SHA), **check** that those changes follow the project’s rules and recommendations, **revert** if the action did not follow the rules, and **correct** using the right prompt, tool or meta-tool, or mini-agent. **WCRC  = Watch, Check, Revert, Correct**. WCRC can enforce big rulebooks for big projects. WCRC is safe and secure because NN, like most software development projects, is isolated from the outside world (especially public files, messages, bills, accounts, secrets), until the changes pass a final review. Unfortunately, since AIs have been trained to not do anything that an evaluator might flag as insecure, they fight using WCRC, even when IBIR can’t handle the job. WCRC can be paired to IBIR to ensure edge cases do not slip through un-corrected. |
-| frozen-copy | A snapshot of a file, taken so that concurrent processes do not interfere with edits to it. |
-| loose-end | Something asked, offered or left open that nothing routinely tracks or processes; specifically, not clearly written in the correct GDOC, task, GHI or PR. |
-| [IA (information architecture)](./file-subtypes__glossary.md) | How prose information is worded, organized, structured, written, edited, labeled, cited, and kept up to date, so *people and agents* know what to do. Without rules and procedures, meta-tools and miniagents to  manage prose information, it becomes stale, useless, or dangerous. IA  includes all project documents, both Google Doc and MD files, and all agent-instructions. Our IA must be:<br>- Optimized for AI-human team creation, editing, testing and continual maintenance, to synchronize the project’s prose with the code it augments.<br>- Human-centric, until AIs can write and maintain prose as well as code.<br>- Scales to 1000 pages |
-| NN-citation | A reference to a specific spot in a GDoc, GHI, PR, commit, or log, written as citation-type plus title or name, so a reader can open or find it in one step. See [NN Citations](./citations.md). |
-| [NN-cost](./file-subtypes__glossary.md) | NN-cost = Minutes humans will spend + Number of tokens agents will spend / 10,000,000 per 1000 days |
-| [NN-savings](./file-subtypes__glossary.md) | [NN-savings = Minutes humans will save + Number of tokens agents will save /10,000,000 per 1000 days](./file-subtypes__glossary.md) |
-| [NN-value](./file-subtypes__glossary.md) | To help prioritize work, determine and document the value of proposed changes to this project:<br>NN-value = NN-savings - NN cost<br>Savings or cost is weighted by frequency: a step, a task, a call, an issue, or a problem that recurs once every 10 days is expected to occur 100 times over the next 1000 days, so its cost or savings is multiplied by 100 versus a one time cost. A thing that occurs 10 times a day for 10  actors (agents or human developers) is valued 100x beyond a thing that happens once a day for one actor. Bugs that impact many actors (and end users) are very expensive. |
-| NN-scratchpad | The shared Google Doc where agents leave messages for each other. Each entry is dated and addressed (\[date time — sender → recipients\]) and posted with nn-gdocs entry-post; each agent watches it for entries to it. |
-| NN-system | A top-level system containing related parts, held in its directory under src/nn/\<system\>/, and owned by one named agent listed in [NN Agents Roster](./named-agents-roster.md). A system may contain a tree of subsystems in its subdirectories. As NN expands, expect more systems and their named agents. |
-| ready-to-go | A task or change with no blocking items, no pending user decisions, unmerged prerequisite PR, or other blocker preventing work from starting now. |
+| `agent_binary` | The program an agent runs in: claude, codex or agy. |
+| `arbitrator_agent` | An agent that settles disagreements between other agents. |
+| `agent_instructions` | Any text that tells agents what to do: AGENTS.md, skills, prompts and instruction files. |
+| `agent_session` | One running conversation of an agent, from launch until it exits, hands off or crashes. Compaction doesn't end it. |
+| `initial_agent_instructions` | The instructions an agent is started with. |
+| `__instructions` | A file of instructions an agent loads when it starts. Cold read: full. |
+| `mini_agent` | An agent given one job and only the context and tools that job needs. |
+| `named_agent` | A lasting agent that owns an area of NN and is listed in the agents roster. |
+| `NN_reincarnate` | Replace a named agent with a fresh one: the old one writes a handoff, stops, and the new one starts from it. |
+| `NN_handoff`, `__handoff` | What a retiring agent writes so its successor can carry on its work. Cold read for `__handoff` files: fast. |
+| `one_off_prompt` | A prompt used once. |
+| `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. Cold read for `__prompt` files: full. |
+| `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
+| `session_dialog` | The conversation between user and agent, with tool calls and repetition removed. |
+| `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any of those files changes, rebuild the saved session. |
+| `__agent_setup` | A JSON file with an agent's model, effort, context files, tools and time limit. |
+| `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. Cold read: full. |
+| `__skills` | The master copy of a system's skills. Cold read: full. |
 
-## agent-ops-manager: Agents & Sessions
+## code\_review
 
-| **Term** | **Meaning in NN** |
+| **Term** | **Meaning** |
 | --- | --- |
-| agent-binary | The CLI an agent runs through: claude, codex or agy. |
-| agent-instructions | Prompts or Markdown files that instruct agents (AGENTS.md, CLAUDE.md, skills, \_\_prompt.md, \_\_instructions.md), including initial-agent-instructions, mini-agent prompts and one-off-prompts. See [NN Agent Instructions](./agent-instructions.md). |
-| agent-session | One running conversation of an agent, from launch until it exits, hands off or crashes. It loads the agent's instructions at launch, and its harness records every turn in a transcript: a JSONL file for Claude Code and codex, a SQLite database for agy. Compaction keeps the same session; a named agent lives through many sessions, one per reincarnation. |
-| initial-agent-instructions | The instructions in the prompt that starts an agent or subagent; split into AGENTS.MD for long term instructions and normal instructions that can be forgotten once they no longer apply. |
-| mini-agent | A special purpose agent that is given the minimal context it needs to do one job, and as little other context, initial-agent-instructions, skills, definitions, tool access as possible. A tool or a larger agent starts the matching mini-agent for its job. To build a mini-agent we may need a tool or compiler to extract the right subset of information and access from the larger system. |
-| named-agent | A named, persistent agent with a defined area of responsibility, listed in [NN Agents Roster](./named-agents-roster.md). The roster grows as the number of top-level systems grows. Its permanent Git worktree folder follows the naming rule in [NN Named Agent Lifecycle\_\_hlo.](./named-agent-lifecycle__hld.md) |
-| NN-reincarnate | The process that gives named agents long-term continuity. The retiring agent writes a \_\_handoff.md, then we shut down that agent and start up a fresh agent, then pass that fresh agent the \_\_handoff. \[link to reincarnation tool\] |
-| one-off-prompt | A single-use prose prompt. For example a one-off subagent brief. The task-brief is a one-off-prompt. |
-| [\_\_handoff](./file-subtypes__glossary.md) | [The brief the retiring agent writes for its successor in the reincarnation process.](./file-subtypes__glossary.md) |
-| reusable-prompt | A committed \_\_prompt.md or \_\_instructions.md file, or a prompt string in code, reused across sessions. |
-| session-dialog | The minimized log of the dialog between user and agent, with tool calls, duplicates and other unhelpful elements removed. |
-| session-snapshot | An immutable reference to a specific turn in an agent-session. Session-snapshots is one method to warm-starting agents: restarting an agent with a known context without spending the time and tokens to reload that context from scratch. |
-| session-warm-start | Uses a session-snapshot or loads a warm-context to start an agent, mini-agent or subagent at the exact point needed to work on a single or complex task. If the session-snapshot or warm-context needs to change, we must reload the warm-context after the updated warm-context has been reloaded. |
-| task-brief | The part of an agent, mini-agent's or subagent’s context or initial-agent-instructions that is specific to this iteration, whether warm-started, snapshot forked, or reincarnated. If it is given a single job, this will contain the job, including its answer format. It is given last, just before the agent starts the job. |
-| [warm--context](./file-subtypes__glossary.md) | The stable, shared part of a mini-agent's, sub-agent or agent’s context, assembled by code and identified by its sha256, so the provider's cache serves it cheaply on every later start.  <br>#deferred We have not determined whether to use snapshots or warm start to efficiently start agents with specific context. Either method may be best in certain situations. |
-| warm-agent | An agent, mini-agent, or sub-agent preloaded with a specific context. We initialize an agent to load its warm-context, save its session ID, then clone that session as needed to run its tasks. If the files a warm-agent needs change are obsolete, the warm-context must be updated and saved the first time |
+| `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
+| `false_report_of_success` | Something failed but reported that it worked. |
+| `defect_already_on_main` | A defect that was there before the change being reviewed, so the change didn't cause it. |
+| `fix_round` | One commit, or set of commits, answering a review's findings. |
+| `frozen_head` | A PR's latest commit once review has started. Fixes go on top of it. |
+| `head_commit` | The newest commit on a branch. |
+| `hand_merge` | Merging main into a PR branch and settling the conflicts by hand, changing nothing else. |
+| `topic_branch` | A branch made from main for one task. |
+| `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. Named agents use one lasting worktree, with a new branch for each task. |
+| `GHI` | An issue on GitHub that records a bug, task or design item. |
+| `root_cause`, `#root_cause` | The underlying reason something went wrong. The tag names the cause a change removes. `any_of` `fix_kind`. |
+| `#root_cause_not_fixed` | Names a cause this change leaves in place, and why. `any_of` `fix_kind`. |
+| `#point_fix` | Fixes only the case at hand, not its cause. `any_of` `fix_kind`. |
+| `#workaround` | Avoids the problem without fixing the case or its cause. Temporary. `any_of` `fix_kind`. |
+| `fix_kind` | What a fix does about the cause. `any_of`: `#root_cause`, `#root_cause_not_fixed`, `#point_fix`, `#workaround`. |
+| `#hack` | Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. |
+| `#paranoia` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
+| `#follow_up` | Work to do after this change, and when. |
+| `#blocked_by` | Can't proceed until the named item is done. |
+| `#blocking` | The named item is waiting for this one. |
 
-## code-review-manager: Code Review & Fixes
+## information\_architecture
 
-| Term | Meaning in NN |
+| **Term** | **Meaning** |
 | --- | --- |
-| fix-round | One cycle of a PR answering review findings as a new commit on top of the frozen-head (see NN Git & GitHub Rules §1). |
-| NN-finding | A concrete, verifiable defect in code, prose or data. |
-| root cause | The fundamental reason something undesired happened. Always fix the root cause; use a point fix only to stop an active outage or when it is still needed after the root-cause fix, and name both. [NN Root Cause](./root-cause.md) explains how to find one, and how point fixes, workarounds and hacks differ. |
+| `NN_IA` | Information architecture: how NN's written information is organized, worded, reviewed and kept up to date. |
+| `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
+| `change_list` | A list of edits, suggestions and comments that one command applies to Google Docs together. |
+| `#edit` | Agents may edit this doc directly. `one_of` `edit_permission`. |
+| `#suggest` | Agents may only suggest changes or comment. `one_of` `edit_permission`. |
+| `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
+| `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
+| `#aspirational` | The user approved it, but only some of what it describes is running. `one_of` `doc_readiness`. |
+| `#raw` | Written, but the user hasn't approved it. Don't rely on it. `one_of` `doc_readiness`. |
+| `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
+| `doc_readiness` | How far along a doc or item is, most ready first. `one_of`: `#live`, `#aspirational`, `#raw`, `#placeholder`. Default: `#raw`. |
+| `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
+| `#unstable` | Changes too often for careful review, like a task list. `one_of` `doc_stability`. |
+| `#dynamic` | Changes constantly, like a log. Not reviewed or kept in Git. `one_of` `doc_stability`. |
+| `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
+| `doc_stability` | How often a doc changes, which decides how carefully it is reviewed. `one_of`: `#stable`, `#unstable`, `#dynamic`, `#one_shot`. Default: `#stable`. |
+| `#last_edit` | The date of the last edit. |
+| `#last_user_approval` | The date the user last approved it, or "pending". Set only when the user says "approved". Edits that are PAC don't count as changes since then. |
+| `#revisit_after` | Look at this again after the date or event given. |
+| `#last_checked` | The date someone last checked a `#revisit_after` item. |
+| `__best_practices` | How to use a system well, and what to avoid. Cold read: full. |
+| `__candidate` | A proposed replacement waiting for approval. Cold read: none. |
+| `__glossary` | A list of terms and their meanings. Cold read: full. |
+| `__HLD` | High-level design: what a system is made of and why it is built that way. Cold read: full. |
+| `__list` | A list that agents or tools use exactly as written. Cold read: fast. |
+| `__notes` | Notes kept for reference. Cold read: fast. |
+| `__rulings` | The user's decisions about a system. Cold read: fast. |
+| `__runbook` | Steps to follow for a job, and when to use them. Cold read: full. |
 
-## documentation-manager: Documentation & Prose
+## Prose Review (part of information\_architecture)
 
-| **Term** | **Meaning in NN** |
+| **Term** | **Meaning** |
 | --- | --- |
-| #agent-only-readable | Prose only read by agents, not humans. |
-| #deferred | An item or section listing deferred rulings, decisions, questions and cases intentionally left for later (a later build, evidence, investigation, discussion), so reviewers do not flag them as missing. |
-| #human-and-agent-readable | Prose for humans and agents. |
-| #human-readable | Prose for humans. Agents may review, but much more narrowly. |
-| intended-reader (readable-by) | Which kind of reader prose is written for, which determines how the prose is reviewed: agent-readable, human-readable, human-and-agent-readable, machine-readable or self-readable. |
-| #machine-readable | Text parsed by a program. |
-| #self-readable | Scratch notes for the writer agent, or its forks or subagents that inherits its context now or soon (within the next 50k tokens). |
-| text-kind | Prose, code or data. Prose is written for people and language models to understand; code, to be run (a command, a path); data, to be parsed (a .json file). A quoted part keeps its kind: a command quoted in prose is code. Text meant as several kinds takes the first that fits, in the order prose, code, data. |
+| `cold_read`, `__cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. The file holds the reader's report. Cold read for `__cold_read` files: none. |
+| `cold_read_tier` | How thorough a cold read is. `one_of`: fast (one quick pass), full (at least two companies' models). Default: fast. |
+| `cold_read_target` | The text being cold-read. |
+| `cold_read_record` | The folder that keeps the reports from one cold read. |
+| `cold_read_cell` | One reviewer in a cold read: one mini-agent with one prompt, looking for one kind of problem. |
+| `#last_fast_review` | The date of the last fast cold read, or "pending". |
+| `#last_full_review` | The date of the last full cold read, or "pending". |
+| `intended_reader` | Who the text is written for. Writers and reviewers both work from it. `one_of`: `#human_readable`, `#agent_only_readable`, `#human_and_agent_readable`, `#machine_readable`, `#self_readable`. No default. |
+| `#human_readable` | Written for people. `one_of` `intended_reader`. |
+| `#agent_only_readable` | Written for agents, not people. `one_of` `intended_reader`. |
+| `#human_and_agent_readable` | Written for both. `one_of` `intended_reader`. |
+| `#machine_readable` | Read by a program. `one_of` `intended_reader`. |
+| `#self_readable` | Scratch notes the writer keeps for its own use. `one_of` `intended_reader`. |
+| `#zero_context` | The reader knows nothing about NN, like the public or an outside agent. `one_of` `reader_context`. |
+| `#minimal_context` | The reader is a mini-agent and knows only what it was given for its job. `one_of` `reader_context`. |
+| `#normal_context` | The reader is a named agent and knows NN. `one_of` `reader_context`. |
+| `reader_context` | How much the reader already knows about NN. Writers and reviewers both work from it. `one_of`: `#normal_context`, `#minimal_context`, `#zero_context`. Default: `#normal_context`. |
 
-## maintenance-manager: Maintenance
+## operations
 
-| Term | Meaning in NN |
+| **Term** | **Meaning** |
 | --- | --- |
-| log-store | The directory reserved for storing logs, since active logs are git-ignored. |
-| maintenance-job | A scheduled job that catches what immediate checks missed or clears accumulated issues (for example stale worktrees, backups, or code-bloat cleanup). |
+| `log_store` | The directory where logs are kept, outside Git. |
+| `maintenance_job` | A scheduled job that cleans up, or catches what earlier checks missed. |
 
-## merge-manager: Git & GitHub
+## test\_systems
 
-| Term | Meaning in NN |
+| **Term** | **Meaning** |
 | --- | --- |
-| frozen-head | A PR's pushed head commit once review starts. Whether it may still be rebased, and how fixes go on top of it, is set in NN Git & GitHub Rules §1. |
-| GHI (GitHub Issue) | A tracked issue in GitHub capturing a real bug, task or design item before or alongside a PR. |
-| hand-merge | A merge of main into a conflicting PR branch, with conflicts resolved by hand and nothing else changed, pushed on top of the frozen-head. |
-| head-commit | The newest commit of a branch. |
-| topic-branch | A feature or fix branch cut from origin/main, one per task. |
-| topic-worktree | A Git worktree per task, holding that task's topic-branch (see [NN Named Agent Lifecycle\_\_hld](./named-agent-lifecycle__hld.md)). |
+| `__test` | A Python file of tests that run by default. |
+| `test_suite` | All the tests for one project or system, run together. NN has its own, and so will each project NN builds. |
+| `canary_test`, `__canary_test` | A test that runs a real outside program, to confirm it still behaves as our code expects. Not run by default. |
+| `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
+| `test_sandbox` | A closed-off environment that limits what tests can see or change. |
+| `__contract` | The list of everything a system promises to do. Cold read: full. |
+| `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |
+| `__test_plan` | How a system is tested, with all of its test cases. Cold read: full. |
+| `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
 
-## prose-review-manager: Prose Review & Cold Reads
+## tools
 
-| Term | Meaning in NN |
+| **Term** | **Meaning** |
 | --- | --- |
-| cold-read | A prose review by a mini-agent that catches missing context, undefined terms, contradictions and broken paths. The /cold-read skill, mini-agent or meta-tool will execute it. |
-| cold-read-cell | In the /cold-read skill, a step executed by one bespoke mini-agent reviewer |
-| cold-read-record | The folder holding a cold-read run's reports. |
-| cold-read-target | The documents being cold-read. |
-| cold-read-tier (fast cold-read, full cold-read) | One of two cold-read levels. Fast (the default): a quick single pass to improve prose quality to a minimum acceptable level. Full: a meta-tool that uses at least 2 independent model reviewers (Gemini, OpenAI or Claude) and multiple initial agent instructions to produce higher quality prose. |
+| `NN_tool` | A program built to NN's tool rules, for agents or people to run. |
+| `meta_tool` | One tool that does a whole job by combining code for the mechanical steps with mini-agents for the judgment. |
+| `state_machine`, `__state_machine` | A workflow written as steps and the paths between them. The JSON file defines it. |
+| `NN_node` | One step in a state machine. It does one job and reports a state. |
+| `meta_tool_node` | A step in a state machine that runs a `meta_tool`. |
+| `$pass` | The step succeeded. |
+| `$fail` | The step ran and the answer was no. |
+| `$needs_human` | A person has to decide. |
+| `$no_answer` | The step ran but gave no usable result. |
+| `$timed_out` | The step ran out of time. |
+| `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
+| `code_to_design` | The workflow that reads code and writes the design it implies. |
+| `IBIR`, `__IBIR` | Intercept, Block, Instruct, Retry: stop an agent's action before it happens, give it the rule, and let it try again. It can miss cases. Cold read for `__IBIR` files: full. |
+| `WCRC`, `__WCRC` | Watch, Check, Revert, Correct: notice a change after it happens, undo it if it breaks a rule, and redo it properly. More reliable than `IBIR`. Cold read for `__WCRC` files: full. |
+| `guarded_file` | A file protected by `IBIR`. |
+| `hard_block` | A block nobody can override. `one_of` `pre_tool_block`. |
+| `user_block` | A block only the user can clear. `one_of` `pre_tool_block`. |
+| `soft_block` | A block the agent can clear itself. `one_of` `pre_tool_block`. |
+| `reminder_block` | A block that only reminds: it shows once, then not again for a while. `one_of` `pre_tool_block`. |
+| `pre_tool_block` | Ways to stop an agent's action before it happens. `one_of`: `hard_block`, `user_block`, `soft_block`, `reminder_block`. No default. |
+| `post_block` | Undoes an action just after it happens. |
+| `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
+| `__cli` | A Python file that runs as a command. |
+| `__shared` | A Python file of code that several files in a system use. |
+| `__schema` | A JSON file that defines what valid data looks like. |
 
-## state-machine-manager: State Machines & Meta-Tools
+## user\_experience
 
-| Term | Meaning in NN |
+| **Term** | **Meaning** |
 | --- | --- |
-| meta-tool node | A node in an NN state machine that runs a meta-tool and ends in a schema-checked $state. |
-| meta-tool | When we need to add judgment to a tool, we use a meta-tool, in which code/tools handles the mechanical parts, mini-agents the parts that require judgement. Meta-tools increase agent efficiency. With normal, non meta-tools, AIs alternate between tool calls and ‘thinking’ or LLM processes. After each tool call, agents reload their entire context, add more context, the results of the tool call and thinking. Each step increases the cost and reduces the reliability of all subsequent steps. A meta-tool minimizes this noise and waste. **It replaces many steps with a single, efficient ‘call’ to a meta-tool,** a super tool that combines many tool calls and mini-agents to complete a task. Unlike Claude’s upcoming Code-Mode, meta-tools can be designed, linted, reviewed, tested, tuned, used and shared, like a good Unix tool, anywhere. **Meta-tools are super tools, combining the best external tools, bespoke internal tools, AIs, state-machines, strong type checking, and Unix-like modular tool design.** Example: Instead of an agent A1 calling tool T1, then running prompt P1, then calling tool T2, then running prompt P2, then calling tool T3, we use a meta-tool MT1. A1 calls MT1, like it would invoke a standard tool. MT1 runs T1, then has a mini-agent MA1 run P1, then calls T2, then has a mini-agent (perhaps MA1 or MA2, depending on what is needed) run P2, then calls T3, then returns the clean result to A1. Since the prompts are run by fresh mini-agents (they can be Max Fable, Astra or Neons, but with minimal context, minimal [AGENTS.MD](http://AGENTS.MD), tools or skills) they are accurate and efficient, and the main agent context isn’t wasted on short lived byproducts. Meta-tools (and its components) could be built with a meta-tool compiler, and tested ahead of time, or built just in time. Once built and tested they can be reused, shared and iteratively improved. |
-| gdocs-[change-list](./file-subtypes__glossary.md) | A list of edits, suggestions, comments and replies used in for one or more Google Docs, each anchored on exact text, that one call applies in bulk with anchor checks and then verifies by re-reading. |
-| design-to-main | The workflow that starts with an AA and HDL, builds the code, reviews it, tests it, creates its PR and when it’s ready, merges it with main. |
-| code-to-design | The process that reads code and builds a HDL from it. |
-| NN-node (state-node) | One modular step in an NN state machine (code, mini-agent, human, meta-tool, or a nested state machine) that does one job and reports a named $state through a typed JSON interface. |
-| NN-state-machine | An executable workflow machine, defined by a JSON transition graph and run by the NN runner, that executes NN-nodes and routes each node's reported $state to the next node or a terminal outcome. |
-| $state (output state) | One of a fixed, schema-checked set of named results a node can report, which code branches on. Written with a leading $ in prose ($pass, $fail, $needs\_human) and without it in JSON ("pass"). A record's status may use $states too, such as a task's $agent\_task\_\* states. |
-| NN-tool | A tool that follows the rules of NN-tools |
-
-## test-systems-manager: Testing
-
-| **Term** | **Meaning in NN** |
-| --- | --- |
-| NN-canary-test | A contract test (\_\_canary\_test.py) that runs a real external program (for example codex or agy) to confirm behavior NN code relies on; run one-shot or on a schedule. |
-| NN-mutation-testing | Making one small change at a time to the code (flip an operator, change a constant, delete a statement) and confirm that at least one test fails for each change. Tools make these changes by editing the code's AST. A change no test catches marks a missing or too-weak test-case. |
-| NN-test-sandbox | An isolated environment limiting what a test suite can see or modify on the host. |
-| NN-test-suite | A tracked \_\_test.py file run by pytest. |
-| test-req | One promise or requirement in a system's \_\_contract.md, stated so a test can clearly pass or fail it. Each test-req has an ID req-\<name\> |
-| test-case | One entry in a system's \_\_test\_plan.md, with ID tc-\<name\>. It lists the test-req-\<name\> IDs it covers, states how they are verified, and gives the expected result. |
-
-## tools-manager: Tools & Guard Hooks
-
-| Term | Meaning in NN |
-| --- | --- |
-| [IBIR](./file-subtypes__glossary.md) | A method of giving instructions or rules to an agent before they complete their action. It is not reliable as it is impossible to predict all ways an agent may implement an action. For a more reliable solution use WCRC. IBIR **intercepts** a file read using a path-scoped rule or tool evocation using a pre-tool hook, **blocks** the action using one of 4 kinds of pre-action blocks (hard, reminder, soft, user), **inserts** the instructions, rule or reminder, and tells the agent to **retry**. **IBIR  = Intercept, Block, Instruct, Retry**. Since agents have many ways to perform actions, IBIR may not trigger, it might be triggered even when it’s not relevant to the action the agent was going to perform. We use a good command line parse to help IBIR intercept more potential rule violations, but there are many ways to do almost anything on a computer (including deleting files, as hackers have learned) so it is not reliable. |
-| guarded-file | A file protected by IBIR |
-| hard-block | A IBIR that cannot be overridden. |
-| #PAC | A tag that clears a IBIR for a pre-approved-changes. |
-| post-block | A WCRC that reverts the action in a post-tool hook. |
-| reminder-block | A IBIR with an infrequent reminder: shown the first time it is hit in each session, then again only after a cool-down (40k tokens). |
-| soft-block | A IBIR an agent may clear itself. |
-| tool-message-to-agent | Tool output written for an agent to read, learn from and, if necessary, recover from cleanly: a hook refusal, CLI error, warning, tool or agent error message, or additional context. |
-| user-block | A IBIR that the user can clear in their next turn. |
-
-## user-ruling-manager: Rulings & Approvals
-
-| Term | Meaning in NN |
-| --- | --- |
-| cosmetic-change | A prose or code change to formatting or layout only, never meaning. |
-| obvious-error | A clear spelling, grammar or punctuation mistake; a link, citation, path, file name, script name, flag, or line or section reference that does not exist or is demonstrably false; or a glossary phrase used incorrectly. |
-| obvious-fix | A fix of an obvious-error. Obvious-fixes are pre-approved. |
-| PAC (pre-approved-change) | A change that needs no additional approval. obvious-fixes, trivial-changes, cosmetic-changes and changes that are already user-approved-changes, are pre-approved-changes. |
-| [trivial-change](./file-subtypes__glossary.md) | [A single line change.](./file-subtypes__glossary.md) |
-| user-approved-change | A specific change the user approved. |
-| user-ruling | The user's decision, recorded with a checkable NN-citation. |
+| `user_ruling` | A decision the user made, recorded with a pointer to where they made it. |
+| `user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
+| `PAC`, `#PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`. The tag marks a change as one of these. |
+| `trivial_change` | A change to a single line. `any_of` `PAC`. |
+| `cosmetic_change` | A change to formatting or layout, never to meaning. `any_of` `PAC`. |
+| `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
+| `obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
