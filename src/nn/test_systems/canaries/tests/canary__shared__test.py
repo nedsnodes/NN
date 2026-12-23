@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.canaries.canary__shared import (
+from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
+from nn.test_systems.canaries.canary__shared import (
     CANARY_UNKNOWN_FLAG,
     CanaryFailed,
     CanaryNoAnswer,
@@ -27,7 +28,6 @@ from nn.canaries.canary__shared import (
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
 )
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 TOKEN = "github_pat_SECRET123"
@@ -333,7 +333,9 @@ def test_mcp_server_problems(tmp_path, monkeypatch, mode, kind, needle) -> None:
 
 def test_an_mcp_answer_for_another_account_fails(tmp_path, monkeypatch) -> None:
     command = _mcp(tmp_path, monkeypatch, "ok")
-    monkeypatch.setattr("nn.canaries.canary__shared.call_mcp_server_whoami", lambda *a: {"structuredContent": {"output_state": "ok", "account": "agy"}})
+    monkeypatch.setattr(
+        "nn.test_systems.canaries.canary__shared.call_mcp_server_whoami", lambda *a: {"structuredContent": {"output_state": "ok", "account": "agy"}}
+    )
     with pytest.raises(CanaryFailed, match="didn't answer ok"):
         validate_mcp_whoami(command, "claude")
 

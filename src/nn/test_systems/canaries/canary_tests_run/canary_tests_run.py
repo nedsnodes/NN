@@ -1,7 +1,7 @@
 """Run NN's canary tests once and record the result: the job ned-box's daily systemd user timer runs.
 
 Usage (the timer runs it daily; run it by hand the same way):
-    uv run --project ~/NN python -m nn.canaries.canary_tests_run [--dry-run]
+    uv run --project ~/NN python -m nn.test_systems.canaries.canary_tests_run [--dry-run]
 
 Canary tests (*__canary_test.py, NN Test Systems__hld §5) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job runs the files in CANARY_TEST_FILES
@@ -126,7 +126,7 @@ def record_canary_result(output: dict, paths: CanaryPaths, run: Runner, docs_acc
     body = (
         f"Canary tests {TEST_ALERT_KINDS[output['output_state']]}: {'; '.join(output['reasons'])}. "
         f"Results: {live_test_results_file(paths.results_folder, CANARY_SUITE)}. Alert file: {alert}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.canaries.{CANARY_TOOL_NAME}"
+        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.canaries.{CANARY_TOOL_NAME}"
     )
     warning = post_test_alert(body, alert, nn_gdocs=paths.nn_gdocs, alert_config=paths.alert_config, docs_account=docs_account, sender=CANARY_SENDER, run=run)
     if warning:
@@ -135,7 +135,7 @@ def record_canary_result(output: dict, paths: CanaryPaths, run: Runner, docs_acc
 
 def build_canary_tests_run_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=f"uv run --project ~/NN python -m nn.canaries.{CANARY_TOOL_NAME}",
+        prog=f"uv run --project ~/NN python -m nn.test_systems.canaries.{CANARY_TOOL_NAME}",
         allow_abbrev=False,
         description=(
             "Exit 0 if every canary check passed, 1 if one failed, 2 if it couldn't reach a verdict. Runs NN's canary tests "
@@ -180,5 +180,5 @@ def main(arguments: Sequence[str], paths: CanaryPaths | None = None, run: Runner
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{CANARY_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.canaries.{CANARY_TOOL_NAME}\n")
+    sys.stderr.write(f"{CANARY_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.test_systems.canaries.{CANARY_TOOL_NAME}\n")
     sys.exit(2)

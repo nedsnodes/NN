@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from nn.canaries.canary__shared import (
+from nn.test_systems.canaries.canary__shared import (
     read_canary_doc_settings,
     validate_mcp_whoami,
     validate_nn_gdocs_accounts,
