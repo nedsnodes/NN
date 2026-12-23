@@ -860,6 +860,28 @@ def test_text_changed_while_the_watcher_was_down_has_no_known_author(tmp_path: P
     assert [(e["author"], e["changed_lines"]) for e in events if e["kind"] == "text"] == [("unknown", ["+ Task: read the messaging design"])]
 
 
+def _two_suggestions(second_text: str | None) -> dict[str, Any]:
+    ids = ["suggest.human1", *(["suggest.human2"] if second_text else [])]
+    return _user_tasks_doc(
+        extra_elements=[_para("first", ins_id="suggest.human1"), *([_para(second_text, ins_id="suggest.human2")] if second_text else [])],
+        suggestion_threads=[{"suggestionId": i, "headPost": {"author": {"displayName": "Human Reviewer", "user": "users/human"}}} for i in ids],
+    )
+
+
+def test_a_restart_after_an_agent_edited_last_still_reports_what_changed_while_down(tmp_path: Path) -> None:
+    """The user edited while the watcher was down, then an agent did; only new changes are sent, not the suggestion already known."""
+    state_file = tmp_path / "watch-state.json"
+    _run_timeline([{"at": 10.0}], init_doc=_two_suggestions(None), state_file=state_file)
+    _rc, events, _ = _run_timeline([{"at": 100.0}], init_doc=_two_suggestions("second"), init_user=_agent_user(), state_file=state_file)
+    assert [(e["suggestion_id"], e["updated"]) for e in events if e["kind"] == "suggestion"] == [("suggest.human2", False)]
+
+    prose_state = tmp_path / "prose-state.json"
+    _run_timeline([{"at": 10.0}], init_doc=_user_tasks_doc(), state_file=prose_state)
+    changed = _user_tasks_doc(trailing_note="A note the user left")
+    _rc, events, _ = _run_timeline([{"at": 100.0}], init_doc=changed, init_user=_agent_user(), state_file=prose_state)
+    assert [(e["author"], e["changed_lines"]) for e in events if e["kind"] == "text"] == [("unknown", ["+ A note the user left"])]
+
+
 def test_one_human_saving_twice_before_the_flush_is_still_named() -> None:
     first = _user_tasks_doc(extra_prose="Human note")
     second = _user_tasks_doc(extra_prose="Human note, finished")

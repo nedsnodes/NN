@@ -438,7 +438,7 @@ def apply_doc_changes(
             break
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
         try:
-            client.batch_update(doc_id, payload, map_revision_conflict=True)
+            write_result = client.batch_update(doc_id, payload, map_revision_conflict=True)
             break
         except ApiNotFoundError as exc:
             threads = [c.get("comment_id") or c.get("suggestion_id") for c in changes if c.get("op") == "reply"]
@@ -461,10 +461,20 @@ def apply_doc_changes(
     warnings: list[str] = []
     expected, where = _predict_text(plan)
     after_text = expected
+    reread_failed = False
     if written:
-        after = client.get_raw_doc(doc_id, include_comments=False)
-        new_revision = after.get("revisionId") or new_revision
-        after_text = _visible_text(after, effective_tab, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
+        try:
+            after = client.get_raw_doc(doc_id, include_comments=False)
+        except Exception as exc:  # noqa: BLE001 - the write already landed, so the caller must hear that, not only this error
+            reread_failed = True
+            new_revision = write_result.revision_id
+            warnings.append(
+                f"The write went through, but the read to check it failed ({type(exc).__name__}: {' '.join(str(exc).split())}); "
+                "read the doc before sending any of these changes again, or they may be made twice."
+            )
+        else:
+            new_revision = after.get("revisionId") or new_revision
+            after_text = _visible_text(after, effective_tab, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
     whole_doc_matches = after_text == expected
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
@@ -475,6 +485,9 @@ def apply_doc_changes(
         res["status"] = "applied" if written else "would_apply"
         loc = edits_by_index.get(local)
         if loc is None or loc.text_pos is None:
+            continue
+        if reread_failed:
+            res["status"] = "unverified"
             continue
         pos = where[local]
         landed_here = (

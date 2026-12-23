@@ -247,6 +247,21 @@ def test_apply_flags_a_write_the_reread_does_not_show() -> None:
     assert "read the doc around it before retrying" in out["warnings"][0]
 
 
+def test_a_failed_reread_still_reports_the_write_that_landed() -> None:
+    class _RereadFails(_FakeClient):
+        def get_raw_doc(self, doc_id: str, include_comments: bool = False) -> dict[str, Any]:
+            if self.writes:
+                raise RuntimeError("Google API docs.documents.get failed (HTTP 503)")
+            return super().get_raw_doc(doc_id, include_comments)
+
+    changes = [{"op": "replace", "find": "beta", "text": "B"}, {"op": "replace", "find": "omega", "text": "O"}]
+    client = _RereadFails([_doc(HEADER_SUGGEST, "Alpha beta.\n")])
+    out = apply_doc_changes(client, "doc1", changes)  # type: ignore[arg-type]
+    assert out["changed"] is True and out["output_state"] == "partly_applied" and out["revision_id"] == "rev2"
+    assert [c["status"] for c in out["changes"]] == ["unverified", "not_found"]
+    assert len(out["warnings"]) == 1 and "The write went through" in out["warnings"][0] and "HTTP 503" in out["warnings"][0]
+
+
 def test_apply_rejects_an_empty_change_list() -> None:
     with pytest.raises(ValueError, match="non-empty list"):
         apply_doc_changes(_FakeClient([]), "doc1", [])  # type: ignore[arg-type]

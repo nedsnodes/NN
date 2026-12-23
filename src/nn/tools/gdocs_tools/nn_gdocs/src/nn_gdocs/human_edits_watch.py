@@ -987,11 +987,9 @@ def watch_human_edits(
                 ),
             )
             if init_snapshot.non_answer_text_sha != emitted_baseline.non_answer_text_sha or init_snapshot.suggestions_sha != emitted_baseline.suggestions_sha:
-                if not ignored_accounts.matches(init_meta.get("last_modifying_user")):
-                    prose_dirty = True
-                    last_human_change_at = startup_now
-                else:
-                    emitted_baseline = init_snapshot
+                # An agent editing last doesn't mean the user changed nothing before it, so the last editor is not checked.
+                prose_dirty = True
+                last_human_change_at = startup_now
 
         # Reconcile answers present in the live doc against persisted emitted_answers so
         # answers typed before a restart / --once exit are never silently swallowed.
@@ -1230,7 +1228,8 @@ def watch_human_edits(
             if last_read.suggestions_sha != emitted_baseline.suggestions_sha:
                 for sid, sug in last_read.suggestions_by_id.items():
                     prev_sug = emitted_baseline.suggestions_by_id.get(sid)
-                    if prev_sug == sug:
+                    # A suggestion restored from the state file has no author, so compare only its text.
+                    if prev_sug and (prev_sug.deleted_text, prev_sug.inserted_text) == (sug.deleted_text, sug.inserted_text):
                         continue
                     if ignored_accounts.matches(sug.author):
                         continue
