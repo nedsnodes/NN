@@ -72,7 +72,7 @@ def build_send_command(sender: str, recipient: str, message: str, wake_paths: Wa
         "SendMessage,ToolSearch",
         "--strict-mcp-config",
         "--settings",
-        json.dumps(build_hook_settings(sys.executable, wake_paths)),
+        json.dumps(build_hook_settings(sys.executable, wake_paths, sender)),
         "--allowedTools",
         "SendMessage,ToolSearch",
         "--output-format",
@@ -167,7 +167,7 @@ def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, w
         "changed": True,
         "planned_actions": [
             f"save the text in {folder}",
-            *(f"start {name}, through named_agent_resume_daemon" for name in startable),
+            *(f"start {name}, through named_agent_resume_daemon, if its start caps allow it now" for name in startable),
             *(f"message {name}" for name in recipients),
         ],
         "reasons": [

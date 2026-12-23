@@ -191,7 +191,7 @@ def test_helper_park_restarts_on_late_entry(paths) -> None:
 
 def test_helper_lets_a_busy_session_finish_before_ending_it(paths, monkeypatch) -> None:
     world = FakeWorld()
-    states = iter(["busy", "busy", "shell"])
+    states = iter(["busy", "waiting", "shell"])
     killed_while = []
 
     def find_live_session(name, folder):
@@ -521,8 +521,10 @@ def test_bulleted_checkpoint_doc_lines_still_give_the_cursor(paths, capsys) -> N
     assert code == 0 and out["output_state"] == "parking" and out["cursor"] == CURSOR
 
 
-def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths, capsys) -> None:
-    assert main(["trial", "mac-claude"], paths=paths, run=FakeWorld(), python="PY") == 0
+@pytest.mark.parametrize(("arguments", "status", "again"), [([], "parked", "park again"), (["--hand-off"], "active", "hand off again")])
+def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths, capsys, arguments, status, again) -> None:
+    world = FakeWorld(state_line=STATE_LINE.replace("Status: parked", f"Status: {status}"))
+    assert main(["trial", "mac-claude", *arguments], paths=paths, run=world, python="PY") == 0
     told = json.loads(capsys.readouterr().out)["next"]
     assert (
         "end your turn now" in told
@@ -530,3 +532,4 @@ def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths,
         and "tmux kill-session -t =trial-park" in told
         and "Status to active" in told
     )
+    assert f"{again} with the same command" in told

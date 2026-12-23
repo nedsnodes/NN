@@ -303,7 +303,7 @@ def run_named_agent_park_helper(
 
 def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
     session = find_live_session(name, paths.sessions_folder)
-    return session is not None and session.get("status") == "busy"
+    return session is not None and session.get("status") in ("busy", "waiting")  # waiting: its turn has stopped at a question
 
 
 def report_named_agent_park_helper_failure(
@@ -428,8 +428,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         output["next"] = (
             "end your turn now with one line; this session ends once your turn is over, in 20 seconds or more. If a message has just "
             "arrived, act on it, commit and push, and update your checkpoint doc before you end your turn. If it needs more than this turn, such as background work, first cancel the "
-            f"park (tmux kill-session -t ={args.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}) and set your checkpoint doc's Status to active; "
-            "park again when the work is done"
+            f"park (tmux kill-session -t ={args.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}) and set your checkpoint doc's Status to active. "
+            f"When the work is done, {'hand off' if args.hand_off else 'park'} again with the same command"
         )
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:

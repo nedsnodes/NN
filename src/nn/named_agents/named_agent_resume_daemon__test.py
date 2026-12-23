@@ -1385,6 +1385,24 @@ def test_a_message_request_starts_a_parked_agent_even_while_the_scratchpad_is_do
     assert len(json.loads(requests.state_file.read_text(encoding="utf-8"))["global_wake_timestamps"]) == 2
 
 
+def test_a_message_start_also_settles_a_scratchpad_wake_held_back_by_the_cooldown(tmp_path: Path) -> None:
+    requests = _Requests(tmp_path)
+    requests.add("agent-a", "r1")
+    entry = "[2026-12-22 16:00 PST — agy → agent-a] Work.\n"
+
+    def on_step(step: int, tmux: _FakeTmuxRunner) -> None:
+        if step == 1:
+            tmux.sessions.clear()  # parked again; the entry that arrives now is held back by the cooldown
+        if step == 2:
+            requests.add("agent-a", "r2")
+        if step == 3:
+            tmux.sessions.clear()  # it handled both and parked
+
+    tmux, _, _ = _drive_with_requests(tmp_path, requests, _make_config(["agent-a"]), ["", entry, entry, entry, entry], on_step=on_step)
+    assert tmux.started_order == ["agent-a", "agent-a"]
+    assert json.loads(requests.state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
+
+
 def test_two_requests_for_one_agent_start_it_once(tmp_path: Path) -> None:
     requests = _Requests(tmp_path)
     requests.add("agent-a", "r1")

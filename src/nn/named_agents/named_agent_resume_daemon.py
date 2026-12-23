@@ -1014,6 +1014,8 @@ def run_named_agent_resume_daemon(
                 if cap.reason == "daily_cap_reached":
                     _alert_daily_cap_once_a_day(name, now_ts)
                 return
+            if not request.file.exists():
+                return  # withdrawn, for example while an earlier start ran
             try:
                 tmux_command = start(spec.name, spec.github_account, dry_run=False)
             except NamedAgentAlreadyRunningError:
@@ -1022,6 +1024,8 @@ def run_named_agent_resume_daemon(
                 refuse("start_failed", f"{_one_line(exc).rstrip('.')}. Tell agent_systems_manager.")
                 return
             started_for_requests.add(request.file)
+            state.pending_wakes.pop(name, None)  # its start-up reads include the entry that was waiting
+            _clear_reported(name)
             state.wake_timestamps.setdefault(name, []).append(now_ts)
             state.global_wake_timestamps.append(now_ts)
             _emit(
@@ -1042,8 +1046,8 @@ def run_named_agent_resume_daemon(
             requests = read_wake_requests(requests_folder, wall_time())
             started_for_requests.intersection_update({request.file for request in requests})
             for request in requests:
-                if request.reply_file.exists() or not request.file.exists():
-                    continue  # refused, and its hook hasn't read the reply yet; or withdrawn while an earlier start ran
+                if request.reply_file.exists():
+                    continue  # refused; its hook hasn't read the reply yet
                 try:
                     _serve_wake_request(request)
                 except _StateSaveError:
@@ -1289,10 +1293,10 @@ def run_named_agent_resume_daemon(
             if not dry_run and (fresh or counts_changed or emitted_this_tick or state.pending_wakes != prev_pending):
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
     finally:
-        if requests_folder is not None:
-            (requests_folder / DAEMON_PID_FILE_NAME).unlink(missing_ok=True)
         if codex is not None:
             codex.stop()
+        if requests_folder is not None:
+            (requests_folder / DAEMON_PID_FILE_NAME).unlink(missing_ok=True)
         if lock_fh is not None:
             try:
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)

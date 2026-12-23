@@ -71,9 +71,10 @@ class WakePaths:
     sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
 
 
-def build_hook_settings(python: str, paths: WakePaths) -> dict:
+def build_hook_settings(python: str, paths: WakePaths, sender: str) -> dict:
     """Claude Code settings that run this hook, for a headless claude outside the repo."""
-    command = shlex.join([python, str(Path(__file__).resolve()), "--config", str(paths.config), "--requests-folder", str(paths.requests)])
+    options = ["--config", str(paths.config), "--requests-folder", str(paths.requests), "--sender", sender]
+    command = shlex.join([python, str(Path(__file__).resolve()), *options])
     return {"hooks": {"PreToolUse": [{"matcher": "SendMessage", "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}]}}
 
 
@@ -203,13 +204,13 @@ def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | 
         return None
 
 
-def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform) -> str | None:
-    """Return why the send must be denied, or None to let it go."""
+def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform, sender: str | None = None) -> str | None:
+    """Return why the send must be denied, or None to let it go. Without a sender, it is named after the session's folder."""
     tool_input = event.get("tool_input") or {}
     name = read_recipient_name(tool_input.get("to"))
     if name is None or not tool_input.get("message"):  # with no message it only subscribes to NAME's next idle notice
         return None
-    sender = Path(event.get("cwd") or "unknown").name
+    sender = sender or Path(event.get("cwd") or "unknown").name
     if platform == "darwin":
         config = read_config(paths.config)
         destination = config.get("ned_box_ssh_destination")
@@ -249,15 +250,15 @@ def main(arguments: list[str]) -> int:
         prog=TOOL_NAME, description="Exit 0 if NAME can receive a message (or, as a hook, always), 1 if it can't, 2 if it could not tell."
     )
     parser.add_argument("--wake", metavar="NAME", help="wake NAME and print the result, instead of reading a hook's input on stdin")
-    parser.add_argument("--sender", default="unknown", help="with --wake: who is sending, for the daemon's log")
+    parser.add_argument("--sender", help="who is sending, for the daemon's log (default: the name of the session's folder)")
     parser.add_argument("--over-remote-control", action="store_true", help="with --wake: also wait until NAME has joined Remote Control")
     parser.add_argument("--config", type=Path, default=defaults.config)
     parser.add_argument("--requests-folder", type=Path, default=defaults.requests)
     args = parser.parse_args(arguments)
     paths = WakePaths(config=args.config, requests=args.requests_folder)
     if args.wake:
-        return print_wake_result(args.wake, args.sender, paths, over_remote_control=args.over_remote_control)
-    reason = decide(json.load(sys.stdin), paths)
+        return print_wake_result(args.wake, args.sender or "unknown", paths, over_remote_control=args.over_remote_control)
+    reason = decide(json.load(sys.stdin), paths, sender=args.sender)
     if reason is not None:
         decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
         print(json.dumps({"hookSpecificOutput": decision}))

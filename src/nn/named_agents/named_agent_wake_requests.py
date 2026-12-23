@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,3 +65,10 @@ def _modified_at(file: Path) -> float:
         return file.stat().st_mtime
     except FileNotFoundError:
         return 0.0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_resume_daemon: this module is a helper; run the tool instead: uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon\n"
+    )
+    sys.exit(2)

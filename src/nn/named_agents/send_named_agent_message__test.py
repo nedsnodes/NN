@@ -84,6 +84,7 @@ def test_the_headless_claude_runs_the_wake_hook_and_outlasts_it(tmp_path, capsys
     assert matcher["matcher"] == "SendMessage" and hook["timeout"] < timeout
     script = shlex.split(hook["command"])
     assert script[1].endswith("named_agent_message_wake_hook.py") and script[script.index("--requests-folder") + 1] == str(tmp_path / "requests")
+    assert script[script.index("--sender") + 1] == "timer"
     event = json.dumps({"tool_input": {"to": "main", "message": "hi"}})
     done = subprocess.run(script, input=event, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
@@ -121,7 +122,7 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("nn.named_agents.send_named_agent_message.is_daemon_running", lambda requests: True)
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
     assert (code, output["output_state"]) == (0, "sent")
-    assert "start b, through named_agent_resume_daemon" in output["planned_actions"]
+    assert "start b, through named_agent_resume_daemon, if its start caps allow it now" in output["planned_actions"]
     assert list(tmp_path.iterdir()) == []
 
 

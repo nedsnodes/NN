@@ -174,6 +174,14 @@ def test_a_named_agent_is_woken_by_name_or_by_name_and_ref(machine, to):
     assert "agent_a isn't running" in decide(event(to), machine.paths, machine.run, platform="linux")
 
 
+@pytest.mark.parametrize(("options", "sender"), [({}, "sender_b"), ({"sender": "a_timer"}, "a_timer")])
+def test_the_request_names_the_sender_given_or_the_sessions_folder(machine, monkeypatch, options, sender):
+    asked = []
+    monkeypatch.setattr(hook, "wake_named_agent", lambda name, sender, *a, **k: asked.append(sender))
+    assert decide(event("agent_a"), machine.paths, machine.run, platform="linux", **options) is None
+    assert asked == [sender]
+
+
 def test_subscribing_to_an_idle_notice_wakes_no_one(machine):
     assert decide(event("agent_a", message=""), machine.paths, machine.run, platform="linux") is None
 
