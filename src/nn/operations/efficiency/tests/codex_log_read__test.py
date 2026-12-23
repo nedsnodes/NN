@@ -127,6 +127,48 @@ def test_reasoning_is_none_when_the_last_total_has_none(read, empty):
     assert read([simple(), count("10:00:06", usage(100, out=10), total | empty)]).tokens.reasoning is None
 
 
+FIELDS = {
+    "input_tokens": "input_uncached",
+    "cached_input_tokens": "cache_read",
+    "cache_write_input_tokens": "cache_write",
+    "output_tokens": "output",
+    "reasoning_output_tokens": "reasoning",
+}
+
+
+@pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
+@pytest.mark.parametrize("name", list(FIELDS))
+def test_spending_before_is_0_when_the_first_total_leaves_out_a_number(read, name, null):
+    others = usage(0 if name == "input_tokens" else 100)
+    first_total = others | {name: None}
+    if not null:
+        del first_total[name]
+    first = count("10:00:05", others | {name: 4}, first_total)
+    last = count("10:00:06", others | {name: 6}, others | {name: 10})
+    assert getattr(read([first, last]).tokens, FIELDS[name]) == 10
+
+
+# Before its first counted response, this session had spent 100 input tokens and 18 of each other kind.
+RESUMED = count("10:00:05", usage(10, 2, 2, 2, 2), usage(110, 20, 20, 20, 20))
+
+
+@pytest.mark.parametrize("name", list(FIELDS))
+def test_total_below_what_was_spent_before_is_an_error(read, name):
+    total = usage(210, 30, 30, 30, 30) | {name: 5}
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([RESUMED, count("10:00:06", usage(10), total)])
+
+
+@pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
+def test_reasoning_spent_before_is_no_error_when_the_last_total_has_none(read, null):
+    total = usage(210, 30, 30, write=30) | {"reasoning_output_tokens": None}
+    if not null:
+        del total["reasoning_output_tokens"]
+    tokens = read([RESUMED, count("10:00:06", usage(100, 10, 10, write=10), total)]).tokens
+    assert (tokens.reasoning, tokens.output, tokens.cache_read, tokens.cache_write) == (None, 12, 12, 12)
+    assert tokens.input_uncached == 110 - 12 - 12
+
+
 def test_model_is_empty_when_nothing_names_one(read):
     assert read([simple()]).model == ""
 

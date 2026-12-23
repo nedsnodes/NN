@@ -139,6 +139,35 @@ def test_claude_run_without_a_log_uses_printed_usage_only_for_one_turn(program, 
     assert (ten_turns.status, ten_turns.tokens.input_uncached, ten_turns.context.filled_end) == ("error", 0, 0)
 
 
+def test_claude_num_turns_true_is_not_one_turn(program, benchmark):
+    program("claude", [reply(claude_answer("s1", num_turns=True))])
+    (record,) = benchmark("claude-code")
+    assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
+
+
+BAD_USAGES = [claude_usage(7) | {"input_tokens": bad} for bad in (-1, 1.5, "7", True)]
+BAD_USAGES += [claude_usage(7) | {"output_tokens_details": {"thinking_tokens": bad}} for bad in (-1, 1.5, "7", True)]
+BAD_USAGES += [claude_usage(7) | {"output_tokens_details": bad} for bad in ("text", [1])]
+BAD_USAGES += ["text", [1]]
+
+
+@pytest.mark.parametrize("usage", BAD_USAGES, ids=json.dumps)
+def test_claude_run_without_a_log_is_an_error_that_keeps_its_cost_when_printed_usage_is_invalid(program, benchmark, usage):
+    program("claude", [reply(claude_answer("s1", usage=usage)), reply(claude_answer("s2"))])
+    bad, good = benchmark("claude-code", runs=2)
+    assert (bad.status, bad.cost_usd, bad.quality.value) == ("error", 0.5, None) and bad.error
+    assert (bad.tokens.input_uncached, bad.tokens.output, bad.turns, bad.context.filled_end) == (0, 0, 0, 0)
+    assert (good.status, good.tokens.input_uncached) == ("ok", 7)
+
+
+@pytest.mark.parametrize("usage", BAD_USAGES, ids=json.dumps)
+def test_claude_log_is_used_even_when_printed_usage_is_invalid(program, benchmark, usage):
+    program("claude", [reply(claude_answer("s1", usage=usage), logs=claude_log("s1", ("NOW", 100)))])
+    (record,) = benchmark("claude-code")
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("ok", 0.5, 100)
+    assert record.source_log.endswith("s1.jsonl")
+
+
 @pytest.mark.parametrize(
     "fields, reason",
     [
@@ -419,6 +448,14 @@ def test_run_over_its_time_limit_is_stopped(program, benchmark, harness, name):
     (record,) = benchmark(harness, timeout_s=1)
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+
+
+@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
+def test_very_large_time_limit_works(program, benchmark, harness, name):
+    replies = {"claude": reply(claude_answer("s1")), "codex": reply(codex_answer("t1"), logs=codex_log("t1")), "agy": reply(agy_answer())}
+    program(name, [replies[name]])
+    (record,) = benchmark(harness, timeout_s=1e10)
+    assert (record.status, record.error or None, record.quality.value) == ("ok", None, 1)
 
 
 def test_command_exits_0_when_every_run_is_ok(program, tmp_path, capsys):
