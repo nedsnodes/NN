@@ -18,6 +18,7 @@ from nn.canaries.canary__shared import (
     read_canary_doc_settings,
     validate_claude_flags_accepted,
     validate_claude_version,
+    validate_code_review_depth,
     validate_github_app_mint,
     validate_github_token,
     validate_live_suite_stamp_age,
@@ -501,3 +502,55 @@ def test_merge_gate_app_mint_passes_on_valid():
 def test_merge_gate_app_mint_maps_the_launcher_answer(run, raised, text):
     with pytest.raises(raised, match=text):
         validate_merge_gate_app_mint("nn-merge", run)
+
+
+REVIEW_HIT = {"severity": "minor", "summary": "unlikely: a PR Description holding its own ``` block closes the data block early"}
+REVIEW_OTHER = {"severity": "important", "summary": "The description names no Git & GitHub doc"}
+
+
+def build_replay_run(*answers: list[dict] | str | Exception):
+    """A runner whose nth call gives the nth answer: a replay with those findings, raw stdout, or an exception."""
+
+    def run(cmd, **kwargs):
+        answer = answers[len(run.calls)]
+        run.calls.append(cmd)
+        if isinstance(answer, Exception):
+            raise answer
+        stdout = answer if isinstance(answer, str) else json.dumps({"output_state": "replayed", "reasons": [], "replay": {"answer": {"findings": answer}}})
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    run.calls = []
+    return run
+
+
+@pytest.mark.parametrize("answers", [([REVIEW_OTHER, REVIEW_HIT],), ([REVIEW_OTHER], [REVIEW_HIT])])
+def test_code_review_depth_passes_when_the_first_or_second_replay_finds_the_bug(answers):
+    run = build_replay_run(*answers)
+    validate_code_review_depth("high", run)
+    assert len(run.calls) == len(answers)
+    assert run.calls[0][5:7] == ["review-replay", "106"] and run.calls[0][-2:] == ["--effort", "high"]
+
+
+@pytest.mark.parametrize(
+    ("answers", "raised", "text"),
+    [
+        (([], [REVIEW_OTHER]), CanaryFailed, "missed NN PR 106's known bug .* in 2 of 2 replays at high effort.*Tell code-review-manager"),
+        (('{"output_state": "error", "reasons": ["another review-replay run is still going"]}',), CanaryNoAnswer, "error: another review-replay run"),
+        (("",), CanaryNoAnswer, "no usable answer: JSONDecodeError"),
+        (('{"output_state": "replayed", "replay": {}}',), CanaryNoAnswer, "no usable answer: KeyError"),
+        ((OSError("no sudo"),), CanaryNoAnswer, "no sudo"),
+        (
+            (
+                [],
+                "",
+            ),
+            CanaryNoAnswer,
+            "no usable answer",
+        ),
+    ],
+)
+def test_code_review_depth_fails_only_after_two_misses(answers, raised, text):
+    run = build_replay_run(*answers)
+    with pytest.raises(raised, match=text):
+        validate_code_review_depth("high", run)
+    assert len(run.calls) == len(answers)

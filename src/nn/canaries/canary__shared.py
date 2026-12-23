@@ -27,6 +27,12 @@ CANARY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 CANARY_GH_TIMEOUT_S = 60
+# The PR whose known bug the code reviewer must find: its description goes inside a fixed three-backtick fence, so a
+# description holding a code block ends the fence early. On 2026-12-22 the two-pass reviewer found it in 7 of 7
+# replays and a single pass in 0 of 18, so a miss means the reviewer got shallower.
+CANARY_REVIEW_PR = 106
+CANARY_REVIEW_HEAD = "14260eac6fe366676953fbbc98b660518585f03a"
+CANARY_REVIEW_TRIES = 2
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -99,6 +105,39 @@ def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
     if state == "no_answer":
         raise CanaryNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {reasons}")
     raise CanaryFailed(f"the merge gate can't mint {role}'s token ({state}): {reasons}")
+
+
+def find_canary_review_bug(findings: Sequence[dict]) -> bool:
+    """Whether one finding, of any severity, names CANARY_REVIEW_PR's known bug."""
+    summaries = [str(finding.get("summary", "")).lower() for finding in findings]
+    return any("description" in summary and re.search(r"fence|backtick|```", summary) for summary in summaries)
+
+
+def validate_code_review_depth(effort: str, run: Runner) -> None:
+    """Replay the merge gate's reviewer on CANARY_REVIEW_PR at effort: it must find the known bug. A miss is replayed
+    once more, so that one unlucky run raises no alert. A replay posts nothing.
+
+    No timeout here: subprocess can't kill sudo's process, so it would wait for it anyway. The launcher and
+    canary_tests_run each have one."""
+    cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "review-replay", str(CANARY_REVIEW_PR)]
+    cmd += ["--head", CANARY_REVIEW_HEAD, "--effort", effort]
+    for _ in range(CANARY_REVIEW_TRIES):
+        try:
+            completed = run(cmd, capture_output=True, text=True)
+            answer = json.loads(completed.stdout)
+            state, reasons = answer["output_state"], answer.get("reasons")
+            findings = answer["replay"]["answer"]["findings"] if state == "replayed" else None
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CanaryNoAnswer(f"the merge gate's review-replay gave no usable answer: {type(error).__name__}: {error}") from None
+        if findings is None:
+            raise CanaryNoAnswer(f"the merge gate's review-replay ended as {state}: {'; '.join(map(str, reasons or [])) or 'no reason given'}")
+        if find_canary_review_bug(findings):
+            return
+    raise CanaryFailed(
+        f"nn-review1's reviewer missed NN PR {CANARY_REVIEW_PR}'s known bug (a code block in the PR description ends its fence early) in "
+        f"{CANARY_REVIEW_TRIES} of {CANARY_REVIEW_TRIES} replays at {effort} effort, so its reviews may have become shallow. Tell code-review-manager, "
+        "who checks for a recent change to the model, claude version, gate login or review prompts"
+    )
 
 
 def validate_github_token(account: str, token_file: Path, run: Runner, now: datetime) -> None:

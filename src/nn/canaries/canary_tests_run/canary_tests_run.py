@@ -41,6 +41,7 @@ CANARY_NO_ANSWER_EXCEPTION = "CanaryNoAnswer"
 CANARY_FOLDER = Path(__file__).resolve().parents[1]
 CANARY_TEST_FILES = (
     "claude_cli__canary_test.py",
+    "code_review__canary_test.py",
     "github_tokens__canary_test.py",
     "google_docs__canary_test.py",
     "live_suite_stamps__canary_test.py",
