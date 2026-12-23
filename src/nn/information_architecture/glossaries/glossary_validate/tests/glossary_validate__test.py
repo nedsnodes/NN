@@ -197,7 +197,9 @@ def test_form_key_folds_case_and_plurals():
 
 
 def test_running_the_module_directly_refuses():
-    done = subprocess.run([sys.executable, "-m", "nn.information_architecture.glossaries.glossary_validate.glossary_validate"], check=False, capture_output=True, text=True)
+    done = subprocess.run(
+        [sys.executable, "-m", "nn.information_architecture.glossaries.glossary_validate.glossary_validate"], check=False, capture_output=True, text=True
+    )
     assert done.returncode == 2 and "Run the package instead" in done.stderr
 
 

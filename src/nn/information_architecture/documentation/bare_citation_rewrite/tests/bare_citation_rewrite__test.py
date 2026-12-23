@@ -4,8 +4,8 @@ import subprocess
 
 import pytest
 
-from nn.citations.bare_citation_rewrite import bare_citation_rewrite as node
-from nn.citations.bare_citation_rewrite.bare_citation_rewrite import (
+from nn.information_architecture.documentation.bare_citation_rewrite import bare_citation_rewrite as node
+from nn.information_architecture.documentation.bare_citation_rewrite.bare_citation_rewrite import (
     GitHubItem,
     GitHubLookupError,
     fetch_github_item,

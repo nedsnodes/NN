@@ -306,7 +306,7 @@ class _Rewriter:
 
 def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.citations.bare_citation_rewrite",
+        prog="python -m nn.information_architecture.documentation.bare_citation_rewrite",
         description="Rewrite bare citations in text on stdin into NN-citations; print JSON.",
     )
     parser.add_argument(
