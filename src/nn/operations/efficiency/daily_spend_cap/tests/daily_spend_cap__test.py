@@ -1,86 +1,236 @@
+"""Tests of efficiency__contract section 1. IDs such as S2 are rows of efficiency__test_plan."""
+
 import json
-from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+import sys
 from decimal import Decimal
 
 import pytest
 
-from nn.operations.efficiency.daily_spend_cap import daily_spend_cap as tool
+from nn.operations.efficiency.daily_spend_cap.daily_spend_cap import reserve_daily_spend, run_daily_spend_cap_cli
+
+NOW = 1_000_000
+DAY = 86_400
+COMMAND = [sys.executable, "-m", "nn.operations.efficiency.daily_spend_cap"]
 
 
-def test_reserves_by_job_for_rolling_24_hours_and_leaves_refusals_out(tmp_path):
-    now = 100_000
-    assert tool.reserve_daily_spend("batch", Decimal(20), Decimal(20), ledger_dir=tmp_path, now=now - 86_400)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("timer", Decimal(20), Decimal(20), ledger_dir=tmp_path, now=now - 1)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("batch", Decimal("19.90"), Decimal(20), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
-    assert tool.reserve_daily_spend("batch", Decimal("0.10"), Decimal(20), ledger_dir=tmp_path, now=now)["output_state"] == "recorded"
-
-    result = tool.reserve_daily_spend("batch", Decimal("0.01"), Decimal(20), ledger_dir=tmp_path, now=now)
-    assert result["output_state"] == "over_cap"
-    assert "USD 20.01" in result["reasons"][0] and "USD 20 cap" in result["reasons"][0]
-    assert "Skip this run and tell nn-leader" in result["reasons"][0] and "entry-post SCRATCHPAD-ID" in result["reasons"][0]
-    assert len((tmp_path / "runs.jsonl").read_text().splitlines()) == 4
+@pytest.fixture
+def ledger(tmp_path):
+    return tmp_path / "runs.jsonl"
 
 
-def test_concurrent_runs_cannot_both_claim_remaining_budget(tmp_path):
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        requests = [executor.submit(tool.reserve_daily_spend, "batch", Decimal(51), ledger_dir=tmp_path) for _ in range(2)]
+@pytest.fixture
+def reserve(tmp_path):
+    def call(job, cost, cap="20", now=NOW):
+        return reserve_daily_spend(job, Decimal(cost), Decimal(cap), ledger_dir=tmp_path, now=now)
 
-    assert sorted(request.result()["output_state"] for request in requests) == ["over_cap", "recorded"]
-    assert json.loads((tmp_path / "runs.jsonl").read_text())["cost_usd"] == "51"
-
-
-def test_cli_records_and_reports_over_cap(tmp_path, capsys):
-    assert tool.run_daily_spend_cap_cli(["batch", "3", "--cap-usd", "5"], ledger_dir=tmp_path) == 0
-    assert json.loads(capsys.readouterr().out)["output_state"] == "recorded"
-    assert tool.run_daily_spend_cap_cli(["batch", "3", "--cap-usd", "5"], ledger_dir=tmp_path) == 1
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["output_state"] == "over_cap"
-    assert "USD 6" in captured.err and "USD 5 cap" in captured.err
+    return call
 
 
-def test_default_cap_is_a_runaway_guard_well_above_normal_spend(tmp_path):
-    assert tool.reserve_daily_spend("judge", Decimal("11.08"), ledger_dir=tmp_path)["cap_usd"] == "100"
+@pytest.fixture
+def command(tmp_path, capsys):
+    """Run the command in this process. Returns exit code, stdout as JSON, and stderr."""
+
+    def call(*argv):
+        code = run_daily_spend_cap_cli(list(argv), ledger_dir=tmp_path)
+        captured = capsys.readouterr()
+        return code, json.loads(captured.out), captured.err
+
+    return call
 
 
-@pytest.mark.parametrize("argv", [[], [" ", "1"], ["batch", "-1"], ["batch", "nan"], ["batch", "1", "--cap-usd", "Infinity"], ["batch", "bad"]])
-def test_cli_rejects_bad_arguments(tmp_path, capsys, argv):
-    with pytest.raises(SystemExit, match="2"):
-        tool.run_daily_spend_cap_cli(argv, ledger_dir=tmp_path)
-    captured = capsys.readouterr()
-    assert not captured.out
-    assert "daily_spend_cap: error:" in captured.err
-    assert not (tmp_path / "runs.jsonl").exists()
+def line(job="batch", timestamp=NOW, cost_usd="1"):
+    return json.dumps({"job": job, "timestamp": timestamp, "cost_usd": cost_usd}) + "\n"
 
 
-@pytest.mark.parametrize("corrupt", ["{", "{}\n", '{"job":"batch","timestamp":"nan","cost_usd":"2"}\n'])
-def test_invalid_ledger_fails_closed(tmp_path, capsys, corrupt):
-    ledger = tmp_path / "runs.jsonl"
-    ledger.write_text(corrupt)
-    assert tool.run_daily_spend_cap_cli(["batch", "1"], ledger_dir=tmp_path) == 2
-    result = json.loads(capsys.readouterr().out)
-    assert result["output_state"] == "error"
-    assert f"{ledger}:1" in result["reasons"][0]
-    assert ledger.read_text() == corrupt
+# S1, S4, S6: the cases, the output and the ledger
 
 
-def test_unusable_ledger_dir_is_error(tmp_path, capsys):
-    path = tmp_path / "file"
-    path.touch()
-    assert tool.run_daily_spend_cap_cli(["batch", "1"], ledger_dir=path) == 2
-    assert json.loads(capsys.readouterr().out)["output_state"] == "error"
+def test_recorded_run(command, ledger):
+    code, out, err = command("batch", "3", "--cap-usd", "5")
+    assert (code, out["output_state"], out["reasons"], out["warnings"], err) == (0, "recorded", [], [], "")
+    assert isinstance(out["total_usd"], str) and isinstance(out["cap_usd"], str)
+    assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (3, 5)
+    (entry,) = ledger.read_text().splitlines()
+    entry = json.loads(entry)
+    assert (entry["job"], Decimal(entry["cost_usd"])) == ("batch", 3)
+    assert isinstance(entry["cost_usd"], str) and isinstance(entry["timestamp"], int | float)
+    assert ledger.read_text().endswith("\n")
 
 
-def test_short_append_rolls_back(tmp_path, monkeypatch, capsys):
-    tool.reserve_daily_spend("batch", Decimal(2), ledger_dir=tmp_path)
-    ledger = tmp_path / "runs.jsonl"
+def test_run_over_the_cap_is_refused_and_not_recorded(command, ledger):
+    command("batch", "3", "--cap-usd", "5")
     before = ledger.read_bytes()
-    write = tool.os.write
-
-    def short_write(fd, data):
-        return write(fd, data[:3])
-
-    with monkeypatch.context() as patch:
-        patch.setattr(tool.os, "write", short_write)
-        assert tool.run_daily_spend_cap_cli(["batch", "1"], ledger_dir=tmp_path) == 2
-    assert "Incomplete append" in json.loads(capsys.readouterr().out)["reasons"][0]
+    code, out, err = command("batch", "3", "--cap-usd", "5")
+    assert (code, out["output_state"], out["warnings"]) == (1, "over_cap", [])
+    assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (6, 5)
+    assert out["reasons"] and all(isinstance(reason, str) for reason in out["reasons"])
+    assert len(err.splitlines()) == 1
     assert ledger.read_bytes() == before
+
+
+def test_total_at_the_cap_is_recorded_and_the_default_cap_is_100(command):
+    code, out, _ = command("batch", "100")
+    assert (code, Decimal(out["cap_usd"])) == (0, 100)
+    assert command("batch", "0")[0] == 0
+    assert command("batch", "0.01")[0] == 1
+
+
+def test_recording_adds_one_line_and_keeps_the_others(reserve, ledger):
+    ledger.write_text(line("other") + line(timestamp=NOW - 2 * DAY))
+    before = ledger.read_text()
+    reserve("batch", "1")
+    assert ledger.read_text().startswith(before)
+    assert len(ledger.read_text().splitlines()) == 3
+
+
+def test_ledger_and_its_directory_are_created_when_missing(tmp_path):
+    target = tmp_path / "new" / "spend"
+    assert reserve_daily_spend("batch", Decimal(1), ledger_dir=target)["output_state"] == "recorded"
+    assert (target / "runs.jsonl").exists()
+
+
+def test_unusable_ledger_is_an_error(command, ledger):
+    ledger.mkdir()
+    code, out, err = command("batch", "1")
+    assert (code, out["output_state"], out["warnings"]) == (2, "error", [])
+    assert out["reasons"] and len(err.splitlines()) == 1
+
+
+def test_function_raises_oserror_for_an_unusable_ledger(reserve, ledger):
+    ledger.mkdir()
+    with pytest.raises(OSError):
+        reserve("batch", "1")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["batch"], [" ", "1"], ["", "1"], ["batch", "-1"], ["batch", "nan"], ["batch", "Infinity"], ["batch", "bad"]]
+    + [["batch", "1", "--cap-usd", cap] for cap in ("-1", "nan", "Infinity", "bad")],
+)
+def test_bad_arguments(tmp_path, ledger, capsys, argv):
+    with pytest.raises(SystemExit) as stopped:
+        run_daily_spend_cap_cli(argv, ledger_dir=tmp_path)
+    assert stopped.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "usage" in captured.err.lower()
+    assert not ledger.exists()
+
+
+@pytest.mark.parametrize("job, cost, cap", [(" ", "1", "20"), ("batch", "-1", "20"), ("batch", "NaN", "20"), ("batch", "1", "Infinity"), ("batch", "1", "-1")])
+def test_function_raises_valueerror_for_bad_arguments(reserve, ledger, job, cost, cap):
+    with pytest.raises(ValueError):
+        reserve(job, cost, cap)
+    assert not ledger.exists()
+
+
+def test_help_exits_0():
+    with pytest.raises(SystemExit) as stopped:
+        run_daily_spend_cap_cli(["--help"])
+    assert stopped.value.code == 0
+
+
+# S2, S3: the total
+
+
+def test_only_the_same_job_in_the_last_24_hours_counts(reserve, ledger):
+    ledger.write_text(
+        line(timestamp=NOW - DAY, cost_usd="1000")
+        + line(timestamp=NOW + 1, cost_usd="1000")
+        + line("other", cost_usd="1000")
+        + line(timestamp=NOW - DAY + 1, cost_usd="4")
+        + line(timestamp=NOW, cost_usd="5")
+    )
+    result = reserve("batch", "2")
+    assert (result["output_state"], Decimal(result["total_usd"])) == ("recorded", 11)
+
+
+def test_refused_runs_do_not_count(reserve):
+    reserve("batch", "15")
+    assert reserve("batch", "10")["output_state"] == "over_cap"
+    assert Decimal(reserve("batch", "5")["total_usd"]) == 20
+
+
+def test_amounts_add_exactly(reserve):
+    reserve("small", "0.1", cap="0.3")
+    assert reserve("small", "0.2", cap="0.3")["output_state"] == "recorded"
+    whole, tiny = "1234567890123456789012345.678", "0.001"  # 28 digits
+    cap = "1234567890123456789012345.679"
+    reserve("large", whole, cap=cap)
+    result = reserve("large", tiny, cap=cap)
+    assert (result["output_state"], Decimal(result["total_usd"])) == ("recorded", Decimal(cap))
+    assert reserve("large", tiny, cap=cap)["output_state"] == "over_cap"
+
+
+# S5: calls at the same moment
+
+
+def test_processes_running_together_cannot_pass_the_cap(ledger):
+    code = (
+        "import sys; from decimal import Decimal; from pathlib import Path\n"
+        "from nn.operations.efficiency.daily_spend_cap.daily_spend_cap import reserve_daily_spend\n"
+        "print('ready', flush=True); sys.stdin.readline()\n"
+        "for _ in range(20): reserve_daily_spend('batch', Decimal(1), Decimal(30), ledger_dir=Path(sys.argv[1]))\n"
+    )
+    argv = [sys.executable, "-c", code, str(ledger.parent)]
+    workers = [subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(4)]
+    for worker in workers:
+        assert worker.stdout.readline() == "ready\n"
+    for worker in workers:
+        worker.stdin.write("go\n")
+        worker.stdin.flush()
+    for worker in workers:
+        worker.communicate(timeout=60)
+        assert worker.returncode == 0
+    assert len(ledger.read_text().splitlines()) == 30
+
+
+# S7: an invalid line stops every call
+
+BAD_LINES = {
+    "not JSON": "{\n",
+    "not an object": "[]\n",
+    "blank": "\n",
+    "no job": '{"timestamp": 1, "cost_usd": "1"}\n',
+    "no timestamp": '{"job": "batch", "cost_usd": "1"}\n',
+    "no cost": '{"job": "batch", "timestamp": 1}\n',
+    "timestamp is text": line(timestamp="nan"),
+    "cost is negative": line(cost_usd="-1"),
+    "cost is not finite": line(cost_usd="NaN"),
+    "job is a number": line(job=5),
+    "no final newline": line().rstrip("\n"),
+}
+
+
+@pytest.mark.parametrize("bad", BAD_LINES.values(), ids=BAD_LINES.keys())
+def test_invalid_line_stops_every_job_and_is_located(command, reserve, ledger, bad):
+    ledger.write_text(line("other") + bad)
+    before = ledger.read_bytes()
+    code, out, err = command("unrelated", "1")
+    assert (code, out["output_state"], out["warnings"]) == (2, "error", [])
+    reason = " ".join(out["reasons"])
+    assert str(ledger) in reason and "2" in reason.replace(str(ledger), "")
+    assert len(err.splitlines()) == 1
+    with pytest.raises(ValueError):
+        reserve("unrelated", "1")
+    assert ledger.read_bytes() == before
+
+
+# S9: the real command and its default ledger
+
+
+def test_real_command_uses_the_ledger_under_home_and_shows_no_traceback(tmp_path):
+    env = os.environ | {"HOME": str(tmp_path)}
+
+    def call():
+        return subprocess.run([*COMMAND, "contract-test", "0"], check=False, capture_output=True, text=True, env=env, timeout=60)
+
+    done = call()
+    ledger = tmp_path / ".local/state/nn-agents/spend/runs.jsonl"
+    assert (done.returncode, done.stderr) == (0, "")
+    assert json.loads(ledger.read_text())["job"] == "contract-test"
+    ledger.write_text("{\n")
+    done = call()
+    assert (done.returncode, json.loads(done.stdout)["output_state"]) == (2, "error")
+    assert "Traceback" not in done.stderr

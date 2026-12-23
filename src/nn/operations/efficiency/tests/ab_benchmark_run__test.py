@@ -1,16 +1,15 @@
-from __future__ import annotations
+"""Tests of efficiency__contract section 4. IDs such as B9 are rows of efficiency__test_plan."""
 
+import copy
 import json
-from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
 from nn.operations.efficiency.ab_benchmark_run import (
     ABPlanError,
-    ABTask,
-    ABVariant,
     ExecutionOutcome,
-    compute_prereq_bundle,
     load_ab_plan,
     parse_ab_plan,
     resolve_context_window,
@@ -20,651 +19,612 @@ from nn.operations.efficiency.ab_benchmark_run import (
 from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
+    RunQuality,
     RunTokens,
     read_run_records,
 )
 
+MODEL = "claude-opus-5-6"
+STARTED = "2026-12-08T06:00:00Z"
+BUILT_IN_MODELS = [
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    "opus",
+    "sonnet",
+    "haiku",
+    "fable",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+]
 
-def _write_agy_stream_log(path: Path, *, in_tok: int, cache_tok: int, out_tok: int, think_tok: int) -> Path:
-    rows = [
-        {"event": "init", "init": {"model": "gemini-4-neon-high"}},
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 1,
-                "state": "DONE",
-                "step_type": "agent_response",
-                "usage": {
-                    "input_tokens": in_tok,
-                    "cache_read_tokens": cache_tok,
-                    "output_tokens": out_tok,
-                    "thinking_tokens": think_tok,
-                },
-            },
-        },
-        {
-            "event": "result",
-            "result": {
-                "status": "SUCCESS",
-                "duration_seconds": 4.2,
-                "num_turns": 1,
-                "usage": {
-                    "input_tokens": in_tok,
-                    "cache_read_tokens": cache_tok,
-                    "output_tokens": out_tok,
-                    "thinking_tokens": think_tok,
-                },
-            },
-        },
-    ]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+def variant(name="A", **fields):
+    return {"name": name, "harness": "claude-code", "model": MODEL} | fields
+
+
+def task(task_id="t1", **fields):
+    return {"task_id": task_id, "prompt": "hi", "quality_measure": "probe"} | fields
+
+
+def plan_data(tasks=None, variants=None, **fields):
+    return {"name": "demo", "order": "grouped", "tasks": tasks or [task()], "variants": variants or [variant()]} | fields
+
+
+def reading(**fields):
+    values = {
+        "harness": "claude-code",
+        "model": MODEL,
+        "started_at": "2026-12-08T06:00:01Z",
+        "wall_s": 9.0,
+        "calls": 3,
+        "tokens": RunTokens(input_uncached=10, cache_write=20, cache_read=30, output=40, reasoning=5),
+        "filled_start": 50,
+        "filled_end": 60,
+        "filled_peak": 70,
+        "compactions": 1,
+        "window": 500_000,
+        "source_log": "session.jsonl",
+    }
+    return HarnessLogReading(**(values | fields))
+
+
+def outcome(status="ok", **fields):
+    values = {"started_at": STARTED, "wall_s": 2.0, "response_text": "PASS"}
+    if status != "ok":
+        values["error"] = "it broke"
+    return ExecutionOutcome(status=status, **(values | fields))
+
+
+def benchmark(tmp_path, data, executor, *, reader=None, **kwargs):
+    """Run a plan. By default every log reads as reading()."""
+    reader = reader or (lambda path, since=None: reading(source_log=str(path)))
+    return run_ab_benchmark(
+        parse_ab_plan(data, base_dir=tmp_path),
+        output_jsonl=tmp_path / "out" / "runs.jsonl",
+        logs_dir=tmp_path / "out" / "logs",
+        executor=executor,
+        log_readers=dict.fromkeys(["claude-code", "codex", "agy"], reader),
+        base_dir=tmp_path,
+        **kwargs,
+    )
+
+
+def saved(tmp_path):
+    return list(read_run_records(tmp_path / "out" / "runs.jsonl"))
+
+
+@pytest.fixture
+def log(tmp_path):
+    path = tmp_path / "session.jsonl"
+    path.write_text("{}\n", encoding="utf-8")
     return path
 
 
-def test_parse_ab_plan_loads_prompt_file_and_validates_fields(tmp_path: Path) -> None:
-    prompt_file = tmp_path / "task1.md"
-    prompt_file.write_text("Review this doc.", encoding="utf-8")
-    plan_file = tmp_path / "plan.json"
-    plan_file.write_text(
-        json.dumps(
-            {
-                "name": "cold-read-ab",
-                "runs_per_cell": 2,
-                "tasks": [{"task_id": "doc1", "prompt_file": "task1.md", "quality_measure": "exact_match", "expected_substring": "OK"}],
-                "variants": [
-                    {"name": "A:zero", "harness": "agy", "model": "gemini-4-neon-high"},
-                    {"name": "B:minimal", "harness": "claude-code", "model": "sonnet", "warm_mode": "system_prompt"},
-                ],
-            }
-        ),
-        encoding="utf-8",
+def unreadable(path, since=None):
+    raise HarnessLogError(f"{path}: unreadable")
+
+
+# B1: plan checks
+
+
+def test_plan_defaults():
+    data = plan_data()
+    del data["order"]
+    plan = parse_ab_plan(data)
+    assert (plan.name, plan.runs_per_cell, plan.seed, plan.order) == ("demo", 1, 0, "interleaved")
+    (only,) = plan.variants
+    assert (only.effort, only.warm_mode, only.timeout_s, only.tool_mode) == ("", "stateless", 180, "none")
+    assert plan.tasks[0].expected_substring is None
+
+
+def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
+    data = plan_data(variants=[variant(prereq_files=["a.md"], tool_mode="read_only_mcp", allowed_mcp_tools=["s/t"], extra=1)], extra=1)
+    plan = parse_ab_plan(data)
+    assert isinstance(plan.tasks, tuple) and isinstance(plan.variants, tuple)
+    assert plan.variants[0].prereq_files == ("a.md",)
+    assert plan.variants[0].allowed_mcp_tools == ("s/t",)
+
+
+@pytest.mark.parametrize(
+    "fields, name",
+    [
+        ({"name": " "}, "name"),
+        ({"name": 5}, "name"),
+        ({"runs_per_cell": 0}, "runs_per_cell"),
+        ({"runs_per_cell": 1.5}, "runs_per_cell"),
+        ({"seed": "1"}, "seed"),
+        ({"order": "random"}, "order"),
+        ({"tasks": []}, "tasks"),
+        ({"tasks": [task(), task()]}, "task_id"),
+        ({"tasks": [task(" ")]}, "task_id"),
+        ({"tasks": [task(quality_measure="")]}, "quality_measure"),
+        ({"tasks": [task(prompt=" ")]}, "prompt"),
+        ({"tasks": [task(prompt_file="f.md")]}, "prompt_file"),
+        ({"tasks": [task(expected_substring=1)]}, "expected_substring"),
+        ({"variants": []}, "variants"),
+        ({"variants": [variant(), variant()]}, "name"),
+        ({"variants": [variant(" ")]}, "name"),
+        ({"variants": [variant(model="")]}, "model"),
+        ({"variants": [variant(harness="gemini")]}, "harness"),
+        ({"variants": [variant(effort=1)]}, "effort"),
+        ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
+        ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
+        ({"variants": [variant(warm_mode="hot")]}, "warm_mode"),
+        ({"variants": [variant(timeout_s=0)]}, "timeout_s"),
+        ({"variants": [variant(tool_mode="all")]}, "tool_mode"),
+        ({"variants": [variant(tool_mode="read_only_mcp")]}, "allowed_mcp_tools"),
+        ({"variants": [variant(tool_mode="read_only_mcp", allowed_mcp_tools=["server/*"])]}, "allowed_mcp_tools"),
+        ({"variants": [variant(tool_mode="read_only_mcp", allowed_mcp_tools=["no-slash"])]}, "allowed_mcp_tools"),
+    ],
+)
+def test_bad_plan_value_names_the_field(tmp_path, fields, name):
+    (tmp_path / "f.md").write_text("hi", encoding="utf-8")
+    with pytest.raises(ABPlanError, match=name):
+        parse_ab_plan(plan_data() | fields, base_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "path, name",
+    [
+        (["name"], "name"),
+        (["tasks"], "tasks"),
+        (["variants"], "variants"),
+        (["tasks", 0, "task_id"], "task_id"),
+        (["tasks", 0, "quality_measure"], "quality_measure"),
+        (["tasks", 0, "prompt"], "prompt"),
+        (["variants", 0, "name"], "name"),
+        (["variants", 0, "model"], "model"),
+        (["variants", 0, "harness"], "harness"),
+    ],
+)
+def test_missing_plan_field_is_named(path, name):
+    data = copy.deepcopy(plan_data())
+    target = data
+    for step in path[:-1]:
+        target = target[step]
+    del target[path[-1]]
+    with pytest.raises(ABPlanError, match=name):
+        parse_ab_plan(data)
+
+
+def test_plan_file_reads_prompt_file_from_its_own_directory(tmp_path):
+    (tmp_path / "task.md").write_text("Review this doc.", encoding="utf-8")
+    data = plan_data(tasks=[{"task_id": "t1", "prompt_file": "task.md", "quality_measure": "probe"}])
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert load_ab_plan(path).tasks[0].prompt == "Review this doc."
+
+
+@pytest.mark.parametrize("content", [None, "{bad", "[]"])
+def test_unusable_plan_file_is_a_plan_error(tmp_path, content):
+    path = tmp_path / "plan.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(ABPlanError):
+        load_ab_plan(path)
+
+
+def test_missing_prompt_file_is_named(tmp_path):
+    data = plan_data(tasks=[{"task_id": "t1", "prompt_file": "gone.md", "quality_measure": "probe"}])
+    with pytest.raises(ABPlanError, match=r"prompt_file|gone\.md"):
+        parse_ab_plan(data, base_dir=tmp_path)
+
+
+# B2: everything is checked before the first run
+
+
+def test_missing_prereq_file_stops_before_any_run(tmp_path, log):
+    ran = []
+
+    def executor(v, t, run_index, logs_dir, sha):
+        ran.append(v.name)
+        return outcome(log_path=log)
+
+    data = plan_data(variants=[variant("A"), variant("B", prereq_files=["gone.md"])])
+    with pytest.raises(ABPlanError, match=r"prereq_files|gone\.md"):
+        benchmark(tmp_path, data, executor)
+    assert ran == []
+
+
+# B3: order
+
+
+def order_of(tmp_path, log, data):
+    seen = []
+
+    def executor(v, t, run_index, logs_dir, sha):
+        seen.append((v.name, run_index, t.task_id))
+        return outcome(log_path=log)
+
+    benchmark(tmp_path, data, executor)
+    return seen
+
+
+def test_grouped_order_is_variant_then_run_index_then_task(tmp_path, log):
+    data = plan_data(tasks=[task("t1"), task("t2")], variants=[variant("B"), variant("A")], runs_per_cell=2)
+    assert order_of(tmp_path, log, data) == [(v, r, t) for v in "BA" for r in (1, 2) for t in ("t1", "t2")]
+
+
+def test_interleaved_order_shuffles_variants_within_each_task_and_repeats_by_seed(tmp_path, log):
+    data = plan_data(
+        tasks=[task("t1"), task("t2")],
+        variants=[variant("A"), variant("B"), variant("C")],
+        runs_per_cell=20,
+        order="interleaved",
+        seed=3,
     )
-    plan = load_ab_plan(plan_file)
-    assert plan.name == "cold-read-ab"
-    assert plan.runs_per_cell == 2
-    assert plan.tasks[0].prompt == "Review this doc."
-    assert len(plan.variants) == 2
+    seen = order_of(tmp_path, log, data)
+    groups = [seen[i : i + 3] for i in range(0, len(seen), 3)]
+    assert [{(r, t) for _, r, t in g} for g in groups] == [{(r, t)} for r in range(1, 21) for t in ("t1", "t2")]
+    orders = [tuple(v for v, _, _ in g) for g in groups]
+    assert all(sorted(o) == ["A", "B", "C"] for o in orders)
+    assert len(set(orders)) > 1
+    assert order_of(tmp_path, log, data) == seen
 
 
-def test_parse_ab_plan_rejects_bad_inputs() -> None:
-    with pytest.raises(ABPlanError, match="runs_per_cell"):
-        parse_ab_plan({"name": "x", "runs_per_cell": 0, "tasks": [], "variants": []})
-    with pytest.raises(ABPlanError, match="harness"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "tasks": [{"task_id": "t1", "prompt": "hi", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "unknown", "model": "m"}],
-            }
-        )
-    with pytest.raises(ABPlanError, match="duplicate task_id"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "tasks": [
-                    {"task_id": "t1", "prompt": "a", "quality_measure": "m"},
-                    {"task_id": "t1", "prompt": "b", "quality_measure": "m"},
-                ],
-                "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-            }
-        )
-    with pytest.raises(ABPlanError, match="order"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "order": "random",
-                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-            }
-        )
-    with pytest.raises(ABPlanError, match="seed"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "seed": True,
-                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-            }
-        )
-    with pytest.raises(ABPlanError, match="only one of prompt or prompt_file"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "tasks": [{"task_id": "t1", "prompt": "a", "prompt_file": "f.md", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-            }
-        )
+# B4: records are written as each run ends
 
 
-def test_resolve_context_window_and_prereq_sha_invalidation(tmp_path: Path) -> None:
-    assert resolve_context_window("gemini-4-neon-high", None) == 1_000_000
-    assert resolve_context_window("gpt-6.2-sol", 475_000) == 475_000
-    assert resolve_context_window("custom-model", None, {"custom-model": 128_000}) == 128_000
-    with pytest.raises(ABPlanError, match="unknown context window"):
+def test_each_record_is_saved_before_the_next_run_and_returned_in_order(tmp_path, log):
+    saved_before = []
+
+    def executor(v, t, run_index, logs_dir, sha):
+        path = tmp_path / "out" / "runs.jsonl"
+        saved_before.append(len(saved(tmp_path)) if path.exists() else 0)
+        return outcome("error" if run_index == 1 else "ok", log_path=log)
+
+    records = benchmark(tmp_path, plan_data(runs_per_cell=3), executor)
+    assert saved_before == [0, 1, 2]
+    assert [r.run_index for r in records] == [1, 2, 3]
+    assert [r.status for r in records] == ["error", "ok", "ok"]
+    assert saved(tmp_path) == records
+
+
+def test_existing_output_lines_are_kept(tmp_path, log):
+    path = tmp_path / "out" / "runs.jsonl"
+    benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log))
+    before = path.read_bytes()
+    benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log))
+    assert path.read_bytes().startswith(before)
+    assert len(saved(tmp_path)) == 2
+
+
+# B5: exceptions stop the benchmark
+
+
+@pytest.mark.parametrize("broken", ["executor", "reader", "scorer"])
+def test_exception_stops_the_benchmark_and_keeps_finished_runs(tmp_path, log, broken):
+    calls = {"executor": 0, "reader": 0, "scorer": 0}
+
+    def step(name, result):
+        calls[name] += 1
+        if name == broken and calls[name] == 2:
+            raise RuntimeError("stop here")
+        return result
+
+    with pytest.raises(RuntimeError, match="stop here"):
+        benchmark(
+            tmp_path,
+            plan_data(runs_per_cell=3),
+            lambda *a: step("executor", outcome(log_path=log)),
+            reader=lambda path, since=None: step("reader", reading()),
+            scorer=lambda t, text: step("scorer", RunQuality("probe", 1)),
+        )
+    assert [r.run_index for r in saved(tmp_path)] == [1]
+
+
+# B6: quality
+
+
+@pytest.mark.parametrize(
+    "expected, answer, value",
+    [("PASS", "all PASS here", 1), ("PASS", "pass", 0), (None, "PASS", None)],
+)
+def test_default_quality(tmp_path, log, expected, answer, value):
+    data = plan_data(tasks=[task(expected_substring=expected)])
+    (record,) = benchmark(tmp_path, data, lambda *a: outcome(log_path=log, response_text=answer))
+    assert (record.quality.measure, record.quality.value) == ("probe", value)
+
+
+def test_scorer_replaces_the_rule_and_sees_only_ok_runs(tmp_path, log):
+    seen = []
+
+    def scorer(t, text):
+        seen.append((t.task_id, text))
+        return RunQuality("mine", 0.5)
+
+    def executor(v, t, run_index, logs_dir, sha):
+        return outcome(["ok", "error", "timed_out"][run_index - 1], log_path=log)
+
+    data = plan_data(tasks=[task(expected_substring="PASS")], runs_per_cell=3)
+    records = benchmark(tmp_path, data, executor, scorer=scorer)
+    assert seen == [("t1", "PASS")]
+    assert [r.quality.value for r in records] == [0.5, None, None]
+    assert records[0].quality.measure == "mine"
+
+
+# B7: what comes from the reading, and what from the outcome
+
+
+def test_record_takes_usage_from_the_log_and_time_and_cost_from_the_outcome(tmp_path, log):
+    data = plan_data(variants=[variant(effort="high")])
+    logged = reading(model="claude-sonnet-5-6")
+    (record,) = benchmark(tmp_path, data, lambda *a: outcome(log_path=log, cost_usd=0.25), reader=lambda path, since=None: logged)
+    assert record.tokens == logged.tokens
+    context = record.context
+    assert (context.filled_start, context.filled_end, context.filled_peak) == (50, 60, 70)
+    assert (context.compactions, context.window) == (1, 500_000)
+    assert (record.turns, record.model, record.started_at) == (3, "claude-sonnet-5-6", "2026-12-08T06:00:01Z")
+    assert (record.wall_s, record.cost_usd) == (2.0, 0.25)
+    assert (record.harness, record.effort, record.variant, record.task_id) == ("claude-code", "high", "A", "t1")
+
+
+def test_log_without_model_or_start_uses_the_plan_and_the_outcome(tmp_path, log):
+    empty = reading(model="", started_at="")
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log), reader=lambda path, since=None: empty)
+    assert (record.model, record.started_at) == (MODEL, STARTED)
+
+
+# B8: missing and unreadable logs
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "codex", "agy"])
+def test_ok_run_without_a_reading_is_an_error_with_zero_usage(tmp_path, harness):
+    (record,) = benchmark(tmp_path, plan_data(variants=[variant(harness=harness)]), lambda *a: outcome())
+    assert record.status == "error" and record.error
+    tokens, context = record.tokens, record.context
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output, record.turns) == (0, 0, 0, 0, 0)
+    assert (context.filled_start, context.filled_end, context.filled_peak, context.compactions) == (0, 0, 0, 0)
+    assert context.window > 0
+
+
+def test_unreadable_log_makes_an_ok_run_an_error_even_with_a_fallback_reading(tmp_path, log):
+    executor = lambda *a: outcome(log_path=log, fallback_reading=reading())
+    (record,) = benchmark(tmp_path, plan_data(), executor, reader=unreadable)
+    assert record.status == "error" and record.error
+    assert record.tokens.output == 0
+
+
+def test_fallback_reading_is_used_when_there_is_no_log_path(tmp_path):
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(fallback_reading=reading()))
+    assert record.status == "ok"
+    assert (record.tokens.output, record.turns) == (40, 3)
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_timed_out_run_stays_timed_out(tmp_path, log, readable):
+    reader = None if readable else unreadable
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome("timed_out", log_path=log), reader=reader)
+    assert record.status == "timed_out" and record.error
+    assert record.tokens.output == (40 if readable else 0)
+
+
+# B9: a failed run keeps its cost, and its tokens when the log can be read
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_failed_run_keeps_its_cost_and_the_tokens_it_can_read(tmp_path, log, readable):
+    reader = None if readable else unreadable
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome("error", log_path=log, cost_usd=0.75), reader=reader)
+    assert (record.status, record.cost_usd) == ("error", 0.75)
+    assert "it broke" in record.error
+    assert record.tokens.output == (40 if readable else 0)
+
+
+def test_failed_run_without_a_log_keeps_only_its_cost(tmp_path):
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome("error", cost_usd=0.75))
+    assert (record.status, record.cost_usd, record.tokens.output, record.turns) == ("error", 0.75, 0, 0)
+
+
+# B10: since
+
+
+@pytest.mark.parametrize(
+    "harness, parent, since",
+    [("claude-code", "base-1", STARTED), ("claude-code", None, None), ("codex", "base-1", None), ("agy", None, None)],
+)
+def test_since_is_passed_only_for_a_claude_code_fork(tmp_path, log, harness, parent, since):
+    seen = []
+
+    def reader(path, since=None):
+        seen.append((path, since))
+        return reading()
+
+    data = plan_data(variants=[variant(harness=harness)])
+    benchmark(tmp_path, data, lambda *a: outcome(log_path=log, parent_session_id=parent), reader=reader)
+    assert seen == [(log, since)]
+
+
+# B11: context window
+
+
+def test_window_comes_from_the_log_then_the_override_then_the_built_in():
+    assert resolve_context_window(MODEL, 5, {MODEL: 7}) == 5
+    assert resolve_context_window(MODEL, None, {MODEL: 7}) == 7
+    assert resolve_context_window(MODEL, 0, {MODEL: 7}) == 7
+    assert resolve_context_window(MODEL, None, {"other": 7}) == resolve_context_window(MODEL, None)
+
+
+@pytest.mark.parametrize("model", BUILT_IN_MODELS)
+def test_built_in_window_covers_the_model_and_longer_names(model):
+    window = resolve_context_window(model, None)
+    assert window > 0
+    assert resolve_context_window(f"{model}-high", None) > 0
+
+
+def test_unknown_window_and_bad_override_are_plan_errors():
+    with pytest.raises(ABPlanError):
         resolve_context_window("mystery-model", None)
-
-    f1 = tmp_path / "AGENTS.md"
-    f1.write_text("Rule 1", encoding="utf-8")
-    _, h1 = compute_prereq_bundle(("AGENTS.md",), base_dir=tmp_path)
-    f1.write_text("Rule 2", encoding="utf-8")
-    _, h2 = compute_prereq_bundle(("AGENTS.md",), base_dir=tmp_path)
-    assert h1 != h2
+    for bad in (0, -1):
+        with pytest.raises(ABPlanError):
+            resolve_context_window(MODEL, None, {MODEL: bad})
 
 
-def test_run_ab_benchmark_reads_harness_logs_tracks_inter_call_and_writes_jsonl(tmp_path: Path) -> None:
-    prereq = tmp_path / "AGENTS.md"
-    prereq.write_text("Always use worktrees.", encoding="utf-8")
-    plan = parse_ab_plan(
-        {
-            "name": "demo-ab",
-            "runs_per_cell": 2,
-            "order": "grouped",
-            "tasks": [
-                {"task_id": "t1", "prompt": "Check doc 1", "quality_measure": "probe", "expected_substring": "PASS"},
-                {"task_id": "t2", "prompt": "Check doc 2", "quality_measure": "probe", "expected_substring": "PASS"},
-            ],
-            "variants": [
-                {"name": "A:zero", "harness": "agy", "model": "gemini-4-neon-high"},
-                {"name": "B:warm", "harness": "agy", "model": "gemini-4-neon-high", "prereq_files": ["AGENTS.md"]},
-            ],
-        },
-        base_dir=tmp_path,
-    )
-
-    ticks = iter([100.0, 105.0, 107.5, 112.0, 113.0, 118.0, 120.0, 125.0, 200.0, 204.0, 206.0, 210.0, 211.0, 215.0, 216.0, 220.0])
-
-    def fake_exec(variant: ABVariant, task: ABTask, run_index: int, logs_dir: Path, prereq_sha: str | None) -> ExecutionOutcome:
-        log = _write_agy_stream_log(
-            logs_dir / f"{variant.name}_{task.task_id}_r{run_index}.jsonl",
-            in_tok=10000 if variant.name == "A:zero" else 18000,
-            cache_tok=0 if variant.name == "A:zero" else 10881,
-            out_tok=250,
-            think_tok=180,
+def test_unknown_window_stops_the_benchmark_without_recording_that_run(tmp_path, log):
+    windows = iter([500_000, None])
+    data = plan_data(variants=[variant(model="mystery-model")], runs_per_cell=3)
+    with pytest.raises(ABPlanError):
+        benchmark(
+            tmp_path,
+            data,
+            lambda *a: outcome(log_path=log),
+            reader=lambda path, since=None: reading(model="mystery-model", window=next(windows)),
         )
-        return ExecutionOutcome(
-            status="ok",
-            started_at="2026-12-08T06:00:00Z",
-            wall_s=4.2,
-            log_path=log,
-            response_text="PASS" if task.task_id == "t1" else "FAIL",
-        )
+    assert [r.run_index for r in saved(tmp_path)] == [1]
 
-    out_jsonl = tmp_path / "out" / "runs.jsonl"
-    records = run_ab_benchmark(
-        plan,
-        output_jsonl=out_jsonl,
-        logs_dir=tmp_path / "out" / "logs",
-        executor=fake_exec,
-        base_dir=tmp_path,
-        clock=lambda: next(ticks),
+
+def test_window_overrides_reach_the_record(tmp_path, log):
+    data = plan_data(variants=[variant(model="mystery-model")])
+    no_window = reading(model="mystery-model", window=None)
+    (record,) = benchmark(
+        tmp_path,
+        data,
+        lambda *a: outcome(log_path=log),
+        reader=lambda path, since=None: no_window,
+        window_overrides={"mystery-model": 1234},
     )
-    assert len(records) == 8
-    loaded = list(read_run_records(out_jsonl))
-    assert len(loaded) == 8
-
-    a_runs = [r for r in loaded if r.variant == "A:zero"]
-    b_runs = [r for r in loaded if r.variant == "B:warm"]
-    assert a_runs[0].prereq_sha256 is None
-    assert a_runs[0].inter_call_elapsed_s is None
-    assert a_runs[1].inter_call_elapsed_s == 2.5
-    assert a_runs[0].quality.value == 1.0
-    assert a_runs[1].quality.value == 0.0
-    assert a_runs[0].tokens.reasoning == 180
-    assert b_runs[0].prereq_sha256 is not None and len(b_runs[0].prereq_sha256) == 64
-    assert b_runs[0].context.filled_end == 18000 + 10881
+    assert record.context.window == 1234
 
 
-def test_run_ab_benchmark_handles_timeout_and_missing_log_honestly(tmp_path: Path) -> None:
-    plan = parse_ab_plan(
-        {
-            "name": "failures",
-            "runs_per_cell": 1,
-            "tasks": [
-                {"task_id": "t_timeout", "prompt": "slow", "quality_measure": "probe", "expected_substring": "PASS"},
-                {"task_id": "t_nolog", "prompt": "nolog", "quality_measure": "probe", "expected_substring": "PASS"},
-            ],
-            "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-        }
-    )
-
-    def fake_exec(variant: ABVariant, task: ABTask, run_index: int, logs_dir: Path, prereq_sha: str | None) -> ExecutionOutcome:
-        if task.task_id == "t_timeout":
-            return ExecutionOutcome(status="timed_out", started_at="2026-12-08T06:00:00Z", wall_s=180.0, error="agy timed out after 180.0s")
-        return ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=None, response_text="PASS")
-
-    out_jsonl = tmp_path / "runs.jsonl"
-    records = run_ab_benchmark(plan, output_jsonl=out_jsonl, logs_dir=tmp_path / "logs", executor=fake_exec)
-    assert records[0].status == "timed_out"
-    assert records[0].quality.value is None
-    assert "timed out" in (records[0].error or "")
-    # An "ok" execution with no readable harness log must fail loudly as status="error"
-    assert records[1].status == "error"
-    assert records[1].quality.value is None
-    assert "no readable harness log" in (records[1].error or "")
-    assert len(list(read_run_records(out_jsonl))) == 2
+# B12: prereq_sha256
 
 
-def test_cli_exits_0_when_all_runs_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    plan_file = tmp_path / "plan.json"
-    plan_file.write_text(
-        json.dumps(
-            {
-                "name": "cli-test",
-                "runs_per_cell": 1,
-                "tasks": [{"task_id": "t1", "prompt": "hi", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "agy", "model": "gemini-4-neon-high"}],
-            }
-        ),
-        encoding="utf-8",
-    )
+def test_prereq_hash_follows_content_and_order(tmp_path, log):
+    first, second = tmp_path / "a.md", tmp_path / "b.md"
+    first.write_text("one", encoding="utf-8")
+    second.write_text("two", encoding="utf-8")
+    passed = []
 
-    def fake_run(plan, *, output_jsonl, logs_dir, base_dir):
-        log = _write_agy_stream_log(logs_dir / "r.jsonl", in_tok=100, cache_tok=0, out_tok=20, think_tok=5)
-        return run_ab_benchmark(
-            plan,
-            output_jsonl=output_jsonl,
-            logs_dir=logs_dir,
-            base_dir=base_dir,
-            executor=lambda v, t, r, ld, s: ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=log),
-        )
+    def executor(v, t, run_index, logs_dir, sha):
+        passed.append(sha)
+        return outcome(log_path=log)
 
-    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run.run_ab_benchmark", fake_run)
-    out = tmp_path / "out.jsonl"
-    rc = run_ab_benchmark_cli(["--plan", str(plan_file), "--output", str(out)])
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["ok_runs"] == 1
+    def hash_of(files):
+        (record,) = benchmark(tmp_path, plan_data(variants=[variant(prereq_files=files)]), executor)
+        assert passed[-1] == record.prereq_sha256
+        return record.prereq_sha256
+
+    assert hash_of([]) is None
+    before = hash_of(["a.md", "b.md"])
+    assert before and hash_of(["a.md", "b.md"]) == before
+    second.write_text("changed", encoding="utf-8")
+    assert hash_of(["a.md", "b.md"]) != before
 
 
-def test_subprocess_executor_rejects_unchanged_fork_session_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess
-
-    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
-
-    calls = iter(
-        [
-            subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123"}), ""),
-            subprocess.CompletedProcess(["claude"], 0, json.dumps({"session_id": "base-123", "result": "ok", "usage": {}}), ""),
-        ]
-    )
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: next(calls))
-    ex = _SubprocessExecutor(base_dir=tmp_path)
-    v = ABVariant(name="B:fork", harness="claude-code", model="sonnet", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
-    t = ABTask(task_id="t1", prompt="hi", quality_measure="m")
-    outcome = ex(v, t, 1, tmp_path / "logs", "deadbeef")
-    assert outcome.status == "error"
-    assert "distinct child session ID" in (outcome.error or "")
+# B13: time between runs of one variant
 
 
-def test_run_ab_benchmark_interleaves_variants_deterministically_by_seed(tmp_path: Path) -> None:
-    def run_with_seed(seed: int) -> list[tuple[int, str, str]]:
-        plan = parse_ab_plan(
-            {
-                "name": f"interleaved-{seed}",
-                "runs_per_cell": 3,
-                "seed": seed,
-                "tasks": [
-                    {"task_id": "t1", "prompt": "a", "quality_measure": "m"},
-                    {"task_id": "t2", "prompt": "b", "quality_measure": "m"},
-                    {"task_id": "t3", "prompt": "c", "quality_measure": "m"},
-                ],
-                "variants": [
-                    {"name": "A", "harness": "agy", "model": "gemini-4-neon-high"},
-                    {"name": "B", "harness": "agy", "model": "gemini-4-neon-high"},
-                ],
-            }
-        )
-        seen: list[tuple[int, str, str]] = []
+def test_inter_call_elapsed_is_the_gap_since_the_same_variant_ended(tmp_path, log):
+    now = [100.0]
 
-        def fake_exec(v: ABVariant, t: ABTask, r: int, ld: Path, s: str | None) -> ExecutionOutcome:
-            seen.append((r, t.task_id, v.name))
-            log = _write_agy_stream_log(ld / f"{v.name}_{t.task_id}_r{r}.jsonl", in_tok=100, cache_tok=0, out_tok=10, think_tok=0)
-            return ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=log)
+    def executor(v, t, run_index, logs_dir, sha):
+        now[0] += {"A": 5.0, "B": 3.0}[v.name]
+        return outcome(log_path=log)
 
-        run_ab_benchmark(plan, output_jsonl=tmp_path / f"s{seed}.jsonl", logs_dir=tmp_path / f"l{seed}", executor=fake_exec)
-        return seen
-
-    order_seed0_a = run_with_seed(0)
-    order_seed0_b = run_with_seed(0)
-    order_seed7 = run_with_seed(7)
-
-    assert order_seed0_a == order_seed0_b
-    assert order_seed0_a != order_seed7
-    # Every adjacent pair belongs to the same (run_index, task_id) cell with both variants A and B
-    for idx in range(0, len(order_seed0_a), 2):
-        cell = order_seed0_a[idx : idx + 2]
-        assert cell[0][:2] == cell[1][:2]
-        assert {cell[0][2], cell[1][2]} == {"A", "B"}
+    data = plan_data(tasks=[task("t1"), task("t2")], variants=[variant("A"), variant("B")], order="interleaved", runs_per_cell=2)
+    records = benchmark(tmp_path, data, executor, clock=lambda: now[0])
+    seconds = {"A": 5.0, "B": 3.0}
+    ended, start = {}, 100.0
+    for record in records:
+        gap = record.inter_call_elapsed_s
+        assert gap == (pytest.approx(start - ended[record.variant]) if record.variant in ended else None)
+        start += seconds[record.variant]
+        ended[record.variant] = start
 
 
-def test_read_error_does_not_fall_back_and_timeout_status_is_preserved(tmp_path: Path) -> None:
-    corrupt_log = tmp_path / "corrupt.jsonl"
-    corrupt_log.write_text("{not json\n", encoding="utf-8")
-    fallback = HarnessLogReading(
-        harness="claude-code",
-        model="sonnet",
-        started_at="2026-12-08T06:00:00Z",
-        wall_s=1.0,
-        calls=1,
-        tokens=RunTokens(input_uncached=10, cache_write=0, cache_read=0, output=5),
-        filled_start=10,
-        filled_end=10,
-        filled_peak=10,
-        compactions=0,
-        window=None,
-        source_log="claude-cli-json",
-    )
-    plan = parse_ab_plan(
-        {
-            "name": "fallback-rules",
-            "runs_per_cell": 1,
-            "order": "grouped",
-            "tasks": [
-                {"task_id": "t_corrupt", "prompt": "a", "quality_measure": "m"},
-                {"task_id": "t_no_persist", "prompt": "b", "quality_measure": "m"},
-                {"task_id": "t_timeout_partial", "prompt": "c", "quality_measure": "m"},
-            ],
-            "variants": [{"name": "A", "harness": "claude-code", "model": "sonnet"}],
-        }
-    )
-
-    def fake_exec(v: ABVariant, t: ABTask, r: int, ld: Path, s: str | None) -> ExecutionOutcome:
-        if t.task_id == "t_corrupt":
-            return ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=corrupt_log, fallback_reading=fallback)
-        if t.task_id == "t_no_persist":
-            return ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=None, fallback_reading=fallback)
-        return ExecutionOutcome(
-            status="timed_out",
-            started_at="2026-12-08T06:00:00Z",
-            wall_s=180.0,
-            log_path=corrupt_log,
-            error="claude timed out after 180.0s",
-        )
-
-    def failing_reader(path: Path, since: str | None = None) -> HarnessLogReading:
-        raise HarnessLogError(f"corrupt log at {path.name}")
-
-    records = run_ab_benchmark(
-        plan,
-        output_jsonl=tmp_path / "out.jsonl",
-        logs_dir=tmp_path / "logs",
-        executor=fake_exec,
-        log_readers={"claude-code": failing_reader},
-    )
-    by_task = {r.task_id: r for r in records}
-    # Corrupt on-disk log must fail loudly rather than silently substituting fallback_reading
-    assert by_task["t_corrupt"].status == "error"
-    assert "corrupt log at corrupt.jsonl" in (by_task["t_corrupt"].error or "")
-    assert by_task["t_corrupt"].source_log == str(corrupt_log)
-    # Missing log_path (e.g. --no-session-persistence) is allowed to use fallback_reading
-    assert by_task["t_no_persist"].status == "ok"
-    assert by_task["t_no_persist"].source_log == "claude-cli-json"
-    # Timeout with a partial/unparseable log stays timed_out (not downgraded to generic error)
-    assert by_task["t_timeout_partial"].status == "timed_out"
-    assert "timed out" in (by_task["t_timeout_partial"].error or "")
-    assert "corrupt log" in (by_task["t_timeout_partial"].error or "")
+# B14, B15: the command, with no harness on PATH
 
 
-def test_claude_fork_forwards_since_to_reader_and_captures_post_prime_timestamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess
-    import time
-
-    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
-
-    child_log = tmp_path / "child-456.jsonl"
-    child_log.write_text("{}\n", encoding="utf-8")
-
-    # 1. Verify _build_run_record / run_ab_benchmark forwards since=outcome.started_at ONLY for claude-code forks
-    seen_since: list[str | None] = []
-
-    def fake_reader(path: Path, *, since: str | None = None) -> HarnessLogReading:
-        seen_since.append(since)
-        return HarnessLogReading(
-            harness="claude-code",
-            model="sonnet",
-            started_at=since or "2026-12-08T06:00:00Z",
-            wall_s=1.0,
-            calls=1,
-            tokens=RunTokens(input_uncached=50, cache_write=0, cache_read=1000, output=10),
-            filled_start=1050,
-            filled_end=1050,
-            filled_peak=1050,
-            compactions=0,
-            window=None,
-            source_log=str(path),
-        )
-
-    plan = parse_ab_plan(
-        {
-            "name": "fork-since",
-            "runs_per_cell": 1,
-            "order": "grouped",
-            "tasks": [
-                {"task_id": "t_stateless", "prompt": "a", "quality_measure": "m"},
-                {"task_id": "t_fork", "prompt": "b", "quality_measure": "m"},
-            ],
-            "variants": [{"name": "A", "harness": "claude-code", "model": "sonnet"}],
-        }
-    )
-
-    def fake_exec(v: ABVariant, t: ABTask, r: int, ld: Path, s: str | None) -> ExecutionOutcome:
-        return ExecutionOutcome(
-            status="ok",
-            started_at="2026-12-08T06:36:10Z",
-            wall_s=1.0,
-            log_path=child_log,
-            parent_session_id="base-123" if t.task_id == "t_fork" else None,
-        )
-
-    run_ab_benchmark(
-        plan,
-        output_jsonl=tmp_path / "fork.jsonl",
-        logs_dir=tmp_path / "logs",
-        executor=fake_exec,
-        log_readers={"claude-code": fake_reader},
-    )
-    assert seen_since == [None, "2026-12-08T06:36:10Z"]
-
-    # 2. Verify _SubprocessExecutor captures fork started_at strictly after _prime_claude_base finishes
-    prime_finished_at: list[str] = []
-
-    def fake_subprocess_run(cmd, **kwargs):
-        if "--fork-session" not in cmd:
-            time.sleep(0.01)
-            from datetime import UTC, datetime
-
-            prime_finished_at.append(datetime.now(UTC).isoformat().replace("+00:00", "Z"))
-            time.sleep(0.01)
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"session_id": "base-123"}), "")
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"session_id": "child-456", "result": "ok", "usage": {}}), "")
-
-    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
-    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: child_log)
-    ex = _SubprocessExecutor(base_dir=tmp_path)
-    v = ABVariant(name="B:fork", harness="claude-code", model="sonnet", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
-    outcome = ex(v, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "deadbeef")
-    assert outcome.status == "ok"
-    assert outcome.parent_session_id == "base-123"
-    assert outcome.started_at > prime_finished_at[0]
+def write_plan(tmp_path, **fields):
+    path = tmp_path / "plan.json"
+    data = plan_data(variants=[variant(name, cwd=str(tmp_path), harness=h) for name, h in [("A", "claude-code"), ("B", "codex"), ("C", "agy")]])
+    path.write_text(json.dumps(data | fields), encoding="utf-8")
+    return path
 
 
-def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess
-
-    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
-
-    rollout = tmp_path / "rollout-child.jsonl"
-    rollout.write_text(
-        json.dumps({"type": "session_meta", "payload": {"id": "child-tid", "forked_from_id": "wrong-parent"}}) + "\n",
-        encoding="utf-8",
-    )
-    calls = iter(
-        [
-            subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "base-tid"}) + "\n", ""),
-            subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid"}) + "\n", ""),
-        ]
-    )
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: next(calls))
-    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_codex_rollout_log", lambda tid: rollout)
-    ex = _SubprocessExecutor(base_dir=tmp_path)
-    v = ABVariant(name="C:fork", harness="codex", model="gpt-6.2-sol", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
-    t = ABTask(task_id="t1", prompt="hi", quality_measure="m")
-    bad = ex(v, t, 1, tmp_path / "logs", "deadbeef")
-    assert bad.status == "error"
-    assert "forked_from_id" in (bad.error or "")
-
-    # Now fix forked_from_id to match base-tid and verify second call succeeds
-    rollout.write_text(
-        json.dumps({"type": "session_meta", "payload": {"id": "child-tid", "forked_from_id": "base-tid"}}) + "\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **kw: subprocess.CompletedProcess(["codex"], 0, json.dumps({"type": "thread.started", "thread_id": "child-tid-2"}) + "\n", ""),
-    )
-    good = ex(v, t, 2, tmp_path / "logs", "deadbeef")
-    assert good.status == "ok"
-    assert good.parent_session_id == "base-tid"
+def test_missing_programs_make_every_run_an_error_and_the_command_exits_1(tmp_path, capsys):
+    output = tmp_path / "out" / "runs.jsonl"
+    assert run_ab_benchmark_cli(["--plan", str(write_plan(tmp_path)), "--output", str(output)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["plan"], result["total_runs"], result["ok_runs"]) == ("demo", 3, 0)
+    assert result["output"] == str(output)
+    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "error"), ("C", "error")]
 
 
-def test_parse_ab_plan_validates_tool_mode_and_forbids_mcp_wildcards() -> None:
-    with pytest.raises(ABPlanError, match="allowed_mcp_tools must be non-empty"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
-                "variants": [{"name": "A", "harness": "claude-code", "model": "sonnet", "tool_mode": "read_only_mcp"}],
-            }
-        )
-    with pytest.raises(ABPlanError, match="no wildcards"):
-        parse_ab_plan(
-            {
-                "name": "x",
-                "runs_per_cell": 1,
-                "tasks": [{"task_id": "t1", "prompt": "a", "quality_measure": "m"}],
-                "variants": [
-                    {
-                        "name": "A",
-                        "harness": "agy",
-                        "model": "gemini-4-neon-high",
-                        "tool_mode": "read_only_mcp",
-                        "allowed_mcp_tools": ["nn-gdocs/*"],
-                    }
-                ],
-            }
-        )
+def test_missing_cwd_makes_the_run_an_error(tmp_path):
+    plan = parse_ab_plan(plan_data(variants=[variant(cwd=str(tmp_path / "gone"))], runs_per_cell=2))
+    records = run_ab_benchmark(plan, output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs")
+    assert [r.status for r in records] == ["error", "error"]
 
 
-def test_claude_keeps_session_persistence_and_refuses_multiturn_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess
-
-    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
-
-    seen_cmds: list[list[str]] = []
-
-    def fake_run(cmd, **kwargs):
-        seen_cmds.append(list(cmd))
-        payload = {
-            "session_id": "missing-log-sid",
-            "num_turns": 10,
-            "result": '{"ok": true}',
-            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 46387, "cache_read_input_tokens": 155082, "output_tokens": 500},
-            "total_cost_usd": 0.824,
-        }
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: None)
-    ex = _SubprocessExecutor(base_dir=tmp_path)
-
-    # 1. tool_mode="none" uses --strict-mcp-config, keeps session persistence, and refuses multi-turn fallback
-    v_none = ABVariant(name="A", harness="claude-code", model="sonnet", warm_mode="system_prompt", prefix_text="AGENTS", cwd=str(tmp_path), tool_mode="none")
-    out = ex(v_none, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "sha")
-    assert "--no-session-persistence" not in seen_cmds[0]
-    assert "--strict-mcp-config" in seen_cmds[0]
-    assert out.fallback_reading is None  # Must NOT fabricate filled_end=201479 from 10-turn sum
-
-    # 2. tool_mode="read_only_mcp" passes explicit read-only --allowedTools and --permission-mode dontAsk
-    v_mcp = ABVariant(
-        name="B",
-        harness="claude-code",
-        model="sonnet",
-        warm_mode="system_prompt",
-        prefix_text="AGENTS",
-        cwd=str(tmp_path),
-        tool_mode="read_only_mcp",
-        allowed_mcp_tools=("nn-gdocs/gdocs_read", "nn-gdocs/gdocs_list_folder"),
-    )
-    ex(v_mcp, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "sha")
-    assert "--strict-mcp-config" not in seen_cmds[1]
-    assert "mcp__nn-gdocs__gdocs_read" in seen_cmds[1]
-    assert "mcp__nn-gdocs__gdocs_list_folder" in seen_cmds[1]
-    assert "--permission-mode" in seen_cmds[1] and "dontAsk" in seen_cmds[1]
+def exits_2_with_a_reason_and_no_stdout(capsys, argv):
+    assert run_ab_benchmark_cli(argv) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip()
 
 
-def test_agy_denied_actions_with_empty_response_returns_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import io
-    import os
-    import select
-    import subprocess
+@pytest.mark.parametrize("content", [None, "{bad", "[]", '{"name": "x"}'])
+def test_command_exits_2_for_an_unusable_plan(tmp_path, capsys, content):
+    path = tmp_path / "plan.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(path), "--output", str(tmp_path / "runs.jsonl")])
+    assert not (tmp_path / "runs.jsonl").exists()
 
-    from nn.operations.efficiency.ab_benchmark_run import _run_agy_subprocess
 
-    real_payload = (
-        "\n".join(
-            [
-                json.dumps({"event": "init", "init": {"model": "gemini-4-neon-high"}}),
-                json.dumps(
-                    {
-                        "event": "result",
-                        "result": {
-                            "conversation_id": "6e22ff4a-ff05-4ed3-89c3-054103dc0fb4",
-                            "status": "SUCCESS",
-                            "response": "",
-                            "duration_seconds": 12.62,
-                            "num_turns": 1,
-                            "usage": {"input_tokens": 16579, "cache_read_tokens": 12913, "output_tokens": 723, "thinking_tokens": 509},
-                            "denied_actions": [{"action": "mcp", "display_name": "McpTool"}],
-                        },
-                    }
-                ),
-            ]
-        )
-        + "\n"
-    )
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"tasks": [{"task_id": "t1", "prompt_file": "gone.md", "quality_measure": "probe"}]},
+        {"variants": [variant(prereq_files=["gone.md"])]},
+    ],
+)
+def test_command_exits_2_for_a_missing_file_named_by_the_plan(tmp_path, capsys, fields):
+    plan = write_plan(tmp_path, **fields)
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(plan), "--output", str(tmp_path / "runs.jsonl")])
 
-    class FakeProc:
-        pid = 99999
 
-        def __init__(self) -> None:
-            self.stdin = io.StringIO()
-            self.stdout = io.StringIO(real_payload)
-            self.stderr = io.StringIO("")
+@pytest.mark.parametrize("blocked", ["output", "output_parent", "logs"])
+def test_command_exits_2_when_output_or_logs_cannot_be_written(tmp_path, capsys, blocked):
+    (tmp_path / "a_file").write_text("", encoding="utf-8")
+    (tmp_path / "a_dir").mkdir()
+    output = {"output": tmp_path / "a_dir", "output_parent": tmp_path / "a_file" / "runs.jsonl", "logs": tmp_path / "runs.jsonl"}[blocked]
+    argv = ["--plan", str(write_plan(tmp_path)), "--output", str(output)]
+    if blocked == "logs":
+        argv += ["--logs-dir", str(tmp_path / "a_file")]
+    exits_2_with_a_reason_and_no_stdout(capsys, argv)
 
-        def poll(self) -> int:
-            return 0
 
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
+def test_command_exits_2_for_an_unknown_context_window(tmp_path, capsys):
+    plan = write_plan(tmp_path, variants=[variant(model="mystery-model", cwd=str(tmp_path))])
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(plan), "--output", str(tmp_path / "runs.jsonl")])
 
-        def kill(self) -> None:
-            pass
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakeProc())
-    monkeypatch.setattr(select, "select", lambda r, w, x, t: ([r[0]], [], []))
-    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: None)
+@pytest.mark.parametrize("argv", [[], ["--plan", "p.json"], ["--output", "o.jsonl"], ["--plan", "p.json", "--output", "o.jsonl", "--nope"]])
+def test_command_rejects_bad_arguments(capsys, argv):
+    with pytest.raises(SystemExit) as stopped:
+        run_ab_benchmark_cli(argv)
+    assert stopped.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err.strip()
 
-    v = ABVariant(name="agy-A", harness="agy", model="gemini-4-neon-high", tool_mode="none")
-    outcome = _run_agy_subprocess(v, "prompt", tmp_path, tmp_path / "agy.stream.jsonl", "2026-12-08T07:00:00Z")
-    assert outcome.status == "error"
-    assert "denied_actions" in (outcome.error or "")
-    assert "mcp (McpTool)" in (outcome.error or "")
+
+def test_help_exits_0():
+    with pytest.raises(SystemExit) as stopped:
+        run_ab_benchmark_cli(["--help"])
+    assert stopped.value.code == 0
+
+
+def test_real_command_exits_2_without_a_traceback(tmp_path):
+    command = [sys.executable, "-m", "nn.operations.efficiency.ab_benchmark_run", "--plan", str(tmp_path / "gone.json"), "--output", str(tmp_path / "o.jsonl")]
+    done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.strip() and "Traceback" not in done.stderr
