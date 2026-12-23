@@ -1358,6 +1358,26 @@ def test_a_scratchpad_outage_at_startup_is_survived_and_only_new_entries_wake_ag
     assert len(alerts) == 1  # the failed first read counts towards the outage
 
 
+def test_a_wake_saved_before_a_reboot_waits_for_the_first_successful_read(tmp_path: Path) -> None:
+    config, paths = _make_config(["agent-a"]), _make_start_paths(tmp_path, ["agent-a"])
+    state_file, handled = _save_state_after_one_handled_entry(tmp_path, config, paths)
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    saved["pending_wakes"] = {"agent-a": handled.split("] ")[0] + "]"}
+    state_file.write_text(json.dumps(saved), encoding="utf-8")
+    tmux = _FakeTmuxRunner(fail_start_for={"agent-a"})  # no start can work until the network is back
+    seen_while_down: list[tuple[list[str], dict[str, str]]] = []
+
+    def on_step(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 2:
+            seen_while_down.append((list(fake_tmux.started_order), json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]))
+            fake_tmux.fail_start_for.clear()
+
+    down = NamedAgentResumeDaemonError("no network")
+    _, events, _ = _drive_daemon([down, down, handled], config=config, paths=paths, tmux=tmux, state_file=state_file, on_step=on_step)
+    assert seen_while_down == [([], saved["pending_wakes"])]
+    assert tmux.started_order == ["agent-a"] and [event["kind"] for event in events] == ["woke"]
+
+
 def test_a_failed_first_read_alerts_on_the_next_failure_when_one_is_enough(tmp_path: Path) -> None:
     config, paths = _make_config(["agent-a"]), _make_start_paths(tmp_path, ["agent-a"])
     state_file, _ = _save_state_after_one_handled_entry(tmp_path, config, paths)

@@ -1109,9 +1109,10 @@ def run_named_agent_resume_daemon(
 
             return emitted_any
 
-        # Process any pending wakes discovered from persisted state on startup.
+        # Process any pending wakes discovered from persisted state on startup. After a failed first read they wait for the
+        # loop's first successful one: with the network down a start can fail, and a failed start drops its wake.
         emitted_startup = False
-        if state.pending_wakes:
+        if init_text is not None and state.pending_wakes:
             try:
                 emitted_startup = _process_pending_wakes(wall_time())
             except _StateSaveError:
