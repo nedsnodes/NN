@@ -83,6 +83,9 @@ class ABPlanError(ValueError):
     """An A/B benchmark plan is malformed, or a required model window is unknown."""
 
 
+_MAX_TIMEOUT_S = 1_000_000  # about 11 days; subprocess raises OverflowError on a wait above about 25 days
+
+
 @dataclass(frozen=True)
 class ABTask:
     task_id: str
@@ -297,7 +300,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prefix_text=prefix_text,
                 prereq_files=tuple(prereqs),
                 cwd=cwd,
-                timeout_s=float(timeout_s),
+                timeout_s=float(min(timeout_s, _MAX_TIMEOUT_S)),
                 tool_mode=tool_mode,
                 allowed_mcp_tools=tuple(raw_mcp),
             )
@@ -776,7 +779,7 @@ def _run_agy_subprocess(
             try:
                 if remaining <= 0:  # checked here too, because an agy that never stops printing never empties the queue
                     raise queue.Empty
-                stream, line = output.get(timeout=min(remaining, threading.TIMEOUT_MAX))
+                stream, line = output.get(timeout=remaining)
             except queue.Empty:
                 timed_out = True
                 break
