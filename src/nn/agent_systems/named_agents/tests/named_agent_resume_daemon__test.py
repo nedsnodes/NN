@@ -34,6 +34,7 @@ from nn.agent_systems.named_agents.named_agent_resume_daemon import (
     run_named_agent_resume_daemon_cli,
 )
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths, start_named_agent
+from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, build_alert_command
 
 # named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
 GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
@@ -610,7 +611,7 @@ def test_errors_state_corruption_single_flight_lock_and_persistence_across_resta
     assert rc2 == 0 and len(ev2) == 1 and ev2[0]["kind"] == "woke" and ev2[0]["agent"] == "agent-a"
 
 
-def test_alerter_posts_to_nn_leader_and_notifies_macos_only_on_darwin() -> None:
+def test_alerter_starts_the_alert_in_the_background_and_notifies_macos_only_on_darwin() -> None:
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
@@ -618,16 +619,19 @@ def test_alerter_posts_to_nn_leader_and_notifies_macos_only_on_darwin() -> None:
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     err_buf = io.StringIO()
-    darwin_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="darwin", err=err_buf)
+    route = AlertRoute(Path("/cfg.json"), "DOC_1", "/bin/nn-gdocs", "claude")
+    darwin_alerter = make_resume_daemon_alerter(route, run=fake_run, platform="darwin", err=err_buf)
     darwin_alerter("Resume daemon failed", "tmux crashed")
-    assert calls[0][:8] == ["/bin/nn-gdocs", "--account", "claude", "entry-post", "DOC_1", "--from", "named-agent-resume-daemon", "--to"]
-    assert calls[0][8] == "nn-leader"
+    expected = build_alert_command(
+        "named-agent-resume-daemon", "Resume daemon failed: tmux crashed", route, about="", detach=Path.home() / ".local/state/nn-agents/named-agent-alerts.log"
+    )
+    assert calls[0] == expected
     assert calls[1][0] == "osascript" and "tmux crashed" in calls[1]
 
     calls.clear()
-    linux_alerter = make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform="linux", err=err_buf)
+    linux_alerter = make_resume_daemon_alerter(route, run=fake_run, platform="linux", err=err_buf)
     linux_alerter("Resume daemon failed", "tmux crashed")
-    assert len(calls) == 1 and calls[0][0] == "/bin/nn-gdocs"
+    assert calls == [expected]
 
 
 def test_config_validation_reader_errors_top_level_exception_and_cli_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
