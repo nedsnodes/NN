@@ -333,6 +333,7 @@ class _SubprocessExecutor:
 
     base_dir: Path | None = None
     _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
+    _base_costs: dict[str, float] = field(default_factory=dict)  # by claude base session ID
 
     def __call__(
         self,
@@ -350,7 +351,7 @@ class _SubprocessExecutor:
 
         if variant.harness == "agy":
             prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
-            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}.stream.jsonl", started_at)
+            return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
             return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
         if variant.harness == "codex":
@@ -398,6 +399,7 @@ class _SubprocessExecutor:
                     if base_out.status != "ok" or not base_out.session_id:
                         return base_out
                     self._base_sessions[key] = base_out.session_id
+                    self._base_costs[base_out.session_id] = base_out.cost_usd or 0.0
                 parent_sid = self._base_sessions[key]
                 cmd.extend(["--resume", parent_sid, "--fork-session"])
             else:
@@ -483,7 +485,10 @@ class _SubprocessExecutor:
                 window=None,
                 source_log=str(log_path) if log_path else "claude-cli-json",
             )
-        cost = payload.get("total_cost_usd")
+        cost = _claude_cost(payload)
+        base_cost = self._base_costs.get(parent_sid or "", 0.0)
+        if cost is not None and cost >= base_cost:
+            cost -= base_cost  # claude's cost for a fork includes its base session's
         return ExecutionOutcome(
             status="error" if error else "ok",
             error=error,
@@ -491,7 +496,7 @@ class _SubprocessExecutor:
             wall_s=wall_s,
             log_path=log_path,
             response_text=str(payload.get("result", "")),
-            cost_usd=float(cost) if isinstance(cost, int | float) else None,
+            cost_usd=cost,
             session_id=sid if isinstance(sid, str) else None,
             parent_session_id=parent_sid,
             fallback_reading=fallback,
@@ -532,15 +537,14 @@ class _SubprocessExecutor:
         payload, error = _read_claude_answer(proc)
         sid = payload.get("session_id") if payload else None
         if error or not isinstance(sid, str) or not sid:
-            cost = payload.get("total_cost_usd") if payload else None
             return ExecutionOutcome(
                 status="error",
                 started_at=started_at,
                 wall_s=wall_s,
                 error=error or "claude base prime returned no session_id",
-                cost_usd=float(cost) if isinstance(cost, int | float) else None,
+                cost_usd=_claude_cost(payload) if payload else None,
             )
-        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid)
+        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid, cost_usd=_claude_cost(payload))
 
     def _run_codex_subprocess(
         self,
@@ -664,6 +668,11 @@ class _SubprocessExecutor:
         )
 
 
+def _claude_cost(payload: dict) -> float | None:
+    cost = payload.get("total_cost_usd")
+    return float(cost) if isinstance(cost, int | float) else None
+
+
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
     """Return claude's JSON answer and its error; a failed run can have both, and then the answer still holds its cost."""
     exit_error = (proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
@@ -674,7 +683,7 @@ def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | 
     if not isinstance(payload, dict):
         return None, f"bad claude JSON: expected an object, got {type(payload).__name__}"
     if payload.get("is_error"):
-        reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or payload.get("subtype") or "no reason given"
+        reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or proc.stderr.strip() or payload.get("subtype") or "no reason given"
         return payload, f"claude reported an error: {reason}"[:400]
     return payload, exit_error if proc.returncode != 0 else None
 
