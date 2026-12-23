@@ -18,6 +18,9 @@ reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
+After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to check its
+handoff doc against that file (named_agent_session_dialog.py).
+
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
 command line or in tmux's environment. The inner run uses the same Python as
@@ -39,6 +42,7 @@ tmux command it would run, and writes and starts nothing. Its plan names the wor
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -61,6 +65,7 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     prepare_named_agent_github_app,
     read_named_agent_github_app_identity,
 )
+from nn.agent_systems.named_agents.named_agent_session_dialog import write_previous_dialog_and_build_prompt
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
@@ -112,6 +117,9 @@ class NamedAgentStartPaths:
     def session_record(self, name: str) -> Path:
         return self.state_folder / f"{name}-session.json"
 
+    def previous_dialog(self, name: str) -> Path:
+        return self.state_folder / f"{name}-previous-dialog.md"
+
 
 class NamedAgentStartError(Exception):
     """A launch input is missing or unusable, or tmux failed; the message says which and what to do."""
@@ -148,9 +156,9 @@ def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
         raise NamedAgentStartError(str(error)) from error
 
 
-def build_named_agent_first_prompt(name: str) -> str:
+def build_named_agent_first_prompt(name: str, previous_dialog_prompt: str | None = None) -> str:
     opening, provenance = read_named_agent_first_prompt_lines(name)
-    return f"{opening}\n\n{provenance}"
+    return "\n\n".join(filter(None, [opening, previous_dialog_prompt, provenance]))
 
 
 def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None, session: SessionPlan | None = None) -> list[str]:
@@ -218,10 +226,12 @@ def start_named_agent(
     *,
     dry_run: bool = False,
     fresh: bool = False,
+    previous_transcript: Path | None = None,
 ) -> NamedAgentStartResult:
     """Check the inputs, set the worktree's git author, write the Claude Code presets, move the worktree to main, and start NAME's tmux session.
 
-    If NAME's last session crashed, resume it and leave the worktree alone, unless fresh.
+    If NAME's last session crashed, resume it and leave the worktree alone, unless fresh. After a hand-off,
+    previous_transcript is the transcript of the session that handed off.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
@@ -263,6 +273,8 @@ def start_named_agent(
             git_author_written=git_author_written,
         ) from error
     session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh)
+    if previous_transcript and not session.is_resume:  # a resumed session has its own conversation
+        session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     worktree_refreshed = False
     warnings: list[str] = []
@@ -341,6 +353,8 @@ def exec_named_agent_claude(
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
     opening, provenance = read_named_agent_first_prompt_lines(name)
+    previous_transcript = session.previous_transcript if session else None
+    previous_dialog_prompt = write_previous_dialog_and_build_prompt(previous_transcript, paths.previous_dialog(name)) if previous_transcript else None
     first_prompt = build_named_agent_start_context_or_none(
         name,
         account,
@@ -352,7 +366,8 @@ def exec_named_agent_claude(
         run=run,
         is_resume=session is not None and session.is_resume,
         crashed_transcript=session.crashed_transcript if session else None,
-    )
+        previous_dialog_prompt=previous_dialog_prompt,
+    ) or build_named_agent_first_prompt(name, previous_dialog_prompt)
     command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
     execvpe(command[0], command, child_environment)
 
@@ -390,6 +405,7 @@ def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
     which.add_argument("--session-id")
     which.add_argument("--resume")
     parser.add_argument("--crashed-transcript", type=Path)
+    parser.add_argument("--previous-transcript", type=Path)
     return parser
 
 
@@ -422,7 +438,12 @@ def main(
     paths = paths or NamedAgentStartPaths()
     if arguments and arguments[0] == NAMED_AGENT_START_INSIDE_TMUX_FLAG:
         inside = build_named_agent_start_inside_tmux_parser().parse_args(arguments[1:])
-        session = SessionPlan(inside.resume or inside.session_id, is_resume=inside.resume is not None, crashed_transcript=inside.crashed_transcript)
+        session = SessionPlan(
+            inside.resume or inside.session_id,
+            is_resume=inside.resume is not None,
+            crashed_transcript=inside.crashed_transcript,
+            previous_transcript=inside.previous_transcript,
+        )
         exec_named_agent_claude(inside.name, inside.account, paths, session=session)
         return 0
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
