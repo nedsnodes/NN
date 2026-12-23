@@ -145,7 +145,9 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     assert code == 2 and output["output_state"] == "error" and world.commands == []
 
 
-@pytest.mark.parametrize("name", ["tools_manager", "information_architecture_manager", "code_review_manager_2", "nn-leader"])
+@pytest.mark.parametrize(
+    "name", ["tools_manager", "information_architecture_manager", "code_review_manager_2", "documentation_expert", "tools_expert_2", "nn-leader"]
+)
 def test_system_agent_names_are_accepted(name):
     check_named_agent_name(name, trial=False)
 

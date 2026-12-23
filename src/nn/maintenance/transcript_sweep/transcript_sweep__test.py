@@ -436,6 +436,7 @@ def test_label_transcript_named_agent_and_subagent(tmp_path):
     root = tmp_path / "projects"
     assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools_manager"
     assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-code-review-manager-2" / "s.jsonl") == "ned-box:code_review_manager_2"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-nn-leader-docs-expert" / "s.jsonl") == "ned-box:nn-leader-docs-expert"
     sub = root / "-Users-el-NN-worktrees-nn-leader" / "s" / "subagents" / "agent-abcdef1234.jsonl"
     assert label_transcript("mac", root, sub) == "mac:nn-leader subagent abcdef12"
     assert label_transcript("mac", root, root / "-Users-el-NN" / "s.jsonl") == "mac:NN"
