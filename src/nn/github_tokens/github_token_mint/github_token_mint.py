@@ -154,7 +154,7 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
         raise GitHubTokenMintError("openssl isn't on PATH, and minting signs the App's JWT with it. Install openssl, then run it again.") from None
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GitHubTokenMintError(
-            f"openssl failed to run ({type(error).__name__}) while signing {app.slug}'s JWT. Run it again once; if it fails the same way, tell tools-manager."
+            f"openssl failed to run ({type(error).__name__}) while signing {app.slug}'s JWT. Run it again once; if it fails the same way, tell tools_manager."
         ) from None
     if completed.returncode != 0 or not completed.stdout:
         detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
@@ -204,14 +204,14 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         if status == 429 or status >= 500:
             raise GitHubUnavailableError(
                 f"GitHub answered HTTP {status} on {what} ({message}): rate-limited or unavailable. Wait a minute and run it again once; "
-                f"if it fails the same way, tell tools-manager."
+                f"if it fails the same way, tell tools_manager."
             ) from None
         if status == 403:
             raise GitHubTokenMintError(
                 f"GitHub answered HTTP {status} on {what} ({message}): rate-limited or refused. Wait a minute and run it again once; "
-                f"if it fails the same way, tell tools-manager."
+                f"if it fails the same way, tell tools_manager."
             ) from None
-        raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools-manager, with this message.") from None
+        raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         reason = getattr(error, "reason", None) or type(error).__name__
         raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
@@ -220,7 +220,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict):
-        raise GitHubTokenMintError(f"GitHub's answer to {what} wasn't a JSON object. Run it again once; if it fails the same way, tell tools-manager.")
+        raise GitHubTokenMintError(f"GitHub's answer to {what} wasn't a JSON object. Run it again once; if it fails the same way, tell tools_manager.")
     return parsed
 
 
@@ -255,7 +255,7 @@ def mint_github_token(
     installation_id = installation.get("id")
     if not isinstance(installation_id, int) or isinstance(installation_id, bool):
         raise GitHubTokenMintError(
-            f"GitHub's installation answer for App {role} had no numeric id. Run it again once; if it fails the same way, tell tools-manager."
+            f"GitHub's installation answer for App {role} had no numeric id. Run it again once; if it fails the same way, tell tools_manager."
         )
     request_body: dict[str, Any] = {}
     if repositories:
@@ -266,7 +266,7 @@ def mint_github_token(
     token = answer.get("token")
     if not isinstance(token, str) or not token:
         raise GitHubTokenMintError(
-            f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools-manager."
+            f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools_manager."
         )
     granted_repositories = answer.get("repositories")
     return GitHubToken(
@@ -456,11 +456,11 @@ def run_github_token_mint_cli(
                 f"couldn't start {command[0]!r} ({error.strerror or type(error).__name__}); the token was minted but nothing ran with it. "
                 f"Check the command name and PATH, then run it again."
             ) from None
-        raise GitHubTokenMintError(f"{command[0]!r} returned instead of replacing this process; nothing is known to have run. Tell tools-manager.")
+        raise GitHubTokenMintError(f"{command[0]!r} returned instead of replacing this process; nothing is known to have run. Tell tools_manager.")
     except GitHubTokenMintError as error:
         message = str(error)
     except Exception as error:  # noqa: BLE001 (the one top-level catch every NN tool has)
-        message = f"unexpected {type(error).__name__} while minting {args.role}'s token. Tell tools-manager, with this message."
+        message = f"unexpected {type(error).__name__} while minting {args.role}'s token. Tell tools_manager, with this message."
     sys.stderr.write(f"{GITHUB_TOKEN_MINT_TOOL_NAME}: {message}\n")
     result["reasons"].append(message)
     print_github_token_mint_result(result)

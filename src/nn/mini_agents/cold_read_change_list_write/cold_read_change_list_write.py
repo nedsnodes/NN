@@ -64,7 +64,7 @@ COLD_READ_READERS = {
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__prompt.md",
 }
 # --zero-context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
-# so a change to a reader's prompt needs the same change to its zero-context prompt (prose-review-manager owns both).
+# so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_manager owns both).
 COLD_READ_ZERO_CONTEXT_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__zero_context__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
@@ -314,7 +314,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         if findings is None:
             why = "; ".join(record.get("reasons") or []) or "its answer has no findings list"
             reasons.append(
-                f"the {reader} reader failed ({record.get('output_state')}): {why}. Run the tool again once; if it fails the same way, report it to prose-review-manager."
+                f"the {reader} reader failed ({record.get('output_state')}): {why}. Run the tool again once; if it fails the same way, report it to prose_review_manager."
             )
         else:
             findings_by_reader[reader] = findings

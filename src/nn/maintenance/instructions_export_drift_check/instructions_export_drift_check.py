@@ -33,7 +33,7 @@ plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
 With --post-new (the daily timer) it posts each finding not seen in the last 7 days, and not fixed by --apply, to
-maintenance-manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance-manager/; a failed post
+maintenance_manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance_manager/; a failed post
 is retried by the next run.
 
 With --apply it rewrites each drifted or escaped copy on the machine it runs on (atomically, keeping the old file as
@@ -82,7 +82,7 @@ INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
 TITLE_LABEL_SEPARATOR = " — "
 COPY_SUFFIX = "__instructions.md"
 SENDER = "instructions-drift-check"
-RECIPIENT = "maintenance-manager"
+RECIPIENT = "maintenance_manager"
 SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
 NN_GDOCS_TIMEOUT_S = 120
 
@@ -173,7 +173,7 @@ class DriftPaths:
 
     @property
     def seen_file(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance-manager" / "instructions-drift-seen.json"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "instructions-drift-seen.json"
 
 
 def agent_name_from_title(title: str) -> str:
@@ -443,7 +443,7 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 def post_new_findings(result: dict[str, Any], paths: DriftPaths, docs_account: str, run: Runner, now: datetime) -> list[str]:
     """Post findings not seen within SEEN_KEEP (and not fixed by --apply), and the check's own errors, to
-    maintenance-manager; return their keys."""
+    maintenance_manager; return their keys."""
     seen = read_seen(paths.seen_file, now)
     findings = result["findings"]
     keyed = [(finding_key(finding), reason) for finding, reason in zip(findings, result["reasons"], strict=False) if finding.get("file") not in result["fixed"]]
@@ -481,7 +481,7 @@ def run_instructions_export_drift_check_cli(
     )
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped copies on this machine from their docs (never another machine's)")
-    parser.add_argument("--post-new", action="store_true", help="post findings not posted in the last 7 days to maintenance-manager (the daily timer)")
+    parser.add_argument("--post-new", action="store_true", help="post findings not posted in the last 7 days to maintenance_manager (the daily timer)")
     args = parser.parse_args(argv)
     host = hostname().split(".")[0].lower()
     machine = find_local_machine(host, platform())

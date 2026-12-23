@@ -20,7 +20,7 @@ from nn.documentation_expert.documentation_expert_shared import (
     verify_citation,
 )
 
-RUNBOOK = "# NN Tool Writing\n\nOwner: tools-manager\n\n## 3. Output and Exit Codes\n\nNo tool uses a code above 2.\n"
+RUNBOOK = "# NN Tool Writing\n\nOwner: tools_manager\n\n## 3. Output and Exit Codes\n\nNo tool uses a code above 2.\n"
 GLOSSARY = "# NN Glossary\n\n## Terms\n\nA \\_\\_hld is a design page.\n"
 
 
@@ -460,7 +460,7 @@ def test_ask_not_in_docs_exits_1(paths, capsys):
     capsys.readouterr()
     assert ask(paths, run, "q") == 1
     output = last_json(capsys)
-    assert output["output_state"] == "not_in_docs" and "ask documentation-manager to add it" in output["reasons"][0]
+    assert output["output_state"] == "not_in_docs" and "ask documentation_manager to add it" in output["reasons"][0]
 
 
 def test_ask_records_a_docs_conflict_once(paths, capsys):

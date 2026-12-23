@@ -25,8 +25,8 @@ def paths(tmp_path):
         claude_projects=tmp_path / "projects",
         forks_folder=tmp_path / "forks",
     )
-    (paths.worktrees_folder / "tools-manager").mkdir(parents=True)
-    source = paths.project_dir(paths.worktrees_folder / "tools-manager")
+    (paths.worktrees_folder / "tools_manager").mkdir(parents=True)
+    source = paths.project_dir(paths.worktrees_folder / "tools_manager")
     source.mkdir(parents=True)
     (source / f"{SOURCE_ID}.jsonl").write_text("\n".join(json.dumps(line) for line in TRANSCRIPT_LINES) + "\nnot json\n")
     return paths
@@ -62,7 +62,7 @@ class FakeRun:
 
 
 def run_main(capsys, paths, run, *extra):
-    code = main(["--agent", "tools-manager", "--prompt", "Do X.", "--label", "fork-a", *extra], paths, run=run, now=lambda: datetime(2026, 12, 8))
+    code = main(["--agent", "tools_manager", "--prompt", "Do X.", "--label", "fork-a", *extra], paths, run=run, now=lambda: datetime(2026, 12, 8))
     output = json.loads(capsys.readouterr().out)
     assert code == {"forked": 0, "fork_failed": 1}.get(output["output_state"], 2)
     return code, output
@@ -151,13 +151,13 @@ def test_unexpected_exception_is_an_error_exit_2(paths, capsys):
 
 
 def test_blank_prompt_is_an_error(paths, capsys):
-    code = main(["--agent", "tools-manager", "--prompt", " "], paths, run=FakeRun())
+    code = main(["--agent", "tools_manager", "--prompt", " "], paths, run=FakeRun())
     assert code == 2 and "the prompt is blank" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
 def test_prompt_dash_reads_stdin(paths, capsys):
     run = FakeRun()
-    code = main(["--agent", "tools-manager", "--prompt", "-", "--label", "fork-a"], paths, run=run, stdin=lambda: "From stdin.")
+    code = main(["--agent", "tools_manager", "--prompt", "-", "--label", "fork-a"], paths, run=run, stdin=lambda: "From stdin.")
     capsys.readouterr()
     assert code == 0 and run.claude_options["input"] == "From stdin."
 
@@ -182,7 +182,7 @@ def test_source_commit_falls_back_to_origin_main(paths, capsys, tmp_path, case):
         other.write_text("")
         arguments = ["--transcript", str(other)]
     else:
-        arguments = ["--agent", "tools-manager"]
+        arguments = ["--agent", "tools_manager"]
         original = run.__call__
         run = lambda command, **options: subprocess.CompletedProcess(command, 128, "", "") if "rev-parse" in command else original(command, **options)
     code = main([*arguments, "--prompt", "x", "--label", "fork-a", "--dry-run"], paths, run=run)
@@ -216,7 +216,7 @@ def test_claude_printing_non_json_is_fork_failed_with_its_output(paths, capsys):
 
 def test_a_prompt_starting_with_a_dash_goes_to_claude_on_stdin_not_as_an_option(paths, capsys):
     run = FakeRun()
-    code = main(["--agent", "tools-manager", "--prompt=--help me", "--label", "fork-a"], paths, run=run)
+    code = main(["--agent", "tools_manager", "--prompt=--help me", "--label", "fork-a"], paths, run=run)
     capsys.readouterr()
     assert code == 0 and run.claude_options["input"] == "--help me"
     assert "--help me" not in next(c for c in run.commands if c[0] == "claude")
@@ -231,7 +231,7 @@ def test_structured_output_is_passed_through(paths, capsys):
 def test_default_labels_differ_within_the_same_second(paths, capsys):
     labels = []
     for _ in range(2):
-        main(["--agent", "tools-manager", "--prompt", "x", "--dry-run"], paths, run=FakeRun(), now=lambda: datetime(2026, 12, 8))
+        main(["--agent", "tools_manager", "--prompt", "x", "--dry-run"], paths, run=FakeRun(), now=lambda: datetime(2026, 12, 8))
         labels.append(json.loads(capsys.readouterr().out)["fork_worktree"])
     assert labels[0] != labels[1]
 
@@ -249,7 +249,7 @@ def test_cwd_runs_in_that_folder_without_git_and_copies_the_transcript_once(path
 
 
 def test_cwd_that_is_the_source_folder_needs_no_copy(paths, capsys):
-    source_folder = paths.worktrees_folder / "tools-manager"
+    source_folder = paths.worktrees_folder / "tools_manager"
     code, _ = run_main(capsys, paths, FakeRun(), "--cwd", str(source_folder))
     assert code == 0 and len(list(paths.project_dir(source_folder.resolve()).iterdir())) == 1
 
@@ -299,7 +299,7 @@ def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
 
 
 def test_forked_output_has_the_forks_own_usage(paths, capsys):
-    source = paths.project_dir(paths.worktrees_folder / "tools-manager") / f"{SOURCE_ID}.jsonl"
+    source = paths.project_dir(paths.worktrees_folder / "tools_manager") / f"{SOURCE_ID}.jsonl"
     write_transcript(source, [response("old", input_tokens=1)])
     write_transcript(paths.project_dir(paths.forks_folder / "fork-a") / "FORK-ID.jsonl", [response("old", input_tokens=1), response("new", output_tokens=3)])
     code, output = run_main(capsys, paths, FakeRun())
@@ -315,4 +315,4 @@ def test_missing_fork_transcript_is_a_warning_not_a_failure(paths, capsys):
 
 def test_project_dir_replaces_underscores_as_claude_code_does(tmp_path):
     paths = AgentSessionForkPaths(claude_projects=tmp_path)
-    assert paths.project_dir(Path("/home/a.b/NN-worktrees/tools_agent")) == tmp_path / "-home-a-b-NN-worktrees-tools-agent"
+    assert paths.project_dir(Path("/home/a.b/NN-worktrees/tools_manager")) == tmp_path / "-home-a-b-NN-worktrees-tools-manager"

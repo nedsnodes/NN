@@ -23,10 +23,10 @@ FIXTURE_TEXT = (
     "How to read and edit the table.\n\n"
     '#blocked-by: the IDs of the tasks this one waits on, comma-separated, or "none".\n\n'
     + HEADER
-    + "| create-test-systems-manager | Create test-systems-manager on ned-box | nn-leader | $agent_task_researched | none | about 8 | about 0.5 | Run it |\n"
+    + "| create-test-systems-manager | Create test_systems_manager on ned-box | nn-leader | $agent_task_researched | none | about 8 | about 0.5 | Run it |\n"
     "| named-agent-create-tool | Build create_named_agent | nn-leader | $agent_task_proposed | create-test-systems-manager | about 3 | about 0.4 | List steps |\n"
-    "| lifecycle-batch-suite | Run the lifecycle batch suite | test-systems-manager | $agent_task_priced | create-test-systems-manager | about 5 | about 1 | Research |\n"
-    "| scratchpad-watch-monitor-fix | Fix the watcher | test-systems-manager | $agent_task_proposed | none | about 4 | about 0.1 | Price it |\n"
+    "| lifecycle-batch-suite | Run the lifecycle batch suite | test_systems_manager | $agent_task_priced | create-test-systems-manager | about 5 | about 1 | Research |\n"
+    "| scratchpad-watch-monitor-fix | Fix the watcher | test_systems_manager | $agent_task_proposed | none | about 4 | about 0.1 | Price it |\n"
     "| resume-daemon-follow-ups | Land [the follow-ups](https://github.com/example/pull/1) | agy | $agent_task_tested | none | 2 | 0.2 | Merge |\n"
     "| meta-tools-gdocs-pilot | Pilot meta-tools | nn-leader | $agent_task_priced | none | about 6 | about 1 | Research |\n"
     "| old-done | Done already | nn-leader | $agent_task_done | none | 1 | 1 | — |\n"
@@ -159,7 +159,7 @@ def test_find_any_owner_sorts_by_ratio_and_skips_blocked_and_closed():
 
 
 def test_find_resolves_blockers_across_owners_before_filtering():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT), owner="test-systems-manager")
+    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT), owner="test_systems_manager")
     assert [t["id"] for t in result.tasks] == ["scratchpad-watch-monitor-fix"]
 
 

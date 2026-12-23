@@ -1,8 +1,8 @@
-"""Run transcript_sweep for the hourly timer: log each run, and hand new judge-worthy flags to maintenance-manager.
+"""Run transcript_sweep for the hourly timer: log each run, and hand new judge-worthy flags to maintenance_manager.
 
 Each run sweeps the last 65 minutes (5 minutes of overlap, so a late timer misses nothing) and appends one line to
-~/.local/state/nn-agents/maintenance-manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
-reported twice. When a hard_stop or denial flag is new, it posts one scratchpad entry to maintenance-manager, which
+~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
+reported twice. When a hard_stop or denial flag is new, it posts one scratchpad entry to maintenance_manager, which
 judges the window with Fable (NN Maintenance__hld §3). It also posts, to agy and nn-leader, any open NN or nn-gdocs PR
 whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
 failed stays unseen, so the next run retries.
@@ -26,7 +26,7 @@ from nn.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, defaul
 
 _TOOL_NAME = "transcript_sweep_timer_run"
 SENDER = "transcript-sweep"
-RECIPIENT = "maintenance-manager"
+RECIPIENT = "maintenance_manager"
 WINDOW_MINUTES = 65
 SEEN_KEEP = timedelta(hours=3)  # longer than the window, so overlapping runs never report a flag again
 MAX_FLAGS_POSTED = 10
@@ -45,7 +45,7 @@ class TimerPaths:
 
     @property
     def state_folder(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance-manager"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager"
 
     @property
     def runs_log(self) -> Path:
@@ -220,7 +220,7 @@ def run_transcript_sweep_timer_cli(
         prog="uv run python -m nn.maintenance.transcript_sweep_timer_run",
         description=(
             "Sweep the last 65 minutes of NN transcripts, log the run, and post any new hard-stop or denial flags to "
-            "maintenance-manager, and any PR stuck 30+ minutes without review to agy and nn-leader, on the scratchpad. "
+            "maintenance_manager, and any PR stuck 30+ minutes without review to agy and nn-leader, on the scratchpad. "
             "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."
         ),

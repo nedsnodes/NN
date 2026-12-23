@@ -174,56 +174,56 @@ def test_parse_scratchpad_addressed_entries_handles_arrows_prefixes_and_ignores_
     text = (
         "[2026-12-08 15:00 PST — agy] Unaddressed note should be ignored.\n"
         "Per [2026-12-08 15:01 PST — agy → nn-leader], quoted mid-line header ignored.\n"
-        "[2026-12-08 15:02 PST — agy → nn-leader, code-review-manager] Please check.\n"
+        "[2026-12-08 15:02 PST — agy → nn-leader, code_review_manager] Please check.\n"
         "## [2026-12-08 15:03 PST — nn-leader -> docs-manager] Heading-prefixed entry.\n"
         "[+SUGGESTED_INS:[2026-12-08 15:04 PST — claude → agy] Suggested entry.\n"
     )
     entries = parse_scratchpad_addressed_entries(text)
     assert [(e.sender, e.recipients) for e in entries] == [
-        ("agy", ("nn-leader", "code-review-manager")),
+        ("agy", ("nn-leader", "code_review_manager")),
         ("nn-leader", ("docs-manager",)),
         ("claude", ("agy",)),
     ]
 
 
 def test_park_race_keeps_pending_and_wakes_if_absent_or_pops_if_live(tmp_path: Path) -> None:
-    agents = ["nn-leader", "code-review-manager", "docs-manager", "tools-manager"]
+    agents = ["nn-leader", "code_review_manager", "docs-manager", "tools_manager"]
     cfg = _make_config(agents, max_live=5)
     paths = _make_start_paths(tmp_path, agents)
-    # docs-manager-park & tools-manager-park are actively parking; nn-leader is live.
-    tmux = _FakeTmuxRunner(initial_sessions={"nn-leader", "docs-manager-park", "tools-manager-park"})
+    # docs-manager-park & tools_manager-park are actively parking; nn-leader is live.
+    tmux = _FakeTmuxRunner(initial_sessions={"nn-leader", "docs-manager-park", "tools_manager-park"})
     state_file = tmp_path / "state.json"
 
-    init = "[2026-12-08 15:00 PST — agy → code-review-manager] Historical entry before daemon started.\n"
+    init = "[2026-12-08 15:00 PST — agy → code_review_manager] Historical entry before daemon started.\n"
     step1 = (
         init
-        + "[2026-12-08 16:00 PST — code-review-manager → code-review-manager] Self-addressed must not wake.\n"
-        + "[2026-12-08 16:01 PST — code-review-manager-park → nn-leader] Park alert must not wake.\n"
-        + "[2026-12-08 16:01 PST — named-agent-resume-daemon → code-review-manager] Daemon alert must not wake.\n"
-        + "[2026-12-08 16:02 PST — agy → docs-manager, tools-manager] Late entries during park.\n"
-        + "[2026-12-08 16:03 PST — agy → nn-leader, code-review-manager] Real wake for parked code-review-manager.\n"
+        + "[2026-12-08 16:00 PST — code_review_manager → code_review_manager] Self-addressed must not wake.\n"
+        + "[2026-12-08 16:01 PST — code_review_manager-park → nn-leader] Park alert must not wake.\n"
+        + "[2026-12-08 16:01 PST — named-agent-resume-daemon → code_review_manager] Daemon alert must not wake.\n"
+        + "[2026-12-08 16:02 PST — agy → docs-manager, tools_manager] Late entries during park.\n"
+        + "[2026-12-08 16:03 PST — agy → nn-leader, code_review_manager] Real wake for parked code_review_manager.\n"
     )
 
     def on_step(step: int, fake_tmux: _FakeTmuxRunner) -> None:
         if step == 2:
             # Both -park helpers finish:
             # - docs-manager missed the late entry and is NOT running -> daemon must wake it!
-            # - tools-manager's park helper caught the entry and started tools-manager -> daemon must NOT double-start!
+            # - tools_manager's park helper caught the entry and started tools_manager -> daemon must NOT double-start!
             fake_tmux.sessions.discard("docs-manager-park")
-            fake_tmux.sessions.discard("tools-manager-park")
-            fake_tmux.sessions.add("tools-manager")
+            fake_tmux.sessions.discard("tools_manager-park")
+            fake_tmux.sessions.add("tools_manager")
 
     rc, events, _ = _drive_daemon([init, step1, step1], config=cfg, paths=paths, tmux=tmux, on_step=on_step, state_file=state_file)
     assert rc == 0
-    assert tmux.started_order == ["code-review-manager", "docs-manager"]
+    assert tmux.started_order == ["code_review_manager", "docs-manager"]
     kinds = [(e["kind"], e["agent"], e.get("reason")) for e in events]
     assert kinds == [
         ("deferred", "docs-manager", "parking_in_progress"),
-        ("deferred", "tools-manager", "parking_in_progress"),
-        ("woke", "code-review-manager", None),
+        ("deferred", "tools_manager", "parking_in_progress"),
+        ("woke", "code_review_manager", None),
         ("woke", "docs-manager", None),
     ]
-    # Persisted state cleared tools-manager pending wake when it came up live.
+    # Persisted state cleared tools_manager pending wake when it came up live.
     saved = json.loads(state_file.read_text(encoding="utf-8"))
     assert saved["pending_wakes"] == {}
 
@@ -837,13 +837,13 @@ def _mac_config(agents: list[str], mac_agents: tuple[str, ...]) -> ResumeDaemonC
 
 
 MAC_INIT = "[2026-12-10 17:00 PST — nn-leader → agy] Historical entry.\n"
-MAC_STEP = MAC_INIT + "[2026-12-10 17:10 PST — agent-ops-manager → agy, nn-leader, tools-manager] Real entry.\n"
+MAC_STEP = MAC_INIT + "[2026-12-10 17:10 PST — agent_systems_manager → agy, nn-leader, tools_manager] Real entry.\n"
 
 
 def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = tmp_path / "nn-agents.json"
     monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", cfg_path)
-    base = {"scratchpad_id": "DOC", "agents": {"tools-manager": {"github_account": "nn-claude"}}}
+    base = {"scratchpad_id": "DOC", "agents": {"tools_manager": {"github_account": "nn-claude"}}}
     cfg_path.write_text(json.dumps({**base, "mac_agents": ["agy", "nn-leader"]}), encoding="utf-8")
     assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ("agy", "nn-leader")
     cfg_path.write_text(json.dumps(base), encoding="utf-8")
@@ -874,7 +874,7 @@ def test_an_agent_in_both_agents_and_mac_agents_is_refused(tmp_path: Path, monke
 def test_mac_agents_are_refused_in_any_config_but_the_default_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", tmp_path / "nn-agents.json")
     other = tmp_path / "nn-agents__test.json"
-    base = {"scratchpad_id": "DOC", "agents": {"tools-manager": {"github_account": "nn-claude"}}}
+    base = {"scratchpad_id": "DOC", "agents": {"tools_manager": {"github_account": "nn-claude"}}}
     other.write_text(json.dumps({**base, "mac_agents": ["agy"]}), encoding="utf-8")
     with pytest.raises(NamedAgentResumeDaemonError, match="allowed only in"):
         load_named_agent_resume_daemon_config(other)
@@ -883,21 +883,21 @@ def test_mac_agents_are_refused_in_any_config_but_the_default_one(tmp_path: Path
 
 
 def test_an_entry_naming_mac_agents_wakes_each_over_ssh_and_starts_no_tmux_session_for_them(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     tmux = _FakeTmuxRunner()
     woken: list[str] = []
     rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=tmux, wake_mac=woken.append, state_file=tmp_path / "s.json")
     assert rc == 0
     assert sorted(woken) == ["agy", "nn-leader"]
-    assert tmux.started_order == ["tools-manager"]
-    assert sorted((e["agent"], e.get("machine")) for e in events if e["kind"] == "woke") == [("agy", "mac"), ("nn-leader", "mac"), ("tools-manager", None)]
+    assert tmux.started_order == ["tools_manager"]
+    assert sorted((e["agent"], e.get("machine")) for e in events if e["kind"] == "woke") == [("agy", "mac"), ("nn-leader", "mac"), ("tools_manager", None)]
     assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["pending_wakes"] == {}
 
 
 def test_an_unreachable_mac_keeps_the_wake_pending_alerts_once_and_retries_after_the_wait(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     calls: list[str] = []
 
     def wake_mac(name: str) -> None:
@@ -918,8 +918,8 @@ def test_an_unreachable_mac_keeps_the_wake_pending_alerts_once_and_retries_after
 
 
 def test_each_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     calls: list[str] = []
 
     def wake_mac(name: str) -> None:
@@ -940,8 +940,8 @@ def test_each_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> Non
 
 
 def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     calls: list[str] = []
     rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=calls.append, dry_run=True)
     assert rc == 0
@@ -991,8 +991,8 @@ def test_wake_mac_agent_over_ssh_that_cannot_run_is_a_retryable_error(failure: E
 
 
 def test_a_pending_mac_wake_saved_by_one_daemon_is_retried_by_the_next(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     state_file = tmp_path / "s.json"
 
     def unreachable(name: str) -> None:
@@ -1012,8 +1012,8 @@ def test_a_pending_mac_wake_saved_by_one_daemon_is_retried_by_the_next(tmp_path:
 
 
 def test_an_outage_alerts_once_for_all_mac_agents_and_retries_only_after_the_wait(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     wait = mod.MAC_AGENT_WAKE_RETRY_S
     # One tick per time: seed, first try (both fail), too soon, second try (both fail again), Mac back.
     times = [1000.0, 1030.0, 1100.0, 1030.0 + wait, 1030.0 + 2 * wait]
@@ -1046,8 +1046,8 @@ def test_an_outage_alerts_once_for_all_mac_agents_and_retries_only_after_the_wai
 
 
 def test_a_second_outage_after_the_mac_recovers_alerts_again(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     wait = mod.MAC_AGENT_WAKE_RETRY_S
     second = MAC_STEP + "[2026-12-10 17:20 PST — nn-leader → agy] After the Mac came back.\n"
     # Ticks: seed, fail (alert), retry fails silently, retry wakes, a new entry fails (alert again).
@@ -1069,11 +1069,11 @@ def test_a_second_outage_after_the_mac_recovers_alerts_again(tmp_path: Path) -> 
 
 
 def test_park_and_daemon_alerts_naming_a_mac_agent_wake_no_one(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy", "nn-leader"))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = _mac_config(["tools_manager"], ("agy", "nn-leader"))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     alerts_only = (
         MAC_INIT
-        + "[2026-12-10 17:12 PST — tools-manager-park → nn-leader, agy] Hand-off failed.\n"
+        + "[2026-12-10 17:12 PST — tools_manager-park → nn-leader, agy] Hand-off failed.\n"
         + f"[2026-12-10 17:13 PST — {mod.DAEMON_ALERT_SENDER} → nn-leader] Resume daemon failed to wake agy on the Mac.\n"
     )
     woken: list[str] = []
@@ -1089,16 +1089,16 @@ class _BrokenTmux(_FakeTmuxRunner):
 
 
 def test_a_broken_tmux_does_not_hold_up_a_wake_on_the_mac(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools-manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
-    both = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → agy, tools-manager] For both.\n"
+    cfg = _mac_config(["tools_manager"], ("agy",))
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
+    both = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → agy, tools_manager] For both.\n"
     state_file = tmp_path / "s.json"
     woken: list[str] = []
     _rc, events, _ = _drive_daemon([MAC_INIT, both], config=cfg, paths=paths, tmux=_BrokenTmux(), wake_mac=woken.append, state_file=state_file)
     assert woken == ["agy"]
     assert [(e["kind"], e["agent"]) for e in events if e.get("machine") == "mac"] == [("woke", "agy")]
-    assert not [e for e in events if e.get("kind") == "woke" and e.get("agent") == "tools-manager"]
-    assert list(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]) == ["tools-manager"]
+    assert not [e for e in events if e.get("kind") == "woke" and e.get("agent") == "tools_manager"]
+    assert list(json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"]) == ["tools_manager"]
 
 
 def test_the_alert_carries_mac_agent_wakes_json_reasons_over_its_stderr() -> None:
@@ -1164,10 +1164,10 @@ def _codex_config(agents: list[str]) -> ResumeDaemonConfig:
 
 
 def test_an_entry_to_codex_runs_its_review_and_posts_the_result_to_the_sender(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
-    tmux = _FakeTmuxRunner({"agent-ops-manager"})
-    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
-    asked = base + "\n[2026-12-11 12:01 PST — agent-ops-manager → codex] please review PR 151"
+    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
+    tmux = _FakeTmuxRunner({"agent_systems_manager"})
+    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
+    asked = base + "\n[2026-12-11 12:01 PST — agent_systems_manager → codex] please review PR 151"
     commands: list[list[str]] = []
     processes: list[_FakeCodexReviewProcess] = []
     posts: list[tuple[str, str]] = []
@@ -1180,7 +1180,7 @@ def test_an_entry_to_codex_runs_its_review_and_posts_the_result_to_the_sender(tm
     state_file = tmp_path / "state.json"
     rc, events, _ = _drive_daemon(
         [base, asked, asked, asked],
-        config=_codex_config(["agent-ops-manager"]),
+        config=_codex_config(["agent_systems_manager"]),
         paths=paths,
         tmux=tmux,
         state_file=state_file,
@@ -1189,15 +1189,15 @@ def test_an_entry_to_codex_runs_its_review_and_posts_the_result_to_the_sender(tm
     )
     assert rc == 0
     assert commands == [["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "codex-review", "151", "--repo", "nedsnodes/NN"]]
-    assert [to for to, _ in posts] == ["agent-ops-manager"] and "approve. codex APPROVED the head. https://github.com/r/1" in posts[0][1]
+    assert [to for to, _ in posts] == ["agent_systems_manager"] and "approve. codex APPROVED the head. https://github.com/r/1" in posts[0][1]
     assert [e["kind"] for e in events if e["kind"].startswith("codex")] == ["codex_review_queued", "codex_review_started", "codex_review_done"]
     assert json.loads(state_file.read_text())["codex_reviews"] == []
 
 
 def test_a_queued_codex_review_survives_a_restart_and_a_running_one_is_stopped_at_exit(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
-    tmux = _FakeTmuxRunner({"agent-ops-manager"})
-    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
+    tmux = _FakeTmuxRunner({"agent_systems_manager"})
+    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
     asked = base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"
     processes: list[_FakeCodexReviewProcess] = []
 
@@ -1207,7 +1207,7 @@ def test_a_queued_codex_review_survives_a_restart_and_a_running_one_is_stopped_a
         return processes[-1]
 
     state_file = tmp_path / "state.json"
-    common = {"config": _codex_config(["agent-ops-manager"]), "paths": paths, "tmux": tmux, "state_file": state_file}
+    common = {"config": _codex_config(["agent_systems_manager"]), "paths": paths, "tmux": tmux, "state_file": state_file}
     _drive_daemon([base, asked, asked], post_codex_review=lambda *_: None, spawn_codex_review_process=spawn, **common)
     assert processes[0].killed
     saved = json.loads(state_file.read_text())["codex_reviews"]
@@ -1225,17 +1225,17 @@ def test_a_queued_codex_review_survives_a_restart_and_a_running_one_is_stopped_a
 
 
 def test_without_codex_review_an_entry_to_codex_does_nothing(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
-    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
+    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
 
     def spawn(*_args: Any) -> Any:
         raise AssertionError("no review should start")
 
     rc, events, _ = _drive_daemon(
         [base, base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"],
-        config=_make_config(["agent-ops-manager"]),
+        config=_make_config(["agent_systems_manager"]),
         paths=paths,
-        tmux=_FakeTmuxRunner({"agent-ops-manager"}),
+        tmux=_FakeTmuxRunner({"agent_systems_manager"}),
         spawn_codex_review_process=spawn,
     )
     assert rc == 0 and not [e for e in events if e["kind"].startswith("codex")]
@@ -1283,12 +1283,12 @@ def test_the_scratchpad_poster_posts_as_its_sender_and_raises_on_failure() -> No
 
 
 def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_startup(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent-ops-manager"])
-    base = "[2026-12-11 12:00 PST — nn-leader → agent-ops-manager] hello"
+    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
+    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
     asked = base + "\n[2026-12-11 12:01 PST — agy → codex] review PR 9"
     state_file = tmp_path / "state.json"
     state_file.write_text(
-        json.dumps({"version": 1, "scratchpad_id": "DOC_SCRATCHPAD", "seen_header_counts": {"[2026-12-11 12:00 PST — nn-leader → agent-ops-manager]": 1}})
+        json.dumps({"version": 1, "scratchpad_id": "DOC_SCRATCHPAD", "seen_header_counts": {"[2026-12-11 12:00 PST — nn-leader → agent_systems_manager]": 1}})
     )
     commands: list[list[str]] = []
     posts: list[tuple[str, str]] = []
@@ -1299,9 +1299,9 @@ def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_start
 
     _drive_daemon(
         [asked, asked, asked, asked],
-        config=_codex_config(["agent-ops-manager"]),
+        config=_codex_config(["agent_systems_manager"]),
         paths=paths,
-        tmux=_FakeTmuxRunner({"agent-ops-manager"}),
+        tmux=_FakeTmuxRunner({"agent_systems_manager"}),
         state_file=state_file,
         post_codex_review=lambda to, text: posts.append((to, text)),
         spawn_codex_review_process=spawn,
@@ -1312,17 +1312,17 @@ def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_start
 
 
 def test_mac_wakes_go_on_while_the_daily_cap_holds_tmux_starts(tmp_path: Path) -> None:
-    cfg = dataclasses.replace(_mac_config(["tools-manager"], ("agy",)), max_starts_per_day_total=1)
-    paths = _make_start_paths(tmp_path, ["tools-manager"])
+    cfg = dataclasses.replace(_mac_config(["tools_manager"], ("agy",)), max_starts_per_day_total=1)
+    paths = _make_start_paths(tmp_path, ["tools_manager"])
     tmux = _FakeTmuxRunner()
     woken: list[str] = []
     alerts: list[tuple[str, str]] = []
-    t1 = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → tools-manager] First.\n"
-    t2 = t1 + "[2026-12-10 17:11 PST — nn-leader → tools-manager] Second.\n"
+    t1 = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → tools_manager] First.\n"
+    t2 = t1 + "[2026-12-10 17:11 PST — nn-leader → tools_manager] Second.\n"
     t3 = t2 + "[2026-12-10 17:12 PST — nn-leader → agy] For the Mac.\n"
 
     def park(step: int, fake_tmux: _FakeTmuxRunner) -> None:
-        fake_tmux.sessions.discard("tools-manager")
+        fake_tmux.sessions.discard("tools_manager")
 
     rc, events, _ = _drive_daemon(
         [MAC_INIT, t1, t2, t3, t3],
@@ -1333,5 +1333,5 @@ def test_mac_wakes_go_on_while_the_daily_cap_holds_tmux_starts(tmp_path: Path) -
         wake_mac=woken.append,
         alerts=alerts,
     )
-    assert rc == 0 and tmux.started_order == ["tools-manager"] and woken == ["agy"]
-    assert [e["agent"] for e in events if e.get("reason") == "daily_cap_reached"] == ["tools-manager"] and len(alerts) == 1
+    assert rc == 0 and tmux.started_order == ["tools_manager"] and woken == ["agy"]
+    assert [e["agent"] for e in events if e.get("reason") == "daily_cap_reached"] == ["tools_manager"] and len(alerts) == 1

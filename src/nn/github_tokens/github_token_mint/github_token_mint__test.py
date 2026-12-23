@@ -209,7 +209,7 @@ JWT = "header.payload.SECRETjwtSIGNATURE"
     [
         (INSTALLATION_PATH, http_error(401, "bad credentials"), "rejected nn-tools's JWT .*HTTP 401: bad credentials.*date -u.*tell nn-leader"),
         (INSTALLATION_PATH, http_error(404), "isn't installed on the nedsnodes organization.*Only the user installs Apps"),
-        (ACCESS_TOKENS_PATH, http_error(404), "HTTP 404 on POST .*Tell tools-manager"),
+        (ACCESS_TOKENS_PATH, http_error(404), "HTTP 404 on POST .*Tell tools_manager"),
         (
             ACCESS_TOKENS_PATH,
             http_error(422, "not granted"),
@@ -422,7 +422,7 @@ def test_cli_unexpected_exception_exits_2(tmp_path, capsys):
 
     code, _ = run_cli(tmp_path, ["nn-tools"], open_url=broken)
     result = json.loads(assert_no_secret(capsys).out)
-    assert code == 2 and result["reasons"] == ["unexpected RuntimeError while minting nn-tools's token. Tell tools-manager, with this message."]
+    assert code == 2 and result["reasons"] == ["unexpected RuntimeError while minting nn-tools's token. Tell tools_manager, with this message."]
 
 
 def test_cli_cache_file(tmp_path, capsys):

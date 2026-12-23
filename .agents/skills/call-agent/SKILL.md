@@ -7,7 +7,7 @@ description: Call another NN agent or AI, or wait for one. Use before briefing a
 
 Background and the reasons behind these rules: coordination__hld (docs/working-with-other-agents__hld.md). NN terms: NN_glossary.
 
-In the commands below, ACCOUNT is your Google Docs agent account by model family (claude, agy or codex), and NAME is your own named-agent handle (such as tools-manager), or ACCOUNT if you aren't a named agent.
+In the commands below, ACCOUNT is your Google Docs agent account by model family (claude, agy or codex), and NAME is your own named-agent handle (such as tools_manager), or ACCOUNT if you aren't a named agent.
 
 ## Pick the channel
 
