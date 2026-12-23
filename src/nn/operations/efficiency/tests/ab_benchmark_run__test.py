@@ -138,7 +138,10 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"name": 5}, "name"),
         ({"runs_per_cell": 0}, "runs_per_cell"),
         ({"runs_per_cell": 1.5}, "runs_per_cell"),
+        ({"runs_per_cell": True}, "runs_per_cell"),
         ({"seed": "1"}, "seed"),
+        ({"seed": True}, "seed"),
+        ({"seed": False}, "seed"),
         ({"order": "random"}, "order"),
         ({"tasks": []}, "tasks"),
         ({"tasks": [task(), task()]}, "task_id"),
@@ -146,6 +149,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"tasks": [task(quality_measure="")]}, "quality_measure"),
         ({"tasks": [task(prompt=" ")]}, "prompt"),
         ({"tasks": [task(prompt_file="f.md")]}, "prompt"),
+        ({"tasks": [{"task_id": "t1", "prompt_file": "blank.md", "quality_measure": "probe"}]}, r"prompt_file|blank\.md"),
         ({"tasks": [task(expected_substring=1)]}, "expected_substring"),
         ({"variants": []}, "variants"),
         ({"variants": [variant(), variant()]}, "name"),
@@ -156,7 +160,8 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
         ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
         ({"variants": [variant(warm_mode="hot")]}, "warm_mode"),
-        ({"variants": [variant(timeout_s=0)]}, "timeout_s"),
+        *[({"variants": [variant(timeout_s=bad)]}, "timeout_s") for bad in (0, -1, "9", True, float("nan"), float("inf"))],
+        *[({"variants": [variant(cwd=bad)]}, "cwd") for bad in ("work", "./work", "", 5)],
         ({"variants": [variant(tool_mode="all")]}, "tool_mode"),
         ({"variants": [variant(tool_mode="read_only_mcp")]}, "allowed_mcp_tools"),
         ({"variants": [variant(tool_mode="read_only_mcp", allowed_mcp_tools=["server/*"])]}, "allowed_mcp_tools"),
@@ -165,6 +170,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
 )
 def test_bad_plan_value_names_the_field(tmp_path, fields, name):
     (tmp_path / "f.md").write_text("hi", encoding="utf-8")
+    (tmp_path / "blank.md").write_text(" \n", encoding="utf-8")
     with pytest.raises(ABPlanError, match=name):
         parse_ab_plan(plan_data() | fields, base_dir=tmp_path)
 
@@ -405,6 +411,14 @@ def test_timed_out_run_stays_timed_out(tmp_path, log, readable):
     assert record.tokens.output == (40 if readable else 0)
 
 
+@pytest.mark.parametrize("status", ["error", "timed_out"])
+@pytest.mark.parametrize("error", [None, ""])
+def test_failed_outcome_without_a_reason_is_recorded_with_an_error_text(tmp_path, log, status, error):
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(status, log_path=log, error=error))
+    assert record.status == status and record.error.strip()
+    assert saved(tmp_path) == [record]
+
+
 # B9: a failed run keeps its cost, and its tokens when the log can be read
 
 
@@ -477,6 +491,23 @@ def test_unknown_window_stops_the_benchmark_without_recording_that_run(tmp_path,
             reader=lambda path, since=None: reading(model="mystery-model", window=next(windows)),
         )
     assert [r.run_index for r in saved(tmp_path)] == [1]
+
+
+@pytest.mark.parametrize("planned, logged, known", [("mystery-model", MODEL, True), (MODEL, "mystery-model", False), (MODEL, "", True)])
+def test_window_is_that_of_the_model_in_the_log_or_else_the_plans(tmp_path, log, planned, logged, known):
+    def run():
+        return benchmark(
+            tmp_path,
+            plan_data(variants=[variant(model=planned)]),
+            lambda *a: outcome(log_path=log),
+            reader=lambda path, since=None: reading(model=logged, window=None),
+        )
+
+    if known:
+        assert run()[0].context.window == resolve_context_window(MODEL, None)
+    else:
+        with pytest.raises(ABPlanError):
+            run()
 
 
 def test_window_overrides_reach_the_record(tmp_path, log):
@@ -583,6 +614,12 @@ def test_command_exits_2_for_an_unusable_plan(tmp_path, capsys, content):
 def test_command_exits_2_for_a_missing_file_named_by_the_plan(tmp_path, capsys, fields):
     plan = write_plan(tmp_path, **fields)
     exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(plan), "--output", str(tmp_path / "runs.jsonl")])
+
+
+def test_command_exits_2_for_a_relative_cwd_before_any_run(tmp_path, capsys):
+    plan = write_plan(tmp_path, variants=[variant("A", cwd=str(tmp_path)), variant("B", cwd="work")])
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(plan), "--output", str(tmp_path / "runs.jsonl")])
+    assert not (tmp_path / "runs.jsonl").exists()
 
 
 @pytest.mark.parametrize("blocked", ["output", "output_parent", "logs"])

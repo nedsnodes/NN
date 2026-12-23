@@ -27,6 +27,8 @@ BASE = {
     "quality": {"measure": "recall", "value": 0.8},
     "source_log": "session.jsonl",
 }
+FIGURES = ["tokens_spent_mean", "fresh_input_mean", "cache_read_mean", "context_start_mean", "context_end_mean", "context_fraction_mean"]
+FIGURES += ["context_growth_mean", "wall_s_mean", "context_weighted_cost_mean", "context_peak_max", "compactions_total"]
 
 
 def run(variant="A", *, quality=0.8, end=3000, status="ok", tokens=None, context=None, **fields):
@@ -107,29 +109,26 @@ def test_ties_keep_the_order_of_first_appearance():
 
 
 def test_failed_runs_are_counted_but_not_averaged():
-    (s,) = summarize_variants([run(quality=1.0), run(status="timed_out", end=90_000)], 0)
-    assert (s.ok_runs, s.failed_runs, s.quality_mean, s.tokens_spent_mean) == (1, 1, 1.0, 3500)
-    assert s.context_peak_max == 3000
+    failed = run(
+        status="timed_out",
+        cost_usd=9.0,
+        wall_s=300.0,
+        tokens={"input_uncached": 7, "cache_write": 7, "cache_read": 7, "output": 7},
+        context={"filled_start": 7, "filled_end": 90_000, "filled_peak": 95_000, "window": 100_000, "compactions": 7},
+    )
+    ok = run(quality=1.0, cost_usd=0.02)
+    (alone,) = summarize_variants([ok], 10)
+    (mixed,) = summarize_variants([failed, ok], 10)
+    assert (mixed.ok_runs, mixed.failed_runs) == (1, 1)
+    for name in ("quality_mean", "quality_min", "quality_max", "cost_usd_mean", *FIGURES):
+        assert getattr(mixed, name) == getattr(alone, name), name
 
 
 def test_variant_with_no_ok_run_has_null_quality_and_cost_and_zero_figures():
     (s,) = summarize_variants([run(status="error", cost_usd=0.5), run(status="timed_out")], 10)
     assert (s.ok_runs, s.failed_runs) == (0, 2)
     assert (s.quality_mean, s.quality_min, s.quality_max, s.cost_usd_mean) == (None, None, None, None)
-    figures = [
-        s.tokens_spent_mean,
-        s.fresh_input_mean,
-        s.cache_read_mean,
-        s.context_start_mean,
-        s.context_end_mean,
-        s.context_fraction_mean,
-        s.context_growth_mean,
-        s.wall_s_mean,
-        s.context_weighted_cost_mean,
-        s.context_peak_max,
-        s.compactions_total,
-    ]
-    assert figures == [0] * len(figures)
+    assert {name: getattr(s, name) for name in FIGURES} == dict.fromkeys(FIGURES, 0)
 
 
 def test_harness_and_model_come_from_the_first_ok_run_or_else_the_first_run():

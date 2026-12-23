@@ -13,31 +13,51 @@ import pytest
 from nn.operations.efficiency.ab_benchmark_run import parse_ab_plan, run_ab_benchmark, run_ab_benchmark_cli
 from nn.operations.efficiency.run_record__shared import read_run_records
 
-# Plays the next reply in its replies file, and notes how it was called. NOW in a log becomes the current time.
+# Plays the next reply in its replies file, and notes how it was called.
+# In a log, NOW becomes the current time and BASE_TIME the time of the first call.
 FAKE = """#!{python}
 import datetime, json, os, pathlib, sys, time
 folder = pathlib.Path({folder!r})
 number = len(list(folder.glob("call-*")))
-stdin = sys.stdin.readline() if {name!r} == "agy" else sys.stdin.read()
-(folder / f"call-{{number}}").write_text(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd()}}))
 reply = json.loads((folder / "replies").read_text())[number]
+argv = sys.argv[1:]
+now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+stdin = None
+if reply["reads"]:
+    stdin = sys.stdin.readline() if {name!r} == "agy" else sys.stdin.read()
+file = argv[argv.index("--system-prompt-file") + 1] if "--system-prompt-file" in argv else None
+call = {{"argv": argv, "stdin": stdin, "cwd": os.getcwd(), "now": now, "file": file, "file_text": file and pathlib.Path(file).read_text()}}
+(folder / f"call-{{number}}").write_text(json.dumps(call))
+base_time = json.loads((folder / "call-0").read_text())["now"]
 for name, text in reply["logs"].items():
     path = pathlib.Path.home() / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text.replace("NOW", datetime.datetime.now(datetime.timezone.utc).isoformat()))
+    path.write_text(text.replace("NOW", now).replace("BASE_TIME", base_time))
+print(reply["stderr"], file=sys.stderr, flush=True)
 for part in reply["stdout"].splitlines() if reply["gap"] else [reply["stdout"]]:
     print(part, flush=True)
     time.sleep(reply["gap"])
-print(reply["stderr"], file=sys.stderr, flush=True)
-time.sleep(reply["sleep"])
+print(reply["partial"], end="", flush=True)
+stop = time.monotonic() + reply["sleep"]
+while time.monotonic() < stop:
+    if reply["repeats"]:
+        print(reply["repeats"], flush=True)
+    time.sleep(0.01)
 sys.exit(reply["exit"])
 """
 MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon"}
 
 
-def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0):
+def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0, reads=True, partial="", repeats=""):
+    """What the fake does: gap is the seconds after each line, partial ends without a newline, repeats is printed while it sleeps."""
     text = stdout if isinstance(stdout, str) else "\n".join(json.dumps(line) for line in stdout)
-    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}, "sleep": sleep, "gap": gap}
+    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}} | {
+        "sleep": sleep,
+        "gap": gap,
+        "reads": reads,
+        "partial": partial,
+        "repeats": repeats,
+    }
 
 
 @pytest.fixture
@@ -60,13 +80,13 @@ def program(tmp_path, monkeypatch):
 
 @pytest.fixture
 def benchmark(tmp_path):
-    def run(harness, *, runs=1, **variant):
+    def run(harness, *, runs=1, prompt="THE PROMPT", **variant):
         (tmp_path / "work").mkdir(exist_ok=True)
         data = {
             "name": "demo",
             "runs_per_cell": runs,
             "order": "grouped",
-            "tasks": [{"task_id": "t1", "prompt": "THE PROMPT", "quality_measure": "probe", "expected_substring": "one\ntwo"}],
+            "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": "one\ntwo"}],
             "variants": [{"name": "A", "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant],
         }
         return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs", base_dir=tmp_path)
@@ -135,6 +155,13 @@ def test_claude_is_error_makes_the_run_an_error_with_its_reason_cost_and_tokens(
     assert reason in record.error
 
 
+def test_claude_run_with_a_failing_exit_code_keeps_its_cost_and_tokens(program, benchmark):
+    program("claude", [reply(claude_answer("s1"), exit=1, logs=claude_log("s1", ("NOW", 100)))])
+    (record,) = benchmark("claude-code")
+    assert (record.status, record.cost_usd, record.tokens.input_uncached, record.quality.value) == ("error", 0.5, 100, None)
+    assert record.error
+
+
 def test_claude_failures_are_errors_and_later_runs_go_on(program, benchmark):
     good = reply(claude_answer("s3"), logs=claude_log("s3", ("NOW", 100)))
     program("claude", [reply(claude_answer("s1"), exit=1), reply("not JSON"), reply("[]"), good])
@@ -155,16 +182,36 @@ def test_text_before_the_prompt_puts_files_first(program, benchmark, tmp_path):
     assert -1 < stdin.find("THE FILE") < stdin.find("THE PREFIX") < stdin.find("THE PROMPT")
 
 
-def test_system_prompt_mode_keeps_the_text_out_of_the_prompt(program, benchmark):
+def test_system_prompt_mode_gives_the_text_in_a_temporary_file_and_the_prompt_alone(program, benchmark, tmp_path):
+    (tmp_path / "one.md").write_text("FILE ONE", encoding="utf-8")
+    (tmp_path / "two.md").write_text("FILE TWO", encoding="utf-8")
     calls = program("claude", [reply(claude_answer("s1"))])
-    benchmark("claude-code", prefix_text="THE PREFIX", warm_mode="system_prompt")
-    assert "THE PROMPT" in calls()[0]["stdin"] and "THE PREFIX" not in calls()[0]["stdin"]
+    benchmark("claude-code", prereq_files=["one.md", "two.md"], prefix_text="THE PREFIX", warm_mode="system_prompt")
+    (call,) = calls()
+    assert call["stdin"].strip() == "THE PROMPT"
+    text = call["file_text"]
+    assert -1 < text.find("FILE ONE") < text.find("THE PREFIX") and -1 < text.find("FILE TWO") < text.find("THE PREFIX")
+    assert not Path(call["file"]).exists()
+
+
+@pytest.mark.parametrize("warm_mode", ["stateless", "fork"])
+def test_other_modes_use_no_system_prompt_file(program, benchmark, warm_mode):
+    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
+    benchmark("claude-code", prefix_text="THE PREFIX", warm_mode=warm_mode)
+    assert [call["file"] for call in calls()] == [None] * (2 if warm_mode == "fork" else 1)
+
+
+@pytest.mark.parametrize("warm_mode", ["system_prompt", "fork"])
+def test_mode_with_no_text_to_give_acts_as_stateless(program, benchmark, warm_mode):
+    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
+    benchmark("claude-code", warm_mode=warm_mode)
+    (call,) = calls()
+    assert call["file"] is None and "--resume" not in call["argv"] and "THE PROMPT" in call["stdin"]
 
 
 def test_claude_forks_share_a_base_session_whose_tokens_and_cost_are_left_out(program, benchmark):
-    old = "2020-01-01T00:00:00Z"
-    replies = [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", (old, 9000)))]
-    replies += [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, (old, 9000), ("NOW", 100))) for s, cost in [("f1", 0.75), ("f2", 1.25)]]
+    replies = [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 9000)))]
+    replies += [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("BASE_TIME", 9000), ("NOW", 100))) for s, cost in [("f1", 0.75), ("f2", 1.25)]]
     calls = program("claude", replies)
     records = benchmark("claude-code", runs=2, prefix_text="THE PREFIX", warm_mode="fork")
     assert [(r.status, r.tokens.input_uncached, r.turns) for r in records] == [("ok", 100, 1)] * 2
@@ -218,6 +265,15 @@ def test_claude_fork_with_the_base_session_id_is_an_error(program, benchmark):
     program("claude", [reply(claude_answer("base")), reply(claude_answer("base"))])
     (record,) = benchmark("claude-code", prefix_text="x", warm_mode="fork")
     assert record.status == "error" and record.error
+
+
+def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, benchmark):
+    calls = program("claude", [reply(sleep=25)])
+    started = time.monotonic()
+    (record,) = benchmark("claude-code", prefix_text="x", warm_mode="fork", timeout_s=1)
+    assert time.monotonic() - started < 15
+    assert record.status == "error" and record.error
+    assert len(calls()) == 1
 
 
 def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(program, benchmark):
@@ -280,11 +336,9 @@ def agy_answer(**result):
     return [{"event": "init", "init": {"model": MODELS["agy"]}}, {"event": "result", "result": values}]
 
 
-def test_agy_run_saves_its_stream_and_is_stopped_after_its_result(program, benchmark, tmp_path):
-    calls = program("agy", [reply(agy_answer(), sleep=25, gap=0.2)])
-    started = time.monotonic()
+def test_agy_run_saves_its_stream_as_its_log(program, benchmark, tmp_path):
+    calls = program("agy", [reply(agy_answer())])
     (record,) = benchmark("agy")
-    assert time.monotonic() - started < 15
     assert (record.status, record.cost_usd, record.quality.value) == ("ok", None, 1)
     assert (record.tokens.input_uncached, record.tokens.cache_read) == (100, 40)
     assert Path(record.source_log).is_relative_to(tmp_path / "logs")
@@ -292,20 +346,59 @@ def test_agy_run_saves_its_stream_and_is_stopped_after_its_result(program, bench
     assert message["event"] == "user" and "THE PROMPT" in message["message"]["content"]
 
 
+LARGE = "x" * 2_000_000  # more than a pipe holds, so a program that doesn't read it blocks the writer
+
+
 @pytest.mark.parametrize(
-    "answer, status",
-    [
-        (agy_answer(response="", denied_actions=[{"action": "mcp"}]), "error"),
-        (agy_answer(denied_actions=[{"action": "mcp"}]), "ok"),
-        (agy_answer(status="ERROR", error="bad model"), "error"),
-        (agy_answer()[:1], "error"),
-    ],
-    ids=["denied, no answer", "denied, answered", "failed status", "no result"],
+    "behavior, prompt",
+    [({"gap": 0.2}, "hi"), ({}, "hi"), ({"reads": False}, LARGE)],
+    ids=["result printed alone", "result printed with an earlier line", "large prompt never read"],
 )
-def test_agy_outcomes(program, benchmark, answer, status):
-    program("agy", [reply(answer)])
+def test_agy_is_stopped_as_soon_as_it_prints_its_result(program, benchmark, behavior, prompt):
+    program("agy", [reply(agy_answer(), sleep=25, **behavior)])
+    started = time.monotonic()
+    (record,) = benchmark("agy", prompt=prompt)
+    assert time.monotonic() - started < 15
+    assert (record.status, record.quality.value) == ("ok", 1)
+
+
+STEP = json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "RUNNING"}})
+
+
+@pytest.mark.parametrize(
+    "behavior, prompt",
+    [({}, "hi"), ({"reads": False}, LARGE), ({"partial": STEP[:20]}, "hi"), ({"repeats": STEP}, "hi")],
+    ids=["silent", "large prompt never read", "stops partway through a line", "never stops printing"],
+)
+def test_agy_without_a_result_is_stopped_at_its_time_limit(program, benchmark, behavior, prompt):
+    program("agy", [reply(agy_answer()[:1], sleep=25, **behavior)])
+    started = time.monotonic()
+    (record,) = benchmark("agy", prompt=prompt, timeout_s=1)
+    assert 1 <= time.monotonic() - started < 15
+    assert record.status == "timed_out" and record.error
+
+
+def test_agy_denied_actions_are_an_error_only_without_an_answer(program, benchmark):
+    denied = [{"action": "mcp_read"}, {"action": "shell_run"}]
+    program("agy", [reply(agy_answer(response=" ", denied_actions=denied)), reply(agy_answer(denied_actions=denied))])
+    unanswered, answered = benchmark("agy", runs=2)
+    assert (unanswered.status, answered.status) == ("error", "ok")
+    assert "mcp_read" in unanswered.error and "shell_run" in unanswered.error
+
+
+def test_agy_failure_gives_the_results_error(program, benchmark):
+    program("agy", [reply(agy_answer(status="ERROR", error="bad model"))])
     (record,) = benchmark("agy")
-    assert record.status == status
+    assert record.status == "error" and "bad model" in record.error
+
+
+@pytest.mark.parametrize("answer", [agy_answer(status="ERROR"), agy_answer()[:1]], ids=["failed status", "no result"])
+def test_agy_failure_without_a_reason_gives_the_last_lines_of_stderr(program, benchmark, answer):
+    stderr = "\n".join(f"stderr line {n}" for n in range(1000, 1200))
+    program("agy", [reply(answer, stderr=stderr)])
+    (record,) = benchmark("agy")
+    assert record.status == "error"
+    assert "stderr line 1199" in record.error and "stderr line 1000" not in record.error
 
 
 def test_raw_logs_are_never_overwritten(program, benchmark, tmp_path):

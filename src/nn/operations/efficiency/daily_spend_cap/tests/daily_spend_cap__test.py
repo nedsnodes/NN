@@ -149,6 +149,11 @@ def test_only_the_same_job_in_the_last_24_hours_counts(reserve, ledger):
     assert (result["output_state"], Decimal(result["total_usd"])) == ("recorded", 11)
 
 
+def test_negative_timestamp_is_valid(reserve, ledger):
+    ledger.write_text(line(timestamp=-5, cost_usd="4"))
+    assert Decimal(reserve("batch", "2", now=0)["total_usd"]) == 6
+
+
 def test_refused_runs_do_not_count(reserve):
     reserve("batch", "15")
     assert reserve("batch", "10")["output_state"] == "over_cap"
@@ -166,6 +171,13 @@ def test_amounts_add_exactly(reserve):
     assert reserve("large", tiny, cap=cap)["output_state"] == "over_cap"
 
 
+def test_amount_may_have_more_digits_than_a_sum_keeps(reserve, ledger):
+    long = "1.0000000000000000000000000001"  # 29 digits
+    reserve("batch", long)
+    assert Decimal(json.loads(ledger.read_text())["cost_usd"]) == Decimal(long)
+    assert Decimal(reserve("batch", "1")["total_usd"]) == 2
+
+
 # S5: calls at the same moment
 
 
@@ -178,14 +190,19 @@ def test_processes_running_together_cannot_pass_the_cap(ledger):
     )
     argv = [sys.executable, "-c", code, str(ledger.parent)]
     workers = [subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(4)]
-    for worker in workers:
-        assert worker.stdout.readline() == "ready\n"
-    for worker in workers:
-        worker.stdin.write("go\n")
-        worker.stdin.flush()
-    for worker in workers:
-        worker.communicate(timeout=60)
-        assert worker.returncode == 0
+    try:
+        for worker in workers:
+            assert worker.stdout.readline() == "ready\n"
+        for worker in workers:
+            worker.stdin.write("go\n")
+            worker.stdin.flush()
+        for worker in workers:
+            worker.communicate(timeout=60)
+            assert worker.returncode == 0
+    finally:
+        for worker in workers:
+            worker.kill()
+            worker.communicate()
     assert len(ledger.read_text().splitlines()) == 30
 
 
@@ -198,7 +215,11 @@ BAD_LINES = {
     "no job": '{"timestamp": 1, "cost_usd": "1"}\n',
     "no timestamp": '{"job": "batch", "cost_usd": "1"}\n',
     "no cost": '{"job": "batch", "timestamp": 1}\n',
-    "timestamp is not a number": line(timestamp="nan"),
+    "timestamp is text": line(timestamp="nan"),
+    "timestamp is numeric text": line(timestamp="5"),
+    "timestamp is true": line(timestamp=True),
+    "timestamp is not finite": line(timestamp=float("inf")),
+    "cost is a number": line(cost_usd=1),
     "cost is negative": line(cost_usd="-1"),
     "cost is not finite": line(cost_usd="NaN"),
     "job is a number": line(job=5),

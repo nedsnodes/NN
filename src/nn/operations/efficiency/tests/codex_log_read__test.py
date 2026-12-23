@@ -43,6 +43,23 @@ def read(tmp_path):
     return read_records
 
 
+def test_start_and_length_come_from_the_first_and_last_records_in_the_file(read):
+    reading = read([record("session_meta", "10:00:10"), simple("10:00:05"), record("session_meta", "10:00:30")])
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:10Z", 20.0)
+
+
+def test_last_time_before_the_first_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([record("session_meta", "10:00:10"), simple("10:00:05")])
+
+
+@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
+def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
+    with pytest.raises(ValueError) as raised:
+        read([record("session_meta", "10:00:10"), record("session_meta", "10:00:30")], since=since)
+    assert not isinstance(raised.value, HarnessLogError)
+
+
 def test_resumed_session_counts_only_what_it_spent_itself(read):
     # The first total already holds 1,000,000 input tokens from before.
     first = count("10:00:05", usage(30000, 20000, 400, 100, write=3000), usage(1030000, 1020000, 5400, 1100, write=4000))
@@ -86,9 +103,32 @@ def test_info_without_both_usages_is_an_error(read, info):
         read([record("event_msg", "10:00:00", type="token_count", info=info), simple()])
 
 
-def test_missing_usage_number_counts_as_0(read):
-    tokens = read([count("10:00:00", {"input_tokens": 7}, {"input_tokens": 7})]).tokens
+@pytest.mark.parametrize("empty", [{}, {"cached_input_tokens": None, "cache_write_input_tokens": None, "output_tokens": None}])
+def test_missing_or_null_usage_number_counts_as_0(read, empty):
+    numbers = {"input_tokens": 7} | empty
+    tokens = read([count("10:00:00", numbers, numbers)]).tokens
     assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (7, 0, 0, 0)
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, "1", True])
+@pytest.mark.parametrize("name", list(usage(0)))
+@pytest.mark.parametrize("where", ["last", "total"])
+def test_usage_number_that_is_not_a_count_is_an_error(read, where, name, bad):
+    good = usage(9, 1, 1, 1, 1)
+    numbers = {"last": good, "total": good} | {where: good | {name: bad}}
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([count("10:00:00", **numbers)])
+
+
+@pytest.mark.parametrize("empty", [{}, {"reasoning_output_tokens": None}])
+def test_reasoning_is_none_when_the_last_total_has_none(read, empty):
+    total = usage(200, out=20)
+    del total["reasoning_output_tokens"]
+    assert read([simple(), count("10:00:06", usage(100, out=10), total | empty)]).tokens.reasoning is None
+
+
+def test_model_is_empty_when_nothing_names_one(read):
+    assert read([simple()]).model == ""
 
 
 def test_window_is_none_when_the_log_does_not_report_it(read):
