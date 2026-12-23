@@ -107,7 +107,7 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["output_state"] == "created" and output["changed"] is True
-    state = world.doc("NN docs-manager__checkpoint")
+    state = world.doc("NN docs-manager__handoff")
     assert "Status: parked" in state and "Last scratchpad entry handled: [2026-12-08 17:50 PST — nn-leader → agy]" in state
     instructions = world.doc("NN docs-manager__instructions")
     assert f"Checkpoint doc: {output['checkpoint_doc_id']}. Scratchpad: SCRATCH." in instructions
@@ -171,7 +171,7 @@ def test_trial_skips_the_roster_check(paths, capsys):
     code, output = run_main(capsys, paths, world, "--trial", "--no-start", name="nn-create-trial")
     assert code == 0 and "start nn-create-trial (--no-start)" in output["skipped"]
     world.doc("NN Test — NN nn-create-trial__instructions")
-    world.doc("NN nn-create-trial__checkpoint")  # unprefixed: park finds it by this title
+    world.doc("NN nn-create-trial__handoff")  # unprefixed: park finds it by this title
     assert not any(c[3:5] == ["read", "ROSTER"] for c in world.commands if len(c) > 4)
 
 
@@ -189,11 +189,20 @@ def test_failure_partway_reports_what_was_done_and_a_rerun_finishes(paths, capsy
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "Drive quota exceeded" in output["reasons"][0]
     assert "run the same command again" in output["reasons"][0]
-    assert output["done"][-1].startswith("create 'NN docs-manager__checkpoint'")
+    assert output["done"][-1].startswith("create 'NN docs-manager__handoff'")
     world.create_fails_for = None
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["done"][0].startswith("create 'NN docs-manager__instructions'")
-    assert len([t for t, _ in world.files.values() if t == "NN docs-manager__checkpoint"]) == 1
+    assert len([t for t, _ in world.files.values() if t == "NN docs-manager__handoff"]) == 1
+
+
+def test_a_doc_with_the_previous_handoff_title_is_kept_and_no_second_one_is_made(paths, capsys):
+    files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__checkpoint", "")}
+    world = FakeWorld(paths)
+    world.files = files
+    code, output = run_main(capsys, paths, world)
+    assert code == 0 and output["checkpoint_doc_id"] == "OLD"
+    assert "NN docs-manager__handoff" not in [title for title, _ in world.files.values()]
 
 
 def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys):
@@ -206,7 +215,7 @@ def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys)
 
 
 def test_duplicate_doc_titles_stop_the_run(paths, capsys):
-    files = FakeWorld(paths).files | {"A": ("NN docs-manager__checkpoint", ""), "B": ("NN docs-manager__checkpoint", "")}
+    files = FakeWorld(paths).files | {"A": ("NN docs-manager__handoff", ""), "B": ("NN docs-manager__handoff", "")}
     world = FakeWorld(paths, files=files)
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "found 2 docs titled" in output["reasons"][0]
@@ -311,7 +320,7 @@ def test_empty_export_leaves_the_live_instructions_file_alone(paths, capsys):
         return None
 
     world = PatchedWorld(paths, empty_export)
-    world.files = FakeWorld(paths).files | {"S": ("NN docs-manager__checkpoint", "x"), "I": ("NN docs-manager__instructions", "x")}
+    world.files = FakeWorld(paths).files | {"S": ("NN docs-manager__handoff", "x"), "I": ("NN docs-manager__instructions", "x")}
     code, output = run_main(capsys, paths, world, "--no-start")
     assert code == 2 and "export of instructions doc I is empty" in output["reasons"][0]
     assert paths.instructions("docs-manager").read_text() == before

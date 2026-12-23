@@ -47,7 +47,7 @@ class FakeRun:
 
     def __init__(self, *, login="mac-claude", auth="ok", listing=None, checkpoint_doc=CHECKPOINT_DOC, scratchpad=SCRATCHPAD, error=None):
         self.login, self.auth, self.checkpoint_doc, self.scratchpad, self.error = login, auth, checkpoint_doc, scratchpad, error
-        self.listing = listing if listing is not None else [{"id": CHECKPOINT_DOC_ID, "name": "NN trial__checkpoint"}, {"id": "x", "name": "Other"}]
+        self.listing = listing if listing is not None else [{"id": CHECKPOINT_DOC_ID, "name": "NN trial__handoff"}, {"id": "x", "name": "Other"}]
         self.commands = []
 
     def __call__(self, command, **options):
@@ -134,10 +134,10 @@ def test_scratchpad_read_failure_names_the_cursor(folder):
     assert f"Not preloaded (nn-gdocs read scratchpad-1 exited 1: Drive said no). Read the scratchpad from {CURSOR} yourself." in prompt
 
 
-@pytest.mark.parametrize("listing", [[], [{"id": "a", "name": "NN trial__checkpoint"}, {"id": "b", "name": "NN trial__checkpoint"}]])
+@pytest.mark.parametrize("listing", [[], [{"id": "a", "name": "NN trial__handoff"}, {"id": "b", "name": "NN trial__handoff"}]])
 def test_missing_or_duplicate_checkpoint_doc_is_not_guessed(folder, listing):
     prompt = build(folder, FakeRun(listing=listing))
-    assert f"found {len(listing)} docs titled 'NN trial__checkpoint'" in prompt
+    assert f"found {len(listing)} docs titled 'NN trial__handoff'" in prompt
     assert "<<<ENTRY" not in prompt
 
 

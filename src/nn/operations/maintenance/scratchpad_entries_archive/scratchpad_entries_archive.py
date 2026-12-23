@@ -5,7 +5,7 @@ of the scratchpad costs time in proportion to its size. nn-gdocs archive-entries
 to the newest "NN Scratchpad Archive YYYY-MM-DD" doc in the NN folder, checks the copy, then deletes them here.
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
-reads "Last scratchpad entry handled: [HEADER]" from NN NAME__checkpoint, and holds the first entry addressed to that
+reads "Last scratchpad entry handled: [HEADER]" from NN NAME__handoff, and holds the first entry addressed to that
 agent after it. An agent whose checkpoint doc names no cursor holds the first entry addressed to it.
 
 The Mac's agents ("mac_agents": agy and nn-leader) never park and keep no current cursor, and nothing delivers their
@@ -29,8 +29,9 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
-    CHECKPOINT_DOC_TITLE_TEMPLATE,
     checkpoint_doc_first_body_line,
+    describe_handoff_doc_titles,
+    find_handoff_doc_ids,
     find_scratchpad_entries_for,
     scratchpad_entry_time,
     split_scratchpad_entries,
@@ -99,11 +100,10 @@ def find_held_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePath
     files = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)["files"]
     held: dict[str, str] = {}
     for name in sorted(config["agents"]):
-        title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
-        ids = [file["id"] for file in files if file.get("name") == title]
+        ids = find_handoff_doc_ids(files, name)
         if len(ids) != 1:
             raise ScratchpadArchiveError(
-                f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one, since it says what {name} has handled"
+                f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in the NN folder; expected exactly one, since it says what {name} has handled"
             )
         cursor = CHECKPOINT_DOC_CURSOR_PATTERN.search(checkpoint_doc_first_body_line(run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run)["text"]))
         pending = find_scratchpad_entries_for(text, name, cursor.group(1) if cursor else "")

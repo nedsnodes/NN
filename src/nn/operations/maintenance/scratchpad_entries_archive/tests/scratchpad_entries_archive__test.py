@@ -30,7 +30,7 @@ class FakeNnGdocs:
 
     def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
         self.docs = {"pad-1": SCRATCHPAD, "a": _checkpoint(alpha), "b": _checkpoint(beta)}
-        self.files = [{"id": "a", "name": "NN alpha__checkpoint"}, {"id": "b", "name": "NN beta__checkpoint"}]
+        self.files = [{"id": "a", "name": "NN alpha__handoff"}, {"id": "b", "name": "NN beta__handoff"}]
         self.stopped_at = stopped_at
         self.fail = fail
         self.calls: list[list[str]] = []
@@ -162,7 +162,7 @@ def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
     world = FakeNnGdocs()
     world.files.pop()
     code, out, _ = _main(paths, world, capsys, "--apply")
-    assert code == 2 and "found 0 docs titled 'NN beta__checkpoint'" in out["reasons"][0]
+    assert code == 2 and "found 0 docs titled 'NN beta__handoff'" in out["reasons"][0]
     assert world.call("archive-entries") is None
 
 

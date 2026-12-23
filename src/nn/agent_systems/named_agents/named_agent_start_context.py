@@ -5,7 +5,7 @@ the checkpoint doc, the checkpoint doc itself and the scratchpad tail. Inside th
 named_agent_start runs those reads once and puts what they found into the first prompt:
 
   - the GitHub identity (gh api user, or for an agent acting as its GitHub App, gh api installation/repositories) and the Google Docs account status (nn-gdocs auth status);
-  - the checkpoint doc, "NN NAME__checkpoint", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
+  - the checkpoint doc, "NN NAME__handoff", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
   - the full text of each scratchpad entry addressed to NAME after the checkpoint doc's
     "Last scratchpad entry handled: [HEADER]", with the same skips as named_agent_park.
 
@@ -29,10 +29,11 @@ from zoneinfo import ZoneInfo
 from nn.agent_systems.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
-    CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_NEVER_PARKS,
     ScratchpadEntry,
     checkpoint_doc_first_body_line,
+    describe_handoff_doc_titles,
+    find_handoff_doc_ids,
     find_scratchpad_entries_addressed_to,
     is_scratchpad_cursor_usable,
 )
@@ -125,12 +126,11 @@ def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Run
 
 
 def read_named_agent_start_checkpoint_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
-    """(doc ID, text) of NN NAME__checkpoint."""
-    title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
+    """(doc ID, text) of NN NAME__handoff."""
     listing = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["list-folder", config["folder_id"]], run, environment)
-    ids = [f["id"] for f in listing.get("files", []) if isinstance(f, dict) and f.get("name") == title]
+    ids = find_handoff_doc_ids([f for f in listing.get("files", []) if isinstance(f, dict)], name)
     if len(ids) != 1:
-        raise NamedAgentStartContextError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
+        raise NamedAgentStartContextError(f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in the NN folder; expected exactly one")
     text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", ids[0]], run, environment).get("text")
     if not isinstance(text, str) or not text.strip():
         raise NamedAgentStartContextError(f"nn-gdocs read {ids[0]} returned no text")

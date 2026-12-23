@@ -18,7 +18,7 @@ again:
   3. checks NAME has a row in NN Agents Roster (skipped with --trial). The Roster
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
-  5. creates "NN NAME__checkpoint" (Status: parked, cursor at the newest
+  5. creates "NN NAME__handoff" (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history);
   6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) from FILE, with CHECKPOINT-DOC-ID and
      SCRATCHPAD-ID replaced by the real IDs;
@@ -54,7 +54,6 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.agent_systems.named_agents.named_agent_park import (
-    CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
     NamedAgentParkError,
@@ -64,6 +63,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     run_nn_gdocs_json,
     with_config,
 )
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -169,11 +169,12 @@ def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[st
         raise NamedAgentCreateError(str(error)) from error
 
 
-def find_doc_id_by_title(files: list[dict], title: str, folder_id: str) -> str | None:
-    ids = [f["id"] for f in files if f.get("name") == title]
+def find_doc_id_by_title(files: list[dict], title: str, folder_id: str, *, previous_title: str | None = None) -> str | None:
+    titles = [title] if previous_title is None else [title, previous_title]
+    ids = [f["id"] for f in files if f.get("name") in titles]
     if len(ids) > 1:
         raise NamedAgentCreateError(
-            f"found {len(ids)} docs titled {title!r} in folder {folder_id}; expected at most one. "
+            f"found {len(ids)} docs titled {' or '.join(map(repr, titles))} in folder {folder_id}; expected at most one. "
             "Trash the extra one in Drive (keep the one other docs link to), then run this again."
         )
     return ids[0] if ids else None
@@ -279,9 +280,9 @@ def create_named_agent(
         raise NamedAgentCreateError(str(error)) from error
     folder_id, scratchpad_id = config["folder_id"], config["scratchpad_id"]
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
-    state_title = CHECKPOINT_DOC_TITLE_TEMPLATE.format(name=name)
+    state_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.checkpoint_doc_id = find_doc_id_by_title(files, state_title, folder_id)
+    progress.checkpoint_doc_id = find_doc_id_by_title(files, state_title, folder_id, previous_title=PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE.format(name=name))
     progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
     markdown = None
     if progress.instructions_doc_id is None:  # read before any write, so a missing or bad file fails cleanly
