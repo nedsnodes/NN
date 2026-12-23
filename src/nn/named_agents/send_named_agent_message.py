@@ -48,32 +48,40 @@ EXIT_CODES = {"sent": 0, "not_sent": 1}
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def build_send_named_agent_message_command(sender: str, recipients: str, text: str) -> list[str]:
-    """This tool's own command, for a program that sends through its command runner; recipients is comma-separated."""
-    return [sys.executable, "-m", f"nn.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients, "--", text]
+def build_send_named_agent_message_command(sender: str, recipients: str) -> list[str]:
+    """This tool's own command, for a program that sends through its command runner; recipients is comma-separated, and the text goes on stdin."""
+    return [sys.executable, "-m", f"nn.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients]
 
 
 @dataclass(frozen=True)
 class SendOutcome:
     """What a program that ran this tool needs to know."""
 
-    reached: bool  # at least one recipient has the message; with several, the first problem isn't a reason to send it to all again
-    problem: str | None  # why any recipient didn't get it
+    sent: tuple[str, ...]  # the recipients that have the message
+    problem: str | None  # why each of the others doesn't
+
+    @property
+    def reached(self) -> bool:
+        return bool(self.sent)
 
 
 def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner) -> SendOutcome:
     """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
     try:
-        done = run(build_send_named_agent_message_command(sender, recipients, text), capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:  # ValueError: a NUL character in text
-        return SendOutcome(False, f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
+        done = run(build_send_named_agent_message_command(sender, recipients), input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return SendOutcome((), f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
     if done.returncode == 0:
-        return SendOutcome(True, None)
+        return SendOutcome(tuple(recipients.split(",")), None)
     try:
-        reached = bool(json.loads(done.stdout).get("sent"))
+        output = json.loads(done.stdout)
+        sent = tuple(output.get("sent", []))
+        missed = {**output.get("refused", {}), **output.get("unknown", {})}
     except (json.JSONDecodeError, AttributeError):
-        reached = False
-    return SendOutcome(reached, f"{TOOL_NAME} exit {done.returncode}: {' '.join(done.stderr.split())[:300]}")
+        sent, missed = (), {}
+    # Each reason is cut on its own, so that a long one can't hide the next recipient's.
+    reasons = "; ".join(f"{name}: {reason[:300]}" for name, reason in missed.items()) or " ".join(done.stderr.split())[:300]
+    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}")
 
 
 class SendResultUnknownError(Exception):

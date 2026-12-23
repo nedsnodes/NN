@@ -54,7 +54,8 @@ ORGANIZATION = "nedsnodes"
 NN_TOOLS_ACTOR = "nn-tools[bot]"
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 SENDER = "github-workflow-push-audit"
-RECIPIENTS = "maintenance_manager,code_review_manager"
+INVESTIGATOR = "code_review_manager"  # checks the flagged pushes, so flags it didn't get are posted again
+RECIPIENTS = f"maintenance_manager,{INVESTIGATOR}"
 ACTIVITY_PERIOD = "week"
 SEEN_KEEP = timedelta(days=8)  # longer than the week of activity each run reads, so no flag is posted twice
 # A log line newer than this may not show in GitHub's activity yet; older than a week, it has left the window read.
@@ -319,9 +320,9 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 
 def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: datetime) -> list[str]:
-    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once a recipient has the message.
+    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once INVESTIGATOR has the message.
 
-    If only some recipients got it, result gets a warning.
+    If only the other recipient missed it, result gets a warning.
     """
     seen = read_seen(paths.seen_file, now)
     keyed = [(flag_key(flag), reason) for flag, reason in zip(result.get("flags", []), result["reasons"], strict=False)]
@@ -330,7 +331,7 @@ def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: 
     if new:
         text = "\n".join([f"nn-tools GitHub audit ({len(new)} new):"] + [f"- {reason}" for _, reason in new])
         outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
-        if not outcome.reached:
+        if INVESTIGATOR not in outcome.sent:
             raise GitHubWorkflowPushAuditError(outcome.problem)
         if outcome.problem:
             result.setdefault("warnings", []).append(f"not every recipient got the new flags ({outcome.problem})")

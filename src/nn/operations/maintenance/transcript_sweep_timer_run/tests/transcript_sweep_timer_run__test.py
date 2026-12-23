@@ -59,7 +59,7 @@ class _Runner:
             self.gh_calls.append(argv)
             prs = self.prs if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
             return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=json.dumps(prs), stderr="gh down" if self.gh_returncode else "")
-        self.calls.append(argv)
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         returncode = 1 if self.fail in argv else self.returncode
         return subprocess.CompletedProcess(argv, returncode, stdout="{}", stderr="boom" if returncode else "")
 

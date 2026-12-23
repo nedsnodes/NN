@@ -114,20 +114,26 @@ def test_bad_arguments_exit_2_with_nothing_on_stdout(arguments, capsys):
     assert "\nsend_named_agent_message: error: " in printed.err
 
 
-def test_a_program_learns_who_was_reached_and_why_another_was_not(tmp_path, capsys):
+def test_a_program_learns_who_was_reached_and_why_another_was_not(tmp_path, capsys, monkeypatch):
+    long_refusal = json.dumps({"success": False, "message": "x" * 1000})
+
     def run_tool(command, **options):
-        code = main(command[3:], folder=tmp_path / "messages", run=fake_claude({"a": OK, "b": REFUSED}), now=lambda: NOW)
+        monkeypatch.setattr("sys.stdin", io.StringIO(options["input"]))
+        code = main(command[3:], folder=tmp_path / "messages", run=fake_claude({"a": OK, "b": REFUSED, "long": long_refusal}), now=lambda: NOW)
         printed = capsys.readouterr()
         return subprocess.CompletedProcess(command, code, printed.out, printed.err)
 
-    assert run_send_named_agent_message("timer", "a", "hi", run_tool).problem is None
+    alone = run_send_named_agent_message("timer", "a", "a NUL \0 and - a dash", run_tool)
+    assert (alone.sent, alone.problem) == (("a",), None)
     both = run_send_named_agent_message("timer", "a,b", "hi", run_tool)
-    assert both.reached and "No agent named 'b' is reachable." in both.problem
+    assert both.sent == ("a",) and both.reached and "No agent named 'b' is reachable." in both.problem
     refused = run_send_named_agent_message("timer", "b", "hi", run_tool)
     assert not refused.reached and "No agent named 'b' is reachable." in refused.problem
+    neither = run_send_named_agent_message("timer", "long,b", "hi", run_tool)
+    assert "long: xxx" in neither.problem and "b: No agent named 'b' is reachable." in neither.problem
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError("python"), ValueError("embedded null byte"), subprocess.TimeoutExpired("python", 120)])
+@pytest.mark.parametrize("failure", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 120)])
 def test_a_program_learns_that_the_tool_did_not_finish(failure):
     def broken(command, **options):
         raise failure
@@ -136,8 +142,9 @@ def test_a_program_learns_that_the_tool_did_not_finish(failure):
     assert not outcome.reached and "failed to finish" in outcome.problem
 
 
-def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys):
-    command = build_send_named_agent_message_command("timer", "a,b", "- text that starts with a dash")
+def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("- text that starts with a dash"))
+    command = build_send_named_agent_message_command("timer", "a,b")
     code = main(command[3:], folder=tmp_path / "messages", run=fake_claude({"a": OK, "b": OK}), now=lambda: NOW)
     output = json.loads(capsys.readouterr().out)
     assert (code, output["sent"]) == (0, ["a", "b"])

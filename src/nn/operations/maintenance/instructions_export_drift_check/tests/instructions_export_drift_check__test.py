@@ -28,7 +28,7 @@ class _NnGdocs:
     def __call__(self, argv, **kwargs):
         if argv[0] == "git":
             return subprocess.run(argv, check=False, **kwargs)
-        self.calls.append(argv)
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         command = argv[3]
         if command == "list-folder":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files}), stderr="")

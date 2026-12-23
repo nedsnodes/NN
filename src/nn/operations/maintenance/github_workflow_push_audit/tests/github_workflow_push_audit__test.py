@@ -64,7 +64,7 @@ class _GitHub:
         self.fail, self.calls, self.post_returncode, self.post_stdout = fail, [], 0, "{}"
 
     def __call__(self, argv, **kwargs):
-        self.calls.append(argv)
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         if argv[0] != "gh":
             return subprocess.CompletedProcess(argv, self.post_returncode, stdout=self.post_stdout, stderr="quota" if self.post_returncode else "")
         path = argv[-1]
@@ -340,9 +340,16 @@ def test_post_new_posts_each_flag_once_and_a_failed_post_is_retried(tmp_path, ca
     assert [call for call in github.calls if call[0] != "gh"] == [] and _out(capsys)["posted"] == []
 
 
-def test_flags_that_one_recipient_got_are_not_posted_again_and_the_output_warns(tmp_path, capsys):
+def test_flags_that_code_review_manager_missed_are_posted_again(tmp_path, capsys):
     paths, github = _paths(tmp_path), _GitHub()
-    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"]}'
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"], "refused": {"code_review_manager": "it is parked"}}'
+    assert _run(paths, github, ["--post-new"]) == 2
+    assert "code_review_manager: it is parked" in _out(capsys)["reasons"][-1] and not paths.seen_file.exists()
+
+
+def test_flags_that_only_code_review_manager_got_are_not_posted_again_and_the_output_warns(tmp_path, capsys):
+    paths, github = _paths(tmp_path), _GitHub()
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["code_review_manager"]}'
     assert _run(paths, github, ["--post-new"]) == 1
     out = _out(capsys)
     assert len(out["posted"]) == len(json.loads(paths.seen_file.read_text())) == 4

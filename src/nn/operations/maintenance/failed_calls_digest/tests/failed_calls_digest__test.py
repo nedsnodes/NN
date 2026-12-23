@@ -210,7 +210,7 @@ class _Runner:
         self.returncode, self.stdout = returncode, stdout
 
     def __call__(self, argv, **kwargs):
-        self.calls.append(argv)
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         return subprocess.CompletedProcess(argv, self.returncode, stdout=self.stdout, stderr="" if self.returncode == 0 else "Drive said no")
 
 
@@ -332,7 +332,34 @@ def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
     assert message[-1].startswith("From an earlier run, whose message failed:") and "guessed paths" in message[-1]
 
 
-def test_a_digest_that_one_recipient_got_is_not_sent_again(tmp_path, capsys):
+def test_a_digest_that_the_forwarder_missed_is_sent_again(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(
+        paths, capsys, runner=_Runner(returncode=1, stdout='{"sent": ["efficiency_manager"], "refused": {"maintenance_manager": "it is parked"}}')
+    )
+    assert (code, result["output_state"]) == (2, "error")
+    assert "maintenance_manager: it is parked" in result["reasons"][0] and "guessed paths" in paths.unsent_file.read_text()
+
+
+def test_fresh_repeats_join_an_unsent_digest_and_each_is_sent_once(tmp_path, capsys):
+    paths = _home(tmp_path / "first", REPEATED)
+    _run(paths, capsys, runner=_Runner(returncode=1))
+    later = _home(tmp_path / "later", [("ls ~/c", "Exit code 3 ⏎ boom"), ("ls ~/d", "Exit code 3 ⏎ boom")])
+    later.state_folder.mkdir(parents=True)
+    paths.known_file.replace(later.known_file)
+    paths.unsent_file.replace(later.unsent_file)
+    by_signature = _Model(answer={"output_state": "answered", "repeats": []})
+    code, _ = _run(later, capsys, runner=_Runner(returncode=1), model=by_signature)
+    assert code == 2
+    runner = _Runner()
+    code, result = _run(later, capsys, runner=runner, model=by_signature)
+    assert (code, result["output_state"]) == (1, "posted")
+    text = runner.calls[0][-1]
+    assert text.count("guessed paths") == 1 and text.count("Failed-calls digest, last") == 2
+    assert f"the line with time {NOW.isoformat(timespec='seconds')}" in text and not later.unsent_file.exists()
+
+
+def test_a_digest_that_only_the_forwarder_got_is_not_sent_again(tmp_path, capsys):
     paths = _home(tmp_path, REPEATED)
     code, result = _run(paths, capsys, runner=_Runner(returncode=1, stdout='{"sent": ["maintenance_manager"]}'))
     assert (code, result["output_state"]) == (1, "posted")
@@ -362,7 +389,7 @@ def test_help_exits_0(capsys):
     with pytest.raises(SystemExit) as exit_info:
         run_failed_calls_digest_cli(["--help"])
     assert exit_info.value.code == 0
-    assert "Exit 0 if there were no new repeats" in capsys.readouterr().out
+    assert "Exit 0 if there was nothing to post" in capsys.readouterr().out
 
 
 def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name():

@@ -49,7 +49,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
-RECIPIENTS = "maintenance_manager,efficiency_manager"
+FORWARDER = "maintenance_manager"  # forwards each repeat to its owner, so a digest it didn't get is sent again
+RECIPIENTS = f"{FORWARDER},efficiency_manager"
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
@@ -328,7 +329,7 @@ def _short_time(stamp: str) -> str:
     return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
 
 
-def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path) -> str:
+def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path, logged_at: str) -> str:
     new = [r for r in repeats if r.new]
     by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
     lines = [
@@ -343,7 +344,9 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     if len(new) > MAX_REPEATS_POSTED:
         lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
     lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
-    lines.append(f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (last line).")
+    lines.append(
+        f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (the line with time {logged_at})."
+    )
     return "\n".join(lines)
 
 
@@ -369,7 +372,7 @@ class DigestPaths:
 
     @property
     def unsent_file(self) -> Path:
-        """The digest no recipient got, for the next run to send: its calls will be outside that run's window."""
+        """The digest FORWARDER didn't get, for the next run to send: its calls will be outside that run's window."""
         return self.known_file.with_name("failed-calls-digest-unsent.md")
 
     @property
@@ -425,7 +428,8 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
         keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
         repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
     new = [r for r in repeats if r.new]
-    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log) if new else None
+    stamp = now.isoformat(timespec="seconds")
+    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
     unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
     text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
     result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
@@ -440,22 +444,21 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
         return result
     if text:
         outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
-        if outcome.problem and outcome.reached:
-            result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
-        if not outcome.reached:
-            write_atomically(paths.unsent_file, text)
-            reason = f"couldn't send the digest ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
-            result.update({"output_state": "error", "reasons": [reason]})
-        else:
+        if FORWARDER in outcome.sent:
             paths.unsent_file.unlink(missing_ok=True)
+            if outcome.problem:
+                result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
+        else:
+            write_atomically(paths.unsent_file, text)
+            reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
+            result.update({"output_state": "error", "reasons": [reason]})
         # Known even if the send failed: the unsent file now holds these repeats, so a later run must not list them again.
-        stamp = now.isoformat(timespec="seconds")
         known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
         write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats")}
-        log.write(json.dumps({"time": now.isoformat(timespec="seconds"), **logged}, ensure_ascii=False) + "\n")
+        log.write(json.dumps({"time": stamp, **logged}, ensure_ascii=False) + "\n")
     return result
 
 
@@ -474,7 +477,8 @@ def run_failed_calls_digest_cli(
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
             "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance_manager and efficiency_manager. "
-            "Exit 0 if there were no new repeats, 1 if new repeats were posted (or, with --dry-run, would be), 2 if it could not digest or post."
+            "Exit 0 if there was nothing to post, 1 if new repeats, or a digest that an earlier run couldn't send, were posted "
+            "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
         allow_abbrev=False,
     )

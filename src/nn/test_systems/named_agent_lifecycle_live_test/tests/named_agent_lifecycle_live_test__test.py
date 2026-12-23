@@ -138,7 +138,7 @@ class FakeLifecycle:
                     self.start()
                 return ok()
         if cmd[2] == "nn.named_agents.send_named_agent_message":
-            self.alerts = getattr(self, "alerts", []) + [cmd[-1]]
+            self.alerts = getattr(self, "alerts", []) + [kwargs["input"]]
             return ok("{}")
         if "nn-gdocs" in cmd[0]:
             return self.nn_gdocs(cmd, ok, fail)
