@@ -7,8 +7,7 @@ The rules come from NN Glossary Tiers and Mini-Agent Context__hld §9:
    system glossary that holds it (whitespace aside).
 2. No form belongs to two different terms.
 3. No form matches a name in a companion list, unless the row links to that list.
-4. No term's name or form is in NN Weak Names.
-5. Each Meaning is 60 words or fewer, or ends in a link.
+4. Each Meaning is 60 words or fewer, or ends in a link.
 
 It also reports, without failing, a term from another system that a system's docs use but its glossary lacks.
 After a pass, --compile-to writes the project glossary's body: every term held by 2 or more systems.
@@ -72,7 +71,6 @@ class SystemGlossarySource:
 class GlossarySources:
     system_glossaries: tuple[SystemGlossarySource, ...]
     companion_lists: tuple[str, ...]
-    weak_names: str
 
 
 @dataclass
@@ -144,7 +142,7 @@ def parse_system_glossary(system: str, path: str, text: str) -> list[GlossaryRow
 
 
 def first_column_names(text: str) -> list[str]:
-    """The first-column entries of every table in a list doc (a companion list or NN Weak Names)."""
+    """The first-column entries of every table in a companion list."""
     return [name for table in markdown_tables(text) for cells in table[1:] if (name := _bare_name(cells[0]))]
 
 
@@ -203,10 +201,9 @@ def _ends_in_link(meaning: str) -> bool:
 def validate(
     rows: list[GlossaryRow],
     companion_names: dict[str, tuple[list[str], tuple[str, ...]]],
-    weak_names: list[str],
     findings: Findings,
 ) -> list[list[GlossaryRow]]:
-    """Apply rules 1 to 5 to the rows; return the term groups. companion_names maps a list's path to
+    """Apply rules 1 to 4 to the rows; return the term groups. companion_names maps a list's path to
     (its names, the strings a row's Meaning contains when it links to that list)."""
     groups = group_terms(rows)
     for group in groups:
@@ -231,11 +228,10 @@ def validate(
                 f"Pick the right row and copy it, unchanged, into every glossary listed in places, in one round. Until they match, {PROJECT_GLOSSARY_NAME} is not recompiled.",
                 places,
             )
-    weak_keys = {form_key(n): n for n in weak_names}
     for group in groups:
         for row in _distinct_rows(group):
             places = [_row_place(r) for r in group if _row_content(r) == _row_content(row)]
-            _validate_row(row, places, companion_names, weak_keys, findings)
+            _validate_row(row, places, companion_names, findings)
     return groups
 
 
@@ -255,10 +251,9 @@ def _validate_row(
     row: GlossaryRow,
     places: list[str],
     companion_names: dict[str, tuple[list[str], tuple[str, ...]]],
-    weak_keys: dict[str, str],
     findings: Findings,
 ) -> None:
-    """Rules 3 to 5 for one row's content, held in every glossary listed in places."""
+    """Rules 3 and 4 for one row's content, held in every glossary listed in places."""
     where = ", ".join(places)
     keys = {form_key(f) for f in row.forms}
     for path, (names, link_markers) in companion_names.items():
@@ -271,15 +266,6 @@ def _validate_row(
                 f"If it is the same thing, link the Meaning to {path} in every copy; if not, rename the term (NN Naming Rules).",
                 places,
             )
-    weak = sorted({n for k, n in weak_keys.items() if k in keys})
-    if weak:
-        findings.fail(
-            "weak_name",
-            row.term,
-            f"'{row.term}' (in {where}) uses {', '.join(weak)}, which NN Weak Names lists as a word to avoid.",
-            "Rename it with the replacement NN Weak Names gives, in every glossary that holds it.",
-            places,
-        )
     words = len(re.sub(r"\]\([^)]*\)", "]", row.meaning).split())
     if words > MEANING_WORD_LIMIT and not _ends_in_link(row.meaning):
         findings.fail(
@@ -348,10 +334,10 @@ def load_sources(path: Path) -> GlossarySources:
         raise GlossaryValidateError(f"can't read the sources file {path}: {error}") from error
     try:
         systems = tuple(SystemGlossarySource(str(s["system"]), str(s["path"]), tuple(str(d) for d in s.get("docs", []))) for s in raw["system_glossaries"])
-        return GlossarySources(systems, tuple(str(p) for p in raw["companion_lists"]), str(raw["weak_names"]))
+        return GlossarySources(systems, tuple(str(p) for p in raw["companion_lists"]))
     except (KeyError, TypeError) as error:
         raise GlossaryValidateError(
-            f"the sources file {path} needs system_glossaries (a list of {{system, path, docs}}), companion_lists and weak_names: {error!r}"
+            f"the sources file {path} needs system_glossaries (a list of {{system, path, docs}}) and companion_lists: {error!r}"
         ) from error
 
 
@@ -422,8 +408,7 @@ def validate_glossaries(
     findings = Findings()
     rows = [row for s in sources.system_glossaries for row in parse_system_glossary(s.system, s.path, read(s.path))]
     companions = {path: (first_column_names(read(path)), link_markers(path)) for path in sources.companion_lists}
-    weak = first_column_names(read(sources.weak_names))
-    groups = validate(rows, companions, weak, findings)
+    groups = validate(rows, companions, findings)
     report_missing_terms(sources, rows, groups, read, findings)
     passed = not findings.failures
     result: dict[str, Any] = {
@@ -458,7 +443,7 @@ def run_glossary_validate_cli(argv: list[str] | None = None, run: Runner = subpr
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.information_architecture.glossaries.glossary_validate",
         description=(
-            "Validate the system glossaries against each other, the companion lists and NN Weak Names; with --compile-to, "
+            "Validate the system glossaries against each other and the companion lists; with --compile-to, "
             "then write the project glossary's body. Exit 0 if every rule passed, 1 if any failed (nothing is compiled), "
             "2 if it could not run."
         ),

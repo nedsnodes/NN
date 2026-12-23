@@ -3,6 +3,5 @@
   "companion_lists": [
     "docs/tools-list.md",
     "docs/skills-list.md"
-  ],
-  "weak_names": "docs/weak-names.md"
+  ]
 }
