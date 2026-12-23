@@ -83,8 +83,7 @@ def reserve_daily_spend(
             result["output_state"] = "over_cap"
             result["reasons"].append(
                 f"Job {job} would spend USD {total} in 24 hours, exceeding the USD {cap_usd} cap, which suggests a runaway loop. "
-                "Skip this run and tell agent_systems_manager: uv run --project ~/NN python -m nn.named_agents.send_named_agent_message "
-                f'--from YOUR-NAME --to agent_systems_manager "daily_spend_cap refused {job}: ..."'
+                f'Skip this run and message agent_systems_manager: "daily_spend_cap refused {job}: ..." (a program sends it with send_named_agent_message).'
             )
             return result
 
