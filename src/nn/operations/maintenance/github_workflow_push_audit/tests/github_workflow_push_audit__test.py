@@ -61,12 +61,12 @@ class _GitHub:
         }
         self.reviews = {(repo, n): [_marker_review(before), _agy_review(before)] for repo, before, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
         self.timeline = {(repo, n): _dismissals(1, 2) for repo, _, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
-        self.fail, self.calls, self.post_returncode = fail, [], 0
+        self.fail, self.calls, self.post_returncode, self.post_stdout = fail, [], 0, "{}"
 
     def __call__(self, argv, **kwargs):
-        self.calls.append(argv)
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         if argv[0] != "gh":
-            return subprocess.CompletedProcess(argv, self.post_returncode, stdout="{}", stderr="quota" if self.post_returncode else "")
+            return subprocess.CompletedProcess(argv, self.post_returncode, stdout=self.post_stdout, stderr="quota" if self.post_returncode else "")
         path = argv[-1]
         if self.fail and path.startswith(self.fail):
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="HTTP 502")
@@ -115,8 +115,6 @@ def _paths(tmp_path, logged=(NN_PUSH, GDOCS_PUSH), at=NOW - timedelta(hours=2)):
         }
     )
     paths.push_log.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    paths.config.parent.mkdir(parents=True)
-    paths.config.write_text(json.dumps({"scratchpad_id": "PAD"}))
     return paths
 
 
@@ -140,7 +138,7 @@ def test_the_real_workflow_pushes_pass_and_the_wf_test_branches_flag(tmp_path, c
         ("nn_tools_activity_unexpected", "branch_deletion", "refs/heads/code-review-manager/wf-test-head"),
         ("nn_tools_activity_unexpected", "branch_deletion", "refs/heads/code-review-manager/wf-test-base"),
     ]
-    assert "Only pull_request_workflow_push may use nn-tools" in out["reasons"][0] and "says why on the scratchpad" in out["reasons"][0]
+    assert "Only pull_request_workflow_push may use nn-tools" in out["reasons"][0] and "says why in a message" in out["reasons"][0]
 
 
 def test_only_pushes_clean_when_nothing_else_happened(tmp_path, capsys):
@@ -320,7 +318,13 @@ def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, caps
     out = _out(capsys)
     assert "HTTP 502" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0] and len(out["posted"]) == 1
     (post,) = [call for call in github.calls if call[0] != "gh"]
-    assert post[3:10] == ["entry-post", "PAD", "--from", "github-workflow-push-audit", "--to", "maintenance_manager,code_review_manager", post[9]]
+    assert post[2:7] == [
+        "nn.agent_systems.named_agents.send_named_agent_message",
+        "--from",
+        "github-workflow-push-audit",
+        "--to",
+        "maintenance_manager,code_review_manager",
+    ]
     assert "Check error:" in post[-1]
     github = _GitHub(fail="orgs/")
     _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1))
@@ -340,6 +344,22 @@ def test_post_new_posts_each_flag_once_and_a_failed_post_is_retried(tmp_path, ca
     github = _GitHub()
     assert _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1)) == 1
     assert [call for call in github.calls if call[0] != "gh"] == [] and _out(capsys)["posted"] == []
+
+
+def test_flags_that_code_review_manager_missed_are_posted_again(tmp_path, capsys):
+    paths, github = _paths(tmp_path), _GitHub()
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"], "refused": {"code_review_manager": "it is parked"}}'
+    assert _run(paths, github, ["--post-new"]) == 2
+    assert "code_review_manager: it is parked" in _out(capsys)["reasons"][-1] and not paths.seen_file.exists()
+
+
+def test_flags_that_only_code_review_manager_got_are_not_posted_again_and_the_output_warns(tmp_path, capsys):
+    paths, github = _paths(tmp_path), _GitHub()
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["code_review_manager"]}'
+    assert _run(paths, github, ["--post-new"]) == 1
+    out = _out(capsys)
+    assert len(out["posted"]) == len(json.loads(paths.seen_file.read_text())) == 4
+    assert "not every recipient got the new flags" in out["warnings"][0] and "quota" in out["warnings"][0]
 
 
 @pytest.mark.parametrize(("text", "problem"), [("[]", "is not a JSON object"), ('{"half', "is not valid JSON")])

@@ -10,7 +10,7 @@ agent's instructions. Its answer is checked against the signatures it was given,
 
 A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
 posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
-most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One scratchpad entry lists the new repeats,
+most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One message lists the new repeats,
 and none is posted on a day without any. maintenance_manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
 """
@@ -37,6 +37,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -48,7 +49,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
-RECIPIENTS = "maintenance_manager,efficiency_manager"
+FORWARDER = "maintenance_manager"  # forwards each repeat to its owner, so a digest it didn't get is sent again
+RECIPIENTS = f"{FORWARDER},efficiency_manager"
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
@@ -327,7 +329,7 @@ def _short_time(stamp: str) -> str:
     return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
 
 
-def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path) -> str:
+def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path, logged_at: str) -> str:
     new = [r for r in repeats if r.new]
     by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
     lines = [
@@ -342,7 +344,9 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     if len(new) > MAX_REPEATS_POSTED:
         lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
     lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
-    lines.append(f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (last line).")
+    lines.append(
+        f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (the line with time {logged_at})."
+    )
     return "\n".join(lines)
 
 
@@ -367,16 +371,13 @@ class DigestPaths:
         return self.state_folder / "failed-calls-known.json"
 
     @property
+    def unsent_file(self) -> Path:
+        """The digest FORWARDER didn't get, for the next run to send: its calls will be outside that run's window."""
+        return self.known_file.with_name("failed-calls-digest-unsent.md")
+
+    @property
     def pack_dir(self) -> Path:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
-
-    @property
-    def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
-
-    @property
-    def nn_gdocs(self) -> Path:
-        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 
 
 def read_known(path: Path, now: datetime) -> dict[str, str]:
@@ -396,31 +397,12 @@ def write_atomically(path: Path, text: str) -> None:
     Path(tmp.name).replace(path)
 
 
-def post_entry(body: str, paths: DigestPaths, docs_account: str, run: Runner) -> str | None:
-    """Post body to RECIPIENTS on the scratchpad; return a warning if it couldn't be posted."""
-    try:
-        scratchpad = json.loads(paths.config.read_text(encoding="utf-8"))["scratchpad_id"]
-        posted = run(
-            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", SENDER, "--to", RECIPIENTS, body],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        return f"couldn't post the digest ({type(error).__name__}: {error}); its repeats stay unposted, so the next run posts them"
-    if posted.returncode != 0:
-        return f"couldn't post the digest (nn-gdocs exit {posted.returncode}: {posted.stderr.strip()[:200]}); the next run posts its repeats"
-    return None
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
 
 
-def run_failed_calls_digest(
-    paths: DigestPaths, now: datetime, hours: int, docs_account: str, run: Runner, job_runner: JobRunner, dry_run: bool
-) -> dict[str, Any]:
+def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
     sweep = sweep_transcripts(default_roots(paths.home), hours * 60, now, include_failed_calls=True)
     total_calls = sum(t["tool_calls"] for t in sweep["transcripts"])
     failures = build_failures(sweep["failed_calls"])
@@ -446,26 +428,37 @@ def run_failed_calls_digest(
         keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
         repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
     new = [r for r in repeats if r.new]
-    result.update({"output_state": "posted" if new else "nothing_new", "repeats": [asdict(r) for r in repeats]})
-    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log) if new else None
+    stamp = now.isoformat(timespec="seconds")
+    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
+    unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
+    text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+    result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}"]
-        if entry:
+        if new:
             result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
-            result["entry"] = entry
+        if unsent:
+            result["planned"].append(f"post the digest an earlier run couldn't send to {RECIPIENTS}, then delete {paths.unsent_file}")
+        if text:
+            result["entry"] = text
         return result
-    if entry:
-        warning = post_entry(entry, paths, docs_account, run)
-        if warning:
-            result.update({"output_state": "error", "reasons": [warning]})
+    if text:
+        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
+        if FORWARDER in outcome.sent:
+            paths.unsent_file.unlink(missing_ok=True)
+            if outcome.problem:
+                result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
         else:
-            stamp = now.isoformat(timespec="seconds")
-            known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
-            write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
+            write_atomically(paths.unsent_file, text)
+            reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
+            result.update({"output_state": "error", "reasons": [reason]})
+        # Known even if the send failed: the unsent file now holds these repeats, so a later run must not list them again.
+        known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
+        write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats")}
-        log.write(json.dumps({"time": now.isoformat(timespec="seconds"), **logged}, ensure_ascii=False) + "\n")
+        log.write(json.dumps({"time": stamp, **logged}, ensure_ascii=False) + "\n")
     return result
 
 
@@ -484,18 +477,18 @@ def run_failed_calls_digest_cli(
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
             "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance_manager and efficiency_manager. "
-            "Exit 0 if there were no new repeats, 1 if new repeats were posted (or, with --dry-run, would be), 2 if it could not digest or post."
+            "Exit 0 if there was nothing to post, 1 if new repeats, or a digest that an earlier run couldn't send, were posted "
+            "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
         allow_abbrev=False,
     )
     parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
-    parser.add_argument("--docs-account", default="claude", help="the Google Docs account that posts (default claude)")
     parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
     args = parser.parse_args(argv)
     try:
         if args.hours <= 0:
             raise ValueError(f"--hours must be positive, got {args.hours}")
-        result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, args.docs_account, run, job_runner, args.dry_run)
+        result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))

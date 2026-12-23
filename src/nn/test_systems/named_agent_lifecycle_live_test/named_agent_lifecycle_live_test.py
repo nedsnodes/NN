@@ -19,8 +19,8 @@ line of the trial agent's checkpoint doc (Status and cursor) itself, then posts 
 the exact named_agent_park command, so the agent only runs a command it was given.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
-last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one entry addressed
-to nn-leader on the shared scratchpad (from ~/.config/nn-agents/nn-agents.json). On pass, nobody is told.
+last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
+agent_systems_manager. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
 code or setup is wrong), "no_answer" (something outside was unavailable, such as Drive or git fetch, so no
@@ -56,8 +56,8 @@ from nn.test_systems.live_test_result__shared import (
     TEST_ALERT_KINDS,
     live_test_last_run_stamp,
     live_test_results_file,
-    post_test_alert,
     read_alert_scratchpad_id,
+    send_test_alert,
     write_test_result,
 )
 
@@ -598,8 +598,8 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
         return output
 
 
-def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, docs_account: str) -> None:
-    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell nn-leader."""
+def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner) -> None:
+    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell agent_systems_manager."""
     alert = write_test_result(output, paths.results_folder, LIVE_TEST_SUITE)
     if alert is None:
         return
@@ -609,9 +609,7 @@ def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner, doc
         f"Park log: {paths.park_log(output['name'])}. "
         f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_live_test --config {output['config']}"
     )
-    warning = post_test_alert(
-        body, alert, nn_gdocs=paths.nn_gdocs, alert_config=paths.alert_config, docs_account=docs_account, sender=LIVE_TEST_SENDER, run=run
-    )
+    warning = send_test_alert(body, alert, sender=LIVE_TEST_SENDER, run=run)
     if warning:
         output["warnings"].append(warning)
 
@@ -666,7 +664,7 @@ def main(arguments: Sequence[str], paths: LiveTestPaths | None = None, run: Runn
         }
     if not args.dry_run:  # a crash is recorded too, so a timer run never fails silently
         try:
-            record_live_test_result(output, paths, run, args.docs_account)
+            record_live_test_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
     summary = None if output["output_state"] == "pass" else f"{output['output_state']}: {'; '.join(output['reasons'])}"

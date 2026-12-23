@@ -205,13 +205,13 @@ LS_SIGNATURE = "ls | exit_status | exit 2: ls: cannot access"
 
 
 class _Runner:
-    def __init__(self, returncode=0):
+    def __init__(self, returncode=0, stdout="{}"):
         self.calls = []
-        self.returncode = returncode
+        self.returncode, self.stdout = returncode, stdout
 
     def __call__(self, argv, **kwargs):
-        self.calls.append(argv)
-        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="" if self.returncode == 0 else "Drive said no")
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
+        return subprocess.CompletedProcess(argv, self.returncode, stdout=self.stdout, stderr="" if self.returncode == 0 else "Drive said no")
 
 
 class _Model:
@@ -246,6 +246,7 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     assert result["by_kind"] == {"exit_status": 2, LINT: 1}
     assert "F401" not in model.briefs[0]  # routine lint stays out of the brief
     argv = runner.calls[0]
+    assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER
     assert argv[argv.index("--to") + 1] == RECIPIENTS
     assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]
@@ -313,13 +314,57 @@ def test_dry_run_shows_the_entry_and_writes_nothing(tmp_path, capsys):
     assert not paths.runs_log.exists() and not paths.known_file.exists()
 
 
-def test_a_failed_post_leaves_the_repeats_unknown_so_the_next_run_retries(tmp_path, capsys):
+def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
     paths = _home(tmp_path, REPEATED)
     code, result = _run(paths, capsys, runner=_Runner(returncode=1))
     assert (code, result["output_state"]) == (2, "error")
-    assert "Drive said no" in result["reasons"][0] and "next run posts" in result["reasons"][0]
-    assert not paths.known_file.exists()
+    assert "Drive said no" in result["reasons"][0] and "the next run sends it" in result["reasons"][0]
     assert paths.runs_log.exists()
+    code, result = _run(paths, capsys, "--dry-run")  # the same calls again: only the unsent digest is left to send
+    assert (code, result["output_state"]) == (1, "posted")
+    assert result["entry"].startswith("From an earlier run, whose message failed:") and result["entry"].count("guessed paths") == 1
+    assert any(str(paths.unsent_file) in action for action in result["planned"]) and paths.unsent_file.exists()
+    runner = _Runner()
+    for days, state in ((1, "posted"), (2, "nothing_new")):  # both runs' windows are past the calls
+        run_failed_calls_digest_cli([], paths=paths, now=NOW + timedelta(days=days), run=runner, job_runner=_Model())
+        assert json.loads(capsys.readouterr().out)["output_state"] == state
+    (message,) = runner.calls
+    assert message[-1].startswith("From an earlier run, whose message failed:") and "guessed paths" in message[-1]
+
+
+def test_a_digest_that_the_forwarder_missed_is_sent_again(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(
+        paths, capsys, runner=_Runner(returncode=1, stdout='{"sent": ["efficiency_manager"], "refused": {"maintenance_manager": "it is parked"}}')
+    )
+    assert (code, result["output_state"]) == (2, "error")
+    assert "maintenance_manager: it is parked" in result["reasons"][0] and "guessed paths" in paths.unsent_file.read_text()
+
+
+def test_fresh_repeats_join_an_unsent_digest_and_each_is_sent_once(tmp_path, capsys):
+    paths = _home(tmp_path / "first", REPEATED)
+    _run(paths, capsys, runner=_Runner(returncode=1))
+    later = _home(tmp_path / "later", [("ls ~/c", "Exit code 3 ⏎ boom"), ("ls ~/d", "Exit code 3 ⏎ boom")])
+    later.state_folder.mkdir(parents=True)
+    paths.known_file.replace(later.known_file)
+    paths.unsent_file.replace(later.unsent_file)
+    by_signature = _Model(answer={"output_state": "answered", "repeats": []})
+    code, _ = _run(later, capsys, runner=_Runner(returncode=1), model=by_signature)
+    assert code == 2
+    runner = _Runner()
+    code, result = _run(later, capsys, runner=runner, model=by_signature)
+    assert (code, result["output_state"]) == (1, "posted")
+    text = runner.calls[0][-1]
+    assert text.count("guessed paths") == 1 and text.count("Failed-calls digest, last") == 2
+    assert f"the line with time {NOW.isoformat(timespec='seconds')}" in text and not later.unsent_file.exists()
+
+
+def test_a_digest_that_only_the_forwarder_got_is_not_sent_again(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(paths, capsys, runner=_Runner(returncode=1, stdout='{"sent": ["maintenance_manager"]}'))
+    assert (code, result["output_state"]) == (1, "posted")
+    assert "not every recipient got the digest" in result["warnings"][-1] and "Drive said no" in result["warnings"][-1]
+    assert "ls | exit 2" in json.loads(paths.known_file.read_text()) and not paths.unsent_file.exists()
 
 
 def test_a_failed_model_still_posts_repeats_by_signature(tmp_path, capsys):
@@ -344,7 +389,7 @@ def test_help_exits_0(capsys):
     with pytest.raises(SystemExit) as exit_info:
         run_failed_calls_digest_cli(["--help"])
     assert exit_info.value.code == 0
-    assert "Exit 0 if there were no new repeats" in capsys.readouterr().out
+    assert "Exit 0 if there was nothing to post" in capsys.readouterr().out
 
 
 def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name():

@@ -25,7 +25,7 @@ It can't see a workflow change pushed with any other token that carries the work
 GitHub records that push under the person, not nn-tools.
 
 With --post-new (the hourly timer) it posts each flag, and each failure to check, not posted in the last 8 days to
-maintenance_manager and code_review_manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
+maintenance_manager and code_review_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
 A failed post is retried by the next run. Exit 0 if nothing is flagged, 1 if anything is, 2 if it could not check.
 """
 
@@ -44,6 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
@@ -53,7 +54,8 @@ ORGANIZATION = "nedsnodes"
 NN_TOOLS_ACTOR = "nn-tools[bot]"
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 SENDER = "github-workflow-push-audit"
-RECIPIENTS = "maintenance_manager,code_review_manager"
+INVESTIGATOR = "code_review_manager"  # checks the flagged pushes, so flags it didn't get are posted again
+RECIPIENTS = f"maintenance_manager,{INVESTIGATOR}"
 ACTIVITY_PERIOD = "week"
 SEEN_KEEP = timedelta(days=8)  # longer than the week of activity each run reads, so no flag is posted twice
 # A log line newer than this may not show in GitHub's activity yet; older than a week, it has left the window read.
@@ -80,14 +82,6 @@ class AuditPaths:
     @property
     def seen_file(self) -> Path:
         return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "github-workflow-push-audit-seen.json"
-
-    @property
-    def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
-
-    @property
-    def nn_gdocs(self) -> Path:
-        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 
 
 def run_gh_api(run: Runner, path: str, paginate: bool = False) -> Any:
@@ -288,7 +282,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
     if flag["kind"] == "nn_tools_activity_unexpected":
         return (
             f"nn-tools did a {flag['activity_type']} on {where} ({flag['before'][:7]}→{flag['after'][:7]}). Only pull_request_workflow_push "
-            "may use nn-tools, and it only fast-forwards a PR branch; whoever minted the token says why on the scratchpad, or nn-leader "
+            "may use nn-tools, and it only fast-forwards a PR branch; whoever minted the token says why in a message, or nn-leader "
             "asks the user whether the App's key is exposed"
         )
     if flag["kind"] == "nn_tools_push_unverified":
@@ -301,7 +295,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
         return (
             f"nn-tools pushed {flag['after'][:7]} to {where} (PR {flag['pull_request']}), a valid reviewed workflow move, but "
             "pull_request_workflow_push.jsonl on ned-box has no line for it, so it was run elsewhere (the Mac?) or by hand; "
-            "whoever ran it says so on the scratchpad"
+            "whoever ran it says so in a message"
         )
     return (
         f"pull_request_workflow_push.jsonl says it pushed {flag['after'][:7]} to {flag['repo']} PR {flag['pull_request']} at "
@@ -326,18 +320,21 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 
 def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: datetime) -> list[str]:
-    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only after the post succeeds."""
+    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once INVESTIGATOR has the message.
+
+    If only the other recipient missed it, result gets a warning.
+    """
     seen = read_seen(paths.seen_file, now)
     keyed = [(flag_key(flag), reason) for flag, reason in zip(result.get("flags", []), result["reasons"], strict=False)]
     keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(result.get("flags", [])) :]]
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
-        config = json.loads(paths.config.read_text(encoding="utf-8"))
         text = "\n".join([f"nn-tools GitHub audit ({len(new)} new):"] + [f"- {reason}" for _, reason in new])
-        command = [str(paths.nn_gdocs), "--account", "claude", "entry-post", config["scratchpad_id"], "--from", SENDER, "--to", RECIPIENTS, text]
-        done = run(command, capture_output=True, text=True, timeout=120)
-        if done.returncode != 0:
-            raise GitHubWorkflowPushAuditError(f"nn-gdocs entry-post exited {done.returncode}: {done.stderr.strip()[-300:]}")
+        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
+        if INVESTIGATOR not in outcome.sent:
+            raise GitHubWorkflowPushAuditError(outcome.problem)
+        if outcome.problem:
+            result.setdefault("warnings", []).append(f"not every recipient got the new flags ({outcome.problem})")
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:

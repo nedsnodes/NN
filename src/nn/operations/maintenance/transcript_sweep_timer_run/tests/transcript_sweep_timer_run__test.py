@@ -44,10 +44,11 @@ def _home(tmp_path: Path, records) -> TimerPaths:
 
 
 class _Runner:
-    """Fake nn-gdocs (records each entry-post) and gh (returns prs for nedsnodes/NN, none elsewhere)."""
+    """Fake nn-gdocs and send tool (records each call) and gh (returns prs for nedsnodes/NN, none elsewhere)."""
 
-    def __init__(self, returncode=0, prs=None, gh_returncode=0):
+    def __init__(self, returncode=0, prs=None, gh_returncode=0, fail=""):
         self.calls = []
+        self.fail = fail  # an argument naming the calls that fail
         self.gh_calls = []
         self.returncode = returncode
         self.prs = prs or []
@@ -58,8 +59,9 @@ class _Runner:
             self.gh_calls.append(argv)
             prs = self.prs if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
             return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=json.dumps(prs), stderr="gh down" if self.gh_returncode else "")
-        self.calls.append(argv)
-        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="boom" if self.returncode else "")
+        self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
+        returncode = 1 if self.fail in argv else self.returncode
+        return subprocess.CompletedProcess(argv, returncode, stdout="{}", stderr="boom" if returncode else "")
 
 
 def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, title="tool: a change"):
@@ -95,7 +97,7 @@ def test_new_hard_stop_is_posted_once(tmp_path, capsys):
     code, out = _run(paths, runner, capsys=capsys)
     assert (code, out["output_state"]) == (1, "posted")
     argv = runner.calls[0]
-    assert argv[argv.index("entry-post") + 1] == "PAD"
+    assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER and argv[argv.index("--to") + 1] == RECIPIENT
     assert "force-push" in argv[-1] and "judge them with Fable" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
@@ -123,10 +125,41 @@ def test_failed_post_exits_2_and_retries_next_run(tmp_path, capsys):
 
 
 def test_missing_config_is_a_post_failure(tmp_path, capsys):
-    paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
     paths.config.unlink()
-    code, out = _run(paths, _Runner(), capsys=capsys)
+    code, out = _run(paths, _Runner(prs=[_pr()]), capsys=capsys)
     assert code == 2 and "FileNotFoundError" in out["reasons"][0]
+
+
+def test_a_failed_message_is_an_error_and_retries_next_run(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
+    code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
+    assert code == 2 and "couldn't send to maintenance_manager" in out["reasons"][0]
+    runner = _Runner()
+    assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1 and len(runner.calls) == 1
+
+
+def test_a_flag_whose_message_failed_twice_is_sent_by_the_third_hourly_run(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
+    first_run = datetime.fromisoformat(IN_WINDOW) + timedelta(minutes=59)  # the flag came just after the run before
+    for hours in (0, 1):
+        assert _run(paths, _Runner(returncode=1), now=first_run + timedelta(hours=hours), capsys=capsys)[0] == 2
+    runner = _Runner()
+    last_run = first_run + timedelta(hours=2, minutes=2)  # as late as the timer's random delay makes it
+    assert _run(paths, runner, now=last_run, capsys=capsys)[0] == 1 and len(runner.calls) == 1
+    assert "window" in json.loads(paths.runs_log.read_text().splitlines()[-1])
+
+
+@pytest.mark.parametrize("failed, told", [("agy", "agent_systems_manager"), ("agent_systems_manager", "agy")])
+def test_only_the_half_of_a_stuck_review_that_failed_is_retried(tmp_path, capsys, failed, told):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    runner = _Runner(prs=[_pr()], fail=failed)
+    code, out = _run(paths, runner, capsys=capsys)
+    assert code == 2 and len(out["reasons"]) == 1 and failed in out["reasons"][0]
+    assert any(told in argv for argv in runner.calls)
+    runner = _Runner(prs=[_pr()])
+    assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1
+    assert [failed in argv for argv in runner.calls] == [True]
 
 
 def test_dry_run_writes_and_posts_nothing(tmp_path, capsys):
@@ -164,18 +197,20 @@ def test_usage_error_exits_2():
     assert exc.value.code == 2
 
 
-def test_stuck_review_is_posted_to_agy_and_nn_leader_once(tmp_path, capsys):
+def test_stuck_review_is_posted_for_agy_and_sent_to_agent_systems_manager_once(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
     runner = _Runner(prs=[_pr()])
     code, out = _run(paths, runner, capsys=capsys)
     assert (code, out["output_state"]) == (1, "posted")
     assert [(pr["number"], pr["waiting_minutes"]) for pr in out["new_stuck_reviews"]] == [(7, 60)]
-    argv = runner.calls[0]
-    assert argv[argv.index("--to") + 1] == "agy,nn-leader"
-    assert "https://github.com/nedsnodes/NN/pull/7" in argv[-1] and "60 min" in argv[-1]
+    post, message = runner.calls
+    assert post[3:5] == ["entry-post", "PAD"] and post[post.index("--to") + 1] == "agy"
+    assert message[2] == "nn.agent_systems.named_agents.send_named_agent_message" and message[message.index("--to") + 1] == "agent_systems_manager"
+    for argv in runner.calls:
+        assert "https://github.com/nedsnodes/NN/pull/7" in argv[-1] and "60 min" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
     assert (code, out["new_stuck_reviews"]) == (0, [])
-    assert len(runner.calls) == 1
+    assert len(runner.calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -210,7 +245,7 @@ def test_gh_failure_is_a_warning_not_an_error(tmp_path, capsys):
 def test_failed_stuck_review_post_retries_next_run(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
     code, out = _run(paths, _Runner(returncode=2, prs=[_pr()]), capsys=capsys)
-    assert (code, out["output_state"]) == (2, "error") and "agy,nn-leader" in out["reasons"][0]
+    assert (code, out["output_state"]) == (2, "error") and "couldn't post to agy" in out["reasons"][0]
     runner = _Runner(prs=[_pr()])
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=5), capsys=capsys)
-    assert code == 1 and len(runner.calls) == 1
+    assert code == 1 and len(runner.calls) == 2

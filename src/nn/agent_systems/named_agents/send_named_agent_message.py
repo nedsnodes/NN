@@ -28,9 +28,10 @@ import sys
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     HOOK_TIMEOUT_S,
@@ -50,9 +51,46 @@ SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__sender_
 RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
 SEND_TIMEOUT_S = HOOK_TIMEOUT_S + 90  # the hook may wait for a start before the send
+SEND_COMMAND_TIMEOUT_S = SEND_TIMEOUT_S + 30  # for the whole command, with up to 3 recipients messaged at once
 EXIT_CODES = {"sent": 0, "not_sent": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def build_send_named_agent_message_command(sender: str, recipients: str) -> list[str]:
+    """This tool's own command, for a program that sends through its command runner; recipients is comma-separated, and the text goes on stdin."""
+    return [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients]
+
+
+@dataclass(frozen=True)
+class SendOutcome:
+    """What a program that ran this tool needs to know."""
+
+    sent: tuple[str, ...]  # the recipients that have the message
+    problem: str | None  # why each of the others doesn't
+
+    @property
+    def reached(self) -> bool:
+        return bool(self.sent)
+
+
+def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner) -> SendOutcome:
+    """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
+    try:
+        done = run(build_send_named_agent_message_command(sender, recipients), input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return SendOutcome((), f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
+    if done.returncode == 0:
+        return SendOutcome(tuple(recipients.split(",")), None)
+    try:
+        output = json.loads(done.stdout)
+        sent = tuple(output.get("sent", []))
+        missed = {**output.get("refused", {}), **output.get("unknown", {})}
+    except (json.JSONDecodeError, AttributeError):
+        sent, missed = (), {}
+    # Each reason is cut on its own, so that a long one can't hide the next recipient's.
+    reasons = "; ".join(f"{name}: {reason[:300]}" for name, reason in missed.items()) or " ".join(done.stderr.split())[:300]
+    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}")
 
 
 class SendResultUnknownError(Exception):
@@ -187,8 +225,16 @@ def parse_recipients(argument: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+class SendNamedAgentMessageArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{TOOL_NAME}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = SendNamedAgentMessageArgumentParser(
         prog=COMMAND,
         description="Exit 0 if every recipient's session has the message, 1 if any refused it, 2 if it could not tell. "
         "Sends a message from a timer or tool to named agents running on this machine. Agents use SendMessage instead.",

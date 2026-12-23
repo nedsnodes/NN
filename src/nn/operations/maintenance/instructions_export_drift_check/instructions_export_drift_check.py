@@ -32,7 +32,7 @@ plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
 With --post-new (the daily timer) it posts each finding not seen in the last 7 days, and not fixed by --apply, to
-maintenance_manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance_manager/; a failed post
+maintenance_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/; a failed post
 is retried by the next run.
 
 With --apply it rewrites each drifted or escaped copy on the machine it runs on (atomically, keeping the old file as
@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_create import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
@@ -430,7 +431,7 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
     return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
 
 
-def post_new_findings(result: dict[str, Any], paths: DriftPaths, docs_account: str, run: Runner, now: datetime) -> list[str]:
+def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, now: datetime) -> list[str]:
     """Post findings not seen within SEEN_KEEP (and not fixed by --apply), and the check's own errors, to
     maintenance_manager; return their keys."""
     seen = read_seen(paths.seen_file, now)
@@ -440,8 +441,9 @@ def post_new_findings(result: dict[str, Any], paths: DriftPaths, docs_account: s
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
         lines = [f"New instructions drift ({len(new)}); route each to its owner:"] + [f"- {reason}" for _, reason in new]
-        config = json.loads(paths.config.read_text(encoding="utf-8"))
-        run_nn_gdocs(paths, docs_account, ["entry-post", config["scratchpad_id"], "--from", SENDER, "--to", RECIPIENT, "\n".join(lines)], run)
+        outcome = run_send_named_agent_message(SENDER, RECIPIENT, "\n".join(lines), run)
+        if not outcome.reached:
+            raise DriftCheckError(outcome.problem)
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:
@@ -503,7 +505,7 @@ def run_instructions_export_drift_check_cli(
     if args.post_new:
         result["dry_run"] = False
         try:
-            result["posted"] = post_new_findings(result, paths, args.docs_account, run, started)
+            result["posted"] = post_new_findings(result, paths, run, started)
             result["changed"] = result["changed"] or bool(result["posted"])
         except Exception as exc:  # noqa: BLE001 -- keep what the check did (fixed copies) in the output
             result["output_state"] = "error"
