@@ -1425,6 +1425,28 @@ def test_keep_agents_running_spaces_failed_starts_by_the_cooldown_and_alerts_onc
     assert len(alerts) == 1 and "failed to wake agent-a" in alerts[0][0]
 
 
+def test_failed_starts_do_not_use_up_the_hourly_cap_so_an_agent_comes_back_when_the_outage_ends(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-a"])
+    tmux = _FakeTmuxRunner(fail_start_for={"agent-a"})
+    alerts: list[tuple[str, str]] = []
+
+    def on_step(step: int, fake_tmux: _FakeTmuxRunner) -> None:
+        if step == 3:
+            fake_tmux.fail_start_for.clear()
+
+    _drive_daemon(
+        ["[2026-12-22 15:00 PST — agy] init\n"] * 4,
+        config=_keep_running_config(["agent-a"], max_per_agent=2),
+        paths=paths,
+        tmux=tmux,
+        times=[1000.0, 1301.0, 1602.0, 1903.0],
+        on_step=on_step,
+        alerts=alerts,
+    )
+    assert tmux.started_order == ["agent-a"]
+    assert [title for title, _ in alerts] == ["Resume daemon failed to wake agent-a"]
+
+
 def test_keep_agents_running_alerts_once_when_an_agents_session_keeps_ending(tmp_path: Path) -> None:
     paths = _make_start_paths(tmp_path, ["agent-a"])
     tmux = _FakeTmuxRunner()

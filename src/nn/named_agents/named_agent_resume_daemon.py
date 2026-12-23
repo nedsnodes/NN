@@ -783,6 +783,7 @@ def run_named_agent_resume_daemon(
     reported_pending: set[tuple[str, str, str]] = set()
     daily_cap_alerted_at = -math.inf
     keep_running_alerted_at: dict[str, float] = {}
+    keep_running_start_failed_at: dict[str, float] = {}  # spaces retries by the cooldown; failures don't use up the hourly cap
     mac_retry_at: float | None = None  # when to try the Mac again; None while no Mac outage is open
     codex: CodexReviews | None = None
 
@@ -986,6 +987,9 @@ def run_named_agent_resume_daemon(
                         emitted_any = True
                     continue
 
+                if now_ts - keep_running_start_failed_at.get(agent_name, -math.inf) < config.cooldown_seconds:
+                    continue
+
                 # Wake/park loop cooldown guard (keep wake pending until cooldown expires; log only).
                 agent_ts = _prune_old_timestamps(state.wake_timestamps.get(agent_name, []), now_ts, window_s=_ONE_HOUR_S)
                 state.wake_timestamps[agent_name] = agent_ts
@@ -1114,8 +1118,8 @@ def run_named_agent_resume_daemon(
                             "timestamp_utc": _utc_now_iso(),
                         }
                     )
-                    if config.keep_agents_running and not dry_run:  # the next tick queues it again, so the cooldown must space the retries
-                        state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
+                    if config.keep_agents_running and not dry_run:  # the next tick queues it again
+                        keep_running_start_failed_at[agent_name] = now_ts
                     _send_agent_alert(agent_name, f"Resume daemon failed to wake {agent_name}", err_msg, now_ts)
                     emitted_any = True
                     continue
