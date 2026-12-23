@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from decimal import Decimal
@@ -62,17 +63,22 @@ def test_recorded_run(command, ledger):
 
 
 def test_run_over_the_cap_is_refused_and_not_recorded(command, ledger):
-    command("batch", "3", "--cap-usd", "5")
+    command("batch", "41", "--cap-usd", "57")
     before = ledger.read_bytes()
-    code, out, err = command("batch", "3", "--cap-usd", "5")
+    code, out, err = command("batch", "42", "--cap-usd", "57")
     assert (code, out["output_state"], out["warnings"]) == (1, "over_cap", [])
-    assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (6, 5)
+    assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (83, 57)
     assert out["reasons"] and all(isinstance(reason, str) for reason in out["reasons"])
     reason = " ".join(out["reasons"])
-    for part in ("batch", "6", "5", "Skip this run and message agent_systems_manager"):
-        assert part in reason
-    send = f"{SEND_COMMAND} --from YOUR-NAME --to agent_systems_manager "
-    assert re.search(re.escape(send) + r"""(["']).+\1""", reason)
+    assert "Skip this run and message agent_systems_manager" in reason
+    before_command, send, rest = reason.partition(f"{SEND_COMMAND} --from YOUR-NAME --to agent_systems_manager ")
+    assert send and rest[0] in "\"'"
+    lexer = shlex.shlex(rest, posix=True)
+    lexer.commenters = ""
+    message = lexer.get_token()
+    assert message in before_command or message in rest[len(message) + 2 :]
+    assert "batch" in message
+    assert {83, 57} <= {Decimal(number) for number in re.findall(r"\d+(?:\.\d+)?", message)}
     assert len(err.splitlines()) == 1
     assert ledger.read_bytes() == before
 

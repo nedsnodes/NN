@@ -163,13 +163,40 @@ def test_reasoning_is_none_unless_every_usage_reports_it(read, place, null):
     assert tokens.input_uncached == 210 - 22 - 22
 
 
-@pytest.mark.parametrize("place", [3, 5], ids=["middle", "end"])
+LATER = pytest.mark.parametrize("n", [1, 2], ids=["middle", "end"])
+
+
+@LATER
 @pytest.mark.parametrize("name", NAMES)
-def test_total_below_what_was_spent_before_is_an_error(read, name, place):
-    records = resumed_session(lambda numbers: numbers | {name: 15}, place)
-    records[place // 2]["payload"]["info"]["last_token_usage"] = usage(1)  # so the total isn't below its own last_token_usage
+def test_total_below_the_previous_total_is_an_error(read, name, n):
+    # One less than the previous total, but not below what was spent before plus its own last_token_usage.
+    records = resumed_session()
+    previous, info = (records[i]["payload"]["info"] for i in (n - 1, n))
+    info["last_token_usage"] = usage(1)
+    info["total_token_usage"][name] = previous["total_token_usage"][name] - 1
     with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
         read(records)
+
+
+@LATER
+@pytest.mark.parametrize("name", NAMES)
+def test_total_must_hold_what_was_spent_before_plus_its_own_last_usage(read, name, n):
+    # The total is never below the previous one or its own last_token_usage.
+    records = resumed_session()
+    info = records[n]["payload"]["info"]
+    spent_before = 100 if name == "input_tokens" else 18
+    most = info["total_token_usage"][name] - spent_before
+    info["last_token_usage"] = usage(100) | {name: most}
+    assert read(records).tokens.output == 22
+    info["last_token_usage"][name] = most + 1
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read(records)
+
+
+@pytest.mark.parametrize("n", range(3), ids=["first", "middle", "end"])
+def test_record_that_repeats_the_previous_usage_adds_no_tokens(read, n):
+    records = resumed_session()
+    assert read([*records[: n + 1], *records[n:]]).tokens == read(records).tokens
 
 
 @pytest.mark.parametrize("place", [0, 2, 4], ids=["first", "middle", "end"])
@@ -180,11 +207,15 @@ def test_total_below_its_own_last_usage_is_an_error(read, name, place):
         read(records)
 
 
-# The first total is below its own last_token_usage. The second is below what was spent before, 18.
-LOW_REASONING = [(usage(100, reasoning=50), usage(210, 30, 30, 30, 30)), (usage(100), usage(210, 30, 30, 5, 30))]
+# Usages for the middle record. Each reasoning total breaks one rule. The session had spent 18 before, and the previous total is 20.
+LOW_REASONING = {
+    "below its own last usage": (usage(100, reasoning=50), usage(210, 30, 30, 30, 30)),
+    "below the previous total": (usage(100), usage(210, 30, 30, 19, 30)),
+    "below before plus its own": (usage(100, reasoning=13), usage(210, 30, 30, 30, 30)),
+}
 
 
-@pytest.mark.parametrize("last, total", LOW_REASONING, ids=["below its own", "below before"])
+@pytest.mark.parametrize("last, total", LOW_REASONING.values(), ids=LOW_REASONING.keys())
 def test_low_reasoning_total_is_an_error_only_if_every_usage_so_far_reports_reasoning(read, last, total):
     first, _, end = resumed_session()
     low = count("10:00:01", last, total)
@@ -196,8 +227,16 @@ def test_low_reasoning_total_is_an_error_only_if_every_usage_so_far_reports_reas
         assert read([first, low, end]).tokens.reasoning is None
 
 
+@pytest.mark.parametrize("place", [2, 3], ids=["last", "total"])
+def test_reasoning_total_may_fall_after_a_usage_without_reasoning(read, place):
+    first, middle, _ = resumed_session(lambda numbers: without(numbers, REASONING, False), place)
+    low = count("10:00:02", usage(100, 10, 10, 10, 10), usage(310, 40, 40, 5, 40))
+    assert read([first, middle, low]).tokens.reasoning is None
+
+
 def test_usage_before_since_is_not_checked(read):
-    uncounted = count("09:00:00", {"input_tokens": 500}, {"input_tokens": 10})
+    # Its total is below its own last_token_usage, and the next total is below it.
+    uncounted = count("09:00:00", {"input_tokens": 5000}, {"input_tokens": 1000})
     tokens = read([uncounted, *resumed_session()], since="2026-12-08T10:00:00Z").tokens
     assert (tokens.output, tokens.reasoning) == (22, 22)
 
