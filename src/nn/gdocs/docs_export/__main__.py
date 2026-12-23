@@ -1,8 +1,8 @@
-"""CLI entry point for ``python -m nn.gdocs.docs_export``."""
+"""Run docs_export from its old path, until nothing names nn.gdocs.docs_export any more."""
 
-from __future__ import annotations
+import sys
 
-from nn.gdocs.docs_export.docs_export import run_docs_export_cli
+from nn.information_architecture.documentation.docs_export.docs_export import run_docs_export_cli
 
 if __name__ == "__main__":
-    raise SystemExit(run_docs_export_cli())
+    sys.exit(run_docs_export_cli())

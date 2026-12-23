@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from nn.documentation_expert import documentation_expert_shared as expert
-from nn.gdocs.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
+from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.mini_agents.cold_read_change_list_write import cold_read_change_list_write as cold_read
 from nn.mini_agents.mini_agent_start import mini_agent_start
 from nn.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context

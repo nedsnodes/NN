@@ -66,7 +66,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.gdocs.plain_text_masters_export.plain_text_masters_export import (
+from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
     NN_GDOCS_PLAIN_TEXT_MASTERS,
     PLAIN_TEXT_MASTERS,
     MastersPaths,
@@ -385,7 +385,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            f"the master is newer, run 'uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo {finding['repo']}' from a worktree of {finding['repo']} and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export --repo {finding['repo']}' from a worktree of {finding['repo']} and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )

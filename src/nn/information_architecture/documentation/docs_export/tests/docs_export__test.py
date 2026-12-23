@@ -1,4 +1,4 @@
-"""Unit tests for ``nn.gdocs.docs_export`` (export, manifest diffing, link rewriting, error paths, and export gate)."""
+"""Unit tests for ``nn.information_architecture.documentation.docs_export`` (export, manifest diffing, link rewriting, error paths, and export gate)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from nn.gdocs.docs_export import docs_export as mod
-from nn.gdocs.docs_export.docs_export import (
+from nn.information_architecture.documentation.docs_export import docs_export as mod
+from nn.information_architecture.documentation.docs_export.docs_export import (
     MANIFEST_REL_PATH,
     DocsExportError,
     ExportConfig,

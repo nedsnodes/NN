@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-comment-thread-sweep = "nn.gdocs.comment_thread_sweep.comment_thread_sweep:run_comment_thread_sweep_cli"
+comment-thread-sweep = "nn.information_architecture.documentation.comment_thread_sweep.comment_thread_sweep:run_comment_thread_sweep_cli"
 
 [dependency-groups]
 dev = [

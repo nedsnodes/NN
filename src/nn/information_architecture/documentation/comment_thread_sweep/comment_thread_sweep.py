@@ -24,7 +24,7 @@ active timezone (e.g. PST/PDT or UTC fallback), and caps closes per run at --max
 (default 20).
 
 Run via:
-    uv run python -m nn.gdocs.comment_thread_sweep
+    uv run python -m nn.information_architecture.documentation.comment_thread_sweep
     uv run comment-thread-sweep --apply
 """
 
@@ -774,7 +774,7 @@ def sweep_comment_threads(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.gdocs.comment_thread_sweep",
+        prog="uv run python -m nn.information_architecture.documentation.comment_thread_sweep",
         description=(
             "Auto-resolve open human comment threads in the NN Drive folder that meet all "
             "four safety conditions (Done or Suggested reply, accepted suggestions, no human activity "
@@ -893,5 +893,5 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n")
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.information_architecture.documentation.comment_thread_sweep\n")
     sys.exit(2)
