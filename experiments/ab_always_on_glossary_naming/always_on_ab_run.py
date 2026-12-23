@@ -20,8 +20,8 @@ from pathlib import Path
 from experiments.ab_always_on_glossary_naming.always_on_ab_score import (
     score_always_on_ab_task,
 )
-from nn.efficiency.ab_benchmark_run import load_ab_plan, run_ab_benchmark
-from nn.efficiency.efficiency_report import render_markdown, summarize_variants
+from nn.operations.efficiency.ab_benchmark_run import load_ab_plan, run_ab_benchmark
+from nn.operations.efficiency.efficiency_report import render_markdown, summarize_variants
 
 EXP_DIR = Path(__file__).resolve().parent
 DEFAULT_PLAN = EXP_DIR / "always_on_ab__plan.json"

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from nn.costs.daily_spend_cap import daily_spend_cap as tool
+from nn.operations.efficiency.daily_spend_cap import daily_spend_cap as tool
 
 
 def test_reserves_by_job_for_rolling_24_hours_and_leaves_refusals_out(tmp_path):

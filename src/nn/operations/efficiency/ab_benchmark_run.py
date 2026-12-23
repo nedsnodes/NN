@@ -30,10 +30,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from nn.efficiency.agy_log_read import read_agy_log
-from nn.efficiency.claude_log_read import read_claude_log
-from nn.efficiency.codex_log_read import read_codex_log
-from nn.efficiency.run_record__shared import (
+from nn.operations.efficiency.agy_log_read import read_agy_log
+from nn.operations.efficiency.claude_log_read import read_claude_log
+from nn.operations.efficiency.codex_log_read import read_codex_log
+from nn.operations.efficiency.run_record__shared import (
     RUN_HARNESSES,
     HarnessLogError,
     HarnessLogReading,
@@ -1020,7 +1020,7 @@ def _read_codex_forked_from_id(path: Path) -> str | None:
 
 def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.efficiency.ab_benchmark_run",
+        prog="python -m nn.operations.efficiency.ab_benchmark_run",
         description="Execute an NN A/B efficiency plan and append RunRecords to JSONL.",
     )
     parser.add_argument("--plan", type=Path, required=True, help="Path to JSON A/B benchmark plan")

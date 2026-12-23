@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.efficiency.agy_log_read import read_agy_log
-from nn.efficiency.run_record__shared import HarnessLogError, RunTokens
+from nn.operations.efficiency.agy_log_read import read_agy_log
+from nn.operations.efficiency.run_record__shared import HarnessLogError, RunTokens
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> Path:

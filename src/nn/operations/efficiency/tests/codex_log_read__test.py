@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from nn.efficiency.codex_log_read import read_codex_log
-from nn.efficiency.run_record__shared import HarnessLogError
+from nn.operations.efficiency.codex_log_read import read_codex_log
+from nn.operations.efficiency.run_record__shared import HarnessLogError
 
 
 def tokens(inp, cached, out, reasoning, write=0):

@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import NoReturn
 
-_COMMAND = "uv run python -m nn.costs.daily_spend_cap"
+_COMMAND = "uv run python -m nn.operations.efficiency.daily_spend_cap"
 _DEFAULT_CAP = Decimal(100)  # normal jobs spend at most about $11 a day (4 Fable judge runs at $2.77)
 _DAY_SECONDS = 24 * 60 * 60
 

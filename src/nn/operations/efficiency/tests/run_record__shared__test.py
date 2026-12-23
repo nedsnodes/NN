@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from nn.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__shared import (
     RunRecordError,
     parse_run_record,
     read_run_records,

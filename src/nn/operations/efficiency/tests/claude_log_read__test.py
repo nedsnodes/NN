@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from nn.efficiency.claude_log_read import read_claude_log
-from nn.efficiency.run_record__shared import HarnessLogError
+from nn.operations.efficiency.claude_log_read import read_claude_log
+from nn.operations.efficiency.run_record__shared import HarnessLogError
 
 
 def assistant(msg_id, request, usage, ts, sidechain=False, model="claude-opus-5-5"):

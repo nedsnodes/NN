@@ -12,8 +12,8 @@ from experiments.ab_always_on_glossary_naming.always_on_ab_run import verify_sco
 from experiments.ab_always_on_glossary_naming.always_on_ab_v2_score import (
     score_always_on_ab_v2_task,
 )
-from nn.efficiency.ab_benchmark_run import load_ab_plan, run_ab_benchmark
-from nn.efficiency.efficiency_report import render_markdown, summarize_variants
+from nn.operations.efficiency.ab_benchmark_run import load_ab_plan, run_ab_benchmark
+from nn.operations.efficiency.efficiency_report import render_markdown, summarize_variants
 
 
 def main(argv: list[str] | None = None) -> int:

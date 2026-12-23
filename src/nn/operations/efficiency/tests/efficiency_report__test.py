@@ -3,13 +3,13 @@ import json
 
 import pytest
 
-from nn.efficiency.efficiency_report import (
+from nn.operations.efficiency.efficiency_report import (
     context_weighted_cost,
     render_markdown,
     run_efficiency_report_cli,
     summarize_variants,
 )
-from nn.efficiency.run_record__shared import parse_run_record
+from nn.operations.efficiency.run_record__shared import parse_run_record
 
 BASE = {
     "harness": "claude-code",
