@@ -28,7 +28,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.efficiency.run_record__shared import RunRecord, RunRecordError, read_run_records
+from nn.operations.efficiency.run_record__shared import RunRecord, RunRecordError, read_run_records
 
 
 @dataclass(frozen=True)
@@ -175,7 +175,7 @@ def _mean_if_all(values: list[float | None]) -> float | None:
 
 def run_efficiency_report_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.efficiency.efficiency_report",
+        prog="python -m nn.operations.efficiency.efficiency_report",
         description="Summarize A/B efficiency runs from a runs.jsonl file.",
     )
     parser.add_argument("runs", type=Path, help="runs.jsonl written by ab_benchmark_run")

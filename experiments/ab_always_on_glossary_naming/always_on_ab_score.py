@@ -15,8 +15,8 @@ import json
 import re
 from typing import Any
 
-from nn.efficiency.ab_benchmark_run import ABTask
-from nn.efficiency.run_record__shared import RunQuality
+from nn.operations.efficiency.ab_benchmark_run import ABTask
+from nn.operations.efficiency.run_record__shared import RunQuality
 
 BANNED_VAGUE_WORDS = ("handler", "helper", "utils", "data", "check", "process", "handle")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")

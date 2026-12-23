@@ -6,7 +6,7 @@ from experiments.ab_always_on_glossary_naming.always_on_ab_score import (
     extract_json_object,
     score_always_on_ab_task,
 )
-from nn.efficiency.ab_benchmark_run import ABTask
+from nn.operations.efficiency.ab_benchmark_run import ABTask
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:

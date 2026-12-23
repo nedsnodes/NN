@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.efficiency.ab_benchmark_run import (
+from nn.operations.efficiency.ab_benchmark_run import (
     ABPlanError,
     ABTask,
     ABVariant,
@@ -17,7 +17,7 @@ from nn.efficiency.ab_benchmark_run import (
     run_ab_benchmark,
     run_ab_benchmark_cli,
 )
-from nn.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
@@ -274,7 +274,7 @@ def test_cli_exits_0_when_all_runs_ok(tmp_path: Path, monkeypatch: pytest.Monkey
             executor=lambda v, t, r, ld, s: ExecutionOutcome(status="ok", started_at="2026-12-08T06:00:00Z", wall_s=1.0, log_path=log),
         )
 
-    monkeypatch.setattr("nn.efficiency.ab_benchmark_run.run_ab_benchmark", fake_run)
+    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run.run_ab_benchmark", fake_run)
     out = tmp_path / "out.jsonl"
     rc = run_ab_benchmark_cli(["--plan", str(plan_file), "--output", str(out)])
     assert rc == 0
@@ -285,7 +285,7 @@ def test_cli_exits_0_when_all_runs_ok(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_subprocess_executor_rejects_unchanged_fork_session_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
-    from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
+    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
 
     calls = iter(
         [
@@ -415,7 +415,7 @@ def test_claude_fork_forwards_since_to_reader_and_captures_post_prime_timestamp(
     import subprocess
     import time
 
-    from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
+    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
 
     child_log = tmp_path / "child-456.jsonl"
     child_log.write_text("{}\n", encoding="utf-8")
@@ -485,7 +485,7 @@ def test_claude_fork_forwards_since_to_reader_and_captures_post_prime_timestamp(
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"session_id": "child-456", "result": "ok", "usage": {}}), "")
 
     monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
-    monkeypatch.setattr("nn.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: child_log)
+    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: child_log)
     ex = _SubprocessExecutor(base_dir=tmp_path)
     v = ABVariant(name="B:fork", harness="claude-code", model="sonnet", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
     outcome = ex(v, ABTask(task_id="t1", prompt="hi", quality_measure="m"), 1, tmp_path / "logs", "deadbeef")
@@ -497,7 +497,7 @@ def test_claude_fork_forwards_since_to_reader_and_captures_post_prime_timestamp(
 def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
-    from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
+    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
 
     rollout = tmp_path / "rollout-child.jsonl"
     rollout.write_text(
@@ -511,7 +511,7 @@ def test_codex_fork_verifies_rollout_forked_from_id(tmp_path: Path, monkeypatch:
         ]
     )
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: next(calls))
-    monkeypatch.setattr("nn.efficiency.ab_benchmark_run._find_codex_rollout_log", lambda tid: rollout)
+    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_codex_rollout_log", lambda tid: rollout)
     ex = _SubprocessExecutor(base_dir=tmp_path)
     v = ABVariant(name="C:fork", harness="codex", model="gpt-6.2-sol", warm_mode="fork", prefix_text="STATIC", cwd=str(tmp_path))
     t = ABTask(task_id="t1", prompt="hi", quality_measure="m")
@@ -566,7 +566,7 @@ def test_parse_ab_plan_validates_tool_mode_and_forbids_mcp_wildcards() -> None:
 def test_claude_keeps_session_persistence_and_refuses_multiturn_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
-    from nn.efficiency.ab_benchmark_run import _SubprocessExecutor
+    from nn.operations.efficiency.ab_benchmark_run import _SubprocessExecutor
 
     seen_cmds: list[list[str]] = []
 
@@ -582,7 +582,7 @@ def test_claude_keeps_session_persistence_and_refuses_multiturn_fallback(tmp_pat
         return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr("nn.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: None)
+    monkeypatch.setattr("nn.operations.efficiency.ab_benchmark_run._find_claude_session_log", lambda sid: None)
     ex = _SubprocessExecutor(base_dir=tmp_path)
 
     # 1. tool_mode="none" uses --strict-mcp-config, keeps session persistence, and refuses multi-turn fallback
@@ -616,7 +616,7 @@ def test_agy_denied_actions_with_empty_response_returns_error(tmp_path: Path, mo
     import select
     import subprocess
 
-    from nn.efficiency.ab_benchmark_run import _run_agy_subprocess
+    from nn.operations.efficiency.ab_benchmark_run import _run_agy_subprocess
 
     real_payload = (
         "\n".join(
