@@ -78,7 +78,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 ## 7. Reviews and How They Are Tracked
 
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Since users do not set their #last-edit this should be updated by some tool.
-- Give every doc a fast cold read as soon as you write it, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](./prose-review__runbook.md).
+- Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](./prose-review__runbook.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live
