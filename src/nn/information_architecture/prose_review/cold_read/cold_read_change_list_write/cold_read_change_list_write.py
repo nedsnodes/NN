@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from nn.mini_agents.mini_agent_start.mini_agent_start import (
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_PACK_DIR,
     NN_GDOCS_DEFAULT_BIN,
     MiniAgentContextPack,

@@ -1,0 +1,248 @@
+"""What the second-family review tools share: review a PR's head with one non-Claude reviewer and post its verdict.
+
+pull_request_codex_review (as nn-codex) and pull_request_agy_review (as nn-agy) each describe themselves with a
+SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh that acts as that login. It:
+  1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch
+     (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
+  2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
+  3. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
+  4. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE,
+     or COMMENT when the verdict is request_changes, pinned to the reviewed head, with a marker line naming that
+     head, the base, the verdict and the model. A merge never gates on these reviewers' verdicts, so they never post
+     a change request: an approval counts as the other family's, and findings still appear on the PR.
+
+pull_request_merge reads the marker, so this module is a gate file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    build_code_fence,
+    validate_pull_request_mini_agent_review_answer,
+)
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    PullRequestReviewError,
+    PullRequestReviewResult,
+    Reviewer,
+    review_pull_request,
+)
+
+SECOND_FAMILY_REVIEW_TIMEOUT_S = 1800
+# The NN checkout this file is in (src/nn/design_to_main/code_review/ is four folders below it), which must be at main, so the
+# reviewer's context pack is main's.
+SECOND_FAMILY_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
+# request_changes posts as COMMENT, never REQUEST_CHANGES, so pull_request_merge never gates on this verdict.
+SECOND_FAMILY_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes": "COMMENT"}
+# The review states that stop a rerun; CHANGES_REQUESTED covers reviews posted before codex switched to COMMENT.
+SECOND_FAMILY_REVIEW_STANDING_STATES = ("APPROVED", "COMMENTED", "CHANGES_REQUESTED")
+EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "already_reviewed": 1, "not_open": 1, "too_large": 1, "head_moved": 1, "error": 2}
+
+GhRunner = Callable[[list[str]], bytes]
+Review = Callable[..., PullRequestReviewResult]
+
+
+class SecondFamilyReviewError(RuntimeError):
+    """A step failed; the message says what to do."""
+
+
+@dataclass(frozen=True)
+class SecondFamilyReviewTool:
+    name: str  # the tool's name, which also starts its marker line
+    github_login: str  # the GitHub user it posts as
+    agent: str  # the reviewer's name in the posted text: codex or agy
+    reviewer: Reviewer
+    posted_through: str  # how it posts, for the review's footer
+
+
+@dataclass(frozen=True)
+class SecondFamilyReviewMarker:
+    head_sha: str
+    base_ref: str
+    verdict: str
+    model: str | None  # None on reviews posted before the marker named the model
+
+
+@dataclass
+class SecondFamilyReviewResult:
+    output_state: str
+    repo: str
+    number: int
+    head_sha: str | None = None
+    base_ref: str | None = None
+    changed: bool | None = False  # None: the post failed after GitHub may have saved it
+    summary: str | None = None
+    findings: list[dict] = field(default_factory=list)
+    review_url: str | None = None
+    body: str | None = None  # --dry-run only: what would be posted
+    reasons: list[str] = field(default_factory=list)
+    dry_run: bool = False
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+def build_second_family_review_marker(tool: SecondFamilyReviewTool, marker: SecondFamilyReviewMarker) -> str:
+    return f"<!-- {tool.name} sha={marker.head_sha} base={marker.base_ref} verdict={marker.verdict} model={marker.model} -->"
+
+
+def parse_second_family_review_marker(tool_name: str, body: str | None) -> SecondFamilyReviewMarker | None:
+    """The marker on a review body's last line, or None. Only the last line counts, since the tool writes it there after
+    the reviewer's text."""
+    lines = (body or "").rstrip().splitlines()
+    pattern = rf"<!-- {re.escape(tool_name)} sha=([0-9a-f]{{40}}) base=(\S+) verdict=(approve|request_changes)(?: model=(\S+))? -->"
+    match = re.fullmatch(pattern, lines[-1].strip()) if lines else None
+    return SecondFamilyReviewMarker(match[1], match[2], match[3], match[4]) if match else None
+
+
+def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
+    """The verdict of the tool's latest standing review of head_sha against base_ref, or None. Only the user it posts as
+    counts, so a marker quoted anywhere else can't stop the tool from posting."""
+    verdict = None
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        user = review.get("user") or {}
+        if user.get("login") != tool.github_login or user.get("type") != "User":
+            continue
+        if review.get("state") not in SECOND_FAMILY_REVIEW_STANDING_STATES:
+            continue
+        marker = parse_second_family_review_marker(tool.name, review.get("body"))
+        if marker and (marker.head_sha, marker.base_ref) == (head_sha, base_ref):
+            verdict = marker.verdict
+    return verdict
+
+
+def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str) -> str:
+    """The GitHub review body, from the answer's checked fields only. The reviewer's text is quoted in fenced
+    blocks, so it can't forge the marker line or format the page."""
+
+    def quote(text: str) -> str:
+        text = " ".join(text.split())
+        fence = build_code_fence(text)
+        return f"{fence}text\n{text}\n{fence}"
+
+    verdict = "Approve" if answer["output_state"] == "approve" else "Request changes"
+    lines = [f"**{tool.agent.capitalize()} review: {verdict}.**", "", quote(answer["summary"]), ""]
+    for severity in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES:
+        group = [f for f in answer["findings"] if f["severity"] == severity]
+        if not group:
+            continue
+        lines += [f"### {severity.capitalize()}", ""]
+        for n, finding in enumerate(group, 1):
+            where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
+            lines += [f"{n}. {' '.join(where.replace('`', '').split())}", "", quote(finding["summary"]), ""]
+    lines.append(
+        f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} {tool.posted_through}. "
+        f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
+    )
+    lines.append(build_second_family_review_marker(tool, SecondFamilyReviewMarker(head_sha, base_ref, answer["output_state"], tool.reviewer.model)))
+    return "\n".join(lines)
+
+
+def review_pull_request_with_second_family(
+    tool: SecondFamilyReviewTool,
+    repo: str,
+    number: int,
+    gh: GhRunner,
+    *,
+    dry_run: bool = False,
+    review: Review = review_pull_request,
+    nn_dir: Path = SECOND_FAMILY_REVIEW_NN_DIR,
+    timeout_s: float = SECOND_FAMILY_REVIEW_TIMEOUT_S,
+) -> SecondFamilyReviewResult:
+    result = SecondFamilyReviewResult("error", repo, number, dry_run=dry_run)
+    pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    head = result.head_sha = pr["head"]["sha"]
+    base = result.base_ref = pr["base"]["ref"]
+    if pr.get("state") != "open":
+        result.output_state = "not_open"
+        result.reasons.append(f"PR {number} is {pr.get('state')}, so it wasn't reviewed")
+        return result
+    reviews = [item for page in json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])) for item in page]
+    standing = find_second_family_review_verdict(tool, reviews, head, base)
+    if standing:
+        result.output_state = "already_reviewed"
+        result.reasons.append(f"{tool.github_login} already reviewed {head[:7]} against {base} ({standing}); push a new commit for a new review")
+        return result
+
+    observed = review(repo, number, reviewers=(tool.reviewer,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh)
+    if observed.output_state == "too_large":
+        result.output_state = "too_large"
+        result.reasons += observed.reasons
+        return result
+    if observed.head_sha != head:
+        result.output_state = "head_moved"
+        result.reasons.append(f"the head moved from {head[:7]} while the review started; nothing was posted, so run this again")
+        return result
+    outcome = observed.reviewers[0] if observed.reviewers else None
+    if outcome is None or outcome.output_state not in ("approve", "request_changes"):
+        problems = (outcome.problems if outcome else []) or observed.reasons
+        state = outcome.output_state if outcome else "no answer"
+        raise SecondFamilyReviewError(f"{tool.agent} gave no usable answer ({state}: {'; '.join(problems)[:500]}), so nothing was posted; run this again once")
+    answer = {"output_state": outcome.output_state, "summary": outcome.summary, "findings": outcome.findings}
+    problems = validate_pull_request_mini_agent_review_answer(answer)
+    if problems:
+        raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
+    if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
+        answer["output_state"] = "request_changes"
+    result.summary, result.findings = answer["summary"], answer["findings"]
+    body = build_second_family_review_body(tool, answer, head, base)
+
+    now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
+    if now.get("state") != "open":
+        result.output_state = "not_open"
+        result.reasons.append(f"PR {number} became {now.get('state')} during the review, so nothing was posted")
+        return result
+    if (now["head"]["sha"], now["base"]["ref"]) != (head, base):
+        result.output_state = "head_moved"
+        result.reasons.append(
+            f"the PR moved from {head[:7]} on {base} to {now['head']['sha'][:7]} on {now['base']['ref']} during the review; nothing was posted, so run this again"
+        )
+        return result
+    if dry_run:
+        result.output_state, result.body, result.changed = "planned", body, True
+        return result
+    event = SECOND_FAMILY_REVIEW_EVENTS[answer["output_state"]]
+    result.changed = None  # from here a failure may come after GitHub saved the review
+    try:
+        posted = json.loads(
+            gh(["api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews", "-f", f"commit_id={head}", "-f", f"event={event}", "-f", f"body={body}"])
+        )
+    except (PullRequestReviewError, json.JSONDecodeError) as exc:
+        raise SecondFamilyReviewError(
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it stops if the review of {head[:7]} is there"
+        ) from exc
+    result.changed = True
+    result.output_state = answer["output_state"]
+    result.review_url = posted.get("html_url")
+    return result
+
+
+def run_second_family_review_cli(
+    tool: SecondFamilyReviewTool, args: argparse.Namespace, build_gh: Callable[[], GhRunner], review: Review = review_pull_request
+) -> int:
+    """Review args.number in args.repo and print the result as JSON. build_gh returns a gh that acts as the tool's login, or raises."""
+    result = SecondFamilyReviewResult("error", args.repo, args.number, dry_run=args.dry_run)
+    try:
+        if args.number <= 0:
+            raise SecondFamilyReviewError(f"PR number {args.number} is not a positive number")
+        result = review_pull_request_with_second_family(tool, args.repo, args.number, build_gh(), dry_run=args.dry_run, review=review)
+    except SecondFamilyReviewError as exc:
+        result.reasons.append(str(exc))
+        result.changed = None if "may have saved it" in str(exc) else False
+    except (PullRequestReviewError, json.JSONDecodeError, KeyError, OSError) as exc:
+        result.reasons.append(f"{type(exc).__name__}: {exc}")
+    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        result.reasons.append(f"unexpected {type(exc).__name__}: {exc}")
+    if result.output_state not in ("approve", "planned"):
+        print(f"{tool.name}: {result.output_state}: {'; '.join(result.reasons) or 'see the findings'}", file=sys.stderr)
+    json.dump(result.to_json(), sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return EXIT_CODES.get(result.output_state, 2)

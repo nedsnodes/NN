@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
@@ -41,7 +41,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN merge SKILL.md__instructions": ".agents/skills/merge/SKILL.md",
     "NN cold-read SKILL.md__instructions": ".agents/skills/cold-read/SKILL.md",
     "NN call-agent SKILL.md__instructions": ".agents/skills/call-agent/SKILL.md",
-    "NN pull_request_mini_agent_review__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+    "NN pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "NN public_name_vetting__prompt": "src/nn/information_architecture/naming/public_name_vetting/public_name_vetting__prompt.md",
     "NN cold_read__answer_format__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__answer_format__prompt.md",
     "NN cold_read__defect_hunt__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
@@ -59,16 +59,16 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN documentation_expert__warm__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__warm__prompt.md",
     "NN documentation_expert__refresh__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__refresh__prompt.md",
     "NN documentation_expert__refresh_deleted__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
-    "NN mini_agent_start__prompt": "src/nn/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
+    "NN mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
     "NN cold_read__zero_context_pack__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
-    "NN pull_request_review__agy_brief__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__agy_brief__prompt.md",
-    "NN pull_request_mini_agent_review__opening__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
-    "NN pull_request_mini_agent_review__find__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
-    "NN pull_request_mini_agent_review__check__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
-    "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
-    "NN pull_request_review__codex_check_role__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "NN pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
+    "NN pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
+    "NN pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
+    "NN pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
+    "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
+    "NN pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
     "NN nn-gdocs MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
 
@@ -146,9 +146,7 @@ def write_atomically(path: Path, text: str) -> None:
         raise
 
 
-def export_plain_text_masters(
-    repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False
-) -> dict[str, Any]:
+def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:

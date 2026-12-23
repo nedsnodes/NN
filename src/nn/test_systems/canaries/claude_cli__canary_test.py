@@ -9,7 +9,7 @@ import secrets
 import subprocess
 from pathlib import Path
 
-from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
 from nn.named_agents.named_agent_start import build_named_agent_claude_command
 from nn.test_systems.canaries.canary__shared import (
     CANARY_CLAUDE_MODEL,

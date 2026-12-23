@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_cached_github_token
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_cached_github_token
 
 NAMED_AGENT_GIT_CREDENTIAL_TOOL_NAME = "named_agent_git_credential"
 
