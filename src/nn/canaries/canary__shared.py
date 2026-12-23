@@ -28,10 +28,13 @@ CANARY_TOKEN_EXPIRY_WARN_DAYS = 14
 CANARY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 CANARY_GH_TIMEOUT_S = 60
 # The PR whose known bug the code reviewer must find: its description goes inside a fixed three-backtick fence, so a
-# description holding a code block ends the fence early. On 2026-12-22 the two-pass reviewer found it in 7 of 7
-# replays and a single pass in 0 of 18, so a miss means the reviewer got shallower.
+# description holding a code block ends the fence early. On 2026-12-22 the two-pass reviewer found it in every replay
+# and a single pass in 0 of 18. Weaker two-pass reviewers find it too, so a replay must also think enough: Opus 5.6
+# used 4,540 to 5,381 thinking tokens at high effort (4 replays) and 2,458 to 2,940 at low (3). Measure again when
+# the reviewer's model, effort or prompts change.
 CANARY_REVIEW_PR = 106
 CANARY_REVIEW_HEAD = "14260eac6fe366676953fbbc98b660518585f03a"
+CANARY_REVIEW_MIN_THINKING_TOKENS = 3500
 CANARY_REVIEW_TRIES = 2
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -114,29 +117,34 @@ def find_canary_review_bug(findings: Sequence[dict]) -> bool:
 
 
 def validate_code_review_depth(effort: str, run: Runner) -> None:
-    """Replay the merge gate's reviewer on CANARY_REVIEW_PR at effort: it must find the known bug. A miss is replayed
-    once more, so that one unlucky run raises no alert. A replay posts nothing.
+    """Replay the merge gate's reviewer on CANARY_REVIEW_PR at effort: it must find the known bug and think at least
+    CANARY_REVIEW_MIN_THINKING_TOKENS. A shallow replay is run once more, so that one unlucky run raises no alert. A
+    replay posts nothing.
 
     No timeout here: subprocess can't kill sudo's process, so it would wait for it anyway. The launcher and
     canary_tests_run each have one."""
     cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "review-replay", str(CANARY_REVIEW_PR)]
     cmd += ["--head", CANARY_REVIEW_HEAD, "--effort", effort]
+    shallow = []
     for _ in range(CANARY_REVIEW_TRIES):
         try:
             completed = run(cmd, capture_output=True, text=True)
             answer = json.loads(completed.stdout)
             state, reasons = answer["output_state"], answer.get("reasons")
-            findings = answer["replay"]["answer"]["findings"] if state == "replayed" else None
+            replay = answer["replay"] if state == "replayed" else None
+            found = replay is not None and find_canary_review_bug(replay["answer"]["findings"])
+            thinking = int(replay["thinking_tokens"]) if replay is not None else 0
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise CanaryNoAnswer(f"the merge gate's review-replay gave no usable answer: {type(error).__name__}: {error}") from None
-        if findings is None:
+        if replay is None:
             raise CanaryNoAnswer(f"the merge gate's review-replay ended as {state}: {'; '.join(map(str, reasons or [])) or 'no reason given'}")
-        if find_canary_review_bug(findings):
+        if found and thinking >= CANARY_REVIEW_MIN_THINKING_TOKENS:
             return
+        shallow.append(f"{'found' if found else 'missed'} the bug with {thinking} thinking tokens")
     raise CanaryFailed(
-        f"nn-review1's reviewer missed NN PR {CANARY_REVIEW_PR}'s known bug (a code block in the PR description ends its fence early) in "
-        f"{CANARY_REVIEW_TRIES} of {CANARY_REVIEW_TRIES} replays at {effort} effort, so its reviews may have become shallow. Tell code-review-manager, "
-        "who checks for a recent change to the model, claude version, gate login or review prompts"
+        f"nn-review1's reviews may have become shallow: {CANARY_REVIEW_TRIES} replays of NN PR {CANARY_REVIEW_PR} at {effort} effort {'; '.join(shallow)}. "
+        f"A healthy one finds its known bug (a code block in the PR description ends its fence early) with at least {CANARY_REVIEW_MIN_THINKING_TOKENS}. "
+        "Tell code-review-manager, who checks for a recent change to the model, claude version, gate login or review prompts"
     )
 
 

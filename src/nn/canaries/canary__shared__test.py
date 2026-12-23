@@ -508,7 +508,7 @@ REVIEW_HIT = {"severity": "minor", "summary": "unlikely: a PR Description holdin
 REVIEW_OTHER = {"severity": "important", "summary": "The description names no Git & GitHub doc"}
 
 
-def build_replay_run(*answers: list[dict] | str | Exception):
+def build_replay_run(*answers: list[dict] | str | Exception, thinking: int = 3500):
     """A runner whose nth call gives the nth answer: a replay with those findings, raw stdout, or an exception."""
 
     def run(cmd, **kwargs):
@@ -516,7 +516,11 @@ def build_replay_run(*answers: list[dict] | str | Exception):
         run.calls.append(cmd)
         if isinstance(answer, Exception):
             raise answer
-        stdout = answer if isinstance(answer, str) else json.dumps({"output_state": "replayed", "reasons": [], "replay": {"answer": {"findings": answer}}})
+        stdout = (
+            answer
+            if isinstance(answer, str)
+            else json.dumps({"output_state": "replayed", "reasons": [], "replay": {"answer": {"findings": answer}, "thinking_tokens": thinking}})
+        )
         return subprocess.CompletedProcess(cmd, 0, stdout, "")
 
     run.calls = []
@@ -534,7 +538,7 @@ def test_code_review_depth_passes_when_the_first_or_second_replay_finds_the_bug(
 @pytest.mark.parametrize(
     ("answers", "raised", "text"),
     [
-        (([], [REVIEW_OTHER]), CanaryFailed, "missed NN PR 106's known bug .* in 2 of 2 replays at high effort.*Tell code-review-manager"),
+        (([], [REVIEW_OTHER]), CanaryFailed, "NN PR 106 at high effort missed the bug .*; missed the bug .*Tell code-review-manager"),
         (('{"output_state": "error", "reasons": ["another review-replay run is still going"]}',), CanaryNoAnswer, "error: another review-replay run"),
         (("",), CanaryNoAnswer, "no usable answer: JSONDecodeError"),
         (('{"output_state": "replayed", "replay": {}}',), CanaryNoAnswer, "no usable answer: KeyError"),
@@ -554,3 +558,10 @@ def test_code_review_depth_fails_only_after_two_misses(answers, raised, text):
     with pytest.raises(raised, match=text):
         validate_code_review_depth("high", run)
     assert len(run.calls) == len(answers)
+
+
+def test_code_review_depth_fails_when_the_reviewer_finds_the_bug_but_barely_thinks():
+    run = build_replay_run([REVIEW_HIT], [REVIEW_HIT], thinking=3499)
+    with pytest.raises(CanaryFailed, match="found the bug with 3499 thinking tokens; found the bug with 3499"):
+        validate_code_review_depth("high", run)
+    assert len(run.calls) == 2
