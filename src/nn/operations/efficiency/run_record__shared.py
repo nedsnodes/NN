@@ -13,6 +13,7 @@ skewing it.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -187,8 +188,8 @@ def _number(data: dict, name: str, where: str = "", optional: bool = False) -> f
         raise RunRecordError(f"{where}{name} is missing")
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise RunRecordError(f"{where}{name} must be a number, got {type(value).__name__}")
-    if value < 0:
-        raise RunRecordError(f"{where}{name} must not be negative, got {value}")
+    if not math.isfinite(value) or value < 0:
+        raise RunRecordError(f"{where}{name} must be finite and not negative, got {value}")
     return float(value)
 
 
@@ -216,6 +217,44 @@ class HarnessLogReading:
 
 class HarnessLogError(ValueError):
     """A harness log has no usable usage data, or its records don't have the expected shape."""
+
+
+def read_log_lines(path: Path) -> Iterator[tuple[int, dict]]:
+    """Yield (line number, record) for each non-blank line; raise HarnessLogError if the file or a line can't be read."""
+    try:
+        with path.open(encoding="utf-8") as lines:
+            for number, line in enumerate(lines, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
+                if not isinstance(record, dict):
+                    raise HarnessLogError(f"{path}:{number}: expected JSON object, got {type(record).__name__}")
+                yield number, record
+    except (OSError, UnicodeDecodeError) as exc:
+        raise HarnessLogError(f"{path}: could not read log: {exc}") from exc
+
+
+def is_before(stamp: str | None, cutoff: datetime | None, where: str) -> bool:
+    """Whether a record is excluded by a since cutoff; a record without a time is."""
+    if cutoff is None:
+        return False
+    if not stamp:
+        return True
+    try:
+        return datetime.fromisoformat(stamp) < cutoff
+    except (TypeError, ValueError) as exc:
+        raise HarnessLogError(f"{where}: invalid timestamp: {exc}") from exc
+
+
+def log_wall_seconds(path: Path, timestamps: list[str]) -> float:
+    """Seconds from the first timestamp to the last; raise HarnessLogError if either isn't valid."""
+    try:
+        return seconds_between(timestamps[0], timestamps[-1])
+    except (TypeError, ValueError) as exc:
+        raise HarnessLogError(f"{path}: invalid timestamp: {exc}") from exc
 
 
 def seconds_between(start: str, end: str) -> float:

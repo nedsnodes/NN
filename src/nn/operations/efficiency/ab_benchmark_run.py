@@ -170,7 +170,7 @@ def compute_prereq_bundle(prereq_files: tuple[str, ...], *, base_dir: Path | Non
             p = base_dir / p
         try:
             content = p.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise ABPlanError(f"could not read prerequisite file {p}: {exc}") from exc
         parts.append(f"===== PREREQUISITE: {p.name} =====\n{content}")
     body = "\n\n".join(parts)
@@ -220,7 +220,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 p = base_dir / p
             try:
                 prompt = p.read_text(encoding="utf-8")
-            except OSError as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 raise ABPlanError(f"tasks[{i}].prompt_file {p}: {exc}") from exc
         elif not isinstance(prompt, str) or not prompt.strip():
             raise ABPlanError(f"tasks[{i}].prompt must be a non-empty string")
@@ -306,7 +306,7 @@ def load_ab_plan(path: Path) -> ABPlan:
     """Load and validate an ABPlan from a JSON file on disk."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ABPlanError(f"{path}: could not load plan: {exc}") from exc
     return parse_ab_plan(data, base_dir=path.parent)
 
@@ -1028,9 +1028,13 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--logs-dir", type=Path, help="Directory for raw per-run logs (default: <output dir>/logs)")
     args = parser.parse_args(argv)
 
-    plan = load_ab_plan(args.plan)
     logs_dir = args.logs_dir or (args.output.parent / "logs")
-    records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+    try:
+        plan = load_ab_plan(args.plan)
+        records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
+    except (OSError, ABPlanError) as exc:
+        print(f"ab_benchmark_run: {exc}", file=sys.stderr)
+        return 2
     ok_count = sum(1 for r in records if r.status == "ok")
     summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}
     json.dump(summary, sys.stdout, indent=2)

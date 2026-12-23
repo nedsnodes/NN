@@ -19,7 +19,6 @@ records at or after it, so the base's priming isn't charged to the fork.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -27,7 +26,9 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
-    seconds_between,
+    is_before,
+    log_wall_seconds,
+    read_log_lines,
 )
 
 
@@ -36,26 +37,19 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     compactions = 0
     timestamps: list[str] = []
     cutoff = datetime.fromisoformat(since) if since is not None else None
-    with path.open(encoding="utf-8") as lines:
-        for number, line in enumerate(lines, start=1):
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
-            stamp = record.get("timestamp")
-            if since is not None and (not stamp or datetime.fromisoformat(stamp) < cutoff):
-                continue
-            if stamp:
-                timestamps.append(stamp)
-            if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
-                compactions += 1
-            message = record.get("message")
-            if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
-                continue
-            key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
-            requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
+    for number, record in read_log_lines(path):
+        stamp = record.get("timestamp")
+        if is_before(stamp, cutoff, f"{path}:{number}"):
+            continue
+        if stamp:
+            timestamps.append(stamp)
+        if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
+            compactions += 1
+        message = record.get("message")
+        if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
+            continue
+        key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
+        requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if not requests:
@@ -84,7 +78,7 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
         harness="claude-code",
         model=model,
         started_at=timestamps[0],
-        wall_s=seconds_between(timestamps[0], timestamps[-1]),
+        wall_s=log_wall_seconds(path, timestamps),
         calls=len(filled),
         tokens=RunTokens(
             input_uncached=totals["input"],

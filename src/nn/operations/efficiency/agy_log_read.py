@@ -62,7 +62,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
 def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     try:
         raw_lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise HarnessLogError(f"{path}: could not read log: {exc}") from exc
 
     records: list[tuple[int, dict]] = []
