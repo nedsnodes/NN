@@ -35,6 +35,7 @@ class FakeLifecycle:
         self.events: list[tuple[float, str, dict]] = []
         self.calls: list[list[str]] = []
         self.daemon_seen: list[str] | None = None
+        self.crashed = False
         self.faults = faults
         self.presets_needed = faults.get("presets_needed", False)
 
@@ -63,7 +64,7 @@ class FakeLifecycle:
         self.next_pid += 1
         self.sessions[NAME] = self.next_pid
         self.starts = getattr(self, "starts", 0) + 1
-        if not self.faults.get("no_hello") and not (self.faults.get("no_hello_after_restart") and self.starts > 1):
+        if not self.faults.get("no_hello") and not (self.faults.get("no_hello_after_restart") and self.starts > 2):
             if self.faults.get("instant_hello"):  # posted before the driver's next poll can see the new pane
                 self._on_hello()
             else:
@@ -119,6 +120,11 @@ class FakeLifecycle:
             if cmd[1] == "kill-session":
                 self.sessions.pop(target, None)
                 return ok()
+        if cmd[:2] == ["kill", "-KILL"]:
+            assert cmd[2] == str(self.sessions[NAME])
+            del self.sessions[NAME]
+            self.crashed = True
+            return ok()
         if cmd[0] == "git":
             return ok("abc123def456\n") if "rev-parse" in cmd else ok()
         if cmd[:2] == ["uv", "sync"]:
@@ -128,8 +134,10 @@ class FakeLifecycle:
             if module.endswith("named_agent_start"):
                 if "--dry-run" in args:
                     return ok(json.dumps({"output_state": "started", "presets_needed": self.presets_needed}))
+                resumed = self.crashed and "--fresh" not in args and not self.faults.get("crash_not_resumed")
+                self.crashed = False
                 self.start()
-                return ok(json.dumps({"output_state": "started"}))
+                return ok(json.dumps({"output_state": "started", "resumed": resumed}))
             if module.endswith("named_agent_resume_daemon"):
                 headers = [e[0] for e in self.entries]
                 if self.daemon_seen is None:
@@ -538,3 +546,8 @@ def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> N
 
     code, out = _run(paths, FakeLifecycle(override=started_nothing), capsys)
     assert code == 1 and out["failed_step"] == "start" and "doesn't exist" in out["reasons"][0]
+
+
+def test_a_crashed_session_that_is_not_resumed_fails_the_crash_step(paths, capsys) -> None:
+    code, out = _run(paths, FakeLifecycle(crash_not_resumed=True), capsys)
+    assert code == 1 and out["failed_step"] == "crash" and "resumed False" in out["reasons"][0]

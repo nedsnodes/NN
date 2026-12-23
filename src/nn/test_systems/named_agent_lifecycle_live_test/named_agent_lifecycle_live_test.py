@@ -1,4 +1,4 @@
-"""Run the named-agent lifecycle live test: start, park with a late entry, park, resume, hand off, park.
+"""Run the named-agent lifecycle live test: start, crash and resume, park with a late entry, park, resume, hand off, park.
 
 Usage (on ned-box):
     uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_live_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
@@ -381,7 +381,7 @@ def move_live_test_checkout(live: LiveTestRun) -> None:
 def run_live_test_start(live: LiveTestRun) -> None:
     live.step = "start"
     before = live.hellos()
-    started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [live.settings.name, live.settings.account])
+    started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [live.settings.name, live.settings.account, "--fresh"])
     try:
         output = json.loads(started.stdout)
     except json.JSONDecodeError:
@@ -394,6 +394,28 @@ def run_live_test_start(live: LiveTestRun) -> None:
     if pane is None:
         raise LiveTestStepFailed(f"named_agent_start said started, but tmux session {live.settings.name} doesn't exist")
     live.timings["start_hello_s"] = live.wait_until(f"a hello from {live.settings.name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
+    check_live_test_claude_alive(live)
+
+
+def run_live_test_crash(live: LiveTestRun) -> None:
+    """Kill claude outright, start NAME again, and check that it resumes its session. Its instructions have it post a hello then too."""
+    live.step = "crash"
+    name = live.settings.name
+    pid = check_live_test_claude_alive(live)
+    live.command(["kill", "-KILL", pid])
+    live.wait_until(f"tmux session {name} to end after claude was killed", lambda: not live.session_exists(name), LIVE_TEST_HELLO_TIMEOUT_S)
+    before = live.hellos()
+    started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [name, live.settings.account])
+    try:
+        output = json.loads(started.stdout)
+    except json.JSONDecodeError:
+        output = {}
+    if output.get("output_state") != "started" or output.get("resumed") is not True:
+        raise LiveTestStepFailed(
+            f"named_agent_start after a crash printed output_state {output.get('output_state')!r} and resumed {output.get('resumed')!r}, "
+            f"expected 'started' and True: {output.get('reasons') or started.stderr.strip()[-300:]}"
+        )
+    live.timings["crash_hello_s"] = live.wait_until(f"a hello from the resumed {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)
 
 
@@ -578,6 +600,7 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
             sessions_started = True
             with tempfile.TemporaryDirectory(prefix="nn-lifecycle-resume-") as folder:
                 run_live_test_start(live)
+                run_live_test_crash(live)
                 run_live_test_late_entry(live)
                 run_live_test_park(live, "park")
                 run_live_test_resume(live, Path(folder) / "resume-daemon-state.json")

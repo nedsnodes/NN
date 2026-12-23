@@ -1,0 +1,1 @@
+Your last session crashed, was resumed, and soon ended again, so this is a fresh session. Your handoff doc may be older than that session's work. Read the end of its transcript, {transcript}, for unfinished work.

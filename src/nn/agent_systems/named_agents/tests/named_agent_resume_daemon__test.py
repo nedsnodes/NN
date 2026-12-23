@@ -48,6 +48,8 @@ def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-cla
         claude_json=tmp_path / ".claude.json",
         github_app_folder=tmp_path / "github-apps",
         github_app_state_folder=tmp_path / "github-app-state",
+        state_folder=tmp_path / "state",
+        claude_projects_folder=tmp_path / "claude-projects",
     )
     paths.claude_json.write_text(json.dumps({"projects": {}}), encoding="utf-8")
     paths.github_token_folder.mkdir(parents=True, exist_ok=True)

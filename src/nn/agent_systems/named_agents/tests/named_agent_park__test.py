@@ -84,6 +84,7 @@ def paths(tmp_path: Path) -> NamedAgentParkPaths:
         github_token_folder=tmp_path / "tok",
         claude_json=tmp_path / "claude.json",
         state_folder=tmp_path / "state",
+        claude_projects_folder=tmp_path / "claude-projects",
         config=tmp_path / "cfg" / "nn-agents.json",
         nn_gdocs=tmp_path / "nn-gdocs",
     )
@@ -536,3 +537,26 @@ def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths,
         and "Status to active" in told
     )
     assert f"{again} with the same command" in told
+
+
+@pytest.mark.parametrize("hand_off", [False, True])
+def test_the_helper_deletes_the_session_record_before_it_ends_the_session(paths, hand_off) -> None:
+    paths.state_folder.mkdir()
+    record = paths.session_record("trial")
+    record.write_text('{"session_id": "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8", "resumed_at": null}')
+    transcript = paths.claude_projects_folder / "p" / "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}")
+    world = FakeWorld()
+
+    def run(cmd, **kwargs):
+        if list(cmd[:2]) == ["tmux", "kill-session"]:
+            assert not record.exists()
+        return world(cmd, **kwargs)
+
+    code = run_named_agent_park_helper(
+        "trial", "mac-claude", hand_off=hand_off, cursor=CURSOR, docs_account="claude", paths=paths, run=run, sleep=lambda _: None, log=lambda _: None
+    )
+    assert code == 0
+    assert not any("--resume" in call for call in world.calls)  # a hand-off starts a new session
+    assert record.exists() is hand_off

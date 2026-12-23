@@ -17,7 +17,7 @@ It checks, in plain code, and refuses unless every check passes:
 Then it starts a helper tmux session, NAME-park, which outlives the agent: it waits 20 seconds for the
 agent's turn to end, and up to 30 minutes longer while the session is still busy (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
-reports a failed park), kills tmux session NAME, waits for it to be gone, and then
+reports a failed park), deletes NAME's session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
@@ -88,9 +88,8 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 @dataclass(frozen=True)
 class NamedAgentParkPaths(NamedAgentStartPaths):
-    """named_agent_start's paths plus the log folder, the Drive-ID config and the nn-gdocs CLI."""
+    """named_agent_start's paths plus the Drive-ID config, the running-session records and the nn-gdocs CLI."""
 
-    state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
     sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")  # Claude Code's records of running sessions
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
@@ -266,6 +265,7 @@ def run_named_agent_park_helper(
         )
     if waited_s:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
+    paths.session_record(name).unlink(missing_ok=True)  # before the kill: if this helper dies between them, the next start is fresh
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
         if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:

@@ -13,7 +13,10 @@ starts a detached tmux session named NAME in the worktree. Inside it, this modul
 reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
-           --append-system-prompt-file INSTRUCTIONS "FIRST PROMPT"
+           --append-system-prompt-file INSTRUCTIONS --session-id ID "FIRST PROMPT"
+
+If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
+--resume ID, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
@@ -25,7 +28,7 @@ Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
 
 Output is one JSON object on stdout: output_state "started" (with name,
-account, worktree, whether the git author and the presets were written and whether the worktree moved), "already_running"
+account, worktree, the session ID and whether it was resumed, whether the git author and the presets were written and whether the worktree moved), "already_running"
 (NAME's tmux session exists; nothing changed) or "error" (with the reasons).
 Exit 0 for started, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
@@ -58,6 +61,7 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     prepare_named_agent_github_app,
     read_named_agent_github_app_identity,
 )
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
@@ -91,6 +95,8 @@ class NamedAgentStartPaths:
     github_token_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nedsnodes")
     claude_json: Path = field(default_factory=lambda: Path.home() / ".claude.json")
     nn_gdocs_bin_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin")
+    state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
+    claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
     github_app_folder: Path = GITHUB_APP_FOLDER
     github_app_state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 
@@ -102,6 +108,9 @@ class NamedAgentStartPaths:
 
     def github_token(self, account: str) -> Path:
         return self.github_token_folder / f"{account}.token"
+
+    def session_record(self, name: str) -> Path:
+        return self.state_folder / f"{name}-session.json"
 
 
 class NamedAgentStartError(Exception):
@@ -124,6 +133,7 @@ class NamedAgentStartResult:
 
     presets_written: bool
     tmux_command: list[str]
+    session: SessionPlan
     git_author_written: bool = False
     worktree_refreshed: bool = False
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
@@ -142,7 +152,7 @@ def build_named_agent_first_prompt(name: str) -> str:
     return f"{opening}\n\n{provenance}"
 
 
-def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None) -> list[str]:
+def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None, session: SessionPlan | None = None) -> list[str]:
     return [
         "claude",
         f"--remote-control={name}",
@@ -150,6 +160,7 @@ def build_named_agent_claude_command(name: str, instructions: Path, first_prompt
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(instructions),
+        *([f"--{'resume' if session.is_resume else 'session-id'}={session.session_id}"] if session else []),
         first_prompt or build_named_agent_first_prompt(name),
     ]
 
@@ -174,7 +185,7 @@ def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentSta
             raise NamedAgentStartError(f"no {label} file {path}, or it is blank.")
 
 
-def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str) -> list[str]:
+def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str, session: SessionPlan) -> list[str]:
     return [
         "tmux",
         "new-session",
@@ -193,6 +204,7 @@ def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentSta
         NAMED_AGENT_START_INSIDE_TMUX_FLAG,
         name,
         account,
+        *session.launch_arguments(),
     ]
 
 
@@ -204,8 +216,11 @@ def start_named_agent(
     python: str = sys.executable,
     *,
     dry_run: bool = False,
+    fresh: bool = False,
 ) -> NamedAgentStartResult:
     """Check the inputs, set the worktree's git author, write the Claude Code presets, move the worktree to main, and start NAME's tmux session.
+
+    If NAME's last session crashed, resume it and leave the worktree alone, unless fresh.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
@@ -246,10 +261,12 @@ def start_named_agent(
             "was started. Make the file and its folder writable, or free disk space.",
             git_author_written=git_author_written,
         ) from error
-    tmux_command = build_named_agent_tmux_command(name, account, paths, python)
+    session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh)
+    tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     worktree_refreshed = False
     if not dry_run:
-        worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
+        if not session.is_resume:  # a resumed session remembers its files as they were
+            worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
         started = run(tmux_command, capture_output=True, text=True)
         if started.returncode != 0:
             raise NamedAgentStartError(
@@ -258,9 +275,14 @@ def start_named_agent(
                 git_author_written=git_author_written,
                 worktree_refreshed=worktree_refreshed,
             )
+        try:
+            write_session_record(paths.session_record(name), session)
+        except OSError as error:  # NAME runs; only a resume after a crash is lost
+            print(f"{NAMED_AGENT_START_TOOL_NAME}: could not record {name}'s session, so a crash won't be resumed: {error}", file=sys.stderr)
     return NamedAgentStartResult(
         presets_written=presets_written,
         tmux_command=tmux_command,
+        session=session,
         git_author_written=git_author_written,
         worktree_refreshed=worktree_refreshed,
         github_app_role=role,
@@ -289,6 +311,7 @@ def exec_named_agent_claude(
     environment: Mapping[str, str] = os.environ,
     execvpe: Callable[[str, Sequence[str], Mapping[str, str]], None] = os.execvpe,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    session: SessionPlan | None = None,
 ) -> None:
     """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
     start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
@@ -321,8 +344,10 @@ def exec_named_agent_claude(
         opening=opening,
         provenance=provenance,
         run=run,
+        is_resume=session is not None and session.is_resume,
+        crashed_transcript=session.crashed_transcript if session else None,
     )
-    command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt)
+    command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
     execvpe(command[0], command, child_environment)
 
 
@@ -347,6 +372,18 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
     parser.add_argument("name", metavar="NAME", type=plain_word, help="the agent's name, for example nn-leader")
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example nn-claude")
     parser.add_argument("--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing")
+    parser.add_argument("--fresh", action="store_true", help="start a new session even if the last one crashed, instead of resuming it")
+    return parser
+
+
+def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
+    parser = NamedAgentStartArgumentParser(prog=f"{NAMED_AGENT_START_COMMAND} {NAMED_AGENT_START_INSIDE_TMUX_FLAG}", allow_abbrev=False)
+    parser.add_argument("name")
+    parser.add_argument("account")
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--session-id")
+    which.add_argument("--resume")
+    parser.add_argument("--crashed-transcript", type=Path)
     return parser
 
 
@@ -377,8 +414,10 @@ def main(
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
     paths = paths or NamedAgentStartPaths()
-    if len(arguments) == 3 and arguments[0] == NAMED_AGENT_START_INSIDE_TMUX_FLAG:
-        exec_named_agent_claude(arguments[1], arguments[2], paths)
+    if arguments and arguments[0] == NAMED_AGENT_START_INSIDE_TMUX_FLAG:
+        inside = build_named_agent_start_inside_tmux_parser().parse_args(arguments[1:])
+        session = SessionPlan(inside.resume or inside.session_id, is_resume=inside.resume is not None, crashed_transcript=inside.crashed_transcript)
+        exec_named_agent_claude(inside.name, inside.account, paths, session=session)
         return 0
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = build_named_agent_start_parser().parse_args(arguments)
@@ -394,7 +433,7 @@ def main(
     }
     try:
         try:
-            result = start_named_agent(args.name, args.account, paths, run=run, dry_run=args.dry_run)
+            result = start_named_agent(args.name, args.account, paths, run=run, dry_run=args.dry_run, fresh=args.fresh)
         except NamedAgentAlreadyRunningError as error:
             output.update(output_state="already_running", reasons=[str(error)])
             return print_named_agent_start_output(output, f"already_running: {error}")
@@ -408,7 +447,14 @@ def main(
             )
             return print_named_agent_start_output(output, f"error: {error}")
         # For an agent switched to its GitHub App, git_author_* means its gh shim and bot user (named_agent_github_app.py).
-        output.update(output_state="started", changed=True, tmux_command=result.tmux_command, github_app_role=result.github_app_role)
+        output.update(
+            output_state="started",
+            changed=True,
+            tmux_command=result.tmux_command,
+            github_app_role=result.github_app_role,
+            session_id=result.session.session_id,
+            resumed=result.session.is_resume,
+        )
         if not args.dry_run:
             output.update(
                 presets_written=result.presets_written,
@@ -434,8 +480,15 @@ def main(
                     else []
                 )
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
-                + [f"move {paths.worktree(args.name)} to origin/main if it is detached, clean and has no commit origin/main lacks"]
-                + [f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"]
+                + (
+                    []
+                    if result.session.is_resume
+                    else [f"move {paths.worktree(args.name)} to origin/main if it is detached, clean and has no commit origin/main lacks"]
+                )
+                + [
+                    f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
+                    + (f", resuming crashed session {result.session.session_id}" if result.session.is_resume else "")
+                ]
             )
         return print_named_agent_start_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
