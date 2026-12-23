@@ -35,6 +35,23 @@ def read(tmp_path):
     return read_records
 
 
+def test_start_and_length_come_from_the_first_and_last_records_in_the_file(read):
+    reading = read([call("1", "10:00:10", usage(1)), call("2", "10:00:05", usage(1)), call("3", "10:00:30", usage(1))])
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:10Z", 20.0)
+
+
+def test_last_time_before_the_first_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
+        read([call("1", "10:00:10", usage(1)), call("2", "10:00:05", usage(1))])
+
+
+@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
+def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
+    with pytest.raises(ValueError) as raised:
+        read([call("1", "10:00:10", usage(1)), call("3", "10:00:30", usage(1))], since=since)
+    assert not isinstance(raised.value, HarnessLogError)
+
+
 def test_records_of_one_call_count_once_and_the_last_one_wins(read):
     reading = read(
         [
@@ -88,9 +105,31 @@ def test_compactions_are_counted_and_reasoning_is_none_when_not_reported(read):
     assert reading.tokens.reasoning is None
 
 
-def test_missing_usage_number_counts_as_0(read):
-    tokens = read([call("1", "10:00:00", {"input_tokens": 7})]).tokens
+@pytest.mark.parametrize("empty", [{}, {"cache_creation_input_tokens": None, "cache_read_input_tokens": None, "output_tokens": None}])
+def test_missing_or_null_usage_number_counts_as_0(read, empty):
+    tokens = read([call("1", "10:00:00", {"input_tokens": 7} | empty)]).tokens
     assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (7, 0, 0, 0)
+    assert read([call("1", "10:00:00", {"input_tokens": None, "output_tokens": 3})]).tokens.input_uncached == 0
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, "1", True])
+@pytest.mark.parametrize("name", [*usage(), "thinking_tokens"])
+def test_usage_number_that_is_not_a_count_is_an_error(read, name, bad):
+    tokens = usage(1, 1, 1, 1) | ({"output_tokens_details": {name: bad}} if name == "thinking_tokens" else {name: bad})
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
+        read([call("1", "10:00:00", tokens)])
+
+
+def test_reasoning_adds_up_the_calls_that_report_it(read):
+    calls = [call("1", "10:00:00", usage(1, thinking=20)), call("2", "10:00:01", usage(1)), call("3", "10:00:02", usage(1, thinking=5))]
+    assert read(calls).tokens.reasoning == 25
+
+
+def test_call_without_a_model_does_not_change_the_model(read):
+    unnamed = call("2", "10:00:01", usage(1))
+    del unnamed["message"]["model"]
+    assert read([call("1", "10:00:00", usage(1)), unnamed]).model == "claude-opus-5-5"
+    assert read([unnamed]).model == ""
 
 
 def test_records_without_a_time_count_only_without_since(read):

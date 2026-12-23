@@ -17,18 +17,19 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import random
-import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 
 from nn.operations.efficiency.agy_log_read import read_agy_log
 from nn.operations.efficiency.claude_log_read import read_claude_log
@@ -41,6 +42,8 @@ from nn.operations.efficiency.run_record__shared import (
     RunQuality,
     RunRecord,
     RunTokens,
+    is_number_from_0,
+    log_count,
     parse_run_record,
     read_log_lines,
     write_run_records,
@@ -78,6 +81,9 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
 
 class ABPlanError(ValueError):
     """An A/B benchmark plan is malformed, or a required model window is unknown."""
+
+
+_MAX_TIMEOUT_S = 1_000_000  # about 11 days; subprocess raises OverflowError on a wait above about 25 days
 
 
 @dataclass(frozen=True)
@@ -228,6 +234,8 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prompt = p.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 raise ABPlanError(f"tasks[{i}].prompt_file {p}: {exc}") from exc
+            if not prompt.strip():
+                raise ABPlanError(f"tasks[{i}].prompt_file {p} is blank")
         elif not isinstance(prompt, str) or not prompt.strip():
             raise ABPlanError(f"tasks[{i}].prompt must be a non-empty string")
         measure = _req_str(item, "quality_measure", f"tasks[{i}].")
@@ -265,11 +273,11 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         if not isinstance(prereqs, list) or not all(isinstance(x, str) and x.strip() for x in prereqs):
             raise ABPlanError(f"variants[{i}].prereq_files must be a list of non-empty path strings")
         cwd = item.get("cwd")
-        if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
-            raise ABPlanError(f"variants[{i}].cwd must be a non-empty string or null")
+        if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
+            raise ABPlanError(f"variants[{i}].cwd must be an absolute path or null, got {cwd!r}")
         timeout_s = item.get("timeout_s", 180.0)
-        if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or timeout_s <= 0:
-            raise ABPlanError(f"variants[{i}].timeout_s must be a positive number")
+        if not is_number_from_0(timeout_s) or timeout_s == 0:
+            raise ABPlanError(f"variants[{i}].timeout_s must be a positive, finite number")
         tool_mode = item.get("tool_mode", "none")
         if tool_mode not in TOOL_MODES:
             raise ABPlanError(f"variants[{i}].tool_mode must be one of {', '.join(TOOL_MODES)}, got {tool_mode!r}")
@@ -292,7 +300,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prefix_text=prefix_text,
                 prereq_files=tuple(prereqs),
                 cwd=cwd,
-                timeout_s=float(timeout_s),
+                timeout_s=float(min(timeout_s, _MAX_TIMEOUT_S)),
                 tool_mode=tool_mode,
                 allowed_mcp_tools=tuple(raw_mcp),
             )
@@ -333,7 +341,7 @@ class _SubprocessExecutor:
 
     base_dir: Path | None = None
     _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
-    _base_costs: dict[str, float] = field(default_factory=dict)  # by claude base session ID
+    _base_costs: dict[str, float | None] = field(default_factory=dict)  # by claude base session ID
 
     def __call__(
         self,
@@ -399,7 +407,7 @@ class _SubprocessExecutor:
                     if base_out.status != "ok" or not base_out.session_id:
                         return base_out
                     self._base_sessions[key] = base_out.session_id
-                    self._base_costs[base_out.session_id] = base_out.cost_usd or 0.0
+                    self._base_costs[base_out.session_id] = base_out.cost_usd
                 parent_sid = self._base_sessions[key]
                 cmd.extend(["--resume", parent_sid, "--fork-session"])
             else:
@@ -455,40 +463,18 @@ class _SubprocessExecutor:
                 error="claude --fork-session did not create a distinct child session ID",
             )
         log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
-        num_turns = int(payload.get("num_turns") or 1)
         fallback: HarnessLogReading | None = None
-        if num_turns == 1:
+        turns = payload.get("num_turns")
+        if log_path is None and turns == 1 and turns is not True and payload.get("usage"):
             # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
-            usage = payload.get("usage") or {}
-            uncached = int(usage.get("input_tokens", 0))
-            write = int(usage.get("cache_creation_input_tokens", 0))
-            read = int(usage.get("cache_read_input_tokens", 0))
-            filled = uncached + write + read
-            thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
-            fallback = HarnessLogReading(
-                harness="claude-code",
-                model=variant.model,
-                started_at=started_at,
-                wall_s=wall_s,
-                calls=1,
-                tokens=RunTokens(
-                    input_uncached=uncached,
-                    cache_write=write,
-                    cache_read=read,
-                    output=int(usage.get("output_tokens", 0)),
-                    reasoning=int(thinking) if thinking is not None else None,
-                ),
-                filled_start=filled,
-                filled_end=filled,
-                filled_peak=filled,
-                compactions=0,
-                window=None,
-                source_log=str(log_path) if log_path else "claude-cli-json",
-            )
+            fallback = _claude_printed_usage(payload["usage"], variant.model, started_at, wall_s)
         cost = _claude_cost(payload)
-        base_cost = self._base_costs.get(parent_sid or "", 0.0)
-        if cost is not None and cost >= base_cost:
-            cost -= base_cost  # claude's cost for a fork includes its base session's
+        if parent_sid is not None and cost is not None:  # claude's cost for a fork includes its base session's
+            base_cost = self._base_costs[parent_sid]
+            if base_cost is None:
+                cost = None
+            elif cost >= base_cost:
+                cost -= base_cost
         return ExecutionOutcome(
             status="error" if error else "ok",
             error=error,
@@ -668,9 +654,43 @@ class _SubprocessExecutor:
         )
 
 
+def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: float) -> HarnessLogReading | None:
+    """A reading of a one-call run from the usage claude printed; None if that usage isn't valid."""
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("output_tokens_details")
+    if details is None:
+        details = {}
+    if not isinstance(details, dict):
+        return None
+    try:
+        uncached = log_count(usage, "input_tokens", "claude output")
+        write = log_count(usage, "cache_creation_input_tokens", "claude output")
+        read = log_count(usage, "cache_read_input_tokens", "claude output")
+        output = log_count(usage, "output_tokens", "claude output")
+        thinking = log_count(details, "thinking_tokens", "claude output") if details.get("thinking_tokens") is not None else None
+    except HarnessLogError:
+        return None
+    filled = uncached + write + read
+    return HarnessLogReading(
+        harness="claude-code",
+        model=model,
+        started_at=started_at,
+        wall_s=wall_s,
+        calls=1,
+        tokens=RunTokens(input_uncached=uncached, cache_write=write, cache_read=read, output=output, reasoning=thinking),
+        filled_start=filled,
+        filled_end=filled,
+        filled_peak=filled,
+        compactions=0,
+        window=None,
+        source_log="claude-cli-json",
+    )
+
+
 def _claude_cost(payload: dict) -> float | None:
     cost = payload.get("total_cost_usd")
-    return float(cost) if isinstance(cost, int | float) else None
+    return float(cost) if is_number_from_0(cost) else None
 
 
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
@@ -720,6 +740,7 @@ def _run_agy_subprocess(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
             start_new_session=True,
             cwd=str(cwd),
         )
@@ -731,12 +752,26 @@ def _run_agy_subprocess(
             error=f"failed to launch agy: {exc}",
         )
 
+    # Threads do the reading and writing: select() misses a line that is already in Python's read buffer, and a
+    # large prompt can block. A None line means the stream ended.
+    output: queue.Queue[tuple[IO[str], str | None]] = queue.Queue()
+
+    def read_lines(stream: IO[str]) -> None:
+        for line in stream:
+            output.put((stream, line))
+        output.put((stream, None))
+
+    def write_prompt(stream: IO[str]) -> None:
+        try:
+            stream.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+            stream.close()
+        except BrokenPipeError:
+            pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
+
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    try:
-        proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
+    readers = [threading.Thread(target=read_lines, args=(stream,), daemon=True) for stream in (proc.stdout, proc.stderr)]
+    for thread in [*readers, threading.Thread(target=write_prompt, args=(proc.stdin,), daemon=True)]:
+        thread.start()
 
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -744,32 +779,28 @@ def _run_agy_subprocess(
     deadline = t0 + variant.timeout_s
     timed_out = False
     try:
-        while True:
+        while result_ev is None:
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            try:
+                if remaining <= 0:  # checked here too, because an agy that never stops printing never empties the queue
+                    raise queue.Empty
+                stream, line = output.get(timeout=remaining)
+            except queue.Empty:
                 timed_out = True
                 break
-            ready, _, _ = select.select([proc.stdout, proc.stderr], [], [], min(1.0, remaining))
-            got_data = False
-            for stream in ready:
-                line = stream.readline()
-                if not line:
-                    continue
-                got_data = True
-                if stream is proc.stderr:
+            if stream is proc.stderr:
+                if line is not None:
                     stderr_lines.append(line.rstrip())
-                else:
-                    stdout_lines.append(line)
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if ev.get("event") == "result":
-                        result_ev = ev.get("result")
-                        break
-            if result_ev is not None:
+                continue
+            if line is None:
                 break
-            if proc.poll() is not None and not got_data:
+            stdout_lines.append(line)
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict) and ev.get("event") == "result":
+                result_ev = ev.get("result")
                 break
     finally:
         try:
@@ -782,6 +813,13 @@ def _run_agy_subprocess(
             proc.kill()
 
     wall_s = round(time.monotonic() - t0, 3)
+    for thread in readers:
+        thread.join(timeout=3)
+    while not output.empty():  # what agy wrote to stderr just before it stopped, which may explain a failure
+        stream, line = output.get()
+        if stream is proc.stderr and line is not None:
+            stderr_lines.append(line.rstrip())
+
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text("".join(stdout_lines), encoding="utf-8")
 
@@ -939,6 +977,8 @@ def _build_run_record(
 
     status = outcome.status
     error = outcome.error
+    if status != "ok" and not error:
+        error = "the executor gave no reason"
     if read_error is not None:
         if status == "ok":
             status = "error"

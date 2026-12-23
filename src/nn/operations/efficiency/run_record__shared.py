@@ -180,16 +180,22 @@ def _count(data: dict, name: str, where: str = "", optional: bool = False) -> in
     return value
 
 
+def is_number_from_0(value: object) -> bool:
+    """Whether value is an int or float, 0 or more, that fits in a finite float; true and false are not numbers."""
+    try:
+        return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    except OverflowError:  # an int too large for a float
+        return False
+
+
 def _number(data: dict, name: str, where: str = "", optional: bool = False) -> float | None:
     value = data.get(name)
     if value is None:
         if optional:
             return None
         raise RunRecordError(f"{where}{name} is missing")
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise RunRecordError(f"{where}{name} must be a number, got {type(value).__name__}")
-    if not math.isfinite(value) or value < 0:
-        raise RunRecordError(f"{where}{name} must be finite and not negative, got {value}")
+    if not is_number_from_0(value):
+        raise RunRecordError(f"{where}{name} must be a finite number, 0 or more, got {value!r}")
     return float(value)
 
 
@@ -237,6 +243,26 @@ def read_log_lines(path: Path) -> Iterator[tuple[int, dict]]:
         raise HarnessLogError(f"{path}: could not read log: {exc}") from exc
 
 
+def parse_since(since: str | None) -> datetime | None:
+    """The since cutoff as a time; raise ValueError if it isn't ISO 8601 with a time zone."""
+    if since is None:
+        return None
+    cutoff = datetime.fromisoformat(since)
+    if cutoff.tzinfo is None:
+        raise ValueError(f"since must have a time zone, got {since!r}")
+    return cutoff
+
+
+def log_count(usage: dict, name: str, where: str) -> int:
+    """A usage number from a claude or codex log: 0 if missing or null; raise HarnessLogError if it isn't a count."""
+    value = usage.get(name)
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise HarnessLogError(f"{where}: {name} must be a non-negative int, got {value!r}")
+    return value
+
+
 def is_before(stamp: str | None, cutoff: datetime | None, where: str) -> bool:
     """Whether a record is excluded by a since cutoff; a record without a time is."""
     if cutoff is None:
@@ -250,11 +276,14 @@ def is_before(stamp: str | None, cutoff: datetime | None, where: str) -> bool:
 
 
 def log_wall_seconds(path: Path, timestamps: list[str]) -> float:
-    """Seconds from the first timestamp to the last; raise HarnessLogError if either isn't valid."""
+    """Seconds from the first timestamp to the last; raise HarnessLogError if either isn't valid or the last is earlier."""
     try:
-        return seconds_between(timestamps[0], timestamps[-1])
+        seconds = seconds_between(timestamps[0], timestamps[-1])
     except (TypeError, ValueError) as exc:
         raise HarnessLogError(f"{path}: invalid timestamp: {exc}") from exc
+    if seconds < 0:
+        raise HarnessLogError(f"{path}: timestamps go backward ({timestamps[0]} -> {timestamps[-1]})")
+    return seconds
 
 
 def seconds_between(start: str, end: str) -> float:

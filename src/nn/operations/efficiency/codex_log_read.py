@@ -16,7 +16,6 @@ one per response. A compaction is a record of type compacted.
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from nn.operations.efficiency.run_record__shared import (
@@ -24,22 +23,28 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogReading,
     RunTokens,
     is_before,
+    log_count,
     log_wall_seconds,
+    parse_since,
     read_log_lines,
 )
+
+_COUNTERS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
+_REASONING = "reasoning_output_tokens"  # optional: None unless every counted usage reports it
 
 
 def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     timestamps: list[str] = []
     filled: list[int] = []
-    first_total: dict | None = None
-    first_last: dict | None = None
+    before: dict | None = None  # what the session had spent before its first counted response
     last_total: dict | None = None
+    reported: set[str] | None = None  # the numbers this log reports, without reasoning
+    has_reasoning = True
     window: int | None = None
     model = ""
     calls = 0
     compactions = 0
-    cutoff = datetime.fromisoformat(since) if since is not None else None
+    cutoff = parse_since(since)
     for number, record in read_log_lines(path):
         stamp = record.get("timestamp")
         if is_before(stamp, cutoff, f"{path}:{number}"):
@@ -59,19 +64,29 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             last, total = info.get("last_token_usage"), info.get("total_token_usage")
             if not isinstance(last, dict) or not isinstance(total, dict):
                 raise HarnessLogError(f"{path}:{number}: token_count without last_token_usage and total_token_usage")
-            if first_total is None:
-                first_total, first_last = total, last
+            for usage in (last, total):
+                names = {name for name in _COUNTERS if usage.get(name) is not None}
+                has_reasoning = has_reasoning and _REASONING in names
+                names.discard(_REASONING)
+                if reported is None:
+                    reported = names
+                elif names != reported:  # a number that is only sometimes there can't be added up
+                    raise HarnessLogError(f"{path}:{number}: usage reports {sorted(names)}, but earlier usage {sorted(reported)}")
+            last, total = ({name: log_count(usage, name, f"{path}:{number}") for name in _COUNTERS} for usage in (last, total))
+            if before is None:
+                before = {name: total[name] - last[name] for name in _COUNTERS}  # the total includes this response
+            for name in _COUNTERS:
+                if total[name] < max(before[name], last[name]) and (name != _REASONING or has_reasoning):
+                    raise HarnessLogError(f"{path}:{number}: total {name} is below its own response, or what was spent before the first one")
             last_total = total
-            filled.append(last.get("input_tokens", 0))
+            filled.append(last["input_tokens"])
             window = info.get("model_context_window") or window
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
-    if last_total is None or first_total is None or first_last is None:
+    if last_total is None or before is None:
         raise HarnessLogError(f"{path}: no token_count events")
-    # The first event's total already includes its own response, so start from just before it.
-    start = {name: first_total.get(name, 0) - first_last.get(name, 0) for name in first_total}
-    spent = {name: last_total.get(name, 0) - start.get(name, 0) for name in last_total}
-    cached, written = spent.get("cached_input_tokens", 0), spent.get("cache_write_input_tokens", 0)
+    spent = {name: last_total[name] - before[name] for name in _COUNTERS}
+    cached, written = spent["cached_input_tokens"], spent["cache_write_input_tokens"]
     return HarnessLogReading(
         harness="codex",
         model=model,
@@ -79,11 +94,11 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
         wall_s=log_wall_seconds(path, timestamps),
         calls=calls or len(filled),
         tokens=RunTokens(
-            input_uncached=max(spent.get("input_tokens", 0) - cached - written, 0),
+            input_uncached=max(spent["input_tokens"] - cached - written, 0),
             cache_write=written,
             cache_read=cached,
-            output=spent.get("output_tokens", 0),
-            reasoning=spent.get("reasoning_output_tokens"),
+            output=spent["output_tokens"],
+            reasoning=spent[_REASONING] if has_reasoning else None,
         ),
         filled_start=filled[0],
         filled_end=filled[-1],

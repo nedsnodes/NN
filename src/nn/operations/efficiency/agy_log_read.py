@@ -30,6 +30,8 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
+    is_number_from_0,
+    parse_since,
     seconds_between,
 )
 
@@ -44,6 +46,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     Raises HarnessLogError naming `path` (and line number on malformed JSON or
     invalid fields) when the log has no usable usage data or reports an error.
     """
+    cutoff = parse_since(since)
     records = _load_jsonl(path)
     if not records:
         raise HarnessLogError(f"{path}: log is empty")
@@ -55,7 +58,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     if has_event:
         return _read_stream_json(path, records, started_at=started_at)
     if has_type:
-        return _read_transcript(path, records, since=since)
+        return _read_transcript(path, records, cutoff=cutoff)
     raise HarnessLogError(f"{path}: unrecognized agy log format (expected 'type' or 'event' records)")
 
 
@@ -79,7 +82,7 @@ def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     return records
 
 
-def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str | None = None) -> HarnessLogReading:
+def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: datetime | None) -> HarnessLogReading:
     timestamps: list[str] = []
     compactions = 0
     calls = 0
@@ -88,7 +91,6 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str 
     output = 0
     filled_values: list[int] = []
     model = ""
-    cutoff = datetime.fromisoformat(since) if since is not None else None
 
     for line_no, rec in records:
         stamp = rec.get("created_at")
@@ -216,8 +218,8 @@ def _read_stream_json(path: Path, records: list[tuple[int, dict]], *, started_at
     res_think = _optional_nonneg_int(usage, "thinking_tokens", path, result_line)
 
     dur = result_obj.get("duration_seconds")
-    if isinstance(dur, bool) or not isinstance(dur, int | float) or dur < 0:
-        raise HarnessLogError(f"{path}:{result_line}: result.duration_seconds must be a non-negative number")
+    if not is_number_from_0(dur):
+        raise HarnessLogError(f"{path}:{result_line}: result.duration_seconds must be a finite number, 0 or more, got {dur!r}")
 
     if step_calls:
         calls = len(step_calls)

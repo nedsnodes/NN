@@ -43,6 +43,23 @@ def read(tmp_path):
     return read_records
 
 
+def test_start_and_length_come_from_the_first_and_last_records_in_the_file(read):
+    reading = read([record("session_meta", "10:00:10"), simple("10:00:05"), record("session_meta", "10:00:30")])
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:10Z", 20.0)
+
+
+def test_last_time_before_the_first_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([record("session_meta", "10:00:10"), simple("10:00:05")])
+
+
+@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
+def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
+    with pytest.raises(ValueError) as raised:
+        read([record("session_meta", "10:00:10"), record("session_meta", "10:00:30")], since=since)
+    assert not isinstance(raised.value, HarnessLogError)
+
+
 def test_resumed_session_counts_only_what_it_spent_itself(read):
     # The first total already holds 1,000,000 input tokens from before.
     first = count("10:00:05", usage(30000, 20000, 400, 100, write=3000), usage(1030000, 1020000, 5400, 1100, write=4000))
@@ -86,9 +103,107 @@ def test_info_without_both_usages_is_an_error(read, info):
         read([record("event_msg", "10:00:00", type="token_count", info=info), simple()])
 
 
-def test_missing_usage_number_counts_as_0(read):
-    tokens = read([count("10:00:00", {"input_tokens": 7}, {"input_tokens": 7})]).tokens
+@pytest.mark.parametrize("empty", [{}, {"cached_input_tokens": None, "cache_write_input_tokens": None, "output_tokens": None}])
+def test_usage_number_that_no_usage_reports_counts_as_0(read, empty):
+    numbers = {"input_tokens": 7} | empty
+    tokens = read([count("10:00:00", numbers, numbers)]).tokens
     assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (7, 0, 0, 0)
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, "1", True])
+@pytest.mark.parametrize("name", list(usage(0)))
+@pytest.mark.parametrize("where", ["last", "total"])
+def test_usage_number_that_is_not_a_count_is_an_error(read, where, name, bad):
+    good = usage(9, 1, 1, 1, 1)
+    numbers = {"last": good, "total": good} | {where: good | {name: bad}}
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([count("10:00:00", **numbers)])
+
+
+NAMES = list(usage(0))
+REASONING = "reasoning_output_tokens"
+
+
+def without(numbers, name, null):
+    """The usage without one number, which is null or missing."""
+    rest = {key: value for key, value in numbers.items() if key != name}
+    return rest | {name: None} if null else rest
+
+
+def resumed_session(change=None, place=None):
+    """Three records of a session that had spent 100 input tokens and 18 of each other kind before the first.
+
+    place is the index of the one usage that change is applied to: the last and total usage of each record, in order.
+    """
+    usages = [usage(10, 2, 2, 2, 2), usage(110, 20, 20, 20, 20)]
+    usages += [usage(100, 10, 10, 10, 10), usage(210, 30, 30, 30, 30)]
+    usages += [usage(100, 10, 10, 10, 10), usage(310, 40, 40, 40, 40)]
+    if change:
+        usages[place] = change(usages[place])
+    return [count(f"10:00:0{n}", usages[2 * n], usages[2 * n + 1]) for n in range(3)]
+
+
+PLACES = pytest.mark.parametrize("place", range(6), ids=["first last", "first total", "middle last", "middle total", "end last", "end total"])
+NULL = pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
+
+
+@NULL
+@PLACES
+@pytest.mark.parametrize("name", [name for name in NAMES if name != REASONING])
+def test_number_that_only_some_usages_report_is_an_error(read, name, place, null):
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read(resumed_session(lambda numbers: without(numbers, name, null), place))
+
+
+@NULL
+@PLACES
+def test_reasoning_is_none_unless_every_usage_reports_it(read, place, null):
+    tokens = read(resumed_session(lambda numbers: without(numbers, REASONING, null), place)).tokens
+    assert (tokens.reasoning, tokens.output, tokens.cache_read, tokens.cache_write) == (None, 22, 22, 22)
+    assert tokens.input_uncached == 210 - 22 - 22
+
+
+@pytest.mark.parametrize("place", [3, 5], ids=["middle", "end"])
+@pytest.mark.parametrize("name", NAMES)
+def test_total_below_what_was_spent_before_is_an_error(read, name, place):
+    records = resumed_session(lambda numbers: numbers | {name: 15}, place)
+    records[place // 2]["payload"]["info"]["last_token_usage"] = usage(1)  # so the total isn't below its own last_token_usage
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read(records)
+
+
+@pytest.mark.parametrize("place", [0, 2, 4], ids=["first", "middle", "end"])
+@pytest.mark.parametrize("name", NAMES)
+def test_total_below_its_own_last_usage_is_an_error(read, name, place):
+    records = resumed_session(lambda numbers: usage(100, 10, 10, 10, 10) | {name: 400 if name == "input_tokens" else 50}, place)
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read(records)
+
+
+# The first total is below its own last_token_usage. The second is below what was spent before, 18.
+LOW_REASONING = [(usage(100, reasoning=50), usage(210, 30, 30, 30, 30)), (usage(100), usage(210, 30, 30, 5, 30))]
+
+
+@pytest.mark.parametrize("last, total", LOW_REASONING, ids=["below its own", "below before"])
+def test_low_reasoning_total_is_an_error_only_if_every_usage_so_far_reports_reasoning(read, last, total):
+    first, _, end = resumed_session()
+    low = count("10:00:01", last, total)
+    no_reasoning = [without(numbers, REASONING, False) for numbers in (usage(100, 10, 10, 10, 10), usage(310, 40, 40, 40, 40))]
+    with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
+        read([first, low, count("10:00:02", *no_reasoning)])
+    for place in (0, 1):
+        first = resumed_session(lambda numbers: without(numbers, REASONING, False), place)[0]
+        assert read([first, low, end]).tokens.reasoning is None
+
+
+def test_usage_before_since_is_not_checked(read):
+    uncounted = count("09:00:00", {"input_tokens": 500}, {"input_tokens": 10})
+    tokens = read([uncounted, *resumed_session()], since="2026-12-08T10:00:00Z").tokens
+    assert (tokens.output, tokens.reasoning) == (22, 22)
+
+
+def test_model_is_empty_when_nothing_names_one(read):
+    assert read([simple()]).model == ""
 
 
 def test_window_is_none_when_the_log_does_not_report_it(read):
