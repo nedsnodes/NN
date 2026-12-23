@@ -67,7 +67,7 @@ def test_run_over_the_cap_is_refused_and_not_recorded(command, ledger):
     assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (6, 5)
     assert out["reasons"] and all(isinstance(reason, str) for reason in out["reasons"])
     reason = " ".join(out["reasons"])
-    for part in ("batch", "6", "5", "Skip this run and tell agent_systems_manager", "nn.named_agents.send_named_agent_message"):
+    for part in ("batch", "6", "5", "Skip this run and message agent_systems_manager", "send_named_agent_message"):
         assert part in reason
     assert len(err.splitlines()) == 1
     assert ledger.read_bytes() == before
