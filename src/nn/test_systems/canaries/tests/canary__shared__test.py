@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 from nn.test_systems.canaries.canary__shared import (
     CANARY_UNKNOWN_FLAG,
     CanaryFailed,

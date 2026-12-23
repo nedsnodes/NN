@@ -19,8 +19,8 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
-from nn.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
+from nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 
 # The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
 CANARY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS

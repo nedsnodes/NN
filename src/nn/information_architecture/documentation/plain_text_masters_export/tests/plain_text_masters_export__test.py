@@ -136,7 +136,7 @@ def test_modes_are_exclusive():
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("gate_file", [MERGE, "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md"])
+@pytest.mark.parametrize("gate_file", [MERGE, "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md"])
 def test_a_gate_file_change_says_its_pr_needs_another_model_family(setup, capsys, gate_file):
     code, out = _run(setup, _NnGdocs(_reads({gate_file: _read("changed text")})), ["--check"], capsys)
     assert code == 1 and out["gate_approval_required"] is True

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import (
     DriftPaths,
     find_duplicate_titles,
