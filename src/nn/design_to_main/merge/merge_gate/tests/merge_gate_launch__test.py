@@ -313,7 +313,7 @@ def test_unreadable_claude_login_is_an_error(tmp_path, capsys):
     runner = FakeRunner()
     assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
     assert runner.calls == []
-    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert f"couldn't read the gate's setup-token {token}: Permission denied" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
 def test_failed_worktree_removal_warns_but_keeps_the_tools_exit_code(tmp_path, capsys):
@@ -327,7 +327,9 @@ def test_claude_login_that_is_not_text_is_an_error(tmp_path, capsys):
     token.parent.mkdir(parents=True)
     token.write_bytes(b"\xff\xfe bad paste")
     assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 2
-    assert "couldn't read the gate's claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
+    message = json.loads(capsys.readouterr().out)["reasons"][0]
+    assert f"couldn't read the gate's setup-token {token}: it isn't UTF-8 text" in message
+    assert "bad paste" not in message  # nothing from the token itself is printed
 
 
 def tool_args(runner: FakeRunner) -> list[str]:

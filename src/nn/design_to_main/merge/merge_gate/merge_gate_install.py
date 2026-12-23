@@ -21,10 +21,10 @@ The gate's claude login is its own, never a copied credentials file (that would 
 agent on the box). It can have two; merge_gate_launch says when each is used, and only the user makes them:
   - A normal sign-in. An agent starts this in tmux on ned-box:
         sudo -n -H -u nn-merge-gate /home/nn-merge-gate/.local/bin/claude auth login
-    The user attaches, opens its URL in a browser signed in to the agents' Claude account and pastes the code back.
-    claude writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. (The user, 2026-12-13:
-    "Y", to "Want to do the normal Claude sign-in for the merge gate's user, signed in to the same account as the
-    agents, then have us rerun the test?")
+    The user attaches, opens its URL in a browser signed in to the gate's Claude account and pastes the code back.
+    claude writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. The gate's account is
+    not the agents' (since 2026-12-22). Reviews are shallower on some accounts, so after signing the gate in to another
+    one, replay past PRs with known bugs through review-replay --effort high before trusting its approvals.
   - A setup-token, the fallback, which lasts a year: claude setup-token, run the same way. Write the token it prints,
     without showing it, to MERGE_GATE_CLAUDE_TOKEN_PATH (600, owned by nn-merge-gate).
 
