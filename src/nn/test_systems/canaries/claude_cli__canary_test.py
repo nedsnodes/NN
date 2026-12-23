@@ -9,14 +9,14 @@ import secrets
 import subprocess
 from pathlib import Path
 
-from nn.canaries.canary__shared import (
+from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
+from nn.named_agents.named_agent_start import build_named_agent_claude_command
+from nn.test_systems.canaries.canary__shared import (
     CANARY_CLAUDE_MODEL,
     validate_claude_flags_accepted,
     validate_claude_version,
     validate_mini_agent_sandbox,
 )
-from nn.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
-from nn.named_agents.named_agent_start import build_named_agent_claude_command
 
 # Outside the cwd and outside every MINI_AGENT_DENIED_PATHS entry, so only the cwd fence (--restricted) can stop the
 # read: a deny rule would hide a broken fence.
