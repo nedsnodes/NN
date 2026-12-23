@@ -93,7 +93,7 @@ def test_count_is_an_integer_of_0_or_more(path):
 def test_number_is_finite_and_0_or_more(path):
     for good in (0, 2, 2.5):
         parse_run_record(changed(path, good))
-    for bad in (-0.5, "1", True, False, float("nan"), float("inf")):
+    for bad in (-0.5, "1", True, False, float("nan"), float("inf"), 10**400):
         rejects(path, bad)
 
 

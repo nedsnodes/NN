@@ -19,7 +19,6 @@ records at or after it, so the base's priming isn't charged to the fork.
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from nn.operations.efficiency.run_record__shared import (
@@ -27,7 +26,9 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogReading,
     RunTokens,
     is_before,
+    log_count,
     log_wall_seconds,
+    parse_since,
     read_log_lines,
 )
 
@@ -36,7 +37,7 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     requests: dict[tuple[str, str], dict] = {}
     compactions = 0
     timestamps: list[str] = []
-    cutoff = datetime.fromisoformat(since) if since is not None else None
+    cutoff = parse_since(since)
     for number, record in read_log_lines(path):
         stamp = record.get("timestamp")
         if is_before(stamp, cutoff, f"{path}:{number}"):
@@ -46,12 +47,17 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
         if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
             compactions += 1
         message = record.get("message")
-        if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
+        if record.get("type") != "assistant" or not isinstance(message, dict) or not isinstance(message.get("usage"), dict) or not message["usage"]:
             continue
         if message.get("model") == "<synthetic>":  # Claude Code's own placeholder after an API error, not a model call
             continue
         key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
-        requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
+        requests[key] = {
+            "usage": message["usage"],
+            "model": message.get("model") or "",
+            "sidechain": bool(record.get("isSidechain")),
+            "where": f"{path}:{number}",
+        }
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if not requests:
@@ -61,16 +67,18 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     filled: list[int] = []
     model = ""
     for request in requests.values():
-        usage = request["usage"]
-        uncached, write, read = usage.get("input_tokens", 0), usage.get("cache_creation_input_tokens", 0), usage.get("cache_read_input_tokens", 0)
+        usage, where = request["usage"], request["where"]
+        uncached = log_count(usage, "input_tokens", where)
+        write = log_count(usage, "cache_creation_input_tokens", where)
+        read = log_count(usage, "cache_read_input_tokens", where)
         totals["input"] += uncached
         totals["write"] += write
         totals["read"] += read
-        totals["output"] += usage.get("output_tokens", 0)
-        thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
-        if thinking is not None:
+        totals["output"] += log_count(usage, "output_tokens", where)
+        details = usage.get("output_tokens_details")
+        if isinstance(details, dict) and details.get("thinking_tokens") is not None:
             has_thinking = True
-            totals["thinking"] += thinking
+            totals["thinking"] += log_count(details, "thinking_tokens", where)
         if not request["sidechain"]:
             filled.append(uncached + write + read)
             model = request["model"] or model

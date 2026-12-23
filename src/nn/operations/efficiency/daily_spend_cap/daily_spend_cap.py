@@ -68,11 +68,13 @@ def reserve_daily_spend(
                 if not line.endswith(b"\n"):
                     raise ValueError("unfinished record")
                 entry = json.loads(line)
-                recorded_at = float(entry["timestamp"])
-                recorded_cost = _usd(entry["cost_usd"])
-                recorded_job = _job_name(entry["job"])
-                if not math.isfinite(recorded_at):
+                recorded_at, recorded_job = entry["timestamp"], entry["job"]
+                if isinstance(recorded_at, bool) or not isinstance(recorded_at, int | float) or not math.isfinite(recorded_at):
                     raise ValueError("invalid timestamp")
+                if not isinstance(entry["cost_usd"], str) or not isinstance(recorded_job, str):
+                    raise TypeError("cost_usd and job must be strings")
+                recorded_cost = _usd(entry["cost_usd"])
+                _job_name(recorded_job)
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
                 raise ValueError(f"Invalid spend record at {path}:{number}. Restore the ledger before retrying.") from exc
             if recorded_job == job and timestamp - _DAY_SECONDS < recorded_at <= timestamp:

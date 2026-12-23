@@ -10,6 +10,8 @@ from nn.operations.efficiency.run_record__shared import HarnessLogError, RunToke
 MODEL = "gemini-4-neon-high"
 INIT = {"event": "init", "init": {"model": MODEL}}
 DELETE = object()
+NUMBERS = ["input_tokens", "cache_read_tokens", "output_tokens"]
+BAD_COUNTS = [-1, 1.5, "1", True]
 
 
 def usage(inp, cached, out, thinking=None):
@@ -50,6 +52,23 @@ def read(tmp_path):
 # Transcript
 
 
+def test_start_and_length_come_from_the_first_and_last_records_in_the_file(read):
+    reading = read([call("10:00:10", 1, 1, 1), call("10:00:05", 1, 1, 1), call("10:00:30", 1, 1, 1)])
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:10Z", 20.0)
+
+
+def test_last_time_before_the_first_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
+        read([call("10:00:10", 1, 1, 1), call("10:00:05", 1, 1, 1)])
+
+
+@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
+def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
+    with pytest.raises(ValueError) as raised:
+        read([call("10:00:10", 1, 1, 1), call("10:00:30", 1, 1, 1)], since=since)
+    assert not isinstance(raised.value, HarnessLogError)
+
+
 def test_transcript(read):
     reading = read(
         [
@@ -75,12 +94,20 @@ def test_since_keeps_transcript_records_at_or_after_it(read, since):
     assert reading.started_at == "2026-12-08T01:05:00Z"
 
 
-@pytest.mark.parametrize("name", ["model", "input_tokens", "cache_read_tokens", "output_tokens"])
+@pytest.mark.parametrize("name", ["model", *NUMBERS])
 def test_transcript_call_needs_every_field(read, name):
     record = call("01:00:00", 1, 1, 1)
     del record[name]
+    for unusable in (record, record | {name: None}):
+        with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
+            read([unusable])
+
+
+@pytest.mark.parametrize("bad", BAD_COUNTS)
+@pytest.mark.parametrize("name", NUMBERS)
+def test_transcript_number_that_is_not_a_count_is_an_error(read, name, bad):
     with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
-        read([record])
+        read([call("01:00:00", 1, 1, 1) | {name: bad}])
 
 
 # Stream
@@ -111,6 +138,12 @@ def test_stream_without_calls_uses_the_result(read, turns, calls):
     assert (reading.calls, reading.filled_start, reading.filled_end, reading.filled_peak) == (calls, 18881, 18881, 18881)
 
 
+@pytest.mark.parametrize("bad", [None, -1, "1", True, float("nan"), float("inf"), 10**400], ids=lambda bad: str(bad)[:5])
+def test_stream_duration_that_is_not_a_number_is_an_error(read, bad):
+    with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
+        read([INIT, result(duration_seconds=bad)])
+
+
 def test_stream_model_may_come_from_the_result(read):
     assert read([result(model=MODEL)]).model == MODEL
 
@@ -119,13 +152,34 @@ def test_since_does_not_filter_a_stream(read):
     assert read([INIT, step(usage(1, 2, 3)), result()], since="2099-01-01T00:00:00Z").calls == 1
 
 
-@pytest.mark.parametrize("name", ["input_tokens", "cache_read_tokens", "output_tokens"])
-def test_stream_usage_needs_every_number(read, name):
-    tokens = usage(1, 1, 1)
-    del tokens[name]
+def check_stream_usage_is_refused(read, tokens):
     for records in ([INIT, step(tokens), result()], [INIT, result(usage=tokens)]):
         with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
             read(records)
+
+
+@pytest.mark.parametrize("name", NUMBERS)
+def test_stream_usage_needs_every_number(read, name):
+    tokens = usage(1, 1, 1)
+    del tokens[name]
+    check_stream_usage_is_refused(read, tokens)
+    check_stream_usage_is_refused(read, tokens | {name: None})
+
+
+@pytest.mark.parametrize("bad", BAD_COUNTS)
+@pytest.mark.parametrize("name", [*NUMBERS, "thinking_tokens"])
+def test_stream_number_that_is_not_a_count_is_an_error(read, name, bad):
+    check_stream_usage_is_refused(read, usage(1, 1, 1, 1) | {name: bad})
+
+
+@pytest.mark.parametrize(
+    "calls, in_result, reasoning",
+    [([350, 220], 999, 570), ([350, None], 999, 999), ([350, None], None, None), ([], 999, 999)],
+    ids=["every call has one", "a call has none", "nor has the result", "no calls"],
+)
+def test_stream_reasoning_is_the_sum_of_the_calls_or_else_the_results(read, calls, in_result, reasoning):
+    reading = read([INIT, *[step(usage(1, 1, 1, thinking)) for thinking in calls], result(usage=usage(2, 2, 2, in_result))])
+    assert reading.tokens.reasoning == reasoning
 
 
 # Errors
