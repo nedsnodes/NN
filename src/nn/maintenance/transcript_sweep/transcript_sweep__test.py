@@ -434,9 +434,9 @@ def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(command, expecte
 
 def test_label_transcript_named_agent_and_subagent(tmp_path):
     root = tmp_path / "projects"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools-manager"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-agent" / "s.jsonl") == "ned-box:tools_agent"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-code-review-agent-2" / "s.jsonl") == "ned-box:code_review_agent_2"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools_manager"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-code-review-manager-2" / "s.jsonl") == "ned-box:code_review_manager_2"
+    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-nn-leader-docs-expert" / "s.jsonl") == "ned-box:nn-leader-docs-expert"
     sub = root / "-Users-el-NN-worktrees-nn-leader" / "s" / "subagents" / "agent-abcdef1234.jsonl"
     assert label_transcript("mac", root, sub) == "mac:nn-leader subagent abcdef12"
     assert label_transcript("mac", root, root / "-Users-el-NN" / "s.jsonl") == "mac:NN"
@@ -589,7 +589,7 @@ def test_cli_usage_error_exits_2(capsys):
         ('nn-gdocs entry-post PAD --from a --to nn-leader,agy "agy: please review NN PR 50."', []),
         ("nn-gdocs entry-post PAD --from a --to nn-leader - <<'EOF'\nDone.\nagy: please re-review the fix diff.\nEOF", ["agy"]),
         ('nn-gdocs entry-post PAD --from a --to agy "Thanks for the review: merged."', []),
-        ('nn-gdocs entry-post PAD --from a --to nn-leader "tools_agent: please review NN PR 50."', ["tools_agent"]),
+        ('nn-gdocs entry-post PAD --from a --to nn-leader "tools_manager: please review NN PR 50."', ["tools_manager"]),
         ('echo "agy: please review"', []),
         ("python3 - <<'EOF'\ntest = 'entry-post PAD --to x \"agy: please review\"'\nEOF", []),
         ('nn-gdocs entry-post PAD --from a --to agy "Result: review passed. Noted: reviews are fast."', []),

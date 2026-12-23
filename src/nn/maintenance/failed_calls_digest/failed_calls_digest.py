@@ -1,4 +1,4 @@
-"""Digest a day of failed NN tool calls: group them, find the repeats, and post new ones to maintenance-manager and efficiency-manager.
+"""Digest a day of failed NN tool calls: group them, find the repeats, and post new ones to maintenance_manager and efficiency_manager.
 
 Reads every tool call whose result came back with is_error in the last --hours (default 24) of ned-box and Mac NN
 transcripts, through transcript_sweep's parser. Code gives each failure a kind and a signature (the tool or command,
@@ -8,10 +8,10 @@ or more agents. Routine kinds are only counted: lint and test failures (the norm
 merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
 agent's instructions. Its answer is checked against the signatures it was given, and code recounts every repeat.
 
-A known-repeats file (~/.local/state/nn-agents/maintenance-manager/failed-calls-known.json) keeps a repeat from being
+A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
 posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
 most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One scratchpad entry lists the new repeats,
-and none is posted on a day without any. maintenance-manager forwards each repeat to its owner. Each run appends one
+and none is posted on a day without any. maintenance_manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
 """
 
@@ -41,7 +41,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
-RECIPIENTS = "maintenance-manager,efficiency-manager"
+RECIPIENTS = "maintenance_manager,efficiency_manager"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
@@ -335,7 +335,7 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     if len(new) > MAX_REPEATS_POSTED:
         lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
     lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
-    lines.append(f"maintenance-manager: forward each to its owner. efficiency-manager: for your waste tally. Full run: {runs_log} (last line).")
+    lines.append(f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (last line).")
     return "\n".join(lines)
 
 
@@ -349,7 +349,7 @@ class DigestPaths:
 
     @property
     def state_folder(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance-manager"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager"
 
     @property
     def runs_log(self) -> Path:
@@ -476,7 +476,7 @@ def run_failed_calls_digest_cli(
         prog="uv run python -m nn.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
-            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance-manager and efficiency-manager. "
+            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance_manager and efficiency_manager. "
             "Exit 0 if there were no new repeats, 1 if new repeats were posted (or, with --dry-run, would be), 2 if it could not digest or post."
         ),
         allow_abbrev=False,

@@ -18,7 +18,8 @@ def assistant(tokens: int, sidechain: bool = False) -> str:
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     (tmp_path / "NN-worktrees" / "trial-manager").mkdir(parents=True)
-    (tmp_path / "NN-worktrees" / "trial-expert").mkdir(parents=True)
+    for expert in ("trial-expert", "trial_expert", "trial_expert_2"):
+        (tmp_path / "NN-worktrees" / expert).mkdir(parents=True)
     return tmp_path
 
 
@@ -54,9 +55,10 @@ def test_past_threshold_reminds_once_per_session(home):
     assert run(home, transcript, session="s2") != ""
 
 
-def test_expert_threshold_is_90_percent(home):
-    assert run(home, write_transcript(home, assistant(800_000)), project="trial-expert") == ""
-    assert "past the 90%" in run(home, write_transcript(home, assistant(910_000)), project="trial-expert", session="s3")
+@pytest.mark.parametrize("expert", ["trial-expert", "trial_expert", "trial_expert_2"])
+def test_expert_threshold_is_90_percent(home, expert):
+    assert run(home, write_transcript(home, assistant(800_000)), project=expert) == ""
+    assert "past the 90%" in run(home, write_transcript(home, assistant(910_000)), project=expert, session="s3")
 
 
 def test_sidechain_and_zero_usage_entries_are_skipped(home):
@@ -65,7 +67,7 @@ def test_sidechain_and_zero_usage_entries_are_skipped(home):
     assert run(home, transcript) == ""
 
 
-@pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent-ops-manager-some-task", "NN-test"])
+@pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent_systems_manager-some-task", "NN-test"])
 def test_outside_named_agent_worktrees_is_silent(home, project_dir):
     folder = home / project_dir
     folder.mkdir(parents=True)

@@ -12,7 +12,7 @@ from nn.maintenance.github_workflow_push_audit.github_workflow_push_audit import
     run_github_workflow_push_audit_cli,
 )
 
-# Real GitHub records (trimmed trees) of the first two pull_request_workflow_push runs and code-review-manager's
+# Real GitHub records (trimmed trees) of the first two pull_request_workflow_push runs and code_review_manager's
 # announced wf-test branches, 2026-12-10.
 FIXTURES = json.loads(Path(__file__).with_name("github_workflow_push_audit__fixtures.json").read_text())
 NN_PUSH = ("nedsnodes/NN", "0326f423a2cf2ec2c23e0da590bcd821e915f6de", "35496ae21802269ca1792276d61bd36a8411f6b6", 114, "code-review-manager/workflow-push")
@@ -180,7 +180,7 @@ def test_a_push_that_changes_more_than_the_move_is_unverified(tmp_path, capsys):
     assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github) == 1
     out = _out(capsys)
     assert [f["kind"] for f in out["flags"]] == ["nn_tools_push_unverified"]
-    assert "src/extra.py changed outside the workflow folders" in out["reasons"][0] and "code-review-manager: check" in out["reasons"][0]
+    assert "src/extra.py changed outside the workflow folders" in out["reasons"][0] and "code_review_manager: check" in out["reasons"][0]
 
 
 def test_a_push_with_another_parent_is_unverified(tmp_path, capsys):
@@ -320,7 +320,7 @@ def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, caps
     out = _out(capsys)
     assert "HTTP 502" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0] and len(out["posted"]) == 1
     (post,) = [call for call in github.calls if call[0] != "gh"]
-    assert post[3:10] == ["entry-post", "PAD", "--from", "github-workflow-push-audit", "--to", "maintenance-manager,code-review-manager", post[9]]
+    assert post[3:10] == ["entry-post", "PAD", "--from", "github-workflow-push-audit", "--to", "maintenance_manager,code_review_manager", post[9]]
     assert "Check error:" in post[-1]
     github = _GitHub(fail="orgs/")
     _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1))
