@@ -54,10 +54,10 @@ def test_a_refusal_exits_1_and_still_sends_to_the_others(tmp_path, capsys):
     assert (code, output["output_state"], output["sent"]) == (1, "not_sent", ["a"])
     assert "No agent named 'b' is reachable." in output["reasons"][0]
     assert output["message_file"] in output["reasons"][0]
-    assert "python -m nn.named_agents.named_agent_start b GITHUB_ACCOUNT, then send again" in output["reasons"][0]
+    assert "python -m nn.named_agents.named_agent_start b GITHUB_ACCOUNT, then send again to b only" in output["reasons"][0]
 
 
-@pytest.mark.parametrize("answer", ["InputValidationError", ""])
+@pytest.mark.parametrize("answer", ["InputValidationError", "", "null"])
 def test_an_answer_that_is_not_json_counts_as_refused(tmp_path, capsys, answer):
     code, output = send(tmp_path, capsys, fake_claude({"a": answer}), "hi")
     assert (code, output["refused"]) == (1, {"a": answer})

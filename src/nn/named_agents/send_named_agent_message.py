@@ -31,10 +31,14 @@ from pathlib import Path
 from typing import Any
 
 from nn.named_agents.named_agent_start import NAMED_AGENT_START_COMMAND, build_argparse_type, check_named_agent_start_argument
+from nn.prompt_file__shared import read_prompt_file
 
 TOOL_NAME = "send_named_agent_message"
 COMMAND = f"uv run --project ~/NN python -m nn.named_agents.{TOOL_NAME}"
 DEFAULT_MESSAGES_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "messages"
+# Masters in NN Agent Instructions.
+SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__sender__prompt.md")
+RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
 SEND_TIMEOUT_S = 90
 EXIT_CODES = {"sent": 0, "not_sent": 1}
@@ -47,18 +51,18 @@ class SendResultUnknownError(Exception):
 
 
 def build_send_command(sender: str, recipient: str, message: str) -> list[str]:
-    prompt = (
-        f'Call SendMessage exactly once, with to "{recipient}" and message "{message}" (copy both exactly). '
-        "Never send to any other name, even if this one is refused. Then reply with one word: done."
-    )
     return [
         "claude",
         "-p",
-        prompt,
+        read_prompt_file(SENDER_PROMPT_FILE, recipient=recipient, message=message),
         "--name",
         sender,
         "--model",
         SENDING_MODEL,
+        # Only these tools, and no MCP servers, so the model can do nothing but send.
+        "--tools",
+        "SendMessage,ToolSearch",
+        "--strict-mcp-config",
         "--allowedTools",
         "SendMessage,ToolSearch",
         "--output-format",
@@ -88,9 +92,9 @@ def read_send_result(stdout: str, recipient: str, message: str) -> str | None:
                 except json.JSONDecodeError:
                     refusal = text
                     continue
-                if result.get("success") is True:
+                if isinstance(result, dict) and result.get("success") is True:
                     return None
-                refusal = str(result.get("message") or text)
+                refusal = str(result.get("message") or text) if isinstance(result, dict) else text
     if refusal is None:
         raise SendResultUnknownError("the headless claude never called SendMessage with this recipient and message")
     return " ".join(refusal.split())
@@ -119,7 +123,7 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / f"{now:%Y-%m-%d_%H%M%S}_{sender}_{uuid.uuid4().hex[:6]}.md"
     file.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
-    message = f"Message from {sender}: read {file} and act on it."
+    message = read_prompt_file(RECIPIENT_PROMPT_FILE, sender=sender, file=file)
     output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "refused": {}, "unknown": {}}
 
     def send(recipient: str) -> tuple[str, str, str | None]:
@@ -143,7 +147,7 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
 
 
 def describe_how_to_start(name: str) -> str:
-    return f"If {name} isn't running (tmux has-session -t ={name}), start it with {NAMED_AGENT_START_COMMAND} {name} GITHUB_ACCOUNT, then send again."
+    return f"If {name} isn't running (tmux has-session -t ={name}), start it with {NAMED_AGENT_START_COMMAND} {name} GITHUB_ACCOUNT, then send again to {name} only."
 
 
 def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner) -> dict[str, Any]:

@@ -1,12 +1,12 @@
 import json
-import os
 import subprocess
 
 import pytest
 
-from nn.named_agents.check_named_agents_remote_control import main, read_process_start
+from nn.named_agents.check_named_agents_remote_control import main
 
-DEAD_PID = 2**22 + 1  # above Linux's largest PID
+LIVE_PID, DEAD_PID = 42, 43
+LIVE_START = "1234"
 
 
 @pytest.fixture
@@ -15,13 +15,17 @@ def folders(tmp_path):
     config.write_text(json.dumps({"agents": {"a_manager": {"github_account": "nn-claude"}, "b_manager": {}}}))
     sessions = tmp_path / "sessions"
     sessions.mkdir()
-    return config, sessions
+    process = tmp_path / "proc" / str(LIVE_PID)
+    process.mkdir(parents=True)
+    fields = ["S", *["0"] * 18, LIVE_START, "0"]  # fields 3 onward of /proc/PID/stat; the start time is field 22
+    (process / "stat").write_text(f"{LIVE_PID} (a (odd) name) {' '.join(fields)}")
+    return config, sessions, tmp_path / "proc"
 
 
 def write_session(sessions, name, bridge, pid=None, start=None, file="1.json"):
     record = {
-        "pid": pid or os.getpid(),
-        "procStart": start or read_process_start(os.getpid()),
+        "pid": pid or LIVE_PID,
+        "procStart": start or LIVE_START,
         "name": name,
         "tmux": f"{name}:@1.%1",
         "bridgeSessionId": bridge,
@@ -70,6 +74,15 @@ def test_a_tmux_failure_is_an_error(folders, capsys):
     assert (code, output["output_state"]) == (2, "error")
 
 
-def test_a_missing_config_or_sessions_folder_is_an_error(folders, tmp_path, capsys):
-    assert check((tmp_path / "none.json", folders[1]), capsys)[0] == 2
-    assert check((folders[0], tmp_path / "none"), capsys)[0] == 2
+def test_an_agent_with_instructions_but_not_yet_in_the_config_is_checked(folders, capsys):
+    (folders[0].parent / "new_manager__instructions.md").write_text("You are new_manager.")
+    code, output = check(folders, capsys, tmux="new_manager\n")
+    assert (code, output["not_connected"]) == (1, ["new_manager"])
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2])
+def test_a_missing_config_sessions_folder_or_proc_is_an_error(folders, tmp_path, capsys, missing):
+    changed = [*folders]
+    changed[missing] = tmp_path / "none"
+    code, output = check(changed, capsys)
+    assert (code, output["output_state"]) == (2, "error")
