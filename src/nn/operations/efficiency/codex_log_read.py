@@ -16,7 +16,6 @@ one per response. A compaction is a record of type compacted.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -24,7 +23,9 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
-    seconds_between,
+    is_before,
+    log_wall_seconds,
+    read_log_lines,
 )
 
 
@@ -39,37 +40,30 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     calls = 0
     compactions = 0
     cutoff = datetime.fromisoformat(since) if since is not None else None
-    with path.open(encoding="utf-8") as lines:
-        for number, line in enumerate(lines, start=1):
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise HarnessLogError(f"{path}:{number}: not JSON: {exc}") from exc
-            stamp = record.get("timestamp")
-            if cutoff is not None and (not stamp or datetime.fromisoformat(stamp) < cutoff):
-                continue
-            if stamp:
-                timestamps.append(stamp)
-            kind, payload = record.get("type"), record.get("payload") or {}
-            if kind == "compacted":
-                compactions += 1
-            elif kind == "token_usage_record":
-                calls += 1
-                model = payload.get("model") or model
-            elif kind == "turn_context":
-                model = model or payload.get("model") or ""
-            elif kind == "event_msg" and payload.get("type") == "token_count" and payload.get("info"):
-                info = payload["info"]
-                last, total = info.get("last_token_usage"), info.get("total_token_usage")
-                if not isinstance(last, dict) or not isinstance(total, dict):
-                    raise HarnessLogError(f"{path}:{number}: token_count without last_token_usage and total_token_usage")
-                if first_total is None:
-                    first_total, first_last = total, last
-                last_total = total
-                filled.append(last.get("input_tokens", 0))
-                window = info.get("model_context_window") or window
+    for number, record in read_log_lines(path):
+        stamp = record.get("timestamp")
+        if is_before(stamp, cutoff, f"{path}:{number}"):
+            continue
+        if stamp:
+            timestamps.append(stamp)
+        kind, payload = record.get("type"), record.get("payload") or {}
+        if kind == "compacted":
+            compactions += 1
+        elif kind == "token_usage_record":
+            calls += 1
+            model = payload.get("model") or model
+        elif kind == "turn_context":
+            model = model or payload.get("model") or ""
+        elif kind == "event_msg" and payload.get("type") == "token_count" and payload.get("info"):
+            info = payload["info"]
+            last, total = info.get("last_token_usage"), info.get("total_token_usage")
+            if not isinstance(last, dict) or not isinstance(total, dict):
+                raise HarnessLogError(f"{path}:{number}: token_count without last_token_usage and total_token_usage")
+            if first_total is None:
+                first_total, first_last = total, last
+            last_total = total
+            filled.append(last.get("input_tokens", 0))
+            window = info.get("model_context_window") or window
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if last_total is None or first_total is None or first_last is None:
@@ -82,7 +76,7 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
         harness="codex",
         model=model,
         started_at=timestamps[0],
-        wall_s=seconds_between(timestamps[0], timestamps[-1]),
+        wall_s=log_wall_seconds(path, timestamps),
         calls=calls or len(filled),
         tokens=RunTokens(
             input_uncached=max(spent.get("input_tokens", 0) - cached - written, 0),
