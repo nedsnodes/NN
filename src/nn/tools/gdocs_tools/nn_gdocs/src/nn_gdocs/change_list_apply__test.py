@@ -100,7 +100,7 @@ def test_resolve_write_mode_without_a_rule_reads_only_the_index_or_owner_line() 
     assert resolve_write_mode(pending_replace_ruleless, "auto", None, False)[0] == "SUGGEST"
     owner_first = _doc("Owner: tools-manager · Status: #placeholder · #suggest\n", "Body.\n")
     assert resolve_write_mode(owner_first, "auto", None, False)[0] == "SUGGEST"
-    # A checkpoint doc with no metadata line: body notes near the top that mention #suggest must not set the mode.
+    # A handoff doc with no metadata line: body notes near the top that mention #suggest must not set the mode.
     no_header = _doc("Last updated: 16:24 · Status: active\n", "0. First Actions\n", "3. DONE as Suggested Edits (both docs #suggest)\n")
     assert resolve_write_mode(no_header, "auto", None, False) == (
         "EDIT",

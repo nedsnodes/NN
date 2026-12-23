@@ -6,21 +6,21 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import find_scratchpad_entries_addressed_to
 from nn.agent_systems.named_agents.named_agent_start_context import (
-    NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES,
+    NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES,
     NAMED_AGENT_START_CONTEXT_MAX_BYTES,
     build_named_agent_start_context,
     build_named_agent_start_context_or_none,
     build_named_agent_start_context_prompt,
     cut_to_utf8_bytes,
     describe_named_agent_start_identities,
-    find_named_agent_checkpoint_doc_cursor,
+    find_named_agent_handoff_doc_cursor,
 )
 
 FOLDER = "folder-1"
 SCRATCHPAD_ID = "scratchpad-1"
-CHECKPOINT_DOC_ID = "state-1"
+HANDOFF_DOC_ID = "state-1"
 CURSOR = "[2026-12-09 09:00 PST — nn-leader → trial]"
-CHECKPOINT_DOC = f"""Index: NN Working Docs · Owner: trial · Status: #placeholder · #edit
+HANDOFF_DOC = f"""Index: NN Working Docs · Owner: trial · Status: #placeholder · #edit
 
 Last updated: 2026-12-09 09:01 PST · Status: parked · Last scratchpad entry handled: {CURSOR}
 ## 0. First Actions on Waking
@@ -45,9 +45,9 @@ PROVENANCE = "The text above this line came from named_agent_start's launch comm
 class FakeRun:
     """Stands in for subprocess.run: answers gh and nn-gdocs from set values; None as a value means exit 1."""
 
-    def __init__(self, *, login="mac-claude", auth="ok", listing=None, checkpoint_doc=CHECKPOINT_DOC, scratchpad=SCRATCHPAD, error=None):
-        self.login, self.auth, self.checkpoint_doc, self.scratchpad, self.error = login, auth, checkpoint_doc, scratchpad, error
-        self.listing = listing if listing is not None else [{"id": CHECKPOINT_DOC_ID, "name": "NN trial__handoff"}, {"id": "x", "name": "Other"}]
+    def __init__(self, *, login="mac-claude", auth="ok", listing=None, handoff_doc=HANDOFF_DOC, scratchpad=SCRATCHPAD, error=None):
+        self.login, self.auth, self.handoff_doc, self.scratchpad, self.error = login, auth, handoff_doc, scratchpad, error
+        self.listing = listing if listing is not None else [{"id": HANDOFF_DOC_ID, "name": "NN trial__handoff"}, {"id": "x", "name": "Other"}]
         self.commands = []
 
     def __call__(self, command, **options):
@@ -62,8 +62,8 @@ class FakeRun:
             return self.answer(command, None if self.auth is None else {"accounts": [{"account": "claude", "status": self.auth}]})
         if arguments[0] == "list-folder":
             return self.answer(command, {"files": self.listing})
-        if arguments == ["read", CHECKPOINT_DOC_ID]:
-            return self.answer(command, None if self.checkpoint_doc is None else {"text": self.checkpoint_doc})
+        if arguments == ["read", HANDOFF_DOC_ID]:
+            return self.answer(command, None if self.handoff_doc is None else {"text": self.handoff_doc})
         if arguments == ["read", SCRATCHPAD_ID]:
             return self.answer(command, None if self.scratchpad is None else {"text": self.scratchpad})
         raise AssertionError(command)
@@ -95,14 +95,14 @@ def build(folder, run):
     )
 
 
-def test_preloads_identities_checkpoint_doc_and_new_entries_for_the_agent_only(folder):
+def test_preloads_identities_handoff_doc_and_new_entries_for_the_agent_only(folder):
     prompt = build(folder, FakeRun())
     assert prompt.startswith(OPENING + "\n")
     assert prompt.endswith("\n" + PROVENANCE)
     assert "start-up reads at 2026-12-09 09:30 PST" in prompt
     assert "- gh api user --jq .login: mac-claude (matches)" in prompt
     assert "- nn-gdocs --account claude auth status: ok" in prompt
-    assert f"## Your checkpoint doc ({CHECKPOINT_DOC_ID})\n<<<CHECKPOINT DOC\n{CHECKPOINT_DOC}\nCHECKPOINT DOC>>>" in prompt
+    assert f"## Your handoff doc ({HANDOFF_DOC_ID})\n<<<HANDOFF DOC\n{HANDOFF_DOC}\nHANDOFF DOC>>>" in prompt
     assert "<<<ENTRY\n[2026-12-09 09:05 PST — agy → nn-leader, trial] Please review PR 71.\nSecond line of that entry.\nENTRY>>>" in prompt
     assert "Second entry for trial." in prompt
     for absent in ("Old entry", "The cursor entry", "My own entry", "A park alert", "A daemon alert", "Not for trial", "Intro text"):
@@ -121,10 +121,10 @@ def test_wrong_login_and_bad_auth_tell_the_agent_to_stop(folder):
 
 
 def test_each_failed_read_becomes_a_line_telling_the_agent_to_do_it(folder):
-    prompt = build(folder, FakeRun(login=None, auth=None, checkpoint_doc=None))
+    prompt = build(folder, FakeRun(login=None, auth=None, handoff_doc=None))
     assert "gh api user --jq .login: not checked (gh api user exited 1: Drive said no); run it yourself" in prompt
     assert "auth status: not checked (nn-gdocs auth status exited 1" in prompt
-    assert "## Your checkpoint doc\nNot preloaded (nn-gdocs read state-1 exited 1: Drive said no). Read it yourself." in prompt
+    assert "## Your handoff doc\nNot preloaded (nn-gdocs read state-1 exited 1: Drive said no). Read it yourself." in prompt
     assert "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor" in prompt
     assert prompt.endswith("\n" + PROVENANCE)
 
@@ -135,7 +135,7 @@ def test_scratchpad_read_failure_names_the_cursor(folder):
 
 
 @pytest.mark.parametrize("listing", [[], [{"id": "a", "name": "NN trial__handoff"}, {"id": "b", "name": "NN trial__handoff"}]])
-def test_missing_or_duplicate_checkpoint_doc_is_not_guessed(folder, listing):
+def test_missing_or_duplicate_handoff_doc_is_not_guessed(folder, listing):
     prompt = build(folder, FakeRun(listing=listing))
     assert f"found {len(listing)} docs titled 'NN trial__handoff'" in prompt
     assert "<<<ENTRY" not in prompt
@@ -154,8 +154,8 @@ def test_an_archived_cursor_preloads_every_live_entry_for_the_agent(folder):
     assert "Not yours." not in prompt
 
 
-def test_checkpoint_doc_without_a_cursor_preloads_no_entries(folder):
-    prompt = build(folder, FakeRun(checkpoint_doc="Index: x\n\nLast updated: today · Status: parked\n"))
+def test_handoff_doc_without_a_cursor_preloads_no_entries(folder):
+    prompt = build(folder, FakeRun(handoff_doc="Index: x\n\nLast updated: today · Status: parked\n"))
     assert "Not preloaded: no 'Last scratchpad entry handled" in prompt
     assert "<<<ENTRY" not in prompt
 
@@ -181,10 +181,10 @@ def test_prompt_stays_under_the_byte_cap_and_names_entries_left_out(folder):
     assert prompt.endswith("\n" + PROVENANCE)
 
 
-def test_long_checkpoint_doc_is_cut_and_says_so(folder):
-    checkpoint_doc = CHECKPOINT_DOC + "é" * NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES
-    prompt = build(folder, FakeRun(checkpoint_doc=checkpoint_doc))
-    assert f"(Cut at {NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES} bytes: read the rest of {CHECKPOINT_DOC_ID} yourself.)" in prompt
+def test_long_handoff_doc_is_cut_and_says_so(folder):
+    handoff_doc = HANDOFF_DOC + "é" * NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES
+    prompt = build(folder, FakeRun(handoff_doc=handoff_doc))
+    assert f"(Cut at {NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES} bytes: read the rest of {HANDOFF_DOC_ID} yourself.)" in prompt
     assert len(prompt.encode("utf-8")) <= NAMED_AGENT_START_CONTEXT_MAX_BYTES
 
 
@@ -212,19 +212,19 @@ def test_cut_to_utf8_bytes_never_splits_a_character():
 
 
 def test_cursor_is_read_from_the_first_body_line_only():
-    assert find_named_agent_checkpoint_doc_cursor(CHECKPOINT_DOC) == CURSOR
-    assert find_named_agent_checkpoint_doc_cursor(f"Index: x\nFirst line.\nLast scratchpad entry handled: {CURSOR}") is None
+    assert find_named_agent_handoff_doc_cursor(HANDOFF_DOC) == CURSOR
+    assert find_named_agent_handoff_doc_cursor(f"Index: x\nFirst line.\nLast scratchpad entry handled: {CURSOR}") is None
 
 
 def test_cursor_is_read_below_a_parent_line_as_below_an_index_line():
-    # Headers are changing from "Index:" to "Parent:"; a checkpoint doc may have either.
+    # Headers are changing from "Index:" to "Parent:"; a handoff doc may have either.
     for word in ("Parent", "Index"):
-        assert find_named_agent_checkpoint_doc_cursor(f"{word}: x\n\nLast updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
+        assert find_named_agent_handoff_doc_cursor(f"{word}: x\n\nLast updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
 
 
-def test_find_named_agent_checkpoint_doc_cursor_reads_bulleted_header_lines():
+def test_find_named_agent_handoff_doc_cursor_reads_bulleted_header_lines():
     # nn-gdocs read shows Docs bullets as "- item"; the Index line and the first body line may both be bullets.
-    assert find_named_agent_checkpoint_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
+    assert find_named_agent_handoff_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
 
 
 SKIP_HELLO = "set Status: parked and park"
@@ -241,8 +241,8 @@ def test_what_to_do_when_the_entries_need_nothing_is_said_only_with_entries_and_
             name,
             snapshot="now",
             identity_lines=[],
-            checkpoint_doc=None,
-            checkpoint_doc_error="x",
+            handoff_doc=None,
+            handoff_doc_error="x",
             entries=entries,
             entries_note=None,
             opening="o",

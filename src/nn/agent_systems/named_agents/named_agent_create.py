@@ -20,7 +20,7 @@ again:
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
   5. creates "NN NAME__handoff" (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history);
-  6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) from FILE, with CHECKPOINT-DOC-ID and
+  6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) from FILE, with HANDOFF-DOC-ID and
      SCRATCHPAD-ID replaced by the real IDs;
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
@@ -63,7 +63,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     run_nn_gdocs_json,
     with_config,
 )
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -85,9 +85,9 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 NAMED_AGENTS_ROSTER_TITLE = "NN Agents Roster"
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
-# Marks a trial's instructions doc as throwaway. The checkpoint doc keeps its plain title, which park and the resume daemon look up.
+# Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
 TRIAL_DOC_TITLE_PREFIX = "NN Test — "
-INSTRUCTIONS_CHECKPOINT_DOC_ID_PLACEHOLDER = "CHECKPOINT-DOC-ID"
+INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER = "HANDOFF-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
 # Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
@@ -96,7 +96,7 @@ GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
-CHECKPOINT_DOC_MARKDOWN_TEMPLATE = """Parent: NN Agents Roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
+HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: NN Agents Roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
 
 Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry addressed to {name} · Last scratchpad entry handled: {cursor}
 
@@ -134,7 +134,7 @@ class NamedAgentCreateProgress:
     done: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     planned: list[str] = field(default_factory=list)
-    checkpoint_doc_id: str | None = None
+    handoff_doc_id: str | None = None
     instructions_doc_id: str | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -169,12 +169,11 @@ def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[st
         raise NamedAgentCreateError(str(error)) from error
 
 
-def find_doc_id_by_title(files: list[dict], title: str, folder_id: str, *, previous_title: str | None = None) -> str | None:
-    titles = [title] if previous_title is None else [title, previous_title]
-    ids = [f["id"] for f in files if f.get("name") in titles]
+def find_doc_id_by_title(files: list[dict], title: str, folder_id: str) -> str | None:
+    ids = [f["id"] for f in files if f.get("name") == title]
     if len(ids) > 1:
         raise NamedAgentCreateError(
-            f"found {len(ids)} docs titled {' or '.join(map(repr, titles))} in folder {folder_id}; expected at most one. "
+            f"found {len(ids)} docs titled {title!r} in folder {folder_id}; expected at most one. "
             "Trash the extra one in Drive (keep the one other docs link to), then run this again."
         )
     return ids[0] if ids else None
@@ -209,8 +208,8 @@ def strip_google_markdown_escapes(text: str) -> str:
     return "".join(lines)
 
 
-def build_named_agent_checkpoint_doc_markdown(name: str, cursor: str, timestamp: str) -> str:
-    return CHECKPOINT_DOC_MARKDOWN_TEMPLATE.format(name=name, date=timestamp[:10], timestamp=timestamp, cursor=cursor)
+def build_named_agent_handoff_doc_markdown(name: str, cursor: str, timestamp: str) -> str:
+    return HANDOFF_DOC_MARKDOWN_TEMPLATE.format(name=name, date=timestamp[:10], timestamp=timestamp, cursor=cursor)
 
 
 def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: NamedAgentCreatePaths, docs_account: str, run: Runner) -> str:
@@ -282,7 +281,7 @@ def create_named_agent(
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
     state_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.checkpoint_doc_id = find_doc_id_by_title(files, state_title, folder_id, previous_title=PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE.format(name=name))
+    progress.handoff_doc_id = find_doc_id_by_title(files, state_title, folder_id)
     progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
     markdown = None
     if progress.instructions_doc_id is None:  # read before any write, so a missing or bad file fails cleanly
@@ -316,17 +315,17 @@ def create_named_agent(
         lambda: run_named_agent_create_command(["uv", "sync"], run, cwd=worktree, timeout=UV_SYNC_TIMEOUT_S),
     )
 
-    def create_checkpoint_doc() -> None:
+    def create_handoff_doc() -> None:
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
-        state_markdown = build_named_agent_checkpoint_doc_markdown(name, cursor, now())
-        progress.checkpoint_doc_id = create_doc_from_markdown(state_title, state_markdown, folder_id, paths, docs_account, run)
+        state_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
+        progress.handoff_doc_id = create_doc_from_markdown(state_title, state_markdown, folder_id, paths, docs_account, run)
 
-    step(f"create {state_title!r} (Status: parked)", progress.checkpoint_doc_id is None, create_checkpoint_doc)
+    step(f"create {state_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
 
     def create_instructions_doc() -> None:
         filled = (
             (markdown or "")
-            .replace(INSTRUCTIONS_CHECKPOINT_DOC_ID_PLACEHOLDER, progress.checkpoint_doc_id or "")
+            .replace(INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER, progress.handoff_doc_id or "")
             .replace(INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id)
         )
         progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, folder_id, paths, docs_account, run)
@@ -373,7 +372,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in NN Agents Roster, "
-            "2 if it could not finish. Creates a named NN agent end to end: worktree, checkpoint doc, instructions doc "
+            "2 if it could not finish. Creates a named NN agent end to end: worktree, handoff doc, instructions doc "
             "and export, then named_agent_start. Steps already done are skipped, so rerun it after a failure."
         ),
     )
@@ -382,7 +381,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--instructions-md",
         type=Path,
-        help="Markdown for a new instructions doc (at most a page); CHECKPOINT-DOC-ID and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
+        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
     )
     parser.add_argument(
         "--config",
@@ -430,7 +429,7 @@ def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, r
             done=progress.done,
             skipped=progress.skipped,
             planned=progress.planned,
-            checkpoint_doc_id=progress.checkpoint_doc_id,
+            handoff_doc_id=progress.handoff_doc_id,
             instructions_doc_id=progress.instructions_doc_id,
             reasons=reasons,
             warnings=progress.warnings,

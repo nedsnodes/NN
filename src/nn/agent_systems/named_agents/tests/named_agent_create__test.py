@@ -8,7 +8,7 @@ from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePat
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
-INSTRUCTIONS = "You are NAME. Checkpoint doc: CHECKPOINT-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"
+INSTRUCTIONS = "You are NAME. Handoff doc: HANDOFF-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"
 
 
 class FakeWorld:
@@ -110,7 +110,7 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     state = world.doc("NN docs-manager__handoff")
     assert "Status: parked" in state and "Last scratchpad entry handled: [2026-12-08 17:50 PST — nn-leader → agy]" in state
     instructions = world.doc("NN docs-manager__instructions")
-    assert f"Checkpoint doc: {output['checkpoint_doc_id']}. Scratchpad: SCRATCH." in instructions
+    assert f"Handoff doc: {output['handoff_doc_id']}. Scratchpad: SCRATCH." in instructions
     assert paths.instructions("docs-manager").read_text() == instructions
     assert paths.worktree("docs-manager").is_dir()
     assert ["uv", "sync"] in world.commands
@@ -194,15 +194,6 @@ def test_failure_partway_reports_what_was_done_and_a_rerun_finishes(paths, capsy
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["done"][0].startswith("create 'NN docs-manager__instructions'")
     assert len([t for t, _ in world.files.values() if t == "NN docs-manager__handoff"]) == 1
-
-
-def test_a_doc_with_the_previous_handoff_title_is_kept_and_no_second_one_is_made(paths, capsys):
-    files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__checkpoint", "")}
-    world = FakeWorld(paths)
-    world.files = files
-    code, output = run_main(capsys, paths, world)
-    assert code == 0 and output["checkpoint_doc_id"] == "OLD"
-    assert "NN docs-manager__handoff" not in [title for title, _ in world.files.values()]
 
 
 def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys):
@@ -326,7 +317,7 @@ def test_empty_export_leaves_the_live_instructions_file_alone(paths, capsys):
     assert paths.instructions("docs-manager").read_text() == before
 
 
-def test_scratchpad_without_a_dated_header_stops_before_the_checkpoint_doc(paths, capsys):
+def test_scratchpad_without_a_dated_header_stops_before_the_handoff_doc(paths, capsys):
     world = FakeWorld(paths)
     world.files["SCRATCH"] = ("NN AGY-Claude Scratchpad", "no entries here")
     code, output = run_main(capsys, paths, world)

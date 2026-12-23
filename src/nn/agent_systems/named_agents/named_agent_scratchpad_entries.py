@@ -13,10 +13,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 HANDOFF_DOC_TITLE_TEMPLATE = "NN {name}__handoff"
-# The title handoff docs had before. Still accepted, so docs can be renamed while tools run; delete it once none has it.
-PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE = "NN {name}__checkpoint"
-CHECKPOINT_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
-CHECKPOINT_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
+HANDOFF_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
+HANDOFF_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
 # The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'
 # dash, a heading's '#' prefix, or inside a pending suggestion ('[+SUGGESTED_INS:[...').
 SCRATCHPAD_ENTRY_HEADER_PATTERN = re.compile(
@@ -26,7 +24,7 @@ SCRATCHPAD_ENTRY_ARROW_PATTERN = re.compile(r"\s*(?:→|->)\s*")
 SCRATCHPAD_ENTRY_TIME_PATTERN = re.compile(r"^\[(?P<date>\d{4}-\d{2}-\d{2})(?: (?P<time>\d{1,2}:\d{2}))?(?: (?P<zone>[A-Za-z]{2,5}))?")
 SCRATCHPAD_ZONE_HOURS = {"UTC": 0, "GMT": 0, "PST": -8, "PDT": -7}
 HORIZONTAL_RULE_PATTERN = re.compile(r"^[-—_*\s]+$")
-# nn-gdocs read shows a Docs bullet as "- item", so a checkpoint doc's header lines may carry that marker.
+# nn-gdocs read shows a Docs bullet as "- item", so a handoff doc's header lines may carry that marker.
 BULLET_MARKER_PATTERN = re.compile(r"^\s*- ")
 # Alert senders whose entries must not wake an agent: park helpers (NAME-park) and the resume daemon.
 NAMED_AGENT_PARK_HELPER_SUFFIX = "-park"
@@ -36,19 +34,15 @@ NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
 
 
 def find_handoff_doc_ids(files: list[dict[str, Any]], name: str) -> list[str]:
-    """The ID of each doc in files (nn-gdocs list-folder) with the title of NAME's handoff doc, current or previous."""
-    titles = {template.format(name=name) for template in (HANDOFF_DOC_TITLE_TEMPLATE, PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE)}
-    return [file["id"] for file in files if file.get("name") in titles]
+    """The ID of each doc in files (nn-gdocs list-folder) with the title of NAME's handoff doc."""
+    title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
+    return [file["id"] for file in files if file.get("name") == title]
 
 
-def describe_handoff_doc_titles(name: str) -> str:
-    return f"{HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)!r} (or {PREVIOUS_HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)!r}, its previous title)"
-
-
-def checkpoint_doc_first_body_line(checkpoint_doc_text: str) -> str:
-    """The checkpoint doc's first body line, without a bullet marker: blank lines, horizontal rules, headings and the
+def handoff_doc_first_body_line(handoff_doc_text: str) -> str:
+    """The handoff doc's first body line, without a bullet marker: blank lines, horizontal rules, headings and the
     line that names the doc's parent (Parent:, or Index: in older docs) are skipped. "" when there is none."""
-    for line in checkpoint_doc_text.splitlines():
+    for line in handoff_doc_text.splitlines():
         if HORIZONTAL_RULE_PATTERN.match(line):
             continue
         line = BULLET_MARKER_PATTERN.sub("", line, count=1)
