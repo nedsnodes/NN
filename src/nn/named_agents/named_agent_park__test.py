@@ -210,7 +210,17 @@ def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_repo
     world = FakeWorld()
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 2 and world.session and any("was still working 1800s after it asked to park" in line for line in lines)
-    assert any("entry-post" in call for call in world.calls)
+    (alert,) = [call[-1] for call in world.calls if "entry-post" in call]
+    assert "run named_agent_park again" in alert and "start it by hand" not in alert
+
+
+def test_helper_does_not_restart_for_an_entry_handled_while_it_waited(paths, monkeypatch) -> None:
+    states = iter(["busy", "shell"])
+    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": next(states)})
+    late = "[2026-12-08 15:54 PST — agy → nn-leader, trial]"
+    world = FakeWorld(scratchpad=SCRATCHPAD, state_line=STATE_LINE.replace(CURSOR, late))
+    code, lines = _helper(paths, world, hand_off=False)
+    assert code == 0 and lines[-1].endswith("trial parked")
 
 
 def test_helper_park_without_late_entry_stays_parked(paths) -> None:

@@ -253,7 +253,13 @@ def run_named_agent_park_helper(
         waited_s += 1
     if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
         return report_named_agent_park_helper_failure(
-            name, f"{name} was still working {waited_s}s after it asked to park, so its session was left running", paths, docs_account, run, log
+            name,
+            f"{name} was still working {waited_s}s after it asked to park, so its session was left running",
+            paths,
+            docs_account,
+            run,
+            log,
+            what_to_do=f"When its work is done, ask {name} to update its checkpoint doc and run named_agent_park again.",
         )
     if waited_s:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
@@ -271,6 +277,9 @@ def run_named_agent_park_helper(
     if not hand_off:
         try:
             config = read_named_agent_park_config(paths)
+            if waited_s:  # its last turn may have handled a late entry and moved its cursor past it
+                cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run))
+                cursor = cursor_match.group(1) if cursor_match else cursor
             text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
         except NamedAgentParkError as error:
             return report_named_agent_park_helper_failure(name, f"parked, but couldn't check for late entries: {error}", paths, docs_account, run, log)
@@ -298,10 +307,18 @@ def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
 
 
 def report_named_agent_park_helper_failure(
-    name: str, message: str, paths: NamedAgentParkPaths, docs_account: str, run: Runner, log: Callable[[str], None], platform: str = sys.platform
+    name: str,
+    message: str,
+    paths: NamedAgentParkPaths,
+    docs_account: str,
+    run: Runner,
+    log: Callable[[str], None],
+    platform: str = sys.platform,
+    what_to_do: str = "",
 ) -> int:
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: FAILED: {message}")
-    text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. To start it by hand: {NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} GITHUB-ACCOUNT"
+    what_to_do = what_to_do or f"To start it by hand: {NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} GITHUB-ACCOUNT"
+    text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. {what_to_do}"
     try:
         config = read_named_agent_park_config(paths)
         run(
