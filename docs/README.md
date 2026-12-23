@@ -15,24 +15,30 @@ NedsNodes modularizes SDLC. It breaks software development into discrete steps o
 
 Humans and AIs coordinate with Google Docs, working together to build and maintain a complete information architecture including careful prose rules and reviews, project goals, rules, constraints, designs, test plans, etc.
 
-**Top Level Systems and their agents**
+**First and Second Level Systems and Their Agents**
 
 - information\_architecture\_\_AA (Drive only) · information\_architecture\_manager
   - [documentation\_\_AA](./documentation__hld.md) · documentation\_manager
   - [prose\_review\_\_AA](./prose-review__runbook.md) · prose\_review\_manager
+  - [glossaries\_\_AA](./glossary__hld.md) · information\_architecture\_manager
+  - [directory\_structure\_\_AA](./directory-structure.md) · information\_architecture\_manager
 - agent\_systems\_\_AA (Drive only) · agent\_systems\_manager
+  - [coordination\_\_AA](./working-with-other-agents__hld.md) · agent\_systems\_manager
+  - [agent\_instructions\_\_AA](./agent-instructions.md) · agent\_systems\_manager
 - code\_to\_design\_\_AA (Drive only) · code\_to\_design\_manager
 - design\_to\_main\_\_AA (Drive only) · design\_to\_main\_manager
-- [code\_review\_\_AA](./code-review__hld.md) · code\_review\_manager
+  - [code\_review\_\_AA](./code-review__hld.md) · code\_review\_manager
+  - [git\_and\_github\_\_AA](./git-and-github__overview.md) · design\_to\_main\_manager
 - [test\_systems\_\_AA](./test-systems__hld.md) · test\_systems\_manager
 - [benchmark\_systems\_\_AA](./experiments__hld.md) · benchmark\_systems\_manager
 - tools\_\_AA (Drive only) · tools\_manager
+  - meta\_tools\_\_AA (Drive only) · tools\_manager
 - operations\_\_AA (Drive only) · operations\_manager
-  - [setup\_\_AA](./machine-setup.md) · operations\_manager
+  - [setup\_\_AA](./machine-setup.md) · setup\_manager
   - [maintenance\_\_AA](./maintenance__hld.md) · maintenance\_manager
   - [efficiency\_\_AA](./token-and-context-efficiency__hld.md) · efficiency\_manager
-- identity\_and\_security\_\_AA (Drive only) · nn-leader
-- user\_interaction\_\_AA (Drive only) · nn-leader
+- identity\_and\_security\_\_AA (Drive only) · identity\_and\_security\_manager
+- user\_experience\_\_AA (Drive only) · user\_experience\_manager
 - marketing\_\_AA (Drive only) · marketing\_manager
 
 **Foundational Documents**

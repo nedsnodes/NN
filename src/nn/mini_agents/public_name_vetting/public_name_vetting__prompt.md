@@ -6,7 +6,7 @@ For each name, first restate in your own words what it names, without using the 
 
 Then apply these tests. A name fails a test when:
 1. Standard term: software engineering already has a term for the same thing, or something slightly narrower or wider. Give that term and say which.
-2. Duplicate: NN already calls the same thing by another name (in NN_glossary, the code or the docs). Quote it.
+2. Duplicate: NN already calls the same thing by another name (in NN_glossary, the code or the docs). Quote it. When the brief says the name replaces an old one, the old name is neither a duplicate nor a fix to propose.
 3. Two meanings: the name carries a second meaning in NN, in software engineering or in technical writing, so a reader must pick one each time.
 4. Clash: the name is already established with a different meaning. Quote where.
 5. Rules: the name breaks naming_rules. Quote the rule. An existing name that breaks them stays valid until its system is renamed.

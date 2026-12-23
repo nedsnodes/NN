@@ -38,7 +38,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](./README.md).
 - Every page except [NN\_\_AA](./README.md) has exactly one parent page, linked in its header (Index:). Top-level docs have [NN\_\_AA](./README.md) as their parent; a subsystem doc's parent is its system's page.
-- NN\_\_AA lists every top-level doc, the docs a newcomer needs first (Start Here) at the top, then the rest grouped by topic. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- NN\_\_AA lists the top-level systems, each with its agent, and the foundational documents. Other docs are linked from their system's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that builds other pages (for example a runbook or HLD that defines a kind of page) links to the pages it builds, and they link back.
 
@@ -78,7 +78,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 ## 7. Reviews and How They Are Tracked
 
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Since users do not set their #last-edit this should be updated by some tool.
-- Docs marked #raw or #placeholder do not need to be reviewed until promoted. See [prose\_review\_\_AA](./prose-review__runbook.md).
+- Give every doc a fast cold read as soon as you write it, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](./prose-review__runbook.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live

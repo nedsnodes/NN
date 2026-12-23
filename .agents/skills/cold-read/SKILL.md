@@ -1,6 +1,6 @@
 ---
 name: cold-read
-description: Cold-read an NN doc (a Google Doc or a local file) with fresh reader mini-agents and turn their findings into a change list, triaged and then applied in bulk. Use when someone asks for a cold read or prose review, before asking the user to review a #live or #aspirational doc, and before sending an opening brief to another agent.
+description: Cold-read an NN doc (a Google Doc or a local file) with fresh reader mini-agents and turn their findings into a change list, triaged and then applied in bulk. Use when someone asks for a cold read or prose review, before asking the user to review a doc, and before sending an opening brief to another agent.
 ---
 
 # Cold-Read a Doc
@@ -21,4 +21,4 @@ Policy (tiers, when a Full cross-family read is required, review stamps) is in p
    - On an #edit doc, turn each clear fix into a `{"op": "replace", "find": OLD, "text": NEW}` change. Keep a finding as a comment only when its fix needs the author's or the user's judgment.
    - On a #suggest doc, everything stays a comment (or becomes a Suggested Edit, which the applier makes from a replace change).
 3. Apply the triaged change list: first `nn-gdocs --account ACCOUNT change-list-apply DOC-ID --changes CHANGES.json --dry-run`, then the same command without `--dry-run`. A refused change comes back with its reason: fix its anchor and send only that change again. If `nn-gdocs change-list-apply --help` fails, your nn-gdocs is older than the applier. Until it is updated, apply each change by hand with `nn-gdocs comment` or `nn-gdocs edit-replace`.
-4. Stamp `#last-fast-review: YYYY-MM-DD` in the doc's header, but only on a #live or #aspirational doc (see the runbook, step 5).
+4. Stamp `#last-fast-review: YYYY-MM-DD` in the doc's header (see the runbook, step 5).
