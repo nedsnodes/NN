@@ -278,7 +278,11 @@ def start_named_agent(
         try:
             write_session_record(paths.session_record(name), session)
         except OSError as error:  # NAME runs; only a resume after a crash is lost
-            print(f"{NAMED_AGENT_START_TOOL_NAME}: could not record {name}'s session, so a crash won't be resumed: {error}", file=sys.stderr)
+            print(
+                f"{NAMED_AGENT_START_TOOL_NAME}: could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
+                f"Delete {paths.session_record(name)} if it exists: it names an older session",
+                file=sys.stderr,
+            )
     return NamedAgentStartResult(
         presets_written=presets_written,
         tmux_command=tmux_command,

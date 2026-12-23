@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -63,3 +64,11 @@ def write_session_record(record: Path, plan: SessionPlan, clock: Callable[[], fl
     temporary = record.with_name(f".{record.name}.{uuid.uuid4().hex}")
     temporary.write_text(json.dumps({"session_id": plan.session_id, "resumed_at": clock() if plan.is_resume else None}) + "\n", encoding="utf-8")
     os.replace(temporary, record)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_start: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )
+    sys.exit(2)

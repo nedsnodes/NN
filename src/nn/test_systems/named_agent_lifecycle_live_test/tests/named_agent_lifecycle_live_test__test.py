@@ -339,7 +339,7 @@ def test_leftover_trial_session_is_refused_and_left_alone(paths, capsys) -> None
 def test_dry_run_moves_nothing_starts_nothing_posts_nothing_records_nothing(paths, capsys) -> None:
     world = FakeLifecycle()
     code, out = _run(paths, world, capsys, "--dry-run")
-    assert code == 0 and out["output_state"] == "pass" and out["dry_run"] and len(out["planned_actions"]) == 6
+    assert code == 0 and out["output_state"] == "pass" and out["dry_run"] and len(out["planned_actions"]) == 7
     assert not any(c[0] == "git" and ("fetch" in c or "checkout" in c) for c in world.calls)
     assert not any("entry-post" in c or "edit-replace-all" in c for c in world.calls)
     assert not world.sessions and not paths.results().exists()

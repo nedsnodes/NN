@@ -467,7 +467,7 @@ def test_module_help_runs_as_a_process_and_exits_0():
     assert done.stderr == ""
 
 
-@pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_worktree_refresh"])
+@pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_session_record", "named_agent_worktree_refresh"])
 def test_running_a_helper_directly_refuses_with_exit_2_and_names_the_tool(helper):
     done = subprocess.run(
         [sys.executable, "-m", f"nn.agent_systems.named_agents.{helper}"],
@@ -692,7 +692,7 @@ def test_a_failed_tmux_start_keeps_the_crashed_session_for_the_next_try(paths):
 def test_a_session_that_cannot_be_recorded_still_starts(paths, capsys):
     paths.state_folder.write_text("a file where the folder should be")
     start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun())
-    assert "a crash won't be resumed" in capsys.readouterr().err
+    assert f"Delete {paths.session_record('nn-trial')}" in capsys.readouterr().err
 
 
 def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):

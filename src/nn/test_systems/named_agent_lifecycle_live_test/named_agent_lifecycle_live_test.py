@@ -352,6 +352,7 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
     live.handoff_doc_id = ids[0]
     return [
         f"start {settings.name} on {live.sha[:12]} and wait for its hello",
+        "kill claude, start it again, and check that it resumes its session and posts a hello",
         "ask it to park, post a late entry while the park helper waits, and wait for the restart and a new hello",
         "ask it to park; check it stays parked",
         "post an entry and run named_agent_resume_daemon --once; wait for the wake and a new hello",
