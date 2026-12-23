@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import select
@@ -41,6 +42,7 @@ from nn.operations.efficiency.run_record__shared import (
     RunQuality,
     RunRecord,
     RunTokens,
+    log_count,
     parse_run_record,
     read_log_lines,
     write_run_records,
@@ -228,6 +230,8 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prompt = p.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 raise ABPlanError(f"tasks[{i}].prompt_file {p}: {exc}") from exc
+            if not prompt.strip():
+                raise ABPlanError(f"tasks[{i}].prompt_file {p} is blank")
         elif not isinstance(prompt, str) or not prompt.strip():
             raise ABPlanError(f"tasks[{i}].prompt must be a non-empty string")
         measure = _req_str(item, "quality_measure", f"tasks[{i}].")
@@ -268,8 +272,8 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
             raise ABPlanError(f"variants[{i}].cwd must be a non-empty string or null")
         timeout_s = item.get("timeout_s", 180.0)
-        if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or timeout_s <= 0:
-            raise ABPlanError(f"variants[{i}].timeout_s must be a positive number")
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ABPlanError(f"variants[{i}].timeout_s must be a positive, finite number")
         tool_mode = item.get("tool_mode", "none")
         if tool_mode not in TOOL_MODES:
             raise ABPlanError(f"variants[{i}].tool_mode must be one of {', '.join(TOOL_MODES)}, got {tool_mode!r}")
@@ -455,36 +459,10 @@ class _SubprocessExecutor:
                 error="claude --fork-session did not create a distinct child session ID",
             )
         log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
-        num_turns = int(payload.get("num_turns") or 1)
         fallback: HarnessLogReading | None = None
-        if num_turns == 1:
+        if log_path is None and payload.get("num_turns", 1) == 1 and payload.get("usage"):
             # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
-            usage = payload.get("usage") or {}
-            uncached = int(usage.get("input_tokens", 0))
-            write = int(usage.get("cache_creation_input_tokens", 0))
-            read = int(usage.get("cache_read_input_tokens", 0))
-            filled = uncached + write + read
-            thinking = (usage.get("output_tokens_details") or {}).get("thinking_tokens")
-            fallback = HarnessLogReading(
-                harness="claude-code",
-                model=variant.model,
-                started_at=started_at,
-                wall_s=wall_s,
-                calls=1,
-                tokens=RunTokens(
-                    input_uncached=uncached,
-                    cache_write=write,
-                    cache_read=read,
-                    output=int(usage.get("output_tokens", 0)),
-                    reasoning=int(thinking) if thinking is not None else None,
-                ),
-                filled_start=filled,
-                filled_end=filled,
-                filled_peak=filled,
-                compactions=0,
-                window=None,
-                source_log=str(log_path) if log_path else "claude-cli-json",
-            )
+            fallback = _claude_printed_usage(payload["usage"], variant.model, started_at, wall_s)
         cost = _claude_cost(payload)
         base_cost = self._base_costs.get(parent_sid or "", 0.0)
         if cost is not None and cost >= base_cost:
@@ -666,6 +644,34 @@ class _SubprocessExecutor:
             session_id=tid,
             parent_session_id=parent_tid,
         )
+
+
+def _claude_printed_usage(usage: dict, model: str, started_at: str, wall_s: float) -> HarnessLogReading | None:
+    """A reading of a one-call run from the usage claude printed; None if that usage isn't valid."""
+    details = usage.get("output_tokens_details") or {}
+    try:
+        uncached = log_count(usage, "input_tokens", "claude output")
+        write = log_count(usage, "cache_creation_input_tokens", "claude output")
+        read = log_count(usage, "cache_read_input_tokens", "claude output")
+        output = log_count(usage, "output_tokens", "claude output")
+        thinking = log_count(details, "thinking_tokens", "claude output") if details.get("thinking_tokens") is not None else None
+    except HarnessLogError:
+        return None
+    filled = uncached + write + read
+    return HarnessLogReading(
+        harness="claude-code",
+        model=model,
+        started_at=started_at,
+        wall_s=wall_s,
+        calls=1,
+        tokens=RunTokens(input_uncached=uncached, cache_write=write, cache_read=read, output=output, reasoning=thinking),
+        filled_start=filled,
+        filled_end=filled,
+        filled_peak=filled,
+        compactions=0,
+        window=None,
+        source_log="claude-cli-json",
+    )
 
 
 def _claude_cost(payload: dict) -> float | None:
@@ -939,6 +945,8 @@ def _build_run_record(
 
     status = outcome.status
     error = outcome.error
+    if status != "ok" and not error:
+        error = "the executor gave no reason"
     if read_error is not None:
         if status == "ok":
             status = "error"

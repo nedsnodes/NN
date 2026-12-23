@@ -30,6 +30,7 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
+    parse_since,
     seconds_between,
 )
 
@@ -44,6 +45,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     Raises HarnessLogError naming `path` (and line number on malformed JSON or
     invalid fields) when the log has no usable usage data or reports an error.
     """
+    cutoff = parse_since(since)
     records = _load_jsonl(path)
     if not records:
         raise HarnessLogError(f"{path}: log is empty")
@@ -55,7 +57,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     if has_event:
         return _read_stream_json(path, records, started_at=started_at)
     if has_type:
-        return _read_transcript(path, records, since=since)
+        return _read_transcript(path, records, cutoff=cutoff)
     raise HarnessLogError(f"{path}: unrecognized agy log format (expected 'type' or 'event' records)")
 
 
@@ -79,7 +81,7 @@ def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
     return records
 
 
-def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str | None = None) -> HarnessLogReading:
+def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: datetime | None) -> HarnessLogReading:
     timestamps: list[str] = []
     compactions = 0
     calls = 0
@@ -88,7 +90,6 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, since: str 
     output = 0
     filled_values: list[int] = []
     model = ""
-    cutoff = datetime.fromisoformat(since) if since is not None else None
 
     for line_no, rec in records:
         stamp = rec.get("created_at")
