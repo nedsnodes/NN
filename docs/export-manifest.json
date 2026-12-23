@@ -67,7 +67,10 @@
       "applied_suggestion_ids": []
     },
     "docs/glossary.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.3jo9sxsn50zb",
+        "suggest.wlf0as973tuf"
+      ]
     },
     "docs/glossary__hld.md": {
       "applied_suggestion_ids": []

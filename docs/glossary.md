@@ -1,4 +1,4 @@
-Index: [NN\_\_AA](./README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_agent · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
+Index: [NN\_\_AA](./README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
 
 Related: [naming\_rules](./naming-rules.md) · [glossaries\_\_AA](./glossary__hld.md) · [tools\_\_list](./tools-list.md) · [skills\_\_list](./skills-list.md)
 
@@ -188,7 +188,7 @@ Each term has one row, listing every way it is written. Read the Shared section 
 | `__shared` | A Python file of code that several files in a system use. |
 | `__schema` | A JSON file that defines what valid data looks like. |
 
-## user\_interaction
+## user\_experience
 
 | **Term** | **Meaning** |
 | --- | --- |

@@ -1,4 +1,4 @@
-Index: [NN\_\_AA](./README.md) (this doc exports to docs/tags\_\_glossary.md) · Owner: information\_architecture\_agent · Status: #placeholder · #edit
+Index: [NN\_\_AA](./README.md) (this doc exports to docs/tags\_\_glossary.md) · Owner: information\_architecture\_manager · Status: #placeholder · #edit
 
 ---
 
