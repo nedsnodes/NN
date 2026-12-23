@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 
+from nn.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.named_agents.send_named_agent_message import main
 
 NOW = datetime(2026, 12, 22, 18, 0, 0)
@@ -36,8 +37,12 @@ OK = json.dumps({"success": True, "message": "in that session's inbox"})
 REFUSED = json.dumps({"success": False, "message": "No agent named 'b' is reachable."})
 
 
-def send(tmp_path, capsys, run, *extra, to="a"):
-    code = main(["--from", "timer", "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW)
+def send(tmp_path, capsys, run, *extra, to="a", agents=()):
+    """agents: the names in nn-agents.json, which are woken first."""
+    config = tmp_path.parent / f"{tmp_path.name}-nn-agents.json"  # outside tmp_path, which a dry run must leave empty
+    config.write_text(json.dumps({"agents": {name: {} for name in agents}}))
+    wake_paths = WakePaths(config=config, requests=tmp_path / "requests", sessions=tmp_path / "sessions")
+    code = main(["--from", "timer", "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW, wake_paths=wake_paths)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -54,7 +59,13 @@ def test_a_refusal_exits_1_and_still_sends_to_the_others(tmp_path, capsys):
     assert (code, output["output_state"], output["sent"]) == (1, "not_sent", ["a"])
     assert "No agent named 'b' is reachable." in output["reasons"][0]
     assert output["message_file"] in output["reasons"][0]
-    assert "python -m nn.named_agents.named_agent_start b GITHUB_ACCOUNT, then send again to b only" in output["reasons"][0]
+    assert "send it to b only" in output["reasons"][0]
+
+
+def test_a_parked_agent_that_cannot_be_started_is_refused_without_running_claude(tmp_path, capsys):
+    code, output = send(tmp_path, capsys, fake_claude({}), "hi", agents=["a"])  # no daemon runs, and fake_claude knows no recipient
+    assert (code, output["output_state"]) == (1, "not_sent")
+    assert "named_agent_resume_daemon, which would start it, isn't running" in output["refused"]["a"]
 
 
 @pytest.mark.parametrize("answer", ["InputValidationError", "", "null"])
@@ -83,7 +94,10 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys):
     assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "sent", True, True)
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b")
     assert (code, output["output_state"]) == (1, "not_sent")
-    assert "named_agent_start b GITHUB_ACCOUNT" in output["reasons"][0]
+    assert "b would be refused" in output["reasons"][0]
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
+    assert (code, output["output_state"]) == (0, "sent")
+    assert "start b, through named_agent_resume_daemon" in output["planned_actions"]
     assert list(tmp_path.iterdir()) == []
 
 

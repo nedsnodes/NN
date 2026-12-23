@@ -78,6 +78,7 @@ class FakeWorld:
 def paths(tmp_path: Path) -> NamedAgentParkPaths:
     p = NamedAgentParkPaths(
         worktrees_folder=tmp_path / "wt",
+        sessions_folder=tmp_path / "sessions",
         instructions_folder=tmp_path / "cfg",
         github_token_folder=tmp_path / "tok",
         claude_json=tmp_path / "claude.json",
@@ -186,6 +187,29 @@ def test_helper_park_restarts_on_late_entry(paths) -> None:
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 0 and "restarted (late entries" in lines[-1]
     assert any(c[:2] == ["tmux", "new-session"] and c[4] == "trial" for c in world.calls)
+
+
+def test_helper_lets_a_busy_session_finish_before_ending_it(paths, monkeypatch) -> None:
+    world = FakeWorld()
+    states = iter(["busy", "busy", "shell"])
+    killed_while = []
+
+    def find_live_session(name, folder):
+        assert (name, folder) == ("trial", paths.sessions_folder)
+        killed_while.append(world.session)
+        return {"status": next(states)}
+
+    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", find_live_session)
+    code, lines = _helper(paths, world, hand_off=False)
+    assert code == 0 and killed_while == [True, True, True] and not world.session
+    assert any("waited 2s more" in line for line in lines)
+
+
+def test_helper_ends_a_session_that_stays_busy_past_the_limit(paths, monkeypatch) -> None:
+    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": "busy"})
+    world = FakeWorld()
+    code, lines = _helper(paths, world, hand_off=False)
+    assert code == 0 and not world.session and any("waited 1800s more" in line for line in lines)
 
 
 def test_helper_park_without_late_entry_stays_parked(paths) -> None:

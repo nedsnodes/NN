@@ -15,7 +15,8 @@ It checks, in plain code, and refuses unless every check passes:
     handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
 Then it starts a helper tmux session, NAME-park, which outlives the agent: it waits 20 seconds for the
-agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
+agent's turn to end, and longer while the session is still busy (a message that arrived just before the park keeps it
+working, and killing it then would lose the message), kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
@@ -44,6 +45,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.named_agents.named_agent_message_wake_hook import find_live_session
 from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_STATUS_PATTERN,
@@ -74,6 +76,7 @@ NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_M
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
 NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_park": 1}
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
+NAMED_AGENT_PARK_BUSY_WAIT_S = 1800
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
 
@@ -86,6 +89,7 @@ class NamedAgentParkPaths(NamedAgentStartPaths):
 
     state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
+    sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")  # Claude Code's records of running sessions
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def log(self, name: str) -> Path:
@@ -242,6 +246,12 @@ def run_named_agent_park_helper(
     """Inside NAME-park: end NAME's session, then restart it (hand-off) or check for late entries (park)."""
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, cursor={cursor}")
     sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
+    waited_s = 0
+    while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
+        sleep(1)
+        waited_s += 1
+    if waited_s:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
         if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
@@ -275,6 +285,11 @@ def run_named_agent_park_helper(
         return report_named_agent_park_helper_failure(name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log)
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
+
+
+def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
+    session = find_live_session(name, paths.sessions_folder)
+    return session is not None and session.get("status") == "busy"
 
 
 def report_named_agent_park_helper_failure(
@@ -388,7 +403,10 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         started = run_named_agent_park_command(command, run)
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {args.name}-park: {started.stderr.strip()}")
-        output["next"] = "end your turn now with one line; this session ends in about 20 seconds"
+        output["next"] = (
+            "end your turn now with one line, unless a message has just arrived: then act on it first. "
+            "This session ends once your turn is over, in 20 seconds or more"
+        )
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)])

@@ -1,0 +1,239 @@
+"""Claude Code PreToolUse hook on SendMessage: wake a parked named agent, so that the message reaches it.
+
+Usage (from .claude/settings.json; stdin is the hook's JSON input):
+    ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/named_agents/named_agent_message_wake_hook.py" 2>/dev/null || true
+Usage (how the Mac's hook asks ned-box over ssh):
+    python3 named_agent_message_wake_hook.py --wake NAME --sender SENDER --over-remote-control
+
+SendMessage reaches only a running session. When its `to` is NAME or "NAME [ref]", and NAME is in nn-agents.json's
+agents, the hook makes sure that NAME can receive:
+  1. NAME can receive once no NAME-park session exists and a Claude Code session named NAME accepts connections on its
+     messaging socket. NAME-park matters because named_agent_park ends NAME's session while it is still live, so a
+     message sent then would be lost. If NAME can receive, the send goes ahead at once.
+  2. Otherwise the hook writes a request file, which named_agent_resume_daemon looks for every second. The daemon starts
+     NAME, or writes a reply file saying why it can't. The hook waits for either, then withdraws the request.
+  3. If the daemon refuses, isn't running, or NAME can't receive within WAKE_DEADLINE_S, the hook denies the send and
+     says why. It must decide before the settings' timeout, because Claude Code lets a send go when its hook times out.
+Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched.
+
+On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
+there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If ssh fails, the
+send goes ahead, and SendMessage says itself whether NAME can be reached.
+
+--wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0) or "refused" (exit 1),
+with reasons. The hook always exits 0.
+
+It is stdlib only and is run by path, so each worktree's settings and code match and no install step is needed.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TOOL_NAME = "named_agent_message_wake_hook"
+# Long enough for a park helper to end NAME (20 s, then its scratchpad read) and for a start behind a few others.
+WAKE_DEADLINE_S = 180
+SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10  # .claude/settings.json gives the hook 200 s
+CHECK_EVERY_S = 0.5
+REQUEST_SUFFIX = ".request.json"
+REPLY_SUFFIX = ".reply.json"
+DAEMON_PID_FILE_NAME = "daemon.pid"
+PARK_SESSION_SUFFIX = "-park"
+SCRIPT_ON_NED_BOX = "NN/src/nn/named_agents/named_agent_message_wake_hook.py"  # from the home folder, where ssh starts
+NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def wake_requests_folder(resume_daemon_state_file: Path) -> Path:
+    """Beside the daemon's state file, so a test's daemon with its own state file never serves the real daemon's requests."""
+    return resume_daemon_state_file.with_suffix(".wake-requests")
+
+
+@dataclass(frozen=True)
+class WakePaths:
+    config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
+    requests: Path = field(
+        default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json")
+    )
+    sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
+
+
+def write_json_atomically(path: Path, payload: dict) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    temporary.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def accepts_connections(socket_path: str) -> bool:
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(2)
+        try:
+            client.connect(socket_path)
+        except OSError:
+            return False
+    return True
+
+
+def find_live_session(name: str, sessions: Path) -> dict | None:
+    """Claude Code's own record of a running session named name whose messaging socket accepts connections."""
+    for file in sessions.glob("*.json"):
+        try:
+            session = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # the session just ended, or is being written
+        socket_path = session.get("messagingSocketPath") if isinstance(session, dict) and session.get("name") == name else None
+        if socket_path and accepts_connections(socket_path):
+            return session
+    return None
+
+
+def can_receive(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> bool:
+    session = find_live_session(name, sessions)
+    if session is None or (over_remote_control and not session.get("bridgeSessionId")):
+        return False
+    park = run(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], capture_output=True, timeout=15)
+    return park.returncode != 0
+
+
+def is_daemon_running(requests: Path) -> bool:
+    try:
+        os.kill(int((requests / DAEMON_PID_FILE_NAME).read_text(encoding="utf-8")), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def read_reply(file: Path) -> str | None:
+    try:
+        return str(json.loads(file.read_text(encoding="utf-8"))["reason"])
+    except FileNotFoundError:
+        return None
+
+
+def wake_named_agent(
+    name: str,
+    sender: str,
+    paths: WakePaths,
+    *,
+    over_remote_control: bool = False,
+    run: Runner = subprocess.run,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str | None:
+    """Return None once name can receive a message, or why it can't, with what the sender should do."""
+    if can_receive(name, paths.sessions, run, over_remote_control=over_remote_control):
+        return None
+    if not is_daemon_running(paths.requests):
+        return (
+            f"{name} isn't running, or is parking, and named_agent_resume_daemon, which would start it, isn't running on ned-box. "
+            "Tell nn-leader: systemctl --user status nn-named-agent-resume-daemon shows why. Send again once it runs."
+        )
+    deadline = clock() + WAKE_DEADLINE_S
+    request_id = uuid.uuid4().hex
+    request, reply = paths.requests / (request_id + REQUEST_SUFFIX), paths.requests / (request_id + REPLY_SUFFIX)
+    write_json_atomically(request, {"name": name, "sender": sender, "expires_at": deadline})
+    try:
+        while clock() < deadline:
+            sleep(CHECK_EVERY_S)
+            if can_receive(name, paths.sessions, run, over_remote_control=over_remote_control):
+                return None
+            reason = read_reply(reply)
+            if reason is not None:
+                return reason
+    finally:
+        request.unlink(missing_ok=True)
+        reply.unlink(missing_ok=True)
+    return (
+        f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s. It may still be parking or starting. "
+        f"Send again once; if that fails too, tell agent_systems_manager, and look at it with: tmux capture-pane -p -t ={name}:"
+    )
+
+
+def is_named_agent(name: str, config: Path) -> bool:
+    return name in read_config(config).get("agents", {})
+
+
+def read_config(path: Path) -> dict:
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}  # a machine with no named agents; named_agent_resume_daemon reports a broken config
+    return config if isinstance(config, dict) else {}
+
+
+def read_recipient_name(to: object) -> str | None:
+    match = NAME_AND_REF_PATTERN.fullmatch(to.strip()) if isinstance(to, str) else None
+    return match["name"] if match else None
+
+
+def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | None:
+    """Run --wake on ned-box; None if name can receive, isn't a named agent there, or ssh failed."""
+    remote = shlex.join(["python3", SCRIPT_ON_NED_BOX, "--wake", name, "--sender", sender, "--over-remote-control"])
+    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", destination, remote]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
+        output = json.loads(done.stdout)
+        return " ".join(output["reasons"]) if output["output_state"] == "refused" else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+
+
+def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform) -> str | None:
+    """Return why the send must be denied, or None to let it go."""
+    tool_input = event.get("tool_input") or {}
+    name = read_recipient_name(tool_input.get("to"))
+    if name is None or not tool_input.get("message"):  # with no message it only subscribes to NAME's next idle notice
+        return None
+    sender = Path(event.get("cwd") or "unknown").name
+    if platform == "darwin":
+        destination = read_config(paths.config).get("ned_box_ssh_destination")
+        return ask_ned_box(name, sender, destination, run) if destination else None
+    if not is_named_agent(name, paths.config):
+        return None
+    try:
+        return wake_named_agent(name, sender, paths, run=run)
+    except Exception as error:  # noqa: BLE001 - denied, because a send to a parking agent would be lost with no error
+        return f"{TOOL_NAME} failed while waking {name}: {type(error).__name__}: {error}. Tell coordination_manager."
+
+
+def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_control: bool) -> int:
+    if not is_named_agent(name, paths.config):
+        print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
+        return 0
+    reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
+    print(json.dumps({"output_state": "refused" if reason else "can_receive", "reasons": [reason] if reason else []}))
+    return 1 if reason else 0
+
+
+def main(arguments: list[str]) -> int:
+    defaults = WakePaths()
+    parser = argparse.ArgumentParser(prog=TOOL_NAME, description="Exit 0 if NAME can receive a message (or, as a hook, always); 1 if it can't.")
+    parser.add_argument("--wake", metavar="NAME", help="wake NAME and print the result, instead of reading a hook's input on stdin")
+    parser.add_argument("--sender", default="unknown", help="with --wake: who is sending, for the daemon's log")
+    parser.add_argument("--over-remote-control", action="store_true", help="with --wake: also wait until NAME has joined Remote Control")
+    parser.add_argument("--config", type=Path, default=defaults.config)
+    parser.add_argument("--requests-folder", type=Path, default=defaults.requests)
+    args = parser.parse_args(arguments)
+    paths = WakePaths(config=args.config, requests=args.requests_folder)
+    if args.wake:
+        return print_wake_result(args.wake, args.sender, paths, over_remote_control=args.over_remote_control)
+    reason = decide(json.load(sys.stdin), paths)
+    if reason is not None:
+        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
+        print(json.dumps({"hookSpecificOutput": decision}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
