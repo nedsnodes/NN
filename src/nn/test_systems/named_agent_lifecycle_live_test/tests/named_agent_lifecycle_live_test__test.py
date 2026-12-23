@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_park import build_named_agent_park_parser
+from nn.agent_systems.named_agents.named_agent_park import build_named_agent_park_parser
 from nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test import (
     LIVE_TEST_LATE_SENDER,
     LIVE_TEST_SENDER,
@@ -408,7 +408,7 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
         assert body.endswith("`")
         command = body.rsplit("Command: `", 1)[1][:-1]
         argv = command.split()
-        args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.named_agents.named_agent_park") + 1 :])
+        args = build_named_agent_park_parser().parse_args(argv[argv.index("nn.agent_systems.named_agents.named_agent_park") + 1 :])
         assert args.name == NAME and args.account == "nn-claude" and args.config == paths.checkout.parent / "test.json"
         assert args.hand_off == body.startswith("Hand off")
 

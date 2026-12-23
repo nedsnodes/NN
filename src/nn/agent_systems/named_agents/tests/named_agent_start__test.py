@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from nn.named_agents import named_agent_start
-from nn.named_agents.named_agent_start import (
+from nn.agent_systems.named_agents import named_agent_start
+from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
     NamedAgentStartPaths,
@@ -97,7 +97,7 @@ def test_start_writes_presets_then_starts_tmux_running_this_module_inside(paths)
             "50",
             "/NN/.venv/bin/python",
             "-m",
-            "nn.named_agents.named_agent_start",
+            "nn.agent_systems.named_agents.named_agent_start",
             "--inside-tmux",
             "nn-trial",
             "mac-claude",
@@ -205,7 +205,7 @@ def test_inside_tmux_falls_back_to_the_plain_prompt_when_the_preload_crashes(pat
     def crash(*_args, **_options):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("nn.named_agents.named_agent_start_context.build_named_agent_start_context", crash)
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_start_context.build_named_agent_start_context", crash)
     calls = []
     exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun())
     assert calls[0][1] == build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
@@ -234,7 +234,7 @@ def test_main_usage_error_prints_nothing_on_stdout_and_exits_2(arguments, paths,
     captured = capsys.readouterr()
     assert exit_info.value.code == 2
     assert captured.out == ""
-    assert captured.err.startswith("usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start")
+    assert captured.err.startswith("usage: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start")
     assert captured.err.splitlines()[-1].startswith("named_agent_start: error: ")
     assert run.commands == []
 
@@ -431,21 +431,21 @@ def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, ca
 
 def test_module_help_runs_as_a_process_and_exits_0():
     done = subprocess.run(
-        [sys.executable, "-m", "nn.named_agents.named_agent_start", "--help"],
+        [sys.executable, "-m", "nn.agent_systems.named_agents.named_agent_start", "--help"],
         check=False,
         capture_output=True,
         text=True,
         timeout=30,
     )
     assert done.returncode == 0
-    assert done.stdout.startswith("usage: uv run --project ~/NN python -m nn.named_agents.named_agent_start")
+    assert done.stdout.startswith("usage: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start")
     assert done.stderr == ""
 
 
 @pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_worktree_refresh"])
 def test_running_a_helper_directly_refuses_with_exit_2_and_names_the_tool(helper):
     done = subprocess.run(
-        [sys.executable, "-m", f"nn.named_agents.{helper}"],
+        [sys.executable, "-m", f"nn.agent_systems.named_agents.{helper}"],
         check=False,
         capture_output=True,
         text=True,
@@ -455,7 +455,7 @@ def test_running_a_helper_directly_refuses_with_exit_2_and_names_the_tool(helper
     assert done.stdout == ""
     assert done.stderr == (
         "named_agent_start: this module is a helper; run the tool instead: "
-        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
     )
 
 

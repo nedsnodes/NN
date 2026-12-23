@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from nn.named_agents.named_agent_worktree_git_author_write import (
+from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
     write_named_agent_worktree_git_author,
 )
@@ -101,7 +101,7 @@ def test_a_folder_that_is_not_a_git_repo_is_reported(tmp_path):
 
 def test_running_the_helper_directly_refuses_with_exit_2():
     done = subprocess.run(
-        [sys.executable, "-m", "nn.named_agents.named_agent_worktree_git_author_write"], check=False, capture_output=True, text=True, timeout=30
+        [sys.executable, "-m", "nn.agent_systems.named_agents.named_agent_worktree_git_author_write"], check=False, capture_output=True, text=True, timeout=30
     )
     assert done.returncode == 2 and done.stdout == ""
     assert done.stderr.startswith("named_agent_start: this module is a helper; run the tool instead")

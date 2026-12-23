@@ -15,7 +15,12 @@ SUITE = "named_agent_lifecycle"
 
 class FakeGitAndSuite:
     def __init__(
-        self, *, changed: str = "src/nn/named_agents/named_agent_park.py\n", outcome: str = "pass", fetch_fails: bool = False, suite_output: str | None = None
+        self,
+        *,
+        changed: str = "src/nn/agent_systems/named_agents/named_agent_park.py\n",
+        outcome: str = "pass",
+        fetch_fails: bool = False,
+        suite_output: str | None = None,
     ):
         self.changed, self.outcome, self.fetch_fails, self.suite_output = changed, outcome, fetch_fails, suite_output
         self.suite_runs: list[list[str]] = []

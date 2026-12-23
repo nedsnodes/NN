@@ -26,8 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from nn.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
-from nn.named_agents.named_agent_scratchpad_entries import (
+from nn.agent_systems.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_NEVER_PARKS,

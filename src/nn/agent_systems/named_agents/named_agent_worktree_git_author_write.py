@@ -120,6 +120,6 @@ def write_named_agent_worktree_git_author(
 if __name__ == "__main__":
     sys.stderr.write(
         "named_agent_start: this module is a helper; run the tool instead: "
-        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
     )
     sys.exit(2)

@@ -30,13 +30,13 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
 from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
-from nn.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
 
 NAMED_AGENT_GITHUB_APP_STATE_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "github-app"
 GITHUB_TOKEN_MINT_MODULE = "nn.identity_and_security.github_token_mint"
-NAMED_AGENT_GIT_CREDENTIAL_MODULE = "nn.named_agents.named_agent_git_credential"
+NAMED_AGENT_GIT_CREDENTIAL_MODULE = "nn.agent_systems.named_agents.named_agent_git_credential"
 # The variable that names the App a session acts as; the gh shim mints only when it matches.
 NAMED_AGENT_GITHUB_APP_VARIABLE = "NN_GITHUB_APP"
 GITHUB_CREDENTIAL_HELPER_KEY = "credential.https://github.com.helper"
@@ -225,6 +225,6 @@ def build_named_agent_github_app_environment(
 if __name__ == "__main__":
     sys.stderr.write(
         "named_agent_github_app: this module is named_agent_start's helper; run the tool instead: "
-        "uv run --project ~/NN python -m nn.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
     )
     sys.exit(2)

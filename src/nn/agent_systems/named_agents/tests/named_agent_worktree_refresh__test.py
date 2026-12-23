@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from nn.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 
 
 def git(folder, *arguments):

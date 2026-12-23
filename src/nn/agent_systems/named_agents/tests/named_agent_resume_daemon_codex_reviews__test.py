@@ -7,8 +7,8 @@ from typing import IO, Any
 
 import pytest
 
-from nn.named_agents import named_agent_resume_daemon_codex_reviews as codex
-from nn.named_agents.named_agent_scratchpad_entries import split_scratchpad_entries
+from nn.agent_systems.named_agents import named_agent_resume_daemon_codex_reviews as codex
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import split_scratchpad_entries
 
 HEADER = "[2026-12-11 13:00 PST — agent_systems_manager → codex]"
 

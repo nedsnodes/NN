@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main, strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main, strip_google_markdown_escapes
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"

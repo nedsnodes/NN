@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from nn.named_agents.named_agent_scratchpad_entries import is_scratchpad_cursor_usable, scratchpad_entry_time
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import is_scratchpad_cursor_usable, scratchpad_entry_time
 
 TEXT = "Intro\n[2026-12-10 09:00 PST — agy → claude] one\n[2026-12-10 10:00 PST — agy → claude] two\n"
 

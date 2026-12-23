@@ -4,8 +4,8 @@ from datetime import datetime
 
 import pytest
 
-from nn.named_agents.named_agent_scratchpad_entries import find_scratchpad_entries_addressed_to
-from nn.named_agents.named_agent_start_context import (
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import find_scratchpad_entries_addressed_to
+from nn.agent_systems.named_agents.named_agent_start_context import (
     NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES,
     NAMED_AGENT_START_CONTEXT_MAX_BYTES,
     build_named_agent_start_context,

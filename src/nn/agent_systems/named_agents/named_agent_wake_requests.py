@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, REPLY_SUFFIX, REQUEST_SUFFIX, write_json_atomically
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, REPLY_SUFFIX, REQUEST_SUFFIX, write_json_atomically
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,6 @@ def _modified_at(file: Path) -> float:
 
 if __name__ == "__main__":
     sys.stderr.write(
-        "named_agent_resume_daemon: this module is a helper; run the tool instead: uv run --project ~/NN python -m nn.named_agents.named_agent_resume_daemon\n"
+        "named_agent_resume_daemon: this module is a helper; run the tool instead: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_resume_daemon\n"
     )
     sys.exit(2)

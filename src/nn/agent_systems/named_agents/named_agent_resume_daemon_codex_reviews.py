@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import IO, Any, Protocol
 
-from nn.named_agents.named_agent_scratchpad_entries import NAMED_AGENT_RESUME_DAEMON_SENDER, ScratchpadEntry, split_scratchpad_entries
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import NAMED_AGENT_RESUME_DAEMON_SENDER, ScratchpadEntry, split_scratchpad_entries
 
 CODEX_REVIEW_RECIPIENT = "codex"
 CODEX_REVIEW_SENDER = "codex-review"

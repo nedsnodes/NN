@@ -1,4 +1,4 @@
-"""Unit tests for ``nn.named_agents.named_agent_resume_daemon``."""
+"""Unit tests for ``nn.agent_systems.named_agents.named_agent_resume_daemon``."""
 
 from __future__ import annotations
 
@@ -13,15 +13,15 @@ from typing import Any
 
 import pytest
 
-from nn.named_agents import named_agent_resume_daemon as mod
-from nn.named_agents.named_agent_message_wake_hook import (
+from nn.agent_systems.named_agents import named_agent_resume_daemon as mod
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     DAEMON_PID_FILE_NAME,
     REPLY_SUFFIX,
     REQUEST_SUFFIX,
     wake_requests_folder,
     write_json_atomically,
 )
-from nn.named_agents.named_agent_resume_daemon import (
+from nn.agent_systems.named_agents.named_agent_resume_daemon import (
     ManagedAgentSpec,
     NamedAgentResumeDaemonError,
     ResumeDaemonConfig,
@@ -33,7 +33,7 @@ from nn.named_agents.named_agent_resume_daemon import (
     run_named_agent_resume_daemon,
     run_named_agent_resume_daemon_cli,
 )
-from nn.named_agents.named_agent_start import NamedAgentStartPaths, start_named_agent
+from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths, start_named_agent
 
 # named_agent_start reads these to see the worktree's git author is already mac-claude's, so it writes nothing.
 GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
@@ -774,7 +774,7 @@ def test_fresh_process_start_runs_named_agent_start_as_its_own_process_and_retur
         "-s",
         "trial-manager",
     ]
-    assert calls[0][0] == ["/py", "-m", "nn.named_agents.named_agent_start", "trial-manager", "nn-claude", "--dry-run"]
+    assert calls[0][0] == ["/py", "-m", "nn.agent_systems.named_agents.named_agent_start", "trial-manager", "nn-claude", "--dry-run"]
     assert calls[0][1]["timeout"] == mod.NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S
 
 
@@ -809,12 +809,12 @@ def test_fresh_process_start_that_cannot_run_is_a_start_error(failure):
 
 
 def test_daemon_wakes_through_a_fresh_named_agent_start_process_by_default(tmp_path: Path):
-    """Without an injected starter, a wake runs python -m nn.named_agents.named_agent_start, never the imported code."""
+    """Without an injected starter, a wake runs python -m nn.agent_systems.named_agents.named_agent_start, never the imported code."""
     tmux = _FakeTmuxRunner()
     starts: list[list[str]] = []
 
     def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        if cmd[1:3] == ["-m", "nn.named_agents.named_agent_start"]:
+        if cmd[1:3] == ["-m", "nn.agent_systems.named_agents.named_agent_start"]:
             starts.append(cmd)
             tmux.sessions.add(cmd[3])
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": "started", "tmux_command": ["tmux", "new-session"]}), "")
@@ -834,7 +834,7 @@ def test_daemon_wakes_through_a_fresh_named_agent_start_process_by_default(tmp_p
     run_named_agent_resume_daemon(
         config=cfg, read_scratchpad=lambda: next(texts), run=run, once=True, state_file=state_file, out=out_buf, err=io.StringIO(), python="/py"
     )
-    assert starts == [["/py", "-m", "nn.named_agents.named_agent_start", "trial-manager", "nn-claude"]]
+    assert starts == [["/py", "-m", "nn.agent_systems.named_agents.named_agent_start", "trial-manager", "nn-claude"]]
     assert '"kind": "woke"' in out_buf.getvalue()
 
 

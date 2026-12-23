@@ -8,10 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
-from nn.named_agents import named_agent_git_credential, named_agent_github_app
-from nn.named_agents.named_agent_git_credential import answer_git_credential, parse_git_credential_request
-from nn.named_agents.named_agent_github_app import (
+from nn.agent_systems.named_agents import named_agent_git_credential, named_agent_github_app
+from nn.agent_systems.named_agents.named_agent_git_credential import answer_git_credential, parse_git_credential_request
+from nn.agent_systems.named_agents.named_agent_github_app import (
     NamedAgentGitHubAppError,
     build_named_agent_github_app_environment,
     find_real_gh,
@@ -20,6 +19,7 @@ from nn.named_agents.named_agent_github_app import (
     read_named_agent_github_app_identity,
     write_named_agent_gh_shim,
 )
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 
 ROLE = "nn-trial"
 TOKEN = GitHubToken(role=ROLE, token="ghs_minted", expires_at="2026-12-10T23:00:00Z", permissions={}, repository_selection="selected", repositories=None)
@@ -168,7 +168,7 @@ def test_session_environment_acts_as_the_app_in_gh_and_git(tmp_path):
     child = build_named_agent_github_app_environment("agent", ROLE, 7, "/nn/python", base, state)
     assert "GH_TOKEN" not in child and "GITHUB_TOKEN" not in child
     assert child["PATH"] == f"{state / 'agent' / 'bin'}{os.pathsep}/usr/bin" and child["NN_GITHUB_APP"] == ROLE
-    helper = f"!/nn/python -P -m nn.named_agents.named_agent_git_credential {ROLE} {state / 'agent' / 'token-cache.json'}"
+    helper = f"!/nn/python -P -m nn.agent_systems.named_agents.named_agent_git_credential {ROLE} {state / 'agent' / 'token-cache.json'}"
     assert child["GIT_CONFIG_COUNT"] == "3" and (child["GIT_CONFIG_KEY_0"], child["GIT_CONFIG_VALUE_0"]) == ("a.b", "c")
     assert [(child[f"GIT_CONFIG_KEY_{i}"], child[f"GIT_CONFIG_VALUE_{i}"]) for i in (1, 2)] == [
         ("credential.https://github.com.helper", ""),
@@ -252,7 +252,7 @@ def test_a_bot_user_lookup_that_cant_run_writes_nothing(folders, monkeypatch, fa
 
 
 def test_the_helper_module_refuses_to_run_on_its_own():
-    done = subprocess.run([sys.executable, "-m", "nn.named_agents.named_agent_github_app"], check=False, capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "nn.agent_systems.named_agents.named_agent_github_app"], check=False, capture_output=True, text=True)
     assert done.returncode == 2 and done.stderr.startswith("named_agent_github_app: ") and "named_agent_start" in done.stderr
 
 

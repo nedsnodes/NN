@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from nn.named_agents.check_named_agents_remote_control import main
+from nn.agent_systems.named_agents.check_named_agents_remote_control import main
 
 LIVE_PID, DEAD_PID = 42, 43
 LIVE_START = "1234"
@@ -52,7 +52,7 @@ def test_a_null_link_or_an_ended_process_is_not_connected(folders, capsys, bridg
     write_session(folders[1], "a_manager", bridge, pid, start)
     code, output = check(folders, capsys)
     assert (code, output["not_connected"]) == (1, ["a_manager"])
-    assert "python -m nn.named_agents.named_agent_park a_manager nn-claude --hand-off" in output["reasons"][0]
+    assert "python -m nn.agent_systems.named_agents.named_agent_park a_manager nn-claude --hand-off" in output["reasons"][0]
     assert "Run this check again first" in output["reasons"][0]
 
 

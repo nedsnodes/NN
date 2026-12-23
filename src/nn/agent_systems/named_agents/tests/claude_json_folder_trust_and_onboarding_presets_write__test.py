@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from nn.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
+from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )

@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents import named_agent_message_wake_hook as hook
-from nn.named_agents.named_agent_message_wake_hook import WakePaths, decide, wake_named_agent
-from nn.named_agents.named_agent_wake_requests import open_wake_requests_folder, read_wake_requests, refuse_wake_request
+from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide, wake_named_agent
+from nn.agent_systems.named_agents.named_agent_wake_requests import open_wake_requests_folder, read_wake_requests, refuse_wake_request
 
-SETTINGS = Path(__file__).parents[3] / ".claude" / "settings.json"
+SETTINGS = Path(__file__).parents[5] / ".claude" / "settings.json"
 
 
 class Machine:

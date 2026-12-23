@@ -7,8 +7,8 @@ from datetime import datetime
 
 import pytest
 
-from nn.named_agents.named_agent_message_wake_hook import WakePaths
-from nn.named_agents.send_named_agent_message import main
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.named_agents.send_named_agent_message import main
 
 NOW = datetime(2026, 12, 22, 18, 0, 0)
 
@@ -119,7 +119,7 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys, monkeypatch):
     assert "b would be refused" in output["reasons"][0]
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
     assert (code, output["output_state"]) == (1, "not_sent") and "named_agent_resume_daemon isn't running" in output["reasons"][0]
-    monkeypatch.setattr("nn.named_agents.send_named_agent_message.is_daemon_running", lambda requests: True)
+    monkeypatch.setattr("nn.agent_systems.named_agents.send_named_agent_message.is_daemon_running", lambda requests: True)
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
     assert (code, output["output_state"]) == (2, "would_start")
     assert "start b, through named_agent_resume_daemon" in output["planned_actions"]

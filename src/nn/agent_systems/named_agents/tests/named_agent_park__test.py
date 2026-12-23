@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.named_agents.named_agent_park import (
+from nn.agent_systems.named_agents.named_agent_park import (
     NamedAgentParkPaths,
     find_scratchpad_entries_for,
     main,
@@ -199,14 +199,14 @@ def test_helper_lets_a_busy_session_finish_before_ending_it(paths, monkeypatch) 
         killed_while.append(world.session)
         return {"status": next(states)}
 
-    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", find_live_session)
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", find_live_session)
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 0 and killed_while == [True, True, True] and not world.session
     assert any("waited 2s more" in line for line in lines)
 
 
 def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_reports_it(paths, monkeypatch) -> None:
-    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": "busy"})
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": "busy"})
     world = FakeWorld()
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 2 and world.session and any("was still working 1800s after it asked to park" in line for line in lines)
@@ -217,7 +217,7 @@ def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_repo
 @pytest.mark.parametrize("states", [["shell"], ["busy", "shell"]])
 def test_helper_does_not_restart_for_an_entry_handled_in_the_last_turn(paths, monkeypatch, states) -> None:
     states = iter(states)
-    monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": next(states)})
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": next(states)})
     late = "[2026-12-08 15:54 PST — agy → nn-leader, trial]"
     world = FakeWorld(scratchpad=SCRATCHPAD, state_line=STATE_LINE.replace(CURSOR, late))
     code, lines = _helper(paths, world, hand_off=False)
@@ -259,7 +259,7 @@ def test_helper_entry_point_parses_the_command_park_builds(paths, capsys, monkey
     _, out, _ = _main(paths, world, capsys)
     helper_argv = out["helper_command"][out["helper_command"].index("-m") + 2 :]
     calls: list[dict] = []
-    monkeypatch.setattr("nn.named_agents.named_agent_park.run_named_agent_park_helper", lambda *a, **kw: calls.append(kw) or 0)
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.run_named_agent_park_helper", lambda *a, **kw: calls.append(kw) or 0)
     assert main(helper_argv, paths=paths, run=world) == 0
     assert calls[0]["cursor"] == CURSOR and calls[0]["hand_off"] is False and paths.log("trial").parent.is_dir()
 
@@ -370,7 +370,7 @@ def test_helper_entry_point_reports_unexpected_errors(paths, monkeypatch) -> Non
     def boom(*args, **kwargs):
         raise RuntimeError("tmux went away")
 
-    monkeypatch.setattr("nn.named_agents.named_agent_park.run_named_agent_park_helper", boom)
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.run_named_agent_park_helper", boom)
     world = FakeWorld()
     code = main(["--inside-helper", "trial", "mac-claude", "--cursor", CURSOR, "--docs-account", "claude"], paths=paths, run=world)
     assert code == 2 and "unexpected RuntimeError: tmux went away" in paths.log("trial").read_text(encoding="utf-8")
@@ -427,7 +427,7 @@ def test_config_option_reaches_the_park_checks_and_the_helper(paths, capsys, tmp
 
     real_helper = run_named_agent_park_helper
     monkeypatch.setattr(
-        "nn.named_agents.named_agent_park.run_named_agent_park_helper",
+        "nn.agent_systems.named_agents.named_agent_park.run_named_agent_park_helper",
         lambda *a, **kw: real_helper(*a, **{**kw, "sleep": lambda s: None}),
     )
     assert any("read" in c and "TEST-SCRATCH" in c for c in world.calls)  # the pre-park cursor check
