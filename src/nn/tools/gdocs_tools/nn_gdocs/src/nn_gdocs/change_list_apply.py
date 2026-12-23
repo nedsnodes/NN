@@ -360,7 +360,7 @@ def _plan_table_cell_set(
     if new_plain == old_body and not links and not has_link:
         return {"index": i, "op": op, "status": "would_apply"}  # the cell already reads this, so there is nothing to write
     if old_body:
-        target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab)
+        target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
         reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False)["requests"]
         start, end = target.start_index, target.end_index
     else:
@@ -584,7 +584,7 @@ def apply_change_list(
         state = "error"
     elif states == {"applied"}:
         state = "applied"
-    elif not any(d.get("changed") for d in docs):
+    elif not states & {"applied", "partly_applied"}:
         state = "refused"
     else:
         state = "partly_applied"

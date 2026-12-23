@@ -592,11 +592,20 @@ def test_table_cell_set_writes_nothing_when_the_cell_already_reads_the_text(valu
     assert out["changes"] == [{"index": 0, "op": "table_cell_set", "status": "applied"}] and out["last_edit"] is None
 
 
+def test_a_doc_with_nothing_to_change_beside_a_refused_doc_is_partly_applied() -> None:
+    client = _MultiDocClient({"a": [_table_doc()], "b": [_doc(HEADER_EDIT, "Beta.\n")]})
+    same = {"doc": "a", "op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": "live"}
+    out = apply_change_list(client, [same, {"doc": "b", "op": "replace", "find": "omega", "text": "O"}])  # type: ignore[arg-type]
+    assert [d["output_state"] for d in out["docs"]] == ["applied", "refused"]
+    assert out["output_state"] == "partly_applied" and out["changed"] is False
+
+
 def test_table_cell_set_still_writes_when_only_the_link_differs() -> None:
     raw = _table_doc()
     _cell(raw, 1, 1)["paragraph"]["elements"][0]["textRun"]["textStyle"] = {"link": {"url": "https://example.com"}}
     unlink = {"op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": "live"}
-    assert plan_doc_changes(raw, [unlink]).requests
+    clear_link = {"range": {"startIndex": _cell(raw, 1, 1)["endIndex"] - 1, "endIndex": _cell(raw, 1, 1)["endIndex"] + 3}, "textStyle": {}, "fields": "link"}
+    assert {"updateTextStyle": clear_link} in plan_doc_changes(raw, [unlink]).requests
     assert plan_doc_changes(_table_doc(), [{**unlink, "text": "[live](https://example.com)"}]).requests
 
 

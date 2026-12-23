@@ -5,8 +5,9 @@ Uses lightweight Drive API metadata probes (``files.get(fields="version,...")`` 
 Claude Code's ``Monitor`` spend zero model tokens and print nothing when quiet.
 
 On every Drive version change the watcher reads ``SUGGESTIONS_INLINE`` so each
-``Answer:`` line gets its own change timestamp and concurrent human+agent edits are
-never silently swallowed. Comments and replies emit immediately (settled at once);
+``Answer:`` line gets its own change timestamp. When Drive merges a person's edit into an
+agent's version, answers, comments and suggestions are still reported, but the person's
+other text is not, since nothing tells it from the agent's. Comments and replies emit immediately (settled at once);
 ``Answer:`` edits follow the user's settled rule: an answer settles once a later
 ``Answer:`` line below it changes strictly after this answer stopped changing, or the
 doc has been quiet for ``settle_seconds``. Non-answer prose and suggestions flush after
