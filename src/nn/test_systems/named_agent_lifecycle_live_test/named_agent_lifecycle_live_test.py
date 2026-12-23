@@ -19,8 +19,8 @@ line of the trial agent's checkpoint doc (Status and cursor) itself, then posts 
 the exact named_agent_park command, so the agent only runs a command it was given.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
-last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one entry addressed
-to nn-leader on the shared scratchpad (from ~/.config/nn-agents/nn-agents.json). On pass, nobody is told.
+last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
+agent_systems_manager. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
 code or setup is wrong), "no_answer" (something outside was unavailable, such as Drive or git fetch, so no

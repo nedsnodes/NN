@@ -318,7 +318,7 @@ def test_a_failed_post_leaves_the_repeats_unknown_so_the_next_run_retries(tmp_pa
     paths = _home(tmp_path, REPEATED)
     code, result = _run(paths, capsys, runner=_Runner(returncode=1))
     assert (code, result["output_state"]) == (2, "error")
-    assert "Drive said no" in result["reasons"][0] and "next run posts" in result["reasons"][0]
+    assert "Drive said no" in result["reasons"][0] and "--hours 48" in result["reasons"][0]
     assert not paths.known_file.exists()
     assert paths.runs_log.exists()
 

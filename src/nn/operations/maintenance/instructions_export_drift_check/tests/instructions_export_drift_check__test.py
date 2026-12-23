@@ -580,7 +580,7 @@ def test_failed_post_exits_2_and_the_next_run_retries(tmp_path, capsys):
     fake.post_returncode = 1
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     assert (code, out["output_state"]) == (2, "error") and not paths.seen_file.exists()
-    assert "send_named_agent_message exited 1: quota" in out["reasons"][-1] and "the next run retries" in out["reasons"][-1]
+    assert "send_named_agent_message exit 1: quota" in out["reasons"][-1] and "the next run retries" in out["reasons"][-1]
     assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and len(out["findings"]) == 2  # what the run did is kept
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
     code, out = _run(paths, fake, ["--post-new"], capsys)

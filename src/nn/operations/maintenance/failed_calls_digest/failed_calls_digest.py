@@ -37,7 +37,7 @@ from nn.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
-from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -389,22 +389,6 @@ def write_atomically(path: Path, text: str) -> None:
     Path(tmp.name).replace(path)
 
 
-def send_digest(body: str, run: Runner) -> str | None:
-    """Send body to RECIPIENTS; return a warning if any of them didn't get it."""
-    try:
-        posted = run(
-            build_send_named_agent_message_command(SENDER, RECIPIENTS, body),
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return f"couldn't post the digest ({type(error).__name__}: {error}); its repeats stay unposted, so the next run posts them"
-    if posted.returncode != 0:
-        return f"couldn't post the digest (send_named_agent_message exit {posted.returncode}: {posted.stderr.strip()[:200]}); the next run posts its repeats"
-    return None
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
@@ -445,9 +429,12 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             result["entry"] = entry
         return result
     if entry:
-        warning = send_digest(entry, run)
-        if warning:
-            result.update({"output_state": "error", "reasons": [warning]})
+        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, entry, run)
+        if outcome.problem and outcome.reached:
+            result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
+        if not outcome.reached:
+            reason = f"couldn't send the digest ({outcome.problem}); once {RECIPIENTS} are running, run this again with --hours 48"
+            result.update({"output_state": "error", "reasons": [reason]})
         else:
             stamp = now.isoformat(timespec="seconds")
             known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})

@@ -137,7 +137,7 @@ def build_canary_tests_run_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if every canary check passed, 1 if one failed, 2 if it couldn't reach a verdict. Runs NN's canary tests "
-            "(the outside programs and APIs NN relies on) and alerts nn-leader on failure."
+            "(the outside programs and APIs NN relies on) and alerts agent_systems_manager on failure."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="run the canaries and report; record nothing, post nothing")

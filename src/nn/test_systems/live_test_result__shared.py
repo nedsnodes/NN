@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.named_agents.send_named_agent_message import run_send_named_agent_message
 
 TEST_ALERT_RECIPIENT = "agent_systems_manager"  # it passes on what nn-leader must see
 TEST_ALERT_STATES = ("fail", "no_answer", "error")
@@ -59,10 +59,5 @@ def read_alert_scratchpad_id(path: Path) -> str:
 
 def send_test_alert(body: str, alert: Path, *, sender: str, run: Runner) -> str | None:
     """Send body to TEST_ALERT_RECIPIENT; return a warning if it wasn't delivered."""
-    try:
-        sent = run(build_send_named_agent_message_command(sender, TEST_ALERT_RECIPIENT, body), capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return f"couldn't send the alert to {TEST_ALERT_RECIPIENT} ({error}); it is in {alert}"
-    if sent.returncode != 0:
-        return f"couldn't send the alert to {TEST_ALERT_RECIPIENT} (send_named_agent_message exit {sent.returncode}: {sent.stderr.strip()[-200:]}); it is in {alert}"
-    return None
+    outcome = run_send_named_agent_message(sender, TEST_ALERT_RECIPIENT, body, run)
+    return None if outcome.reached else f"couldn't send the alert to {TEST_ALERT_RECIPIENT} ({outcome.problem}); it is in {alert}"

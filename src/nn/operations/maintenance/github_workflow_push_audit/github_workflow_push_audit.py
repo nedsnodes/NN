@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
@@ -319,16 +319,18 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 
 def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: datetime) -> list[str]:
-    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only after the post succeeds."""
+    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once a recipient has the message."""
     seen = read_seen(paths.seen_file, now)
     keyed = [(flag_key(flag), reason) for flag, reason in zip(result.get("flags", []), result["reasons"], strict=False)]
     keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(result.get("flags", [])) :]]
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
         text = "\n".join([f"nn-tools GitHub audit ({len(new)} new):"] + [f"- {reason}" for _, reason in new])
-        done = run(build_send_named_agent_message_command(SENDER, RECIPIENTS, text), capture_output=True, text=True, timeout=120)
-        if done.returncode != 0:
-            raise GitHubWorkflowPushAuditError(f"send_named_agent_message exited {done.returncode}: {done.stderr.strip()[-300:]}")
+        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
+        if not outcome.reached:
+            raise GitHubWorkflowPushAuditError(outcome.problem)
+        if outcome.problem:
+            sys.stderr.write(f"{_TOOL_NAME}: not every recipient got the new flags: {outcome.problem}\n")
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:

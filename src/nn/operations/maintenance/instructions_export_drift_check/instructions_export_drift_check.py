@@ -74,7 +74,7 @@ from nn.information_architecture.documentation.plain_text_masters_export.plain_t
     export_plain_text_masters,
 )
 from nn.named_agents.named_agent_create import strip_google_markdown_escapes
-from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
+from nn.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 
 _TOOL_NAME = "instructions_export_drift_check"
@@ -452,9 +452,9 @@ def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, no
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
         lines = [f"New instructions drift ({len(new)}); route each to its owner:"] + [f"- {reason}" for _, reason in new]
-        sent = run(build_send_named_agent_message_command(SENDER, RECIPIENT, "\n".join(lines)), capture_output=True, text=True, timeout=120)
-        if sent.returncode != 0:
-            raise DriftCheckError(f"send_named_agent_message exited {sent.returncode}: {sent.stderr.strip()[-300:]}")
+        outcome = run_send_named_agent_message(SENDER, RECIPIENT, "\n".join(lines), run)
+        if not outcome.reached:
+            raise DriftCheckError(outcome.problem)
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:

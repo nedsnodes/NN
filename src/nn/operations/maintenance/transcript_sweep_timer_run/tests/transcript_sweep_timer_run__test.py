@@ -46,8 +46,9 @@ def _home(tmp_path: Path, records) -> TimerPaths:
 class _Runner:
     """Fake nn-gdocs and send tool (records each call) and gh (returns prs for nedsnodes/NN, none elsewhere)."""
 
-    def __init__(self, returncode=0, prs=None, gh_returncode=0):
+    def __init__(self, returncode=0, prs=None, gh_returncode=0, fail=""):
         self.calls = []
+        self.fail = fail  # an argument naming the calls that fail
         self.gh_calls = []
         self.returncode = returncode
         self.prs = prs or []
@@ -59,7 +60,8 @@ class _Runner:
             prs = self.prs if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
             return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=json.dumps(prs), stderr="gh down" if self.gh_returncode else "")
         self.calls.append(argv)
-        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="boom" if self.returncode else "")
+        returncode = 1 if self.fail in argv else self.returncode
+        return subprocess.CompletedProcess(argv, returncode, stdout="{}", stderr="boom" if returncode else "")
 
 
 def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, title="tool: a change"):
@@ -134,7 +136,19 @@ def test_a_failed_message_is_an_error_and_retries_next_run(tmp_path, capsys):
     code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
     assert code == 2 and "couldn't send to maintenance_manager" in out["reasons"][0]
     runner = _Runner()
-    assert _run(paths, runner, capsys=capsys)[0] == 1 and len(runner.calls) == 1
+    assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1 and len(runner.calls) == 1
+
+
+@pytest.mark.parametrize("failed, told", [("agy", "agent_systems_manager"), ("agent_systems_manager", "agy")])
+def test_only_the_half_of_a_stuck_review_that_failed_is_retried(tmp_path, capsys, failed, told):
+    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
+    runner = _Runner(prs=[_pr()], fail=failed)
+    code, out = _run(paths, runner, capsys=capsys)
+    assert code == 2 and len(out["reasons"]) == 1 and failed in out["reasons"][0]
+    assert any(told in argv for argv in runner.calls)
+    runner = _Runner(prs=[_pr()])
+    assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1
+    assert [failed in argv for argv in runner.calls] == [True]
 
 
 def test_dry_run_writes_and_posts_nothing(tmp_path, capsys):
