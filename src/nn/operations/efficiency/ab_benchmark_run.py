@@ -440,17 +440,9 @@ class _SubprocessExecutor:
                 except OSError:
                     pass
 
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400],
-            )
-        try:
-            payload = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude JSON: {exc}")
+        payload, error = _read_claude_answer(proc)
+        if payload is None:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
 
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
@@ -492,7 +484,6 @@ class _SubprocessExecutor:
                 source_log=str(log_path) if log_path else "claude-cli-json",
             )
         cost = payload.get("total_cost_usd")
-        error = _claude_reported_error(payload)
         return ExecutionOutcome(
             status="error" if error else "ok",
             error=error,
@@ -538,18 +529,17 @@ class _SubprocessExecutor:
                 error=f"claude base prime failed: {exc}",
             )
         wall_s = round(time.monotonic() - t0, 3)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return ExecutionOutcome(
-                status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
-            )
-        try:
-            payload = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude base JSON: {exc}")
-        sid = payload.get("session_id")
-        error = _claude_reported_error(payload)
+        payload, error = _read_claude_answer(proc)
+        sid = payload.get("session_id") if payload else None
         if error or not isinstance(sid, str) or not sid:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error or "claude base prime returned no session_id")
+            cost = payload.get("total_cost_usd") if payload else None
+            return ExecutionOutcome(
+                status="error",
+                started_at=started_at,
+                wall_s=wall_s,
+                error=error or "claude base prime returned no session_id",
+                cost_usd=float(cost) if isinstance(cost, int | float) else None,
+            )
         return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid)
 
     def _run_codex_subprocess(
@@ -674,11 +664,19 @@ class _SubprocessExecutor:
         )
 
 
-def _claude_reported_error(payload: dict) -> str | None:
-    """The error in claude's JSON answer, which it can give with exit code 0; None when there is none."""
-    if not payload.get("is_error"):
-        return None
-    return f"claude reported an error: {payload.get('result') or payload.get('subtype') or 'no reason given'}"[:400]
+def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
+    """Return claude's JSON answer and its error; a failed run can have both, and then the answer still holds its cost."""
+    exit_error = (proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return None, exit_error if proc.returncode != 0 or not proc.stdout.strip() else f"bad claude JSON: {exc}"
+    if not isinstance(payload, dict):
+        return None, f"bad claude JSON: expected an object, got {type(payload).__name__}"
+    if payload.get("is_error"):
+        reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or payload.get("subtype") or "no reason given"
+        return payload, f"claude reported an error: {reason}"[:400]
+    return payload, exit_error if proc.returncode != 0 else None
 
 
 def _run_agy_subprocess(

@@ -48,6 +48,8 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
         message = record.get("message")
         if record.get("type") != "assistant" or not isinstance(message, dict) or not message.get("usage"):
             continue
+        if message.get("model") == "<synthetic>":  # Claude Code's own placeholder after an API error, not a model call
+            continue
         key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
         requests[key] = {"usage": message["usage"], "model": message.get("model", ""), "sidechain": bool(record.get("isSidechain"))}
     if not timestamps:
