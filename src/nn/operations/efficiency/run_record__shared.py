@@ -145,13 +145,13 @@ def parse_run_record(data: dict) -> RunRecord:
 
 def read_run_records(path: Path) -> Iterator[RunRecord]:
     """Yield the records in a JSONL file; a bad line raises RunRecordError with its line number."""
-    with path.open(encoding="utf-8") as lines:
+    with path.open("rb") as lines:
         for number, line in enumerate(lines, start=1):
             if not line.strip():
                 continue
             try:
-                yield parse_run_record(json.loads(line))
-            except (json.JSONDecodeError, RunRecordError) as exc:
+                yield parse_run_record(json.loads(line.decode("utf-8")))
+            except (UnicodeDecodeError, json.JSONDecodeError, RunRecordError) as exc:
                 raise RunRecordError(f"{path}:{number}: {exc}") from exc
 
 

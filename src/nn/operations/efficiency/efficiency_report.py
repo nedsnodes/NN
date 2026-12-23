@@ -186,7 +186,7 @@ def run_efficiency_report_cli(argv: list[str] | None = None) -> int:
         parser.error("--later-calls must not be negative")
     try:
         records = list(read_run_records(args.runs))
-    except (OSError, UnicodeDecodeError, RunRecordError) as exc:
+    except (OSError, RunRecordError) as exc:
         print(f"efficiency_report: {exc}", file=sys.stderr)
         return 2
     if not records:

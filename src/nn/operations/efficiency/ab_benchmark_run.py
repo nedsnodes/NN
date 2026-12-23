@@ -42,6 +42,7 @@ from nn.operations.efficiency.run_record__shared import (
     RunRecord,
     RunTokens,
     parse_run_record,
+    read_log_lines,
     write_run_records,
 )
 
@@ -52,6 +53,7 @@ TOOL_MODES = ("none", "read_only_mcp")
 # Context window sizes used only when a harness log omits window size (checked 2026-12-08):
 # - claude-sonnet-5-5 (1,000,000): verified from `claude -p --output-format json` modelUsage.contextWindow.
 # - gpt-6.2-sol (475,000): verified from Codex rollout `model_context_window` (Codex normally emits this directly).
+# - claude-haiku-5-5 / haiku / claude-fable-5-2 / fable (1,000,000): Anthropic's model pages, 2026-12-22.
 # - claude-opus-5-6 / claude-opus-5-5 / claude-sonnet-5-6 / opus / sonnet (1,000,000), gemini-4-* (1,000,000), gpt-6.2-astra (475,000):
 #   documented defaults (unverified from log output because those logs omit window size); override via
 #   window_overrides if a provider changes a window.
@@ -60,6 +62,10 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-opus-5-5": 1_000_000,
     "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
+    "claude-fable-5-2": 1_000_000,
+    "haiku": 1_000_000,
+    "fable": 1_000_000,
     "opus": 1_000_000,
     "sonnet": 1_000_000,
     "gemini-4-neon": 1_000_000,
@@ -531,7 +537,9 @@ class _SubprocessExecutor:
             )
         wall_s = round(time.monotonic() - t0, 3)
         if proc.returncode != 0 or not proc.stdout.strip():
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout)[:400])
+            return ExecutionOutcome(
+                status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
+            )
         try:
             sid = json.loads(proc.stdout).get("session_id")
         except json.JSONDecodeError as exc:
@@ -706,9 +714,11 @@ def _run_agy_subprocess(
         )
 
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
-    proc.stdin.flush()
-    proc.stdin.close()
+    try:
+        proc.stdin.write(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass  # agy exited before reading the prompt; the missing result below reports it with agy's stderr
 
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -1004,16 +1014,11 @@ def _find_codex_rollout_log(thread_id: str) -> Path | None:
 def _read_codex_forked_from_id(path: Path) -> str | None:
     """Read session_meta.payload.forked_from_id from a Codex rollout JSONL."""
     try:
-        with path.open(encoding="utf-8") as lines:
-            for line in lines:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                if rec.get("type") == "session_meta":
-                    payload = rec.get("payload") or {}
-                    val = payload.get("forked_from_id")
-                    return val if isinstance(val, str) else None
-    except (OSError, json.JSONDecodeError):
+        for _, record in read_log_lines(path):
+            if record.get("type") == "session_meta":
+                value = (record.get("payload") or {}).get("forked_from_id")
+                return value if isinstance(value, str) else None
+    except HarnessLogError:
         return None
     return None
 
@@ -1032,8 +1037,8 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     try:
         plan = load_ab_plan(args.plan)
         records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
-    except (OSError, ABPlanError) as exc:
-        print(f"ab_benchmark_run: {exc}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
+        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped; any finished runs are already in {args.output})", file=sys.stderr)
         return 2
     ok_count = sum(1 for r in records if r.status == "ok")
     summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}
