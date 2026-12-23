@@ -484,3 +484,15 @@ def test_park_scratchpad_read_failure_is_an_error(paths, capsys) -> None:
 def test_bulleted_checkpoint_doc_lines_still_give_the_cursor(paths, capsys) -> None:
     code, out, _ = _main(paths, FakeWorld(bullet="- "), capsys)
     assert code == 0 and out["output_state"] == "parking" and out["cursor"] == CURSOR
+
+
+@pytest.mark.parametrize(
+    ("keep_running", "agents", "refused"), [(True, {"trial": {}}, True), (False, {"trial": {}}, False), (True, {"other": {}}, False), (True, None, False)]
+)
+def test_an_agent_the_daemon_keeps_running_may_hand_off_but_not_park(paths, capsys, keep_running, agents, refused) -> None:
+    config = {"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents": agents, "resume_daemon": {"keep_agents_running": keep_running}}
+    paths.config.write_text(json.dumps(config), encoding="utf-8")
+    code, out, _ = _main(paths, FakeWorld(), capsys)
+    assert (code, any("would start it again" in reason for reason in out["reasons"])) == ((1, True) if refused else (0, False))
+    code, _, _ = _main(paths, FakeWorld(state_line=STATE_LINE.replace("parked", "active")), capsys, "--hand-off")
+    assert code == 0

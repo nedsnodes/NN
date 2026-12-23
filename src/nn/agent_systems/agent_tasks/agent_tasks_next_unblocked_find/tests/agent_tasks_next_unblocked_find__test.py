@@ -244,7 +244,7 @@ def test_pickable_by_bar_is_inclusive():
 def test_pickable_by_none_says_so():
     text = HEADER + "| other | Another agent's | codex | $agent_task_priced | none | 100 | 1 | x |\n"
     result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), pickable_by="agy")
-    assert result.output_state == "none" and "agy to take" in result.reasons[0] and "Park" in result.reasons[0]
+    assert result.output_state == "none" and "agy to take" in result.reasons[0] and "Stop here" in result.reasons[0]
 
 
 def test_owner_and_pickable_by_together_are_refused():

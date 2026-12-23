@@ -274,7 +274,7 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
             detail = "; ".join(f"{t.task_id} waits on {', '.join(open_blockers[t.task_id])}" for t in blocked)
             result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.")
         else:
-            next_move = "Park, or propose a task there." if pickable_by else "Pick an unclaimed task or propose one there."
+            next_move = "Stop here, or propose a task there." if pickable_by else "Pick an unclaimed task or propose one there."
             result.reasons.append(f"No open task for {whose} in NN Agent Tasks. {next_move}")
     return result
 

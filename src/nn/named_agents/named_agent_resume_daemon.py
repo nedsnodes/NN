@@ -23,6 +23,15 @@ codex that names a PR runs codex's review of it through the merge gate's launche
 one at a time in the background, and posts the outcome to the entry's sender
 (named_agent_resume_daemon_codex_reviews).
 
+Keeping agents running: with ``"keep_agents_running": true`` in the config's
+``resume_daemon`` object, every tick also starts any agent in ``agents`` that has no
+tmux session, so all of them come back after a reboot or a crash. These starts obey
+the same caps and the same ``NAME-park`` interlock as a wake, and they go on while the
+scratchpad can't be read, even at the daemon's own start (once a state file exists).
+An agent that can't be started, or that reaches its hourly cap because its session
+keeps ending, is alerted at most once in 24 hours. It sees only a missing session, not
+one that is up but stuck.
+
 Interlocks with ``named_agent_park``:
   - Keeps any pending wake queued while ``NAME-park`` exists; on a later tick
     after ``NAME-park`` exits, pops it if ``NAME`` is live or starts ``NAME``
@@ -109,6 +118,8 @@ DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT = 4
 DEFAULT_MAX_STARTS_PER_HOUR_TOTAL = 12
 DEFAULT_MAX_STARTS_PER_DAY_TOTAL = 200
 DEFAULT_COOLDOWN_SECONDS = 300.0
+KEEP_AGENTS_RUNNING_CONFIG_KEY = "keep_agents_running"
+KEEP_AGENTS_RUNNING_TRIGGER = "keep_agents_running: no tmux session"  # in place of an entry header in pending_wakes
 _ONE_HOUR_S = 3600.0
 _ONE_DAY_S = 86400.0
 _SUBPROCESS_TIMEOUT_S = 60.0
@@ -126,6 +137,7 @@ _ALLOWED_RESUME_DAEMON_KEYS = frozenset(
         "max_starts_per_hour_total",
         "max_starts_per_day_total",
         "cooldown_seconds",
+        KEEP_AGENTS_RUNNING_CONFIG_KEY,
     }
 )
 _ALLOWED_AGENT_SPEC_KEYS = frozenset({"github_account", "harness", "github_app"})  # github_app: named_agent_start's
@@ -186,6 +198,7 @@ class ResumeDaemonConfig:
     max_starts_per_hour_total: int = DEFAULT_MAX_STARTS_PER_HOUR_TOTAL
     max_starts_per_day_total: int = DEFAULT_MAX_STARTS_PER_DAY_TOTAL
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
+    keep_agents_running: bool = False
 
 
 @dataclass(frozen=True)
@@ -336,6 +349,10 @@ def load_named_agent_resume_daemon_config(
     if isinstance(raw_cooldown, bool) or not isinstance(raw_cooldown, (int, float)) or not math.isfinite(raw_cooldown) or raw_cooldown < 0:
         raise NamedAgentResumeDaemonError(f"Config file {path}: resume_daemon.cooldown_seconds must be a finite number >= 0.")
 
+    keep_agents_running = limits.get(KEEP_AGENTS_RUNNING_CONFIG_KEY, False)
+    if not isinstance(keep_agents_running, bool):
+        raise NamedAgentResumeDaemonError(f"Config file {path}: resume_daemon.{KEEP_AGENTS_RUNNING_CONFIG_KEY} must be true or false.")
+
     return ResumeDaemonConfig(
         scratchpad_id=scratchpad_id,
         nn_gdocs_account=nn_gdocs_account,
@@ -347,6 +364,7 @@ def load_named_agent_resume_daemon_config(
         max_starts_per_hour_total=max_total,
         max_starts_per_day_total=max_daily,
         cooldown_seconds=float(raw_cooldown),
+        keep_agents_running=keep_agents_running,
     )
 
 
@@ -760,6 +778,7 @@ def run_named_agent_resume_daemon(
 
     reported_pending: set[tuple[str, str, str]] = set()
     daily_cap_alerted_at = -math.inf
+    keep_running_alerted_at: dict[str, float] = {}
     mac_retry_at: float | None = None  # when to try the Mac again; None while no Mac outage is open
     codex: CodexReviews | None = None
 
@@ -783,21 +802,33 @@ def run_named_agent_resume_daemon(
             spawn=spawn_codex_review_process,
         )
 
+    def _send_agent_alert(agent_name: str, title: str, msg: str, now_ts: float) -> None:
+        """Alert about one agent; with keep_agents_running, which retries it for good, at most once in 24 hours."""
+        if config.keep_agents_running:
+            if now_ts - keep_running_alerted_at.get(agent_name, -math.inf) < _ONE_DAY_S:
+                return
+            keep_running_alerted_at[agent_name] = now_ts
+        _send_alert(title, msg)
+
     def _clear_reported(agent_name: str) -> None:
         reported_pending.difference_update({k for k in reported_pending if k[0] == agent_name})
 
     try:
         # Initial baseline read: fail immediately on startup error so a broken setup never looks quiet.
+        # With keep_agents_running and saved state, go on instead: agents must come back after a reboot even with no
+        # network yet, and the loop reads whatever the saved state hasn't seen once the scratchpad answers.
+        init_text: str | None = None
         try:
             init_text = read_scratchpad()
         except (NamedAgentResumeDaemonError, OSError, RuntimeError, ValueError) as exc:
             msg = f"first read failed: {_one_line(exc)}"
             _log_err(msg)
-            _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
-            _send_alert("Resume daemon startup failed", msg)
-            return 2
+            if state is None or once or not config.keep_agents_running:
+                _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+                _send_alert("Resume daemon startup failed", msg)
+                return 2
 
-        init_entries = parse_scratchpad_addressed_entries(init_text)
+        init_entries = parse_scratchpad_addressed_entries(init_text or "")
         codex = _make_codex_reviews(state) if state is not None else None
         seeded_fresh = False
         if state is None:
@@ -807,7 +838,7 @@ def run_named_agent_resume_daemon(
             codex = _make_codex_reviews(state)
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
-        else:
+        elif init_text is not None:
             fresh_on_startup = _extract_new_entries(init_entries, state.seen_header_counts)
             startup_candidates = _collect_wake_candidates(fresh_on_startup, wakeable_by_lower)
             startup_codex_entries = find_fresh_scratchpad_entries(init_text, state.seen_header_counts)
@@ -998,6 +1029,13 @@ def run_named_agent_resume_daemon(
                                 "timestamp_utc": _utc_now_iso(),
                             }
                         )
+                        if config.keep_agents_running:  # nobody parks then, so repeated starts mean its session keeps ending
+                            _send_agent_alert(
+                                agent_name,
+                                f"{agent_name} keeps stopping",
+                                f"{agent_name} was started {len(agent_ts)} times in the last hour and its session ended each time. Still retrying, within the caps.",
+                                now_ts,
+                            )
                         emitted_any = True
                     continue
 
@@ -1072,7 +1110,9 @@ def run_named_agent_resume_daemon(
                             "timestamp_utc": _utc_now_iso(),
                         }
                     )
-                    _send_alert(f"Resume daemon failed to wake {agent_name}", err_msg)
+                    if config.keep_agents_running and not dry_run:  # the next tick queues it again, so the cooldown must space the retries
+                        state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
+                    _send_agent_alert(agent_name, f"Resume daemon failed to wake {agent_name}", err_msg, now_ts)
                     emitted_any = True
                     continue
 
@@ -1103,6 +1143,16 @@ def run_named_agent_resume_daemon(
                 emitted_any = True
 
             return emitted_any
+
+        def _queue_agents_to_keep_running() -> None:
+            """Queue every agent; _process_pending_wakes drops those whose session is running."""
+            if config.keep_agents_running:
+                for agent_name in config.agents:
+                    state.pending_wakes.setdefault(agent_name, KEEP_AGENTS_RUNNING_TRIGGER)
+
+        # The saved state may hold such starts from before keep_agents_running was turned off.
+        state.pending_wakes = {name: trigger for name, trigger in state.pending_wakes.items() if trigger != KEEP_AGENTS_RUNNING_TRIGGER}
+        _queue_agents_to_keep_running()
 
         # Process any pending wakes discovered from persisted state on startup.
         emitted_startup = False
@@ -1151,11 +1201,19 @@ def run_named_agent_resume_daemon(
         if once:
             return 0
 
-        consecutive_errors = 0
+        consecutive_errors = 0 if init_text is not None else 1
         outage_alerted = False
         while True:
             sleep(interval)
             now_ts = wall_time()
+            if config.keep_agents_running and not dry_run:  # before the read, so a scratchpad outage can't stop it
+                _queue_agents_to_keep_running()
+                try:
+                    _process_pending_wakes(now_ts)
+                except _StateSaveError:
+                    raise
+                except NamedAgentResumeDaemonError as exc:  # tmux failed; reading the scratchpad must go on
+                    _log_err(f"couldn't check which agents are running: {_one_line(exc)}")
             try:
                 text = read_scratchpad()
                 entries = parse_scratchpad_addressed_entries(text)

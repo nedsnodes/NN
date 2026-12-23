@@ -13,7 +13,9 @@ It checks, in plain code, and refuses unless every check passes:
     handled: [HEADER]"), so a successor knows where to resume;
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
     handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
-  - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
+  - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks;
+  - the resume daemon isn't set to keep NAME running (resume_daemon.keep_agents_running in nn-agents.json), unless
+    --hand-off: it would start a parked NAME again.
 Then it starts a helper tmux session, NAME-park, which outlives the agent: it waits 20 seconds for the
 agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
@@ -124,6 +126,12 @@ def read_named_agent_park_config(paths: NamedAgentParkPaths) -> dict[str, str]:
     return config
 
 
+def is_named_agent_kept_running(name: str, config: dict) -> bool:
+    """Whether the resume daemon restarts name whenever its session is missing (the daemon itself validates these fields)."""
+    limits, agents = config.get("resume_daemon"), config.get("agents")
+    return isinstance(limits, dict) and limits.get("keep_agents_running") is True and isinstance(agents, dict) and name in agents
+
+
 def run_named_agent_park_command(command: list[str], run: Runner, *, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> subprocess.CompletedProcess:
     """Run tmux or git with a timeout; a missing program or a hang is a NamedAgentParkError, not a crash."""
     try:
@@ -184,6 +192,8 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if unpushed.stdout.strip():
         reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
     config = read_named_agent_park_config(paths)
+    if not hand_off and is_named_agent_kept_running(name, config):
+        reasons.append(f"the resume daemon keeps {name} running and would start it again; stay idle instead, or hand off with --hand-off")
     first_line = read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
     status_match = CHECKPOINT_DOC_STATUS_PATTERN.search(first_line)
