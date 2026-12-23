@@ -13,8 +13,8 @@ Modes:
     ``--check-drive-suggestions`` against live Drive).
 
 Run via:
-    uv run python -m nn.gdocs.docs_export --export --repo-root .
-    uv run python -m nn.gdocs.docs_export --verify-gate --repo-root .
+    uv run python -m nn.information_architecture.documentation.docs_export --export --repo-root .
+    uv run python -m nn.information_architecture.documentation.docs_export --verify-gate --repo-root .
 """
 
 from __future__ import annotations

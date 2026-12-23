@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.gdocs.plain_text_masters_export.plain_text_masters_export import (
+from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     run_plain_text_masters_export_cli,
@@ -224,7 +224,7 @@ def test_usage_error_exits_2():
 
 
 def test_map_points_at_files_in_this_repo():
-    root = Path(__file__).resolve().parents[4]
+    root = Path(__file__).resolve().parents[6]
     assert all((root / relative).is_file() for relative in PLAIN_TEXT_MASTERS.values())
 
 

@@ -9,7 +9,7 @@ nn-gdocs MCP server's instructions write into nedsnodes/nn-gdocs, so each run ex
 Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
 renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
 
-Run it as uv run --project ~/NN python -m nn.gdocs.plain_text_masters_export --repo REPO from the root of a worktree
+Run it as uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export --repo REPO from the root of a worktree
 of REPO (or pass --repo-root); --project matters for nn-gdocs, whose own environment has no nn package. Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
@@ -202,7 +202,7 @@ def export_plain_text_masters(
 
 def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: MastersPaths | None = None, run: Runner = subprocess.run) -> int:
     parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.gdocs.plain_text_masters_export",
+        prog="uv run python -m nn.information_architecture.documentation.plain_text_masters_export",
         description=(
             "Write each mini-agent prompt, skill and tool-instructions file of one repo from its plain-text Google Doc master (accepted text only). "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
@@ -228,5 +228,5 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.gdocs.plain_text_masters_export\n")
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.information_architecture.documentation.plain_text_masters_export\n")
     sys.exit(2)

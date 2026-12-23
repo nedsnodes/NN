@@ -69,7 +69,7 @@ def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
 
 def test_a_new_sha_touching_nothing_watched_doesnt_run_and_keeps_the_diff_base(paths, capsys) -> None:
     _state(paths)
-    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/gdocs/y.py\n")
+    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/information_architecture/documentation/y.py\n")
     code, out = _run(paths, fake, capsys)
     assert code == 0 and out["output_state"] == "not_due" and not fake.suite_runs
     assert json.loads(paths.state.read_text(encoding="utf-8"))[SUITE]["last_attempted_sha"] == "a" * 40

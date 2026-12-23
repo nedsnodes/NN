@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from nn.gdocs.comment_thread_sweep import comment_thread_sweep as mod
-from nn.gdocs.comment_thread_sweep.comment_thread_sweep import (
+from nn.information_architecture.documentation.comment_thread_sweep import comment_thread_sweep as mod
+from nn.information_architecture.documentation.comment_thread_sweep.comment_thread_sweep import (
     SweepConfig,
     SweepError,
     SweepNotFoundError,
@@ -936,7 +936,7 @@ def test_cli_dry_run_default_exit_codes_and_top_level_catch_preserves_closed(
 
 def test_cli_direct_inner_module_refuses_and_package_help_works(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     direct = subprocess.run(
-        [sys.executable, "-m", "nn.gdocs.comment_thread_sweep.comment_thread_sweep"],
+        [sys.executable, "-m", "nn.information_architecture.documentation.comment_thread_sweep.comment_thread_sweep"],
         check=False,
         capture_output=True,
         text=True,
@@ -944,17 +944,17 @@ def test_cli_direct_inner_module_refuses_and_package_help_works(tmp_path: Path, 
     )
     assert direct.returncode == 2
     assert direct.stdout == ""
-    assert direct.stderr == "comment_thread_sweep: Run the package instead: uv run python -m nn.gdocs.comment_thread_sweep\n"
+    assert direct.stderr == "comment_thread_sweep: Run the package instead: uv run python -m nn.information_architecture.documentation.comment_thread_sweep\n"
 
     pkg = subprocess.run(
-        [sys.executable, "-m", "nn.gdocs.comment_thread_sweep", "--help"],
+        [sys.executable, "-m", "nn.information_architecture.documentation.comment_thread_sweep", "--help"],
         check=False,
         capture_output=True,
         text=True,
         timeout=30,
     )
     assert pkg.returncode == 0
-    assert "uv run python -m nn.gdocs.comment_thread_sweep" in pkg.stdout
+    assert "uv run python -m nn.information_architecture.documentation.comment_thread_sweep" in pkg.stdout
 
     # Missing config -> exit 2 + JSON error + prefixed stderr.
     code = mod.run_comment_thread_sweep_cli(["--config", str(tmp_path / "none.json")])
