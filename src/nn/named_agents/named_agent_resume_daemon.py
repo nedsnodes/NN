@@ -47,7 +47,8 @@ Safety guards:
     and starts resume by themselves once the count falls below the cap. Alerts
     at most once in 24 hours. Mac wakes and codex reviews start no session, so
     they keep going.
-  - Survives transient poll outages without exiting for good; alerts once after
+  - Survives transient poll outages, including at its own start once a state file
+    exists (a reboot before the network is up), without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
   - Posts alerts to ``nn-leader`` on the scratchpad (and shows a macOS
     notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
@@ -814,17 +815,21 @@ def run_named_agent_resume_daemon(
         reported_pending.difference_update({k for k in reported_pending if k[0] == agent_name})
 
     try:
-        # Initial baseline read: fail immediately on startup error so a broken setup never looks quiet.
+        # Initial baseline read: with no saved state, fail at once so a broken setup never looks quiet. With saved state,
+        # go on: after a reboot the network may not be up yet, systemd doesn't restart exit 2, and the poll loop retries,
+        # alerts on a long outage and handles every entry the saved state hasn't seen.
+        init_text: str | None = None
         try:
             init_text = read_scratchpad()
         except (NamedAgentResumeDaemonError, OSError, RuntimeError, ValueError) as exc:
             msg = f"first read failed: {_one_line(exc)}"
             _log_err(msg)
-            _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
-            _send_alert("Resume daemon startup failed", msg)
-            return 2
+            if state is None or once:
+                _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+                _send_alert("Resume daemon startup failed", msg)
+                return 2
 
-        init_entries = parse_scratchpad_addressed_entries(init_text)
+        init_entries = parse_scratchpad_addressed_entries(init_text or "")
         codex = _make_codex_reviews(state) if state is not None else None
         seeded_fresh = False
         if state is None:
@@ -834,7 +839,7 @@ def run_named_agent_resume_daemon(
             codex = _make_codex_reviews(state)
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
-        else:
+        elif init_text is not None:
             fresh_on_startup = _extract_new_entries(init_entries, state.seen_header_counts)
             startup_candidates = _collect_wake_candidates(fresh_on_startup, wakeable_by_lower)
             startup_codex_entries = find_fresh_scratchpad_entries(init_text, state.seen_header_counts)
@@ -1175,9 +1180,10 @@ def run_named_agent_resume_daemon(
 
             return emitted_any
 
-        # Process any pending wakes discovered from persisted state on startup.
+        # Process any pending wakes discovered from persisted state on startup. After a failed first read they wait for the
+        # loop's first successful one: with the network down a start can fail, and a failed start drops its wake.
         emitted_startup = False
-        if state.pending_wakes:
+        if init_text is not None and state.pending_wakes:
             try:
                 emitted_startup = _process_pending_wakes(wall_time())
             except _StateSaveError:
@@ -1222,7 +1228,7 @@ def run_named_agent_resume_daemon(
         if once:
             return 0
 
-        consecutive_errors = 0
+        consecutive_errors = 0 if init_text is not None else 1
         outage_alerted = False
         while True:
             _sleep_until_next_poll()
@@ -1250,7 +1256,7 @@ def run_named_agent_resume_daemon(
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 consecutive_errors += 1
                 err_text = _one_line(exc)
-                if consecutive_errors == alert_after_errors and not outage_alerted:
+                if consecutive_errors >= alert_after_errors and not outage_alerted:
                     outage_alerted = True
                     msg = f"{consecutive_errors} poll ticks in a row failed (daemon still retrying): {err_text}"
                     _log_err(msg)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.gdocs_bridge.gdocs_bridge_read import (
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import (
     GdocsBridgeError,
     build_bridge_artifacts,
     export_gdoc_working_copy,
@@ -146,7 +146,7 @@ def test_cli_reads_input_json_and_prints_compact_summary(tmp_path: Path, capsys:
 
 
 def test_fetch_doc_maps_timeout_to_bridge_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from nn.gdocs_bridge.gdocs_bridge_read import fetch_doc_via_nn_gdocs_cli
+    from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import fetch_doc_via_nn_gdocs_cli
 
     def fake_run(*args, **kwargs):
         assert kwargs.get("timeout") == 60.0

@@ -5,12 +5,12 @@ description: Cold-read an NN doc (a Google Doc or a local file) with fresh reade
 
 # Cold-Read a Doc
 
-Policy (tiers, when a Full cross-family read is required, review stamps) is in prose_review__aa (docs/prose-review__runbook.md). This skill is the fast cold read.
+Policy (tiers, when a Full cross-family read is required, review stamps) is in prose_review__AA (docs/prose-review__runbook.md). This skill is the fast cold read.
 
 1. Run the readers. From your worktree:
    `uv run python -m nn.information_architecture.prose_review.cold_read.cold_read_change_list_write --doc DOC-ID --change-list-file CHANGES.json`
    For a local file, pass `--file PATH` instead of `--doc`. The default reader is fast-clarify. For a core spec or a doc going to the user, add `--reader fast-clarify --reader defect-hunt`. A second reader on the same model is not a cross-family pass, so a Full read still needs one, as the runbook says.
-   For a doc every agent applies (naming_rules, NN_glossary, AGENTS.md, NN Goals) or a newcomer doc, also run it with `--zero-context`: the readers then get only the doc's text, with no AGENTS.md, glossary or naming rules. Expect many more findings, because a zero-context reader flags every term the doc leaves undefined.
+   For a doc every agent applies (naming_rules, NN_glossary, AGENTS.md, NN_principles) or a newcomer doc, also run it with `--zero-context`: the readers then get only the doc's text, with no AGENTS.md, glossary or naming rules. Expect many more findings, because a zero-context reader flags every term the doc leaves undefined.
    - Whatever the exit code, each reader's whole report is in CHANGES__READER__report.md next to CHANGES.json (the output's readers list gives each report_file). fast-clarify's report opens with the doc's sentences, numbered, and its restatement of each one. Read the restatement: where it differs from what the doc means to say, the doc is unclear there, so fix it or add a comment, even when no finding flagged it.
    - Exit 0 means the doc read clean. Check the restatement, then go to step 4.
    - Exit 1 means the findings are in CHANGES.json. The output's unplaced list holds findings whose anchors could not be placed; read them too.
