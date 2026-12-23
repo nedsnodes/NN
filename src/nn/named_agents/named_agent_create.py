@@ -137,7 +137,6 @@ class NamedAgentCreateProgress:
     checkpoint_doc_id: str | None = None
     instructions_doc_id: str | None = None
     warnings: list[str] = field(default_factory=list)
-    docs_created: bool = False
 
 
 def check_named_agent_name(name: str, *, trial: bool) -> None:
@@ -320,7 +319,6 @@ def create_named_agent(
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
         state_markdown = build_named_agent_checkpoint_doc_markdown(name, cursor, now())
         progress.checkpoint_doc_id = create_doc_from_markdown(state_title, state_markdown, folder_id, paths, docs_account, run)
-        progress.docs_created = True
 
     step(f"create {state_title!r} (Status: parked)", progress.checkpoint_doc_id is None, create_checkpoint_doc)
 
@@ -331,7 +329,6 @@ def create_named_agent(
             .replace(INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id)
         )
         progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, folder_id, paths, docs_account, run)
-        progress.docs_created = True
 
     if progress.instructions_doc_id is not None and instructions_given:
         progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit that doc to change the instructions")
@@ -345,8 +342,6 @@ def create_named_agent(
     else:
         progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
 
-    if progress.docs_created or (dry_run and (progress.checkpoint_doc_id is None or progress.instructions_doc_id is None)):
-        progress.warnings.append("add rows for the new docs to NN Working Docs (the tool doesn't edit its table)")
     if not start:
         progress.skipped.append(f"start {name} (--no-start)")
         return
