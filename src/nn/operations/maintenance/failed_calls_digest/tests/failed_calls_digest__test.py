@@ -205,13 +205,13 @@ LS_SIGNATURE = "ls | exit_status | exit 2: ls: cannot access"
 
 
 class _Runner:
-    def __init__(self, returncode=0):
+    def __init__(self, returncode=0, stdout="{}"):
         self.calls = []
-        self.returncode = returncode
+        self.returncode, self.stdout = returncode, stdout
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
-        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="" if self.returncode == 0 else "Drive said no")
+        return subprocess.CompletedProcess(argv, self.returncode, stdout=self.stdout, stderr="" if self.returncode == 0 else "Drive said no")
 
 
 class _Model:
@@ -319,14 +319,25 @@ def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
     code, result = _run(paths, capsys, runner=_Runner(returncode=1))
     assert (code, result["output_state"]) == (2, "error")
     assert "Drive said no" in result["reasons"][0] and "the next run sends it" in result["reasons"][0]
-    assert not paths.known_file.exists()
     assert paths.runs_log.exists()
+    code, result = _run(paths, capsys, "--dry-run")  # the same calls again: only the unsent digest is left to send
+    assert (code, result["output_state"]) == (1, "posted")
+    assert result["entry"].startswith("From an earlier run, whose message failed:") and result["entry"].count("guessed paths") == 1
+    assert any(str(paths.unsent_file) in action for action in result["planned"]) and paths.unsent_file.exists()
     runner = _Runner()
     for days, state in ((1, "posted"), (2, "nothing_new")):  # both runs' windows are past the calls
         run_failed_calls_digest_cli([], paths=paths, now=NOW + timedelta(days=days), run=runner, job_runner=_Model())
         assert json.loads(capsys.readouterr().out)["output_state"] == state
     (message,) = runner.calls
     assert message[-1].startswith("From an earlier run, whose message failed:") and "guessed paths" in message[-1]
+
+
+def test_a_digest_that_one_recipient_got_is_not_sent_again(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    code, result = _run(paths, capsys, runner=_Runner(returncode=1, stdout='{"sent": ["maintenance_manager"]}'))
+    assert (code, result["output_state"]) == (1, "posted")
+    assert "not every recipient got the digest" in result["warnings"][-1] and "Drive said no" in result["warnings"][-1]
+    assert "ls | exit 2" in json.loads(paths.known_file.read_text()) and not paths.unsent_file.exists()
 
 
 def test_a_failed_model_still_posts_repeats_by_signature(tmp_path, capsys):

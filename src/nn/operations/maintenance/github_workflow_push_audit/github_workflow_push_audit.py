@@ -319,7 +319,10 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
 
 
 def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: datetime) -> list[str]:
-    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once a recipient has the message."""
+    """Post flags and check errors not posted within SEEN_KEEP; return their keys. Keys are saved only once a recipient has the message.
+
+    If only some recipients got it, result gets a warning.
+    """
     seen = read_seen(paths.seen_file, now)
     keyed = [(flag_key(flag), reason) for flag, reason in zip(result.get("flags", []), result["reasons"], strict=False)]
     keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(result.get("flags", [])) :]]
@@ -330,7 +333,7 @@ def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: 
         if not outcome.reached:
             raise GitHubWorkflowPushAuditError(outcome.problem)
         if outcome.problem:
-            sys.stderr.write(f"{_TOOL_NAME}: not every recipient got the new flags: {outcome.problem}\n")
+            result.setdefault("warnings", []).append(f"not every recipient got the new flags ({outcome.problem})")
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:

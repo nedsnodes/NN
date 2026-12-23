@@ -425,18 +425,20 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
         keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
         repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
     new = [r for r in repeats if r.new]
-    result.update({"output_state": "posted" if new else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log) if new else None
+    unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
+    text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+    result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}"]
-        if entry:
+        if new:
             result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
-            result["entry"] = entry
+        if unsent:
+            result["planned"].append(f"post the digest an earlier run couldn't send to {RECIPIENTS}, then delete {paths.unsent_file}")
+        if text:
+            result["entry"] = text
         return result
-    unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
-    if entry or unsent:
-        result["output_state"] = "posted"
-        text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+    if text:
         outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
         if outcome.problem and outcome.reached:
             result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
@@ -446,9 +448,10 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             result.update({"output_state": "error", "reasons": [reason]})
         else:
             paths.unsent_file.unlink(missing_ok=True)
-            stamp = now.isoformat(timespec="seconds")
-            known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
-            write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
+        # Known even if the send failed: the unsent file now holds these repeats, so a later run must not list them again.
+        stamp = now.isoformat(timespec="seconds")
+        known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
+        write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats")}

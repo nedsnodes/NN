@@ -61,12 +61,12 @@ class _GitHub:
         }
         self.reviews = {(repo, n): [_marker_review(before), _agy_review(before)] for repo, before, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
         self.timeline = {(repo, n): _dismissals(1, 2) for repo, _, _, n, _ in (NN_PUSH, GDOCS_PUSH)}
-        self.fail, self.calls, self.post_returncode = fail, [], 0
+        self.fail, self.calls, self.post_returncode, self.post_stdout = fail, [], 0, "{}"
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
         if argv[0] != "gh":
-            return subprocess.CompletedProcess(argv, self.post_returncode, stdout="{}", stderr="quota" if self.post_returncode else "")
+            return subprocess.CompletedProcess(argv, self.post_returncode, stdout=self.post_stdout, stderr="quota" if self.post_returncode else "")
         path = argv[-1]
         if self.fail and path.startswith(self.fail):
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="HTTP 502")
@@ -338,6 +338,15 @@ def test_post_new_posts_each_flag_once_and_a_failed_post_is_retried(tmp_path, ca
     github = _GitHub()
     assert _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1)) == 1
     assert [call for call in github.calls if call[0] != "gh"] == [] and _out(capsys)["posted"] == []
+
+
+def test_flags_that_one_recipient_got_are_not_posted_again_and_the_output_warns(tmp_path, capsys):
+    paths, github = _paths(tmp_path), _GitHub()
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"]}'
+    assert _run(paths, github, ["--post-new"]) == 1
+    out = _out(capsys)
+    assert len(out["posted"]) == len(json.loads(paths.seen_file.read_text())) == 4
+    assert "not every recipient got the new flags" in out["warnings"][0] and "quota" in out["warnings"][0]
 
 
 @pytest.mark.parametrize(("text", "problem"), [("[]", "is not a JSON object"), ('{"half', "is not valid JSON")])
