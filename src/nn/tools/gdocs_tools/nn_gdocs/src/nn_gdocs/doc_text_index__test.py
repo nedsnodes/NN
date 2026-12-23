@@ -1405,7 +1405,7 @@ def test_render_accepted_markdown_merges_emphasis_around_code_and_avoids_double_
     )
 
 
-def test_find_header_last_edit_range_reads_a_ruleless_index_line_only() -> None:
+def test_find_header_last_edit_range_reads_a_ruleless_parent_or_index_line_only() -> None:
     from nn_gdocs.doc_text_index import find_header_last_edit_range
 
     # An instructions doc: no rule, the Index: line carries #last-edit, the body explains the tags.
@@ -1415,7 +1415,12 @@ def test_find_header_last_edit_range_reads_a_ruleless_index_line_only() -> None:
     found = find_header_last_edit_range(_doc_from_elements([{"endIndex": 1, "sectionBreak": {}}, p1, p2, p3]))
     assert found is not None and found[1] == "2026-12-04"
 
-    # Prose first, no Index:/Owner: line: never stamped.
+    # A Parent: line, the newer word for Index:, is the same header.
+    p1, _ = _para("Parent: NN Agents Roster · #edit · #last-edit: 2026-12-04\n", 1)
+    found = find_header_last_edit_range(_doc_from_elements([p1]))
+    assert found is not None and found[1] == "2026-12-04"
+
+    # Prose first, no Parent:/Index:/Owner: line: never stamped.
     p1, idx = _para("To mark freshness write #last-edit: pending in the header.\n", 1)
     p2, _ = _para("More prose.\n", idx)
     assert find_header_last_edit_range(_doc_from_elements([p1, p2])) is None

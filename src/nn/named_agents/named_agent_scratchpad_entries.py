@@ -34,12 +34,12 @@ NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
 
 def checkpoint_doc_first_body_line(checkpoint_doc_text: str) -> str:
     """The checkpoint doc's first body line, without a bullet marker: blank lines, horizontal rules, headings and the
-    Index line are skipped. "" when there is none."""
+    line that names the doc's parent (Parent:, or Index: in older docs) are skipped. "" when there is none."""
     for line in checkpoint_doc_text.splitlines():
         if HORIZONTAL_RULE_PATTERN.match(line):
             continue
         line = BULLET_MARKER_PATTERN.sub("", line, count=1)
-        if line.strip() and not line.startswith(("Index:", "#")):
+        if line.strip() and not line.startswith(("Parent:", "Index:", "#")):
             return line
     return ""
 
