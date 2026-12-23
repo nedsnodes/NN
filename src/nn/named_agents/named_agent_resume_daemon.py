@@ -1174,9 +1174,10 @@ def run_named_agent_resume_daemon(
                     _save_resume_daemon_state(state_file, config.scratchpad_id, state)
                 msg = _one_line(exc)
                 _log_err(msg)
-                _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
-                _send_alert("Resume daemon startup error", msg)
-                return 2
+                if once or not config.keep_agents_running:  # else the loop retries: a slow tmux at boot must not leave every agent down
+                    _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+                    _send_alert("Resume daemon startup error", msg)
+                    return 2
             if not dry_run:
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
 
@@ -1214,6 +1215,7 @@ def run_named_agent_resume_daemon(
         while True:
             sleep(interval)
             now_ts = wall_time()
+            prev_pending = dict(state.pending_wakes)  # before both passes, so a wake either one removes is saved
             if config.keep_agents_running and not dry_run:  # before the read, so a scratchpad outage can't stop it
                 _queue_agents_to_keep_running()
                 try:
@@ -1231,7 +1233,6 @@ def run_named_agent_resume_daemon(
                 new_counts = Counter(e.header for e in entries)
                 counts_changed = new_counts != state.seen_header_counts
                 state.seen_header_counts = new_counts
-                prev_pending = dict(state.pending_wakes)
                 state.pending_wakes.update(new_candidates)
                 if codex is not None:  # after the counts move on, so its save stores them too
                     codex.queue_from_entries(codex_entries)

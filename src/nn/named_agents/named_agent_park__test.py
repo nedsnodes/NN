@@ -494,5 +494,10 @@ def test_an_agent_the_daemon_keeps_running_may_hand_off_but_not_park(paths, caps
     paths.config.write_text(json.dumps(config), encoding="utf-8")
     code, out, _ = _main(paths, FakeWorld(), capsys)
     assert (code, any("would start it again" in reason for reason in out["reasons"])) == ((1, True) if refused else (0, False))
-    code, _, _ = _main(paths, FakeWorld(state_line=STATE_LINE.replace("parked", "active")), capsys, "--hand-off")
+    active = STATE_LINE.replace("parked", "active")
+    if refused:  # the refusal stands alone: it neither reads Drive nor asks for "Status: parked"
+        world = FakeWorld(state_line=active)
+        _, out, _ = _main(paths, world, capsys)
+        assert len(out["reasons"]) == 1 and not any("list-folder" in call or "read" in call for call in world.calls)
+    code, _, _ = _main(paths, FakeWorld(state_line=active), capsys, "--hand-off")
     assert code == 0

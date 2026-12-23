@@ -1512,3 +1512,45 @@ def test_live_and_hourly_limits_follow_the_agent_count_unless_set(tmp_path: Path
     path.write_text(json.dumps({"scratchpad_id": "S", "agents": agents, "resume_daemon": limits}), encoding="utf-8")
     config = load_named_agent_resume_daemon_config(path)
     assert (config.max_live_sessions, config.max_starts_per_hour_total) == (live, hourly)
+
+
+def test_a_mac_wake_retried_before_the_read_is_saved_so_a_restart_does_not_repeat_it(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-a"])
+    state_file = tmp_path / "state.json"
+    config = dataclasses.replace(_keep_running_config(["agent-a"]), mac_agents=("nn-leader",))
+    init = "[2026-12-22 15:00 PST — agy] init\n"
+    entry = init + "[2026-12-22 16:00 PST — agy → nn-leader] Work.\n"
+    attempts: list[str] = []
+
+    def wake_mac(name: str) -> None:
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise mod.MacAgentWakeError("Mac unreachable", retry=True)
+
+    tmux = _FakeTmuxRunner(initial_sessions={"agent-a"})
+    _drive_daemon([init, entry, entry], config=config, paths=paths, tmux=tmux, times=[1000.0, 1030.0, 1400.0], state_file=state_file, wake_mac=wake_mac)
+    assert attempts == ["nn-leader"] * 2
+    assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
+
+
+@pytest.mark.parametrize(("keep_running", "code", "started"), [(True, 0, ["agent-a"]), (False, 2, [])])
+def test_a_tmux_failure_at_startup_stops_the_daemon_only_without_keep_agents_running(tmp_path: Path, keep_running: bool, code: int, started: list[str]) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-a"])
+    state_file = tmp_path / "state.json"
+    init = "[2026-12-22 15:00 PST — agy] init\n"
+    entry = init + "[2026-12-22 16:00 PST — agy → agent-a] Work.\n"
+    _drive_daemon([init], config=_make_config(["agent-a"]), paths=paths, tmux=_FakeTmuxRunner(), state_file=state_file)
+    tmux = _FakeTmuxRunner()
+    broken = [True]
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if broken[0]:
+            raise OSError("tmux broke")
+        return tmux(cmd, **kwargs)
+
+    def recover(_step: int, _tmux: Any) -> None:
+        broken[0] = False
+
+    config = dataclasses.replace(_make_config(["agent-a"]), keep_agents_running=keep_running)
+    rc, _, _ = _drive_daemon([entry] * 2, config=config, paths=paths, tmux=run, on_step=recover, state_file=state_file)
+    assert (rc, tmux.started_order) == (code, started)

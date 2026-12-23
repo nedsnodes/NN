@@ -192,8 +192,9 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if unpushed.stdout.strip():
         reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
     config = read_named_agent_park_config(paths)
-    if not hand_off and is_named_agent_kept_running(name, config):
-        reasons.append(f"the resume daemon keeps {name} running and would start it again; stay idle instead, or hand off with --hand-off")
+    if not hand_off and is_named_agent_kept_running(name, config):  # final, so don't also ask for a "parked" checkpoint doc
+        reason = f"the resume daemon keeps {name} running and would start it again; stay idle instead, or hand off with --hand-off"
+        return NamedAgentParkChecks(status="", cursor="", reasons=[reason])
     first_line = read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
     status_match = CHECKPOINT_DOC_STATUS_PATTERN.search(first_line)
