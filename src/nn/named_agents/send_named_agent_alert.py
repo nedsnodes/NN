@@ -1,20 +1,21 @@
 """Send an alert from plain code on ned-box (the resume daemon, the park helper) to whoever can act on it.
 
 It tries the managers in NAMED_AGENT_ALERT_RECIPIENTS in turn with send_named_agent_message and stops at the first
-whose session has the message. When none has it (none is running, say), it posts the alert on the scratchpad to nn-leader.
+whose session has the message. It skips a manager the alert is about, and one the caller's config doesn't list, so a
+test config's alerts never reach a real manager. When none has it, it posts the alert on the config's scratchpad to nn-leader.
 """
 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
 
 from nn.named_agents.send_named_agent_message import DEFAULT_MESSAGES_FOLDER, send_named_agent_message
 from nn.prompt_file__shared import PromptFileError
 
-# agent_systems_manager owns these tools; coordination_manager is for when that one is the agent in trouble.
+# agent_systems_manager owns these tools; coordination_manager is for when that one is stopped or is the agent in trouble.
 NAMED_AGENT_ALERT_RECIPIENTS = ("agent_systems_manager", "coordination_manager")
 NAMED_AGENT_ALERT_FALLBACK_RECIPIENT = "nn-leader"
 SCRATCHPAD_POST_TIMEOUT_S = 120
@@ -24,6 +25,8 @@ def send_named_agent_alert(
     sender: str,
     text: str,
     *,
+    about: Collection[str],
+    configured_agents: Collection[str],
     nn_gdocs: str,
     docs_account: str,
     scratchpad_id: str,
@@ -33,6 +36,8 @@ def send_named_agent_alert(
 ) -> bool:
     """Whether the alert was delivered. Never raises for a failed delivery: each one is logged."""
     for recipient in NAMED_AGENT_ALERT_RECIPIENTS:
+        if recipient in about or recipient not in configured_agents:
+            continue
         try:
             output = send_named_agent_message(sender, [recipient], text, messages_folder, run, datetime.now())
         except (OSError, PromptFileError) as error:

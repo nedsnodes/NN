@@ -22,7 +22,7 @@ agent's turn to end, kills tmux session NAME, waits for it to be gone, and then
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fails, alerts a manager
-(named_agent_alert_send) and, on macOS, shows a notification.
+(send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
 {"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
@@ -46,7 +46,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn.named_agents.named_agent_alert_send import send_named_agent_alert
 from nn.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
     CHECKPOINT_DOC_CURSOR_PATTERN,
     CHECKPOINT_DOC_STATUS_PATTERN,
@@ -70,6 +69,7 @@ from nn.named_agents.named_agent_start import (
     check_named_agent_start_inputs,
     start_named_agent,
 )
+from nn.named_agents.send_named_agent_alert import send_named_agent_alert
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.named_agents.named_agent_park"
@@ -299,6 +299,8 @@ def report_named_agent_park_helper_failure(
         send_named_agent_alert(
             f"{name}-park",
             text,
+            about=(name,),
+            configured_agents=config.get("agents") or {},
             nn_gdocs=str(paths.nn_gdocs),
             docs_account=docs_account,
             scratchpad_id=config["scratchpad_id"],

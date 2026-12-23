@@ -151,7 +151,7 @@ def _drive_daemon(
             read_scratchpad=fake_read,
             start=_in_process_start(paths, tmux),
             run=tmux,
-            alert=lambda title, msg: recorded_alerts.append((title, msg)) or True,
+            alert=lambda title, msg, _about: recorded_alerts.append((title, msg)) or True,
             wake_mac=wake_mac,
             interval=1.0,
             alert_after_errors=alert_after_errors,
@@ -612,13 +612,22 @@ def test_alerter_says_whether_it_was_delivered_and_notifies_macos_only_on_darwin
         return subprocess.CompletedProcess(cmd, post_exit[0], "", "")
 
     def alerter(platform: str) -> Any:
-        return make_resume_daemon_alerter("/bin/nn-gdocs", "claude", "DOC_1", run=fake_run, platform=platform, err=io.StringIO(), messages_folder=tmp_path)
+        return make_resume_daemon_alerter(
+            "/bin/nn-gdocs",
+            "claude",
+            "DOC_1",
+            ["agent_systems_manager", "coordination_manager"],
+            run=fake_run,
+            platform=platform,
+            err=io.StringIO(),
+            messages_folder=tmp_path,
+        )
 
-    assert alerter("darwin")("Resume daemon failed", "tmux crashed") is True
+    assert alerter("darwin")("Resume daemon failed", "tmux crashed", ()) is True
     assert calls == ["claude", "claude", "nn-gdocs", "osascript"]  # no manager answered, so the scratchpad got it
     calls.clear()
     post_exit[0] = 1
-    assert alerter("linux")("Resume daemon failed", "tmux crashed") is False
+    assert alerter("linux")("Resume daemon failed", "tmux crashed", ()) is False
     assert calls == ["claude", "claude", "nn-gdocs"]
 
 
@@ -1581,3 +1590,15 @@ def test_agents_that_loop_or_fail_together_share_one_alert_which_is_retried_unti
     assert len(attempts) == 2
     assert "agent-c couldn't be started" in attempts[0] and "agent-a" not in attempts[0]
     assert all(text in attempts[1] for text in ("agent-a was started 2 times", "agent-b was started 2 times", "agent-c couldn't be started"))
+
+
+def test_a_start_made_before_this_daemon_began_is_not_taken_for_a_session_that_kept_ending(tmp_path: Path) -> None:
+    paths = _make_start_paths(tmp_path, ["agent-a"])
+    state_file = tmp_path / "state.json"
+    init = "[2026-12-22 15:00 PST — agy] init\n"
+    entry = init + "[2026-12-22 16:00 PST — agy → agent-a] Work.\n"
+    _drive_daemon([init, entry], config=_make_config(["agent-a"]), paths=paths, tmux=_FakeTmuxRunner(), times=[1000.0, 1030.0], state_file=state_file)
+    tmux = _FakeTmuxRunner()  # agent-a parked, and the setting was turned on
+    alerts: list[tuple[str, str]] = []
+    _drive_daemon([entry], config=_keep_running_config(["agent-a"]), paths=paths, tmux=tmux, times=[1500.0], state_file=state_file, alerts=alerts)
+    assert tmux.started_order == ["agent-a"] and alerts == []

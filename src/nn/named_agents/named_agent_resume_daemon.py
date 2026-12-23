@@ -56,7 +56,7 @@ Safety guards:
     they keep going.
   - Survives transient poll outages without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
-  - Sends alerts to a manager through named_agent_alert_send (and shows a macOS
+  - Sends alerts to a manager through send_named_agent_alert (and shows a macOS
     notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
     and fatal errors (self-clearing cooldown/hourly-cap deferrals are logged
     only, not alerted).
@@ -83,14 +83,13 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
 from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
-from nn.named_agents.named_agent_alert_send import send_named_agent_alert
 from nn.named_agents.named_agent_resume_daemon_codex_reviews import (
     CODEX_REVIEW_RECIPIENT,
     CODEX_REVIEW_SENDER,
@@ -108,6 +107,7 @@ from nn.named_agents.named_agent_start import (
     NamedAgentStartError,
     check_named_agent_start_argument,
 )
+from nn.named_agents.send_named_agent_alert import send_named_agent_alert
 from nn.named_agents.send_named_agent_message import DEFAULT_MESSAGES_FOLDER
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
@@ -159,7 +159,7 @@ ResumeDaemonCommandRunner = Callable[..., subprocess.CompletedProcess]
 NamedAgentStarter = Callable[..., list[str]]
 NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
 ScratchpadTextReader = Callable[[], str]
-ResumeDaemonAlerter = Callable[[str, str], bool]  # (title, message) -> whether it was delivered
+ResumeDaemonAlerter = Callable[[str, str, Collection[str]], bool]  # (title, message, agents it is about) -> whether it was delivered
 # (recipient, text) -> None; raises NamedAgentResumeDaemonError when the post fails.
 ScratchpadPoster = Callable[[str, str], None]
 
@@ -426,20 +426,23 @@ def make_resume_daemon_alerter(
     nn_gdocs_bin: str,
     account: str,
     scratchpad_id: str,
+    configured_agents: Collection[str],
     *,
     run: ResumeDaemonCommandRunner = subprocess.run,
     platform: str = sys.platform,
     err: TextIO = sys.stderr,
     messages_folder: Path = DEFAULT_MESSAGES_FOLDER,
 ) -> ResumeDaemonAlerter:
-    """Create a best-effort alerter that messages a manager (named_agent_alert_send) and notifies macOS on Darwin."""
+    """Create a best-effort alerter that messages a manager (send_named_agent_alert) and notifies macOS on Darwin."""
 
-    def _alert(title: str, message: str) -> bool:
+    def _alert(title: str, message: str, about: Collection[str]) -> bool:
         clean_title = _one_line(title)
         clean_msg = _one_line(message)
         delivered = send_named_agent_alert(
             DAEMON_ALERT_SENDER,
             f"{clean_title}: {clean_msg}",
+            about=about,
+            configured_agents=configured_agents,
             nn_gdocs=nn_gdocs_bin,
             docs_account=account,
             scratchpad_id=scratchpad_id,
@@ -743,11 +746,11 @@ def run_named_agent_resume_daemon(
     def _log_err(msg: str) -> None:
         print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: {_one_line(msg)}", file=err, flush=True)
 
-    def _send_alert(title: str, msg: str) -> bool:
+    def _send_alert(title: str, msg: str, about: Collection[str] = ()) -> bool:
         if dry_run or alert is None:
             return False
         try:
-            return alert(title, msg)
+            return alert(title, msg, about)
         except Exception as exc:  # noqa: BLE001 - best-effort alerting must never crash the daemon
             _log_err(f"warning: alert callback failed: {exc}")
             return False
@@ -773,6 +776,7 @@ def run_named_agent_resume_daemon(
 
     reported_pending: set[tuple[str, str, str]] = set()
     daily_cap_alerted_at = -math.inf
+    daemon_began_at = wall_time()
     keep_running_alerted_at: dict[str, float] = {}
     keep_running_start_failed_at: dict[str, float] = {}  # spaces retries by the cooldown; failures don't use up the hourly cap
     mac_retry_at: float | None = None  # when to try the Mac again; None while no Mac outage is open
@@ -801,7 +805,7 @@ def run_named_agent_resume_daemon(
     def _send_keep_running_alert(problems: dict[str, str], now_ts: float) -> None:
         """Send one alert for all of a tick's {agent: problem}, leaving out agents already alerted about within 24 hours."""
         due = {name: text for name, text in problems.items() if now_ts - keep_running_alerted_at.get(name, -math.inf) >= _ONE_DAY_S}
-        if due and _send_alert(f"Resume daemon can't keep {', '.join(due)} running", " ".join(due.values()) + " Still retrying, within the caps."):
+        if due and _send_alert(f"Resume daemon can't keep {', '.join(due)} running", " ".join(due.values()) + " Still retrying, within the caps.", due):
             keep_running_alerted_at.update(dict.fromkeys(due, now_ts))
 
     def _clear_reported(agent_name: str) -> None:
@@ -1105,7 +1109,7 @@ def run_named_agent_resume_daemon(
                         keep_running_start_failed_at[agent_name] = now_ts
                         keep_running_problems[agent_name] = f"{agent_name} couldn't be started: {err_msg}."
                     else:
-                        _send_alert(f"Resume daemon failed to wake {agent_name}", err_msg)
+                        _send_alert(f"Resume daemon failed to wake {agent_name}", err_msg, (agent_name,))
                     emitted_any = True
                     continue
 
@@ -1115,7 +1119,8 @@ def run_named_agent_resume_daemon(
                 if not dry_run:
                     state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
                     state.global_wake_timestamps.append(now_ts)
-                    starts = len(state.wake_timestamps[agent_name])  # in the last hour: pruned above
+                    # In the last hour (pruned above), and only by this daemon: before the switch was on, agents still parked.
+                    starts = sum(ts >= daemon_began_at for ts in state.wake_timestamps[agent_name])
                     if config.keep_agents_running and starts > 1:  # nobody parks then, so its session ended by itself
                         keep_running_problems[agent_name] = f"{agent_name} was started {starts} times in the last hour because its session kept ending."
                 _emit(
@@ -1331,7 +1336,7 @@ def run_named_agent_resume_daemon_cli(
         config = load_named_agent_resume_daemon_config(args.config, account_override=args.account)
         nn_gdocs_bin = resolve_resume_daemon_nn_gdocs_bin(args.nn_gdocs_bin)
         reader = make_scratchpad_reader(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run)
-        alerter = make_resume_daemon_alerter(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run, err=err)
+        alerter = make_resume_daemon_alerter(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, config.agents, run=run, err=err)
         codex_poster = make_scratchpad_poster(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, sender=CODEX_REVIEW_SENDER, run=run)
         effective_state_file = None if args.no_state_file else args.state_file
         return run_named_agent_resume_daemon(

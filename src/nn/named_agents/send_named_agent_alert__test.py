@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from nn.named_agents.named_agent_alert_send import send_named_agent_alert
+from nn.named_agents.send_named_agent_alert import send_named_agent_alert
 
 
 class FakeRun:
@@ -42,10 +42,22 @@ class FakeRun:
         return [read_prompt_file(RECIPIENT_PROMPT_FILE, sender="daemon", file=path[: path.index(".md") + 3])]
 
 
-def _send(run: FakeRun, tmp_path: Path) -> tuple[bool, list[str]]:
+MANAGERS = ("agent_systems_manager", "coordination_manager")
+
+
+def _send(run: FakeRun, tmp_path: Path, *, about: tuple[str, ...] = (), configured: tuple[str, ...] = MANAGERS) -> tuple[bool, list[str]]:
     log: list[str] = []
     delivered = send_named_agent_alert(
-        "daemon", "tmux broke", nn_gdocs="nn-gdocs", docs_account="claude", scratchpad_id="S", log=log.append, run=run, messages_folder=tmp_path
+        "daemon",
+        "tmux broke",
+        about=about,
+        configured_agents=configured,
+        nn_gdocs="nn-gdocs",
+        docs_account="claude",
+        scratchpad_id="S",
+        log=log.append,
+        run=run,
+        messages_folder=tmp_path,
     )
     return delivered, log
 
@@ -63,6 +75,13 @@ def test_the_first_running_manager_gets_the_alert_and_the_scratchpad_only_when_n
     delivered, log = _send(run, tmp_path)
     assert delivered and run.tried == tried and len(log) == len(tried) - 1
     assert all(file.read_text(encoding="utf-8") == "tmux broke\n" for file in tmp_path.iterdir())
+
+
+def test_an_alert_skips_the_agent_it_is_about_and_managers_the_config_does_not_list(tmp_path: Path) -> None:
+    run = FakeRun(set(MANAGERS))
+    assert _send(run, tmp_path, about=("agent_systems_manager",))[0] and run.tried == ["coordination_manager"]
+    run = FakeRun(set(MANAGERS))  # a test config, which lists only its trial agent
+    assert _send(run, tmp_path, configured=("nn-lifecycle-trial",))[0] and run.tried == ["scratchpad:nn-leader"]
 
 
 @pytest.mark.parametrize("run", [FakeRun(set(), post_exit=1), FakeRun(set(), broken="nn-gdocs")])
