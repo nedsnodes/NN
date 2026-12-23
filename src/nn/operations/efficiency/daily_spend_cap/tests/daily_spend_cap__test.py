@@ -195,7 +195,7 @@ BAD_LINES = {
     "no job": '{"timestamp": 1, "cost_usd": "1"}\n',
     "no timestamp": '{"job": "batch", "cost_usd": "1"}\n',
     "no cost": '{"job": "batch", "timestamp": 1}\n',
-    "timestamp is text": line(timestamp="nan"),
+    "timestamp is not a number": line(timestamp="nan"),
     "cost is negative": line(cost_usd="-1"),
     "cost is not finite": line(cost_usd="NaN"),
     "job is a number": line(job=5),

@@ -495,7 +495,7 @@ def test_window_overrides_reach_the_record(tmp_path, log):
 # B12: prereq_sha256
 
 
-def test_prereq_hash_follows_content_and_order(tmp_path, log):
+def test_prereq_hash_repeats_and_changes_with_content(tmp_path, log):
     first, second = tmp_path / "a.md", tmp_path / "b.md"
     first.write_text("one", encoding="utf-8")
     second.write_text("two", encoding="utf-8")
