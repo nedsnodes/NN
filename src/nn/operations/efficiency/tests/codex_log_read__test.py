@@ -137,7 +137,7 @@ FIELDS = {
 
 
 @pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
-@pytest.mark.parametrize("name", list(FIELDS))
+@pytest.mark.parametrize("name", [name for name in FIELDS if name != "reasoning_output_tokens"])
 def test_spending_before_is_0_when_the_first_total_leaves_out_a_number(read, name, null):
     others = usage(0 if name == "input_tokens" else 100)
     first_total = others | {name: None}
@@ -146,6 +146,19 @@ def test_spending_before_is_0_when_the_first_total_leaves_out_a_number(read, nam
     first = count("10:00:05", others | {name: 4}, first_total)
     last = count("10:00:06", others | {name: 6}, others | {name: 10})
     assert getattr(read([first, last]).tokens, FIELDS[name]) == 10
+
+
+@pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
+@pytest.mark.parametrize("last_total", [10, 110], ids=["new session", "resumed session"])
+def test_reasoning_is_none_when_the_first_total_has_none(read, last_total, null):
+    # The resumed session had spent 100 reasoning tokens before, which its first total doesn't show.
+    first_total = usage(100, out=10) | {"reasoning_output_tokens": None}
+    if not null:
+        del first_total["reasoning_output_tokens"]
+    first = count("10:00:05", usage(100, out=10, reasoning=4), first_total)
+    last = count("10:00:06", usage(100, out=10, reasoning=6), usage(200, out=20, reasoning=last_total))
+    tokens = read([first, last]).tokens
+    assert (tokens.reasoning, tokens.output) == (None, 20)
 
 
 # Before its first counted response, this session had spent 100 input tokens and 18 of each other kind.
