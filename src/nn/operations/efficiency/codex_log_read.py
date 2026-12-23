@@ -8,10 +8,12 @@ uncached input = input_tokens - cached_input_tokens - cache_write_input_tokens.
 
 Context filled after a response is that response's input_tokens. Tokens spent
 are the last total_token_usage minus the first event's starting point, so a
-resumed session counts only what this file recorded. Several token_count
-events can repeat one response's usage; context uses them as they come (repeats
-don't change start, end or peak) and calls counts token_usage_record entries,
-one per response. A compaction is a record of type compacted.
+resumed session counts only what this file recorded. A total below the one
+before it, or below the starting point plus its own response, is an error.
+Several token_count events can repeat one response's usage; context uses them
+as they come (repeats don't change start, end or peak) and calls counts
+token_usage_record entries, one per response. A compaction is a record of type
+compacted.
 """
 
 from __future__ import annotations
@@ -76,8 +78,12 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             if before is None:
                 before = {name: total[name] - last[name] for name in _COUNTERS}  # the total includes this response
             for name in _COUNTERS:
-                if total[name] < max(before[name], last[name]) and (name != _REASONING or has_reasoning):
-                    raise HarnessLogError(f"{path}:{number}: total {name} is below its own response, or what was spent before the first one")
+                own_floor = max(before[name], 0) + last[name]  # before is negative if the first total is below its response
+                previous = last_total[name] if last_total else 0
+                if total[name] < max(own_floor, previous) and (name != _REASONING or has_reasoning):
+                    raise HarnessLogError(
+                        f"{path}:{number}: total {name} is below the previous total, or what was spent before the first response plus this one"
+                    )
             last_total = total
             filled.append(last["input_tokens"])
             window = info.get("model_context_window") or window
