@@ -1,0 +1,17 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - run: uv run --frozen pytest
+        working-directory: src/nn/tools/gdocs_tools/nn_gdocs
+      - run: uv run python -m nn.information_architecture.documentation.docs_export --verify-gate

@@ -35,10 +35,10 @@ Shared Python **CLI + MCP server** for Google Docs collaboration across **Antigr
 
 ## 2. Install & Authenticate Each Agent Once
 
-If this repo sits on a shared network volume (e.g., SMB between macOS and Linux), keep the Python virtualenv on local disk via `UV_PROJECT_ENVIRONMENT` so OS-specific wheels never collide and MCP startup stays instant:
+If your NN checkout sits on a shared network volume (e.g., SMB between macOS and Linux), keep the Python virtualenv on local disk via `UV_PROJECT_ENVIRONMENT` so OS-specific wheels never collide and MCP startup stays instant:
 
 ```bash
-cd /path/to/nn-gdocs
+cd ~/NN/src/nn/tools/gdocs_tools/nn_gdocs
 export UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv"
 uv sync
 
@@ -56,7 +56,7 @@ uv sync
 The installed `nn-gdocs` and `nn-gdocs-mcp` commands are small scripts that import a fixed module path. After pulling a change that renames modules, both fail with `ModuleNotFoundError` until the package is reinstalled. Running MCP servers keep working until they restart, so the failure can show up later and look unrelated. On every machine with a venv:
 
 ```bash
-cd /path/to/nn-gdocs
+cd ~/NN/src/nn/tools/gdocs_tools/nn_gdocs
 UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync --reinstall-package nn-gdocs
 "$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs" auth status
 ```
