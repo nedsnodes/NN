@@ -177,6 +177,43 @@ def test_claude_forks_share_a_base_session_whose_tokens_and_cost_are_left_out(pr
         assert "THE PROMPT" in fork["stdin"]
 
 
+def option(argv, name):
+    """The values that follow an option, or None when it is absent."""
+    if name not in argv:
+        return None
+    values = []
+    for word in argv[argv.index(name) + 1 :]:
+        if word.startswith("--"):
+            break
+        values += word.split(",")
+    return values
+
+
+def check_claude_arguments(argv, allowed_tools):
+    assert option(argv, "--model") == [MODELS["claude-code"]]
+    assert argv[argv.index("--tools") + 1] == ""
+    assert "--no-session-persistence" not in argv and "--dangerously-skip-permissions" not in argv
+    assert ("--strict-mcp-config" in argv) == (allowed_tools is None)
+    if allowed_tools is None:
+        assert "--allowedTools" not in argv
+    else:
+        assert sorted(option(argv, "--allowedTools")) == sorted(allowed_tools)
+        assert option(argv, "--permission-mode") == ["dontAsk"]
+
+
+@pytest.mark.parametrize("warm_mode", ["stateless", "system_prompt", "fork"])
+@pytest.mark.parametrize("tool_mode, allowed", [("none", None), ("read_only_mcp", ["mcp__docs__read", "mcp__docs__list"])])
+def test_claude_gets_only_the_tools_its_mode_allows_and_keeps_its_log(program, benchmark, warm_mode, tool_mode, allowed):
+    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
+    tools = {"allowed_mcp_tools": ["docs/read", "docs/list"]} if allowed else {}
+    benchmark("claude-code", prefix_text="x", warm_mode=warm_mode, tool_mode=tool_mode, **tools)
+    *base, run = [call["argv"] for call in calls()]
+    assert len(base) == (1 if warm_mode == "fork" else 0)
+    for argv in base:
+        check_claude_arguments(argv, None)
+    check_claude_arguments(run, allowed)
+
+
 def test_claude_fork_with_the_base_session_id_is_an_error(program, benchmark):
     program("claude", [reply(claude_answer("base")), reply(claude_answer("base"))])
     (record,) = benchmark("claude-code", prefix_text="x", warm_mode="fork")
