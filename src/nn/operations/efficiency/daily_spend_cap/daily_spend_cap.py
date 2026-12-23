@@ -2,7 +2,7 @@
 
 Not a budget (the user, 2026-12-10: cost is irrelevant until NN runs at full scale). The default cap sits well above any
 job's normal daily spend, so only a loop that runs far more often than planned reaches it. On exit 1 the caller skips the
-run and alerts nn-leader on the scratchpad.
+run and alerts agent_systems_manager, which passes on what nn-leader must see.
 """
 
 from __future__ import annotations
@@ -83,8 +83,8 @@ def reserve_daily_spend(
             result["output_state"] = "over_cap"
             result["reasons"].append(
                 f"Job {job} would spend USD {total} in 24 hours, exceeding the USD {cap_usd} cap, which suggests a runaway loop. "
-                "Skip this run and tell nn-leader: nn-gdocs --account YOUR-ACCOUNT entry-post SCRATCHPAD-ID --from YOUR-NAME "
-                f'--to nn-leader "daily_spend_cap refused {job}: ..." (SCRATCHPAD-ID is scratchpad_id in ~/.config/nn-agents/nn-agents.json)'
+                "Skip this run and tell agent_systems_manager: uv run --project ~/NN python -m nn.named_agents.send_named_agent_message "
+                f'--from YOUR-NAME --to agent_systems_manager "daily_spend_cap refused {job}: ..."'
             )
             return result
 
@@ -105,7 +105,7 @@ class _SpendArgumentParser(argparse.ArgumentParser):
 def run_daily_spend_cap_cli(argv: list[str] | None = None, *, ledger_dir: Path | None = None) -> int:
     parser = _SpendArgumentParser(
         prog=_COMMAND,
-        description="Runaway-loop guard: record a job's run cost. Exit 0 if recorded, 1 if it would pass the cap (skip the run and alert nn-leader), 2 on error.",
+        description="Runaway-loop guard: record a job's run cost. Exit 0 if recorded, 1 if it would pass the cap (skip the run and alert agent_systems_manager), 2 on error.",
     )
     parser.add_argument("job", help="job name used to track spending")
     parser.add_argument("cost_usd", help="estimated cost of this run in USD")
