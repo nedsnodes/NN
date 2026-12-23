@@ -341,7 +341,7 @@ class _SubprocessExecutor:
 
     base_dir: Path | None = None
     _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
-    _base_costs: dict[str, float] = field(default_factory=dict)  # by claude base session ID
+    _base_costs: dict[str, float | None] = field(default_factory=dict)  # by claude base session ID
 
     def __call__(
         self,
@@ -407,7 +407,7 @@ class _SubprocessExecutor:
                     if base_out.status != "ok" or not base_out.session_id:
                         return base_out
                     self._base_sessions[key] = base_out.session_id
-                    self._base_costs[base_out.session_id] = base_out.cost_usd or 0.0
+                    self._base_costs[base_out.session_id] = base_out.cost_usd
                 parent_sid = self._base_sessions[key]
                 cmd.extend(["--resume", parent_sid, "--fork-session"])
             else:
@@ -464,14 +464,17 @@ class _SubprocessExecutor:
             )
         log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
         fallback: HarnessLogReading | None = None
-        turns = payload.get("num_turns", 1)
+        turns = payload.get("num_turns")
         if log_path is None and turns == 1 and turns is not True and payload.get("usage"):
             # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
             fallback = _claude_printed_usage(payload["usage"], variant.model, started_at, wall_s)
         cost = _claude_cost(payload)
-        base_cost = self._base_costs.get(parent_sid or "", 0.0)
-        if cost is not None and cost >= base_cost:
-            cost -= base_cost  # claude's cost for a fork includes its base session's
+        if parent_sid is not None and cost is not None:  # claude's cost for a fork includes its base session's
+            base_cost = self._base_costs[parent_sid]
+            if base_cost is None:
+                cost = None
+            elif cost >= base_cost:
+                cost -= base_cost
         return ExecutionOutcome(
             status="error" if error else "ok",
             error=error,
@@ -655,7 +658,9 @@ def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: fl
     """A reading of a one-call run from the usage claude printed; None if that usage isn't valid."""
     if not isinstance(usage, dict):
         return None
-    details = usage.get("output_tokens_details") or {}
+    details = usage.get("output_tokens_details")
+    if details is None:
+        details = {}
     if not isinstance(details, dict):
         return None
     try:

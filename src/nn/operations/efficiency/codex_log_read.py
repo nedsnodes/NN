@@ -35,8 +35,7 @@ _COUNTERS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", 
 def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     timestamps: list[str] = []
     filled: list[int] = []
-    first_total: dict | None = None
-    first_last: dict | None = None
+    before: dict | None = None  # what the session had spent before its first counted response
     last_total: dict | None = None
     has_reasoning = False
     window: int | None = None
@@ -65,21 +64,20 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
                 raise HarnessLogError(f"{path}:{number}: token_count without last_token_usage and total_token_usage")
             has_reasoning = total.get("reasoning_output_tokens") is not None
             last, total = ({name: log_count(usage, name, f"{path}:{number}") for name in _COUNTERS} for usage in (last, total))
-            if first_total is None:
-                first_total, first_last = total, last
+            if before is None:
+                # The total includes this response. A total can leave out a number that its response reports, hence the 0.
+                before = {name: max(total[name] - last[name], 0) for name in _COUNTERS}
+            for name in _COUNTERS:
+                if total[name] < before[name] and (name != "reasoning_output_tokens" or has_reasoning):
+                    raise HarnessLogError(f"{path}:{number}: total {name} is below what the session had before its first counted response")
             last_total = total
             filled.append(last["input_tokens"])
             window = info.get("model_context_window") or window
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
-    if last_total is None or first_total is None or first_last is None:
+    if last_total is None or before is None:
         raise HarnessLogError(f"{path}: no token_count events")
-    # The first event's total already includes its own response, so start from just before it: never below 0, because
-    # a total can leave out a number that its response reports.
-    spent = {name: last_total[name] - max(first_total[name] - first_last[name], 0) for name in _COUNTERS}
-    for name, value in spent.items():
-        if value < 0 and (name != "reasoning_output_tokens" or has_reasoning):
-            raise HarnessLogError(f"{path}: total {name} fell below what the session had before its first counted response")
+    spent = {name: last_total[name] - before[name] for name in _COUNTERS}
     cached, written = spent["cached_input_tokens"], spent["cache_write_input_tokens"]
     return HarnessLogReading(
         harness="codex",
