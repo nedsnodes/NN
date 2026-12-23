@@ -220,6 +220,18 @@ def test_inside_tmux_falls_back_to_the_plain_prompt_when_the_preload_crashes(pat
     assert calls[0][1] == build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
 
 
+def test_a_resumed_session_still_learns_that_it_crashed_when_the_preload_crashes(paths, monkeypatch):
+    def crash(*_args, **_options):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_start_context.build_named_agent_start_context", crash)
+    calls = []
+    session = SessionPlan(CRASHED_ID, is_resume=True)
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun(), session=session)
+    prompt = calls[0][1][-1]
+    assert "named_agent_start restarted it" in prompt and "Not preloaded." in prompt and "Start up as" not in prompt
+
+
 EXIT_CODE_FOR_OUTPUT_STATE = {"started": 0, "already_running": 1, "error": 2}
 
 
@@ -695,7 +707,7 @@ def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):
 @pytest.mark.parametrize(
     ("arguments", "flag", "in_prompt"),
     [
-        (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start resumed it"),
+        (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start restarted it"),
         (["--session-id", CRASHED_ID, "--crashed-transcript", "/t/old.jsonl"], f"--session-id={CRASHED_ID}", "/t/old.jsonl"),
         (["--session-id", CRASHED_ID], f"--session-id={CRASHED_ID}", "Start up as nn-trial."),
     ],

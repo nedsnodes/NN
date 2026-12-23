@@ -40,7 +40,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
-from nn.prompt_file__shared import read_prompt_file
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
 NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES = 24_000
@@ -277,10 +277,21 @@ def build_named_agent_start_context(
     )
 
 
+def build_named_agent_resumed_prompt_or_none(provenance: str) -> str | None:
+    try:
+        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M PST"))
+    except PromptFileError:
+        return None
+    return add_scratchpad_entries([resumed], None, "Not preloaded. Read the scratchpad from your handoff doc's cursor yourself.", provenance)
+
+
 def build_named_agent_start_context_or_none(name: str, account: str, **options) -> str | None:
-    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt."""
+    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt.
+
+    A resumed session falls back to the resume prompt with no entries, so it still learns that it crashed.
+    """
     try:
         return build_named_agent_start_context(name, account, **options)
     except Exception as error:  # noqa: BLE001 - a preload must never stop an agent from starting
         print(f"named_agent_start: start-up context not preloaded: {type(error).__name__}: {error}", file=sys.stderr)
-        return None
+        return build_named_agent_resumed_prompt_or_none(options["provenance"]) if options.get("is_resume") else None
