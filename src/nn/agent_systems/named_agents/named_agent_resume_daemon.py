@@ -50,8 +50,8 @@ Safety guards:
   - Survives transient poll outages, including at its own start once a state file
     exists (a reboot before the network is up), without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
-  - Posts alerts to ``nn-leader`` on the scratchpad (and shows a macOS
-    notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
+  - Sends alerts to a manager in a background process (send_named_agent_alert; and
+    shows a macOS notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
     and fatal errors (self-clearing cooldown/hourly-cap deferrals are logged
     only, not alerted).
   - Persists seen entry headers, pending wakes, and wake timestamps atomically
@@ -103,12 +103,12 @@ from nn.agent_systems.named_agents.named_agent_start import (
     check_named_agent_start_argument,
 )
 from nn.agent_systems.named_agents.named_agent_wake_requests import WakeRequest, open_wake_requests_folder, read_wake_requests, refuse_wake_request
+from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, start_named_agent_alert
 from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
 NAMED_AGENT_RESUME_DAEMON_MODULE = "nn.agent_systems.named_agents.named_agent_resume_daemon"
 DAEMON_ALERT_SENDER = "named-agent-resume-daemon"
-DEFAULT_ALERT_RECIPIENT = "nn-leader"
 DEFAULT_NN_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_RESUME_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json"
 
@@ -419,43 +419,21 @@ def make_scratchpad_reader(
 
 
 def make_resume_daemon_alerter(
-    nn_gdocs_bin: str,
-    account: str,
-    scratchpad_id: str,
+    route: AlertRoute,
     *,
-    recipient: str = DEFAULT_ALERT_RECIPIENT,
     run: ResumeDaemonCommandRunner = subprocess.run,
     platform: str = sys.platform,
     err: TextIO = sys.stderr,
 ) -> ResumeDaemonAlerter:
-    """Create a best-effort alerter that posts to ``nn-leader`` and notifies macOS on Darwin."""
+    """Create a best-effort alerter that starts an alert to a manager in the background and notifies macOS on Darwin."""
+
+    def _log(line: str) -> None:
+        print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: alert: {_one_line(line)}", file=err, flush=True)
 
     def _alert(title: str, message: str) -> None:
         clean_title = _one_line(title)
         clean_msg = _one_line(message)
-        post_cmd = [
-            nn_gdocs_bin,
-            "--account",
-            account,
-            "entry-post",
-            scratchpad_id,
-            "--from",
-            DAEMON_ALERT_SENDER,
-            "--to",
-            recipient,
-            f"{clean_title}: {clean_msg}",
-        ]
-        try:
-            proc = run(post_cmd, capture_output=True, text=True, check=False, timeout=_ALERT_TIMEOUT_S)
-            if proc.returncode != 0:
-                detail = _one_line(proc.stderr or proc.stdout or f"exit {proc.returncode}")
-                print(
-                    f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post failed ({proc.returncode}): {detail[:200]}",
-                    file=err,
-                    flush=True,
-                )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: scratchpad alert post error: {_one_line(exc)}", file=err, flush=True)
+        start_named_agent_alert(DAEMON_ALERT_SENDER, f"{clean_title}: {clean_msg}", route, _log, run=run)
 
         if platform == "darwin":
             notify_cmd = [
@@ -1335,7 +1313,7 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
         "--alert-after-errors",
         type=int,
         default=DEFAULT_ALERT_AFTER_ERRORS,
-        help=f"Alert nn-leader once after this many consecutive failed poll ticks while continuing to retry (default: {DEFAULT_ALERT_AFTER_ERRORS}).",
+        help=f"Alert a manager once after this many consecutive failed poll ticks while continuing to retry (default: {DEFAULT_ALERT_AFTER_ERRORS}).",
     )
     parser.add_argument("--once", action="store_true", help="Run one check pass and exit 0.")
     parser.add_argument(
@@ -1358,7 +1336,7 @@ def run_named_agent_resume_daemon_cli(
         config = load_named_agent_resume_daemon_config(args.config, account_override=args.account)
         nn_gdocs_bin = resolve_resume_daemon_nn_gdocs_bin(args.nn_gdocs_bin)
         reader = make_scratchpad_reader(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run)
-        alerter = make_resume_daemon_alerter(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run, err=err)
+        alerter = make_resume_daemon_alerter(AlertRoute(args.config, config.scratchpad_id, nn_gdocs_bin, config.nn_gdocs_account), run=run, err=err)
         codex_poster = make_scratchpad_poster(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, sender=CODEX_REVIEW_SENDER, run=run)
         effective_state_file = None if args.no_state_file else args.state_file
         return run_named_agent_resume_daemon(

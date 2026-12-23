@@ -21,8 +21,8 @@ reports a failed park), kills tmux session NAME, waits for it to be gone, and th
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
-The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if the restart fails, posts an entry
-addressed to nn-leader and, on macOS, shows a notification.
+The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
+(send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
 {"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
@@ -70,6 +70,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     check_named_agent_start_inputs,
     start_named_agent,
 )
+from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, AlertRoute, start_named_agent_alert
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
@@ -321,13 +322,19 @@ def report_named_agent_park_helper_failure(
     text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. {what_to_do}"
     try:
         config = read_named_agent_park_config(paths)
-        run(
-            [str(paths.nn_gdocs), "--account", docs_account, "entry-post", config["scratchpad_id"], "--from", f"{name}-park", "--to", "nn-leader", text],
-            capture_output=True,
-            timeout=120,
+    except NamedAgentParkError as error:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not send the alert: {error}")
+    else:
+        route = AlertRoute(paths.config, config["scratchpad_id"], str(paths.nn_gdocs), docs_account)
+        start_named_agent_alert(
+            f"{name}-park",
+            text,
+            route,
+            lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"),
+            about=name,
+            run=run,
+            log_file=paths.state_folder / ALERTS_LOG_NAME,
         )
-    except (NamedAgentParkError, OSError, subprocess.TimeoutExpired) as error:
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not post the alert: {error}")
     if platform == "darwin":
         notification = f"{name} park/hand-off failed; see {paths.log(name)}"
         script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"
@@ -401,7 +408,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 return run_named_agent_park_helper(
                     helper.name, helper.account, hand_off=helper.hand_off, cursor=helper.cursor, docs_account=helper.docs_account, paths=paths, run=run, log=log
                 )
-            except Exception as error:  # noqa: BLE001 - the helper runs detached, so every failure must reach the log and nn-leader
+            except Exception as error:  # noqa: BLE001 - the helper runs detached, so every failure must reach the log and a manager
                 return report_named_agent_park_helper_failure(helper.name, f"unexpected {type(error).__name__}: {error}", paths, helper.docs_account, run, log)
     args = build_named_agent_park_parser().parse_args(arguments)
     paths = with_config(paths, args.config)

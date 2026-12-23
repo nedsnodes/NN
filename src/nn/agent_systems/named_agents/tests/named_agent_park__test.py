@@ -14,6 +14,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     run_named_agent_park_helper,
 )
 
+ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 STATE_LINE = f"Last updated: 2026-12-08 16:00 PST · Status: parked · Last scratchpad entry handled: {CURSOR}"
 SCRATCHPAD = f"""Intro
@@ -69,7 +70,7 @@ class FakeWorld:
         if "read" in cmd:
             text = self.scratchpad if cmd[-1] == "SCRATCH" else f"{self.bullet}Index: header\n\n{self.bullet}{self.state_line}\n## 0. First Actions"
             return ok(json.dumps({"text": text}))
-        if "entry-post" in cmd or cmd[0] == "osascript":
+        if ALERT_MODULE in cmd or cmd[0] == "osascript":
             return ok("{}")
         raise AssertionError(f"unexpected command {cmd}")
 
@@ -210,7 +211,7 @@ def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_repo
     world = FakeWorld()
     code, lines = _helper(paths, world, hand_off=False)
     assert code == 2 and world.session and any("was still working 1800s after it asked to park" in line for line in lines)
-    (alert,) = [call[-1] for call in world.calls if "entry-post" in call]
+    (alert,) = [call[-1] for call in world.calls if ALERT_MODULE in call]
     assert "run named_agent_park again" in alert and "start it by hand" not in alert
 
 
@@ -236,8 +237,9 @@ def test_helper_hand_off_restarts_and_reports_failure(paths) -> None:
     world = FakeWorld(start_fails=True)
     code, lines = _helper(paths, world, hand_off=True)
     assert code == 2 and any("FAILED: restart for hand-off failed" in line for line in lines)
-    post = next(c for c in world.calls if "entry-post" in c)
-    assert post[post.index("--to") + 1] == "nn-leader" and post[post.index("--from") + 1] == "trial-park"
+    alert = next(c for c in world.calls if ALERT_MODULE in c)
+    assert "--about=trial" in alert and alert[alert.index("--from") + 1] == "trial-park"
+    assert alert[alert.index("--detach") + 1] == str(paths.state_folder / "named-agent-alerts.log")
 
 
 def test_helper_reports_session_that_wont_die(paths) -> None:
@@ -347,7 +349,7 @@ def test_failure_report_notifies_only_on_macos(paths, platform, notified) -> Non
     lines: list[str] = []
     assert report_named_agent_park_helper_failure("trial", 'it "broke"', paths, "claude", world, lines.append, platform=platform) == 2
     osascript = [c for c in world.calls if c[0] == "osascript"]
-    assert bool(osascript) is notified and any("entry-post" in c for c in world.calls)
+    assert bool(osascript) is notified and any(ALERT_MODULE in c for c in world.calls)
     if notified:
         assert osascript[0][3] == f"trial park/hand-off failed; see {paths.log('trial')}"
 
@@ -374,7 +376,7 @@ def test_helper_entry_point_reports_unexpected_errors(paths, monkeypatch) -> Non
     world = FakeWorld()
     code = main(["--inside-helper", "trial", "mac-claude", "--cursor", CURSOR, "--docs-account", "claude"], paths=paths, run=world)
     assert code == 2 and "unexpected RuntimeError: tmux went away" in paths.log("trial").read_text(encoding="utf-8")
-    assert any("entry-post" in c for c in world.calls)
+    assert any(ALERT_MODULE in c for c in world.calls)
 
 
 def test_helper_restart_finding_agent_already_running_is_not_a_failure(paths) -> None:
@@ -391,7 +393,7 @@ def test_helper_restart_finding_agent_already_running_is_not_a_failure(paths) ->
         return original(cmd, **kw)
 
     code, lines = _helper(paths, run, hand_off=True)
-    assert code == 0 and "already running" in lines[-1] and not any("entry-post" in c for c in world.calls)
+    assert code == 0 and "already running" in lines[-1] and not any(ALERT_MODULE in c for c in world.calls)
 
 
 def _test_config(tmp_path: Path) -> Path:
@@ -435,8 +437,8 @@ def test_config_option_reaches_the_park_checks_and_the_helper(paths, capsys, tmp
     world.scratchpad = SCRATCHPAD  # an entry for trial lands in the 20 s before the helper ends the session
     assert main(helper_argv, paths=paths, run=run) == 2  # the late entry's restart fails, so the helper alerts
     assert any("read" in c and "TEST-SCRATCH" in c for c in world.calls)
-    post = next(c for c in world.calls if "entry-post" in c)
-    assert post[post.index("entry-post") + 1] == "TEST-SCRATCH"
+    alert = next(c for c in world.calls if ALERT_MODULE in c)
+    assert alert[alert.index("--scratchpad") + 1] == "TEST-SCRATCH" and alert[alert.index("--config") + 1] == str(test_config)
 
 
 def test_without_config_option_the_helper_gets_the_default_config(paths, capsys) -> None:
