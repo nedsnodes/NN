@@ -71,8 +71,10 @@ LIVE_TEST_NAME_SUFFIX = "-trial"
 LIVE_TEST_EXIT_CODES = {"pass": 0, "fail": 1}
 LIVE_TEST_RUN_TIMEOUT_S = 30 * 60
 LIVE_TEST_HELLO_TIMEOUT_S = 120
-# The park helper's own budget (delay, kill wait) plus one command timeout of slack (HLD §4.2).
-LIVE_TEST_SESSION_END_TIMEOUT_S = NAMED_AGENT_PARK_HELPER_DELAY_S + NAMED_AGENT_PARK_KILL_WAIT_S + NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
+# The helper waits while the session is busy, so this allows for one short turn, such as the watcher picking up the late entry.
+LIVE_TEST_LAST_TURN_S = 120
+# That turn, the park helper's own budget (delay, kill wait) and one command timeout of slack (HLD §4.2).
+LIVE_TEST_SESSION_END_TIMEOUT_S = LIVE_TEST_LAST_TURN_S + NAMED_AGENT_PARK_HELPER_DELAY_S + NAMED_AGENT_PARK_KILL_WAIT_S + NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
 # How long the agent may take to read a request entry and run named_agent_park: its watcher polls every 60 s.
 LIVE_TEST_PARK_REQUEST_TIMEOUT_S = 180
 # After a clean park, how long the driver waits to be sure nothing restarts NAME.

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.github_tokens.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
+from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 from nn.named_agents import named_agent_git_credential, named_agent_github_app
 from nn.named_agents.named_agent_git_credential import answer_git_credential, parse_git_credential_request
 from nn.named_agents.named_agent_github_app import (
@@ -51,7 +51,7 @@ def test_the_shim_mints_only_in_its_own_session_and_never_over_a_callers_token(f
     assert write_named_agent_gh_shim("agent", ROLE, str(folders["python"]), environment, folders["state"]) is True
     assert write_named_agent_gh_shim("agent", ROLE, str(folders["python"]), environment, folders["state"]) is False
     cache = folders["state"] / "agent" / "token-cache.json"
-    minted = f"mint -P -m nn.github_tokens.github_token_mint {ROLE} --cache-file {cache} -- {folders['real_gh']} pr list"
+    minted = f"mint -P -m nn.identity_and_security.github_token_mint {ROLE} --cache-file {cache} -- {folders['real_gh']} pr list"
     assert run_shim(folders, {"NN_GITHUB_APP": ROLE}) == minted
     # The merge and review tools set GH_TOKEN to their own App's token: the shim must not replace it.
     assert run_shim(folders, {"NN_GITHUB_APP": ROLE, "GH_TOKEN": "ghs_merge"}) == "real gh token=ghs_merge args=pr list"

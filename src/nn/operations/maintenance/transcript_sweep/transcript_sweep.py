@@ -101,7 +101,7 @@ _LAUNCHER_VARIABLE = re.compile(
 # a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
 # anything else, a $(...) mint that hands the token on, a key read) is a hard stop.
 _GATE_APP_READ = re.compile(
-    r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.github_tokens\.github_token_mint\s+(nn-merge|nn-review1)"
+    r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.(?:identity_and_security|github_tokens)\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
     r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*')"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"

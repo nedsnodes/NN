@@ -27,8 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
-from nn.gdocs_bridge.gdocs_bridge_write import resolve_nn_gdocs_bin
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_write import resolve_nn_gdocs_bin
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"
 _SUBPROCESS_TIMEOUT_S = 120.0

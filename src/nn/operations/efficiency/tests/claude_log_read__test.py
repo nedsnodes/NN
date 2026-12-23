@@ -1,3 +1,5 @@
+"""Tests of the claude reader in efficiency__contract section 3 (rows L1 to L4 of efficiency__test_plan)."""
+
 import json
 
 import pytest
@@ -5,125 +7,130 @@ import pytest
 from nn.operations.efficiency.claude_log_read import read_claude_log
 from nn.operations.efficiency.run_record__shared import HarnessLogError
 
-
-def assistant(msg_id, request, usage, ts, sidechain=False, model="claude-opus-5-5"):
-    return {
-        "type": "assistant",
-        "timestamp": ts,
-        "requestId": request,
-        "isSidechain": sidechain,
-        "message": {"id": msg_id, "model": model, "usage": usage},
-    }
+USER = {"type": "user", "timestamp": "2026-12-08T10:00:00Z"}
 
 
-def usage(uncached, write, read, output, thinking=None):
+def usage(uncached=0, write=0, read=0, output=0, thinking=None):
     data = {"input_tokens": uncached, "cache_creation_input_tokens": write, "cache_read_input_tokens": read, "output_tokens": output}
     if thinking is not None:
         data["output_tokens_details"] = {"thinking_tokens": thinking}
     return data
 
 
-def write_log(tmp_path, records):
-    path = tmp_path / "session.jsonl"
-    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
-    return path
+def call(name, ts, tokens, *, sidechain=False, model="claude-opus-5-5"):
+    record = {"type": "assistant", "requestId": f"req-{name}", "isSidechain": sidechain}
+    record["message"] = {"id": f"msg-{name}", "model": model, "usage": tokens}
+    return record | ({"timestamp": f"2026-12-08T{ts}Z"} if ts else {})
 
 
-def test_one_request_written_as_several_records_counts_once_using_its_last_usage(tmp_path):
-    path = write_log(
-        tmp_path,
+@pytest.fixture
+def read(tmp_path):
+    def read_records(records, **kwargs):
+        path = tmp_path / "session.jsonl"
+        path.write_text("\n\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+        reading = read_claude_log(path, **kwargs)
+        assert (reading.harness, reading.window, reading.source_log) == ("claude-code", None, str(path))
+        return reading
+
+    return read_records
+
+
+def test_records_of_one_call_count_once_and_the_last_one_wins(read):
+    reading = read(
         [
-            {"type": "user", "timestamp": "2026-12-08T10:00:00Z"},
-            assistant("m1", "r1", usage(10, 1000, 0, 5), "2026-12-08T10:00:01Z"),
-            assistant("m1", "r1", usage(10, 1000, 0, 50, thinking=20), "2026-12-08T10:00:02Z"),
-            assistant("m2", "r2", usage(2, 100, 1010, 30, thinking=5), "2026-12-08T10:00:10Z"),
-        ],
+            USER,
+            call("1", "10:00:01", usage(10, 1000, 0, 5)),
+            call("1", "10:00:02", usage(10, 1000, 0, 50, thinking=20)),
+            call("2", "10:00:10", usage(2, 100, 1010, 30, thinking=5)),
+            {"type": "user", "timestamp": "2026-12-08T10:00:30Z"},
+        ]
     )
-    reading = read_claude_log(path)
+    tokens = reading.tokens
     assert reading.calls == 2
-    assert reading.tokens.input_uncached == 12
-    assert reading.tokens.cache_write == 1100
-    assert reading.tokens.cache_read == 1010
-    assert reading.tokens.output == 80
-    assert reading.tokens.reasoning == 25
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output, tokens.reasoning) == (12, 1100, 1010, 80, 25)
     assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (1010, 1112, 1112)
-    assert reading.wall_s == 10.0
-    assert reading.started_at == "2026-12-08T10:00:00Z"
-    assert reading.window is None
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:00Z", 30.0)
 
 
-def test_subagent_requests_count_as_spent_but_not_as_context(tmp_path):
-    path = write_log(
-        tmp_path,
+def test_same_message_id_with_another_request_id_is_another_call(read):
+    second = call("1", "10:00:02", usage(5, output=1))
+    second["requestId"] = "req-other"
+    assert read([call("1", "10:00:01", usage(5, output=1)), second]).calls == 2
+
+
+def test_subagent_calls_count_only_as_tokens(read):
+    reading = read(
         [
-            assistant("m1", "r1", usage(0, 500, 0, 10), "2026-12-08T10:00:00Z"),
-            assistant("s1", "rs", usage(0, 90000, 0, 10), "2026-12-08T10:00:05Z", sidechain=True),
-            assistant("m2", "r2", usage(0, 0, 600, 10), "2026-12-08T10:00:09Z"),
-        ],
+            call("1", "10:00:00", usage(write=500)),
+            call("s", "10:00:05", usage(write=90000), sidechain=True, model="claude-haiku-5-5"),
+        ]
     )
-    reading = read_claude_log(path)
-    assert reading.calls == 2
-    assert reading.tokens.cache_write == 90500
-    assert reading.filled_peak == 600
+    assert (reading.calls, reading.tokens.cache_write, reading.filled_peak) == (1, 90500, 500)
+    assert reading.model == "claude-opus-5-5"
 
 
-def test_compactions_are_counted_and_thinking_may_be_absent(tmp_path):
-    path = write_log(
-        tmp_path,
+def test_model_is_that_of_the_last_call_and_placeholders_are_not_calls(read):
+    reading = read(
         [
-            assistant("m1", "r1", usage(0, 0, 9000, 10), "2026-12-08T10:00:00Z"),
-            {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-12-08T10:01:00Z"},
-            assistant("m2", "r2", usage(0, 2000, 0, 10), "2026-12-08T10:02:00Z"),
-        ],
+            call("1", "10:00:00", usage(100)),
+            call("2", "10:00:01", usage(200), model="claude-sonnet-5-6"),
+            call("3", "10:00:02", usage(), model="<synthetic>"),
+        ]
     )
-    reading = read_claude_log(path)
+    assert (reading.calls, reading.model, reading.filled_end) == (2, "claude-sonnet-5-6", 200)
+
+
+def test_compactions_are_counted_and_reasoning_is_none_when_not_reported(read):
+    compaction = {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-12-08T10:01:00Z"}
+    reading = read([call("1", "10:00:00", usage(read=9000)), compaction, call("2", "10:02:00", usage(write=2000))])
     assert reading.compactions == 1
     assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (9000, 2000, 9000)
     assert reading.tokens.reasoning is None
 
 
+def test_missing_usage_number_counts_as_0(read):
+    tokens = read([call("1", "10:00:00", {"input_tokens": 7})]).tokens
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (7, 0, 0, 0)
+
+
+def test_records_without_a_time_count_only_without_since(read):
+    records = [USER, call("untimed", None, usage(3)), call("1", "10:00:05", usage(5))]
+    assert read(records).tokens.input_uncached == 8
+    assert read(records, since="2026-12-08T10:00:00Z").tokens.input_uncached == 5
+
+
+@pytest.mark.parametrize("since", ["2026-12-08T10:05:00Z", "2026-12-08T02:05:00-08:00"])
+def test_since_keeps_records_at_or_after_it(read, since):
+    records = [call("base", "10:04:59", usage(1000)), call("fork", "10:05:00", usage(30)), call("next", "10:05:09", usage(40))]
+    reading = read(records, since=since)
+    assert (reading.calls, reading.tokens.input_uncached, reading.filled_start) == (2, 70, 30)
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:05:00Z", 9.0)
+
+
 @pytest.mark.parametrize(
-    "records, message",
+    "records, since",
     [
-        ([{"type": "user", "timestamp": "2026-12-08T10:00:00Z"}], "no assistant records with usage"),
-        ([assistant("s1", "rs", usage(0, 1, 0, 1), "2026-12-08T10:00:00Z", sidechain=True)], "only subagent requests"),
+        ([USER], None),
+        ([call("s", "10:00:00", usage(1), sidechain=True)], None),
+        ([call("1", None, usage(1))], None),
+        ([call("1", "10:00:00", usage(1)) | {"timestamp": "yesterday"}], None),
+        ([call("1", "10:00:00", usage(1))], "2026-12-08T11:00:00Z"),
     ],
+    ids=["no usage", "only subagents", "no times", "bad time", "nothing since"],
 )
-def test_log_without_main_session_usage_is_an_error(tmp_path, records, message):
-    with pytest.raises(HarnessLogError, match=message):
-        read_claude_log(write_log(tmp_path, records))
+def test_unusable_log_is_an_error_naming_the_file(read, records, since):
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
+        read(records, since=since)
 
 
-def test_bad_line_reports_its_line_number(tmp_path):
+@pytest.mark.parametrize("bad", ["{oops", "[]"])
+def test_line_that_is_not_an_object_is_located(tmp_path, bad):
     path = tmp_path / "session.jsonl"
-    path.write_text(json.dumps(assistant("m1", "r1", usage(0, 1, 0, 1), "2026-12-08T10:00:00Z")) + "\n{oops\n", encoding="utf-8")
-    with pytest.raises(HarnessLogError, match=r"session\.jsonl:2: not JSON"):
+    path.write_text(json.dumps(call("1", "10:00:00", usage(1))) + f"\n\n{bad}\n", encoding="utf-8")
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl\D*3"):
         read_claude_log(path)
 
 
-def test_log_without_timestamps_is_an_error(tmp_path):
-    record = assistant("m1", "r1", usage(0, 1, 0, 1), None)
-    del record["timestamp"]
-    with pytest.raises(HarnessLogError, match="no timestamps"):
-        read_claude_log(write_log(tmp_path, [record]))
-
-
-def test_since_skips_the_base_session_records_a_fork_copied(tmp_path):
-    path = write_log(
-        tmp_path,
-        [
-            assistant("base", "rb", usage(0, 13385, 0, 20), "2026-12-08T06:34:14Z"),
-            assistant("fork", "rf", usage(0, 3334, 10498, 50), "2026-12-08T06:36:13Z"),
-        ],
-    )
-    reading = read_claude_log(path, since="2026-12-08T06:36:00Z")
-    assert reading.calls == 1
-    assert reading.tokens.cache_write == 3334
-    assert reading.filled_start == 13832
-    assert reading.started_at == "2026-12-08T06:36:13Z"
-
-
-def test_since_after_every_record_is_an_error(tmp_path):
-    path = write_log(tmp_path, [assistant("m1", "r1", usage(0, 1, 0, 1), "2026-12-08T06:34:14Z")])
-    with pytest.raises(HarnessLogError, match="no timestamps at or after"):
-        read_claude_log(path, since="2026-12-08T07:00:00Z")
+def test_missing_file_is_named(tmp_path):
+    with pytest.raises(HarnessLogError, match=r"gone\.jsonl"):
+        read_claude_log(tmp_path / "gone.jsonl")

@@ -3,14 +3,13 @@
 Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
-So the file is the doc's text below the rule plus a final newline, byte for byte. Most masters write into NN; the
-nn-gdocs MCP server's instructions write into nedsnodes/nn-gdocs, so each run exports one repo's masters (--repo).
+So the file is the doc's text below the rule plus a final newline, byte for byte.
 
 Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
 renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
 
-Run it as uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export --repo REPO from the root of a worktree
-of REPO (or pass --repo-root); --project matters for nn-gdocs, whose own environment has no nn package. Modes:
+Run it as uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export from the root of an NN worktree (or pass
+--repo-root). Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
@@ -32,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
@@ -42,7 +41,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN merge SKILL.md__instructions": ".agents/skills/merge/SKILL.md",
     "NN cold-read SKILL.md__instructions": ".agents/skills/cold-read/SKILL.md",
     "NN call-agent SKILL.md__instructions": ".agents/skills/call-agent/SKILL.md",
-    "NN pull_request_mini_agent_review__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+    "NN pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "NN public_name_vetting__prompt": "src/nn/information_architecture/naming/public_name_vetting/public_name_vetting__prompt.md",
     "NN cold_read__answer_format__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__answer_format__prompt.md",
     "NN cold_read__defect_hunt__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
@@ -60,22 +59,18 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN documentation_expert__warm__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__warm__prompt.md",
     "NN documentation_expert__refresh__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__refresh__prompt.md",
     "NN documentation_expert__refresh_deleted__prompt": "src/nn/information_architecture/documentation/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
-    "NN mini_agent_start__prompt": "src/nn/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
+    "NN mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
     "NN cold_read__zero_context_pack__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
-    "NN pull_request_review__agy_brief__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__agy_brief__prompt.md",
-    "NN pull_request_mini_agent_review__opening__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
-    "NN pull_request_mini_agent_review__find__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
-    "NN pull_request_mini_agent_review__check__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
-    "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
-    "NN pull_request_review__codex_check_role__prompt": "src/nn/pull_requests/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "NN pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
+    "NN pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
+    "NN pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
+    "NN pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
+    "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
+    "NN pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "NN nn-gdocs MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
-NN_GDOCS_PLAIN_TEXT_MASTERS: dict[str, str] = {
-    "NN nn-gdocs MCP__instructions": "src/nn_gdocs/nn_gdocs_mcp__instructions.md",
-}
-# repo name -> its masters
-MASTERS_BY_REPO: dict[str, dict[str, str]] = {"NN": PLAIN_TEXT_MASTERS, "nn-gdocs": NN_GDOCS_PLAIN_TEXT_MASTERS}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -151,20 +146,17 @@ def write_atomically(path: Path, text: str) -> None:
         raise
 
 
-def export_plain_text_masters(
-    repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False, repo: str = "NN"
-) -> dict[str, Any]:
-    masters = MASTERS_BY_REPO[repo]
+def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
     try:
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"], masters)
+    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
     staged: dict[str, str] = {}
-    for title, relative in sorted(masters.items(), key=lambda item: item[1]):
+    for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
-            raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of a checkout of {repo}, or pass --repo-root")
+            raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
         try:
             read = run_nn_gdocs(paths, docs_account, ["read", ids[title]], run)
         except PlainTextMastersError as error:
@@ -206,7 +198,7 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.information_architecture.documentation.plain_text_masters_export",
         description=(
-            "Write each mini-agent prompt, skill and tool-instructions file of one repo from its plain-text Google Doc master (accepted text only). "
+            "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master (accepted text only). "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
             "2 if it could not run."
         ),
@@ -215,12 +207,11 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
     modes.add_argument("--dry-run", action="store_true", help="report what a real run would rewrite, without writing")
-    parser.add_argument("--repo", choices=sorted(MASTERS_BY_REPO), default="NN", help="which repo's masters to export (default NN)")
-    parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the checkout of that repo to write into (default: the current folder)")
+    parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the NN checkout to write into (default: the current folder)")
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     args = parser.parse_args(argv)
     try:
-        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run, args.repo)
+        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
         print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))

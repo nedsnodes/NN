@@ -27,8 +27,7 @@ AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the name
 doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
 isn't there yet is listed under "unchecked", not as a finding.
 
-It also runs plain_text_masters_export --check against ned-box's main checkouts of NN (~/NN) and nn-gdocs
-(~/Projects/nn-gdocs): each prompt, skill or tool-instructions file that differs from its plain-text master is a
+It also runs plain_text_masters_export --check against ned-box's main checkout of NN (~/NN): each prompt, skill or tool-instructions file that differs from its plain-text master is a
 plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
@@ -67,7 +66,6 @@ from pathlib import Path
 from typing import Any
 
 from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
-    NN_GDOCS_PLAIN_TEXT_MASTERS,
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
@@ -111,11 +109,11 @@ MAC_JOB_LOG = "~/.local/state/nn-agents/instructions-drift-check.log"  # nn-inst
 MACHINE_FILE_COPIES_BY_MACHINE = {NED_BOX: MACHINE_FILE_COPIES, MAC: MAC_MACHINE_FILE_COPIES}
 
 Runner = Callable[..., subprocess.CompletedProcess]
-MastersCheck = Callable[[str, Path, MastersPaths, str, Runner], dict[str, Any]]
+MastersCheck = Callable[[Path, MastersPaths, str, Runner], dict[str, Any]]
 
 
-def check_plain_text_masters(repo: str, repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner) -> dict[str, Any]:
-    return export_plain_text_masters(repo_root, paths, docs_account, run, check=True, repo=repo)
+def check_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner) -> dict[str, Any]:
+    return export_plain_text_masters(repo_root, paths, docs_account, run, check=True)
 
 
 NED_BOX_HOSTNAME = "ned-box"
@@ -158,15 +156,6 @@ class DriftPaths:
     @property
     def nn_main_checkout(self) -> Path:
         return self.home / "NN"
-
-    @property
-    def nn_gdocs_main_checkout(self) -> Path:
-        return self.home / "Projects" / "nn-gdocs"
-
-    @property
-    def main_checkouts(self) -> dict[str, Path]:
-        """Repo name (as plain_text_masters_export's --repo names it) -> ned-box's main checkout of it."""
-        return {"NN": self.nn_main_checkout, "nn-gdocs": self.nn_gdocs_main_checkout}
 
     @property
     def worktrees_folder(self) -> Path:
@@ -309,7 +298,7 @@ def _check_instructions_export_drift(
         else:
             copies = agent_copies(paths, agent, machine)
         if not any(copy.exists() for _, copy in copies):
-            if machine == NED_BOX and title not in MACHINE_FILE_COPIES | PLAIN_TEXT_MASTERS | NN_GDOCS_PLAIN_TEXT_MASTERS:
+            if machine == NED_BOX and title not in MACHINE_FILE_COPIES | PLAIN_TEXT_MASTERS:
                 unmapped.append(title)
             continue
         try:
@@ -345,16 +334,16 @@ def _check_instructions_export_drift(
     findings.extend(worktree_findings)
     unchecked.extend(worktrees_unchecked)
     errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
-    for repo, root in paths.main_checkouts.items():
-        try:
-            masters = masters_check(repo, root, MastersPaths(home=paths.home), docs_account, run)
-            digests = masters.get("master_digests", {})
-            findings.extend(
-                {"kind": "plain_text_master_drift", "machine": "ned-box", "repo": repo, "file": str(root / relative), "doc_digest": digests.get(relative, "")}
-                for relative in masters["files"]
-            )
-        except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
-            errors.append(f"plain_text_masters_export --check --repo {repo} failed, so {repo}'s plain-text master files went unchecked: {error}")
+    root = paths.nn_main_checkout
+    try:
+        masters = masters_check(root, MastersPaths(home=paths.home), docs_account, run)
+        digests = masters.get("master_digests", {})
+        findings.extend(
+            {"kind": "plain_text_master_drift", "machine": "ned-box", "file": str(root / relative), "doc_digest": digests.get(relative, "")}
+            for relative in masters["files"]
+        )
+    except PlainTextMastersError as error:  # keep every finding above; the run still ends in error
+        errors.append(f"plain_text_masters_export --check failed, so the plain-text master files went unchecked: {error}")
     return _result(findings, errors, apply, fixed, checked, unchecked, unmapped, machine)
 
 
@@ -386,7 +375,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            f"the master is newer, run 'uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export --repo {finding['repo']}' from a worktree of {finding['repo']} and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export' from an NN worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )

@@ -136,7 +136,7 @@ def test_modes_are_exclusive():
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("gate_file", [MERGE, "src/nn/pull_requests/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md"])
+@pytest.mark.parametrize("gate_file", [MERGE, "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md"])
 def test_a_gate_file_change_says_its_pr_needs_another_model_family(setup, capsys, gate_file):
     code, out = _run(setup, _NnGdocs(_reads({gate_file: _read("changed text")})), ["--check"], capsys)
     assert code == 1 and out["gate_approval_required"] is True
@@ -226,41 +226,3 @@ def test_usage_error_exits_2():
 def test_map_points_at_files_in_this_repo():
     root = Path(__file__).resolve().parents[6]
     assert all((root / relative).is_file() for relative in PLAIN_TEXT_MASTERS.values())
-
-
-MCP_INSTRUCTIONS = "src/nn_gdocs/nn_gdocs_mcp__instructions.md"
-MCP_TITLE = "NN nn-gdocs MCP__instructions"
-
-
-def _nn_gdocs_repo(tmp_path, text="old\n"):
-    paths = MastersPaths(home=tmp_path / "home")
-    paths.config.parent.mkdir(parents=True)
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER"}))
-    repo = tmp_path / "nn-gdocs"
-    (repo / MCP_INSTRUCTIONS).parent.mkdir(parents=True)
-    (repo / MCP_INSTRUCTIONS).write_text(text)
-    return paths, repo
-
-
-def test_repo_nn_gdocs_exports_only_its_own_masters_into_that_checkout(tmp_path, capsys):
-    paths, repo = _nn_gdocs_repo(tmp_path)
-    fake = _NnGdocs({f"id-{MCP_TITLE}": _read("These are NN's Google Docs tools.")}, files=[{"id": f"id-{MCP_TITLE}", "name": MCP_TITLE}])
-    code = run_plain_text_masters_export_cli(["--repo", "nn-gdocs", "--repo-root", str(repo)], paths=paths, run=fake)
-    out = json.loads(capsys.readouterr().out)
-    assert (code, out["files"]) == (0, [MCP_INSTRUCTIONS])
-    assert (repo / MCP_INSTRUCTIONS).read_text() == "These are NN's Google Docs tools.\n"
-    assert [call[3] for call in fake.calls] == ["list-folder", "read"]  # NN's masters are neither required nor read
-
-
-def test_repo_nn_gdocs_outside_its_checkout_names_the_repo(tmp_path, capsys):
-    paths, repo = _nn_gdocs_repo(tmp_path)
-    (repo / MCP_INSTRUCTIONS).unlink()
-    fake = _NnGdocs({f"id-{MCP_TITLE}": _read("x")}, files=[{"id": f"id-{MCP_TITLE}", "name": MCP_TITLE}])
-    code = run_plain_text_masters_export_cli(["--repo", "nn-gdocs", "--repo-root", str(repo), "--check"], paths=paths, run=fake)
-    assert code == 2 and "run this from the repo root of a checkout of nn-gdocs" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
-def test_unknown_repo_is_a_usage_error():
-    with pytest.raises(SystemExit) as exc:
-        run_plain_text_masters_export_cli(["--repo", "nedsnodes"])
-    assert exc.value.code == 2

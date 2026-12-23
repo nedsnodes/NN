@@ -30,12 +30,12 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from nn.github_tokens.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
-from nn.github_tokens.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
+from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
 from nn.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
 
 NAMED_AGENT_GITHUB_APP_STATE_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "github-app"
-GITHUB_TOKEN_MINT_MODULE = "nn.github_tokens.github_token_mint"
+GITHUB_TOKEN_MINT_MODULE = "nn.identity_and_security.github_token_mint"
 NAMED_AGENT_GIT_CREDENTIAL_MODULE = "nn.named_agents.named_agent_git_credential"
 # The variable that names the App a session acts as; the gh shim mints only when it matches.
 NAMED_AGENT_GITHUB_APP_VARIABLE = "NN_GITHUB_APP"
