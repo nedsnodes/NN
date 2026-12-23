@@ -42,7 +42,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from nn.gdocs_bridge.gdocs_bridge_read import (
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import (
     _SUBPROCESS_TIMEOUT_S,
     GdocsBridgeError,
     ProtectedSpan,
@@ -1535,7 +1535,7 @@ def apply_bridge_write(
 
 def run_gdocs_bridge_write_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.gdocs_bridge.gdocs_bridge_write",
+        prog="python -m nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_write",
         description=("Diff an exported Google Doc working copy against its base snapshot and apply word-level edits, comments, and replies via nn-gdocs."),
     )
     parser.add_argument("--meta", type=Path, required=True, help="Path to `<slug>.meta.json`.")
