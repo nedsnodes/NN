@@ -1,6 +1,7 @@
 """Run transcript_sweep for the hourly timer: log each run, and hand new judge-worthy flags to maintenance_manager.
 
-Each hourly run sweeps the last 170 minutes, so at least the next run still sees a flag whose message failed, and appends one line to
+Each hourly run sweeps the last 190 minutes, so the next two runs still see a flag whose message failed. It appends one line,
+whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a hard_stop or denial flag is new, it sends one message to maintenance_manager, which
 judges the window with Fable (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
@@ -28,8 +29,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KI
 _TOOL_NAME = "transcript_sweep_timer_run"
 SENDER = "transcript-sweep"
 RECIPIENT = "maintenance_manager"
-WINDOW_MINUTES = 170
-SEEN_KEEP = timedelta(hours=3)  # longer than the window, so overlapping runs never report a flag again
+WINDOW_MINUTES = 190  # three hourly runs, and the timer's random delay
+SEEN_KEEP = timedelta(hours=4)  # longer than the window, so overlapping runs never report a flag again
 MAX_FLAGS_POSTED = 10
 # A PR whose latest head has had no review from another account this long after its last commit is stuck
 # (seen-file entries expire after SEEN_KEEP, so a still-stuck review is posted again every few hours).
@@ -217,7 +218,8 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, docs_account: s
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         log.write(
-            json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")}}) + "\n"
+            json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "window", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")}})
+            + "\n"
         )
     write_atomically(paths.seen_file, json.dumps(seen, indent=1))
     return result

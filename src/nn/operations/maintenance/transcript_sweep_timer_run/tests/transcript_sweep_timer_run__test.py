@@ -139,6 +139,17 @@ def test_a_failed_message_is_an_error_and_retries_next_run(tmp_path, capsys):
     assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1 and len(runner.calls) == 1
 
 
+def test_a_flag_whose_message_failed_twice_is_sent_by_the_third_hourly_run(tmp_path, capsys):
+    paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
+    first_run = datetime.fromisoformat(IN_WINDOW) + timedelta(minutes=59)  # the flag came just after the run before
+    for hours in (0, 1):
+        assert _run(paths, _Runner(returncode=1), now=first_run + timedelta(hours=hours), capsys=capsys)[0] == 2
+    runner = _Runner()
+    last_run = first_run + timedelta(hours=2, minutes=2)  # as late as the timer's random delay makes it
+    assert _run(paths, runner, now=last_run, capsys=capsys)[0] == 1 and len(runner.calls) == 1
+    assert "window" in json.loads(paths.runs_log.read_text().splitlines()[-1])
+
+
 @pytest.mark.parametrize("failed, told", [("agy", "agent_systems_manager"), ("agent_systems_manager", "agy")])
 def test_only_the_half_of_a_stuck_review_that_failed_is_retried(tmp_path, capsys, failed, told):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
