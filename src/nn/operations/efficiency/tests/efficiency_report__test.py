@@ -213,7 +213,8 @@ def test_markdown_has_one_row_per_variant_in_order_then_the_failed_runs(report):
     failed = run("second", status="error", error="the program crashed")
     text = report([run("second"), run("first", quality=0.9), failed])
     assert table_rows(text, ["first", "second"]) == ["first", "second"]
-    assert text.index("the program crashed") > text.rindex("\n|")
+    last_row = [line for line in text.splitlines() if line.startswith("|") and "second" in line][0]
+    assert text.index("the program crashed") > text.index(last_row)
 
 
 def test_markdown_says_when_the_order_is_by_cost_alone(report):
