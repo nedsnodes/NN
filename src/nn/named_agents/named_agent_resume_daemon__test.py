@@ -1602,3 +1602,25 @@ def test_a_start_made_before_this_daemon_began_is_not_taken_for_a_session_that_k
     alerts: list[tuple[str, str]] = []
     _drive_daemon([entry], config=_keep_running_config(["agent-a"]), paths=paths, tmux=tmux, times=[1500.0], state_file=state_file, alerts=alerts)
     assert tmux.started_order == ["agent-a"] and alerts == []
+
+
+@pytest.mark.parametrize("error", [NamedAgentResumeDaemonError("state file refused"), ZeroDivisionError("surprise")])
+def test_an_error_that_ends_the_daemon_is_alerted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    config = tmp_path / "nn-agents.json"
+    config.write_text(json.dumps({"scratchpad_id": "S", "agents": {"agent-a": {"github_account": "mac-claude"}}}), encoding="utf-8")
+    posts: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
+        posts.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def fail(**_kwargs: Any) -> int:
+        raise error
+
+    # The config lists no manager, so the alert goes straight to the scratchpad.
+    monkeypatch.setattr(mod, "run_named_agent_resume_daemon", fail)
+    err = io.StringIO()
+    arguments = ["--config", str(config), "--nn-gdocs-bin", "/fake/nn-gdocs", "--no-state-file"]
+    assert run_named_agent_resume_daemon_cli(arguments, run=run, out=io.StringIO(), err=err) == 2
+    assert [cmd[3] for cmd in posts if cmd[0] == "/fake/nn-gdocs"] == ["entry-post"] and str(error) in posts[0][-1]
+    assert "fatal alert failed" not in err.getvalue()

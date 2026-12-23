@@ -8,6 +8,7 @@ test config's alerts never reach a real manager. When none has it, it posts the 
 from __future__ import annotations
 
 import subprocess
+import sys
 from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
@@ -56,3 +57,11 @@ def send_named_agent_alert(
         log(f"could not post the alert on the scratchpad: exit {done.returncode}: {(done.stderr or done.stdout or '').strip()[-200:]}")
         return False
     return True
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "send_named_agent_alert: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.named_agents.send_named_agent_message --from SENDER --to AGENT TEXT\n"
+    )
+    sys.exit(2)

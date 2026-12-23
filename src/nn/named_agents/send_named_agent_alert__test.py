@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -97,3 +98,8 @@ def test_a_missing_claude_or_an_unwritable_folder_falls_back_to_the_scratchpad(t
     a_file.write_text("", encoding="utf-8")
     run = FakeRun({"agent_systems_manager"})
     assert _send(run, a_file)[0] and run.tried == ["scratchpad:nn-leader"]
+
+
+def test_running_the_module_directly_fails_and_names_the_tool() -> None:
+    done = subprocess.run([sys.executable, "-m", "nn.named_agents.send_named_agent_alert", "text"], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 2 and "nn.named_agents.send_named_agent_message" in done.stderr

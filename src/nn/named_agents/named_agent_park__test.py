@@ -204,6 +204,17 @@ def test_helper_hand_off_restarts_and_reports_failure(paths) -> None:
     assert code == 2 and any("FAILED: restart for hand-off failed" in line for line in lines)
     post = next(c for c in world.calls if "entry-post" in c)
     assert post[post.index("--to") + 1] == "nn-leader" and post[post.index("--from") + 1] == "trial-park"
+    assert not any(c[0] == "claude" for c in world.calls)  # this config lists no manager
+
+
+def test_helper_failure_is_messaged_to_a_configured_manager_other_than_the_agent_before_the_scratchpad(paths) -> None:
+    config = {"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents": {"trial": {}, "agent_systems_manager": {}, "coordination_manager": {}}}
+    paths.config.write_text(json.dumps(config), encoding="utf-8")
+    world = FakeWorld()
+    assert report_named_agent_park_helper_failure("agent_systems_manager", "x", paths, "claude", world, lambda _line: None, platform="linux") == 2
+    sends = [c for c in world.calls if c[0] == "claude" or "entry-post" in c]
+    assert [c[0] == "claude" for c in sends] == [True, False]
+    assert 'to "coordination_manager"' in sends[0][2]
 
 
 def test_helper_reports_session_that_wont_die(paths) -> None:

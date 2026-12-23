@@ -1361,7 +1361,7 @@ def run_named_agent_resume_daemon_cli(
         print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
         if alerter is not None and not args.dry_run:
             try:
-                alerter("Resume daemon fatal error", msg)
+                alerter("Resume daemon fatal error", msg, ())
             except Exception as alert_exc:  # noqa: BLE001 - best-effort alert on fatal exit
                 print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: fatal alert failed: {_one_line(alert_exc)}", file=err, flush=True)
         return 2
@@ -1371,7 +1371,7 @@ def run_named_agent_resume_daemon_cli(
         print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
         if alerter is not None and not args.dry_run:
             try:
-                alerter("Resume daemon unexpected error", msg)
+                alerter("Resume daemon unexpected error", msg, ())
             except Exception as alert_exc:  # noqa: BLE001 - best-effort alert on fatal exit
                 print(f"{NAMED_AGENT_RESUME_DAEMON_TOOL_NAME}: warning: fatal alert failed: {_one_line(alert_exc)}", file=err, flush=True)
         return 2
