@@ -85,10 +85,11 @@ def reserve_daily_spend(
         result = {"output_state": "recorded", "reasons": [], "warnings": [], "total_usd": str(total), "cap_usd": str(cap_usd)}
         if total > cap_usd:
             result["output_state"] = "over_cap"
+            message = f"daily_spend_cap refused {job}: USD {total} in 24 hours would exceed the USD {cap_usd} cap"
             result["reasons"].append(
                 f"Job {job} would spend USD {total} in 24 hours, exceeding the USD {cap_usd} cap, which suggests a runaway loop. "
-                f'Skip this run and message agent_systems_manager: "daily_spend_cap refused {job}: ...". Without SendMessage, run: '
-                f'{SEND_MESSAGE_COMMAND} --from YOUR-NAME --to agent_systems_manager "daily_spend_cap refused {job}: ..."'
+                f'Skip this run and message agent_systems_manager: "{message}". Without SendMessage, run: '
+                f'{SEND_MESSAGE_COMMAND} --from YOUR-NAME --to agent_systems_manager "{message}"'
             )
             return result
 
