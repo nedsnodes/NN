@@ -8,13 +8,15 @@ TEXT to a file in ~/.local/state/nn-agents/messages/ and, for each recipient, ru
 "Message from SENDER: read FILE and act on it." The model never copies TEXT, so it can't garble it, and success is
 read from SendMessage's own result, not from what the model says.
 
-It reaches only sessions running on this machine: a stopped agent, or one on another machine, is refused. The file
-stays either way, as the record.
+A parked agent is started first, as for an agent's own SendMessage: the headless claude gets named_agent_message_wake_hook
+on its command line, since it runs outside the repo and so doesn't load the repo's settings. If it can't be started, or runs on another machine, it is refused. The file stays
+either way, as the record.
 
 Output is one JSON object on stdout: output_state "sent" (every recipient's session has the message, which isn't
 proof that its agent read it), "not_sent" (at least one refused; see refused) or "error" (at least one unknown; see
-sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes and sends nothing: it
-reports not_sent if a recipient has no tmux session here.
+sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes, starts and sends
+nothing. It reports not_sent if a recipient has no tmux session here and can't be started here, or else would_start
+(exit 2, since it can't tell) if one is parked: the real send starts it, or is refused if a start cap is reached.
 """
 
 from __future__ import annotations
@@ -30,7 +32,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.named_agent_start import NAMED_AGENT_START_COMMAND, build_argparse_type, check_named_agent_start_argument
+from nn.named_agents.named_agent_message_wake_hook import (
+    HOOK_TIMEOUT_S,
+    WakePaths,
+    build_hook_settings,
+    is_daemon_running,
+    is_named_agent,
+)
+from nn.named_agents.named_agent_start import build_argparse_type, check_named_agent_start_argument
 from nn.prompt_file__shared import read_prompt_file
 
 TOOL_NAME = "send_named_agent_message"
@@ -40,7 +49,7 @@ DEFAULT_MESSAGES_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "mess
 SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__sender__prompt.md")
 RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
-SEND_TIMEOUT_S = 90
+SEND_TIMEOUT_S = HOOK_TIMEOUT_S + 90  # the hook may wait for a start before the send
 EXIT_CODES = {"sent": 0, "not_sent": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -50,7 +59,7 @@ class SendResultUnknownError(Exception):
     """The headless claude failed, or never called SendMessage as asked, so whether the message went is unknown."""
 
 
-def build_send_command(sender: str, recipient: str, message: str) -> list[str]:
+def build_send_command(sender: str, recipient: str, message: str, wake_paths: WakePaths) -> list[str]:
     return [
         "claude",
         "-p",
@@ -63,6 +72,8 @@ def build_send_command(sender: str, recipient: str, message: str) -> list[str]:
         "--tools",
         "SendMessage,ToolSearch",
         "--strict-mcp-config",
+        "--settings",
+        json.dumps(build_hook_settings(sys.executable, wake_paths, sender)),
         "--allowedTools",
         "SendMessage,ToolSearch",
         "--output-format",
@@ -100,11 +111,11 @@ def read_send_result(stdout: str, recipient: str, message: str) -> str | None:
     return " ".join(refusal.split())
 
 
-def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, run: Runner) -> str | None:
+def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, run: Runner, wake_paths: WakePaths) -> str | None:
     """None if sent, or the reason it was refused; SendResultUnknownError if it can't tell."""
     try:
         done = run(
-            build_send_command(sender, recipient, message),
+            build_send_command(sender, recipient, message, wake_paths),
             capture_output=True,
             text=True,
             timeout=SEND_TIMEOUT_S,
@@ -119,7 +130,7 @@ def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, r
         raise SendResultUnknownError(f"{error} (claude exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]})") from error
 
 
-def send_named_agent_message(sender: str, recipients: list[str], text: str, folder: Path, run: Runner, now: datetime) -> dict[str, Any]:
+def send_named_agent_message(sender: str, recipients: list[str], text: str, folder: Path, run: Runner, now: datetime, wake_paths: WakePaths) -> dict[str, Any]:
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / f"{now:%Y-%m-%d_%H%M%S}_{sender}_{uuid.uuid4().hex[:6]}.md"
     file.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
@@ -128,7 +139,7 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
 
     def send(recipient: str) -> tuple[str, str, str | None]:
         try:
-            refusal = send_to_one_agent(sender, recipient, message, folder, run)
+            refusal = send_to_one_agent(sender, recipient, message, folder, run, wake_paths)
         except SendResultUnknownError as error:
             return recipient, "unknown", str(error)
         return recipient, "sent" if refusal is None else "refused", refusal
@@ -141,23 +152,33 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
                 output[state][recipient] = reason
     output["output_state"] = "error" if output["unknown"] else "not_sent" if output["refused"] else "sent"
     output["reasons"] = [
-        f"{name} didn't get the message: {reason} The text is in {file}.\n{describe_how_to_start(name)}" for name, reason in output["refused"].items()
+        f"{name} didn't get the message: {reason} The text is in {file}. If you send it again, send it to {name} only."
+        for name, reason in output["refused"].items()
     ] + [f"Unknown whether {name} got the message: {reason}. The text is in {file}; sending again may repeat it." for name, reason in output["unknown"].items()]
     return output
 
 
-def describe_how_to_start(name: str) -> str:
-    return f"If {name} isn't running (tmux has-session -t ={name}), start it with {NAMED_AGENT_START_COMMAND} {name} GITHUB_ACCOUNT, then send again to {name} only."
-
-
-def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner) -> dict[str, Any]:
-    """What a real run would do, judging whether each recipient can be reached by whether its tmux session exists."""
+def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, wake_paths: WakePaths) -> dict[str, Any]:
+    """What a real run would do, judging whether each recipient is running by whether its tmux session exists."""
     stopped = [name for name in recipients if run(["tmux", "has-session", "-t", f"={name}"], capture_output=True).returncode != 0]
+    startable = [name for name in stopped if is_named_agent(name, wake_paths.config) and is_daemon_running(wake_paths.requests)]
+    unreachable = [name for name in stopped if name not in startable]
     return {
-        "output_state": "not_sent" if stopped else "sent",
+        "output_state": "not_sent" if unreachable else "would_start" if startable else "sent",
         "changed": True,
-        "planned_actions": [f"save the text in {folder}", *(f"message {name}" for name in recipients)],
-        "reasons": [f"{name} would be refused: it has no tmux session here.\n{describe_how_to_start(name)}" for name in stopped],
+        "planned_actions": [
+            f"save the text in {folder}",
+            *(f"start {name}, through named_agent_resume_daemon" for name in startable),
+            *(f"message {name}" for name in recipients),
+        ],
+        "reasons": [
+            f"{name} would be refused: it has no tmux session here, and it isn't in {wake_paths.config}'s agents or named_agent_resume_daemon isn't running."
+            for name in unreachable
+        ]
+        + [
+            f"{name} is parked. A real send starts it first, and is refused if a start cap is reached or the start fails; this dry run doesn't check the caps."
+            for name in startable
+        ],
     }
 
 
@@ -184,18 +205,20 @@ def main(
     folder: Path = DEFAULT_MESSAGES_FOLDER,
     run: Runner = subprocess.run,
     now: Callable[[], datetime] = datetime.now,
+    wake_paths: WakePaths | None = None,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(arguments)
+    wake_paths = wake_paths or WakePaths()
     output: dict[str, Any]
     try:
         text = args.text if args.text is not None else sys.stdin.read()
         if not text.strip():
             parser.error("the message is empty: pass TEXT or pipe it on stdin")
         if args.dry_run:
-            output = plan_named_agent_message(args.recipients, folder, run)
+            output = plan_named_agent_message(args.recipients, folder, run, wake_paths)
         else:
-            output = send_named_agent_message(args.sender, args.recipients, text, folder, run, now())
+            output = send_named_agent_message(args.sender, args.recipients, text, folder, run, now(), wake_paths)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
     output["dry_run"] = args.dry_run

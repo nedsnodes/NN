@@ -1,11 +1,13 @@
 import io
 import json
 import re
+import shlex
 import subprocess
 from datetime import datetime
 
 import pytest
 
+from nn.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.named_agents.send_named_agent_message import main
 
 NOW = datetime(2026, 12, 22, 18, 0, 0)
@@ -36,8 +38,12 @@ OK = json.dumps({"success": True, "message": "in that session's inbox"})
 REFUSED = json.dumps({"success": False, "message": "No agent named 'b' is reachable."})
 
 
-def send(tmp_path, capsys, run, *extra, to="a"):
-    code = main(["--from", "timer", "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW)
+def send(tmp_path, capsys, run, *extra, to="a", agents=()):
+    """agents: the names in nn-agents.json, which can be started."""
+    config = tmp_path.parent / f"{tmp_path.name}-nn-agents.json"  # outside tmp_path, which a dry run must leave empty
+    config.write_text(json.dumps({"agents": {name: {} for name in agents}}))
+    wake_paths = WakePaths(config=config, requests=tmp_path / "requests", sessions=tmp_path / "sessions")
+    code = main(["--from", "timer", "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW, wake_paths=wake_paths)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -54,7 +60,34 @@ def test_a_refusal_exits_1_and_still_sends_to_the_others(tmp_path, capsys):
     assert (code, output["output_state"], output["sent"]) == (1, "not_sent", ["a"])
     assert "No agent named 'b' is reachable." in output["reasons"][0]
     assert output["message_file"] in output["reasons"][0]
-    assert "python -m nn.named_agents.named_agent_start b GITHUB_ACCOUNT, then send again to b only" in output["reasons"][0]
+    assert "send it to b only" in output["reasons"][0]
+
+
+def test_a_hooks_denial_is_the_reason_for_the_refusal(tmp_path, capsys):
+    denial = "Message not sent. a isn't running and couldn't be started: the cap. Send again in 5 min."
+    code, output = send(tmp_path, capsys, fake_claude({"a": denial, "b": OK}), "hi", to="a,b")
+    assert (code, output["output_state"], output["sent"]) == (1, "not_sent", ["b"])
+    assert output["refused"] == {"a": denial}
+
+
+def test_the_headless_claude_runs_the_wake_hook_and_outlasts_it(tmp_path, capsys):
+    answer, runs = fake_claude({"a": OK}), []
+
+    def run(command, **options):
+        runs.append((command, options["timeout"]))
+        return answer(command, **options)
+
+    assert send(tmp_path, capsys, run, "hi")[0] == 0
+    ((command, timeout),) = runs
+    (matcher,) = json.loads(command[command.index("--settings") + 1])["hooks"]["PreToolUse"]
+    (hook,) = matcher["hooks"]
+    assert matcher["matcher"] == "SendMessage" and hook["timeout"] < timeout
+    script = shlex.split(hook["command"])
+    assert script[1].endswith("named_agent_message_wake_hook.py") and script[script.index("--requests-folder") + 1] == str(tmp_path / "requests")
+    assert script[script.index("--sender") + 1] == "timer"
+    event = json.dumps({"tool_input": {"to": "main", "message": "hi"}})
+    done = subprocess.run(script, input=event, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 @pytest.mark.parametrize("answer", ["InputValidationError", "", "null"])
@@ -75,7 +108,7 @@ def test_a_changed_message_is_not_counted_as_sent(tmp_path, capsys):
     assert (code, output["sent"]) == (2, [])
 
 
-def test_dry_run_writes_and_sends_nothing(tmp_path, capsys):
+def test_dry_run_writes_and_sends_nothing(tmp_path, capsys, monkeypatch):
     def tmux(command, **options):
         return subprocess.CompletedProcess(command, 0 if command[-1] == "=a" else 1)
 
@@ -83,7 +116,16 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys):
     assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "sent", True, True)
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b")
     assert (code, output["output_state"]) == (1, "not_sent")
-    assert "named_agent_start b GITHUB_ACCOUNT" in output["reasons"][0]
+    assert "b would be refused" in output["reasons"][0]
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
+    assert (code, output["output_state"]) == (1, "not_sent") and "named_agent_resume_daemon isn't running" in output["reasons"][0]
+    monkeypatch.setattr("nn.named_agents.send_named_agent_message.is_daemon_running", lambda requests: True)
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
+    assert (code, output["output_state"]) == (2, "would_start")
+    assert "start b, through named_agent_resume_daemon" in output["planned_actions"]
+    assert "b is parked" in output["reasons"][0] and "refused if a start cap is reached" in output["reasons"][0]
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="b,c", agents=["b"])
+    assert (code, output["output_state"]) == (1, "not_sent")
     assert list(tmp_path.iterdir()) == []
 
 
