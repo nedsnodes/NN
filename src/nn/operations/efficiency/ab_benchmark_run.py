@@ -461,7 +461,8 @@ class _SubprocessExecutor:
             )
         log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
         fallback: HarnessLogReading | None = None
-        if log_path is None and payload.get("num_turns", 1) == 1 and payload.get("usage"):
+        turns = payload.get("num_turns", 1)
+        if log_path is None and turns == 1 and turns is not True and payload.get("usage"):
             # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
             fallback = _claude_printed_usage(payload["usage"], variant.model, started_at, wall_s)
         cost = _claude_cost(payload)
@@ -647,9 +648,13 @@ class _SubprocessExecutor:
         )
 
 
-def _claude_printed_usage(usage: dict, model: str, started_at: str, wall_s: float) -> HarnessLogReading | None:
+def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: float) -> HarnessLogReading | None:
     """A reading of a one-call run from the usage claude printed; None if that usage isn't valid."""
+    if not isinstance(usage, dict):
+        return None
     details = usage.get("output_tokens_details") or {}
+    if not isinstance(details, dict):
+        return None
     try:
         uncached = log_count(usage, "input_tokens", "claude output")
         write = log_count(usage, "cache_creation_input_tokens", "claude output")
@@ -771,7 +776,7 @@ def _run_agy_subprocess(
             try:
                 if remaining <= 0:  # checked here too, because an agy that never stops printing never empties the queue
                     raise queue.Empty
-                stream, line = output.get(timeout=remaining)
+                stream, line = output.get(timeout=min(remaining, threading.TIMEOUT_MAX))
             except queue.Empty:
                 timed_out = True
                 break

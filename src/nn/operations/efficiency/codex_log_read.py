@@ -74,8 +74,12 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if last_total is None or first_total is None or first_last is None:
         raise HarnessLogError(f"{path}: no token_count events")
-    # The first event's total already includes its own response, so start from just before it.
-    spent = {name: max(last_total[name] - first_total[name] + first_last[name], 0) for name in _COUNTERS}
+    # The first event's total already includes its own response, so start from just before it: never below 0, because
+    # a total can leave out a number that its response reports.
+    spent = {name: last_total[name] - max(first_total[name] - first_last[name], 0) for name in _COUNTERS}
+    for name, value in spent.items():
+        if value < 0 and (name != "reasoning_output_tokens" or has_reasoning):
+            raise HarnessLogError(f"{path}: total {name} fell below what the session had before its first counted response")
     cached, written = spent["cached_input_tokens"], spent["cache_write_input_tokens"]
     return HarnessLogReading(
         harness="codex",
