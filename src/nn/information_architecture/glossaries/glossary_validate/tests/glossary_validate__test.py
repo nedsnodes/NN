@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.glossaries.glossary_validate import glossary_validate as gv
+from nn.information_architecture.glossaries.glossary_validate import glossary_validate as gv
 
 TAGS = "| **Tag** | **Definition** |\n| --- | --- |\n| **#edit** | Agents may edit. |\n"
 SKILLS = "| **Skill** | **What it does** |\n| --- | --- |\n| **/cold-read** | Runs a cold read. |\n"
@@ -197,7 +197,7 @@ def test_form_key_folds_case_and_plurals():
 
 
 def test_running_the_module_directly_refuses():
-    done = subprocess.run([sys.executable, "-m", "nn.glossaries.glossary_validate.glossary_validate"], check=False, capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "nn.information_architecture.glossaries.glossary_validate.glossary_validate"], check=False, capture_output=True, text=True)
     assert done.returncode == 2 and "Run the package instead" in done.stderr
 
 

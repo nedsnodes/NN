@@ -456,7 +456,7 @@ def validate_glossaries(
 
 def run_glossary_validate_cli(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
     parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.glossaries.glossary_validate",
+        prog="uv run python -m nn.information_architecture.glossaries.glossary_validate",
         description=(
             "Validate the system glossaries against each other, the companion lists and NN Weak Names; with --compile-to, "
             "then write the project glossary's body. Exit 0 if every rule passed, 1 if any failed (nothing is compiled), "
@@ -505,5 +505,5 @@ def run_glossary_validate_cli(argv: list[str] | None = None, run: Runner = subpr
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.glossaries.glossary_validate\n")
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.information_architecture.glossaries.glossary_validate\n")
     sys.exit(2)
