@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
+from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
 from nn.documentation_expert.documentation_expert_shared import (
     CORPUS_TOO_BIG,
     DOCUMENTATION_EXPERT_CONFIG,

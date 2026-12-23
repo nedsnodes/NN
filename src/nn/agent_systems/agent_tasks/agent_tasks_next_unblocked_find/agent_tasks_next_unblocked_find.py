@@ -325,7 +325,7 @@ def _run_subprocess(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.agent_tasks.agent_tasks_next_unblocked_find",
+        prog="uv run python -m nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find",
         description=(
             "List the open, unblocked tasks in NN Agent Tasks, best benefit-to-cost ratio first. "
             "Exit 0 if at least one was found, 1 if none, 2 if it could not tell."
@@ -361,5 +361,5 @@ def run_agent_tasks_next_unblocked_find_cli(argv: list[str] | None = None, run: 
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.agent_tasks.agent_tasks_next_unblocked_find\n")
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find\n")
     sys.exit(2)

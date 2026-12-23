@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_sessions.agent_session_fork import AgentSessionForkError, fork_agent_session
+from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.documentation_expert.documentation_expert_shared import (
     CORPUS_TOO_BIG,
