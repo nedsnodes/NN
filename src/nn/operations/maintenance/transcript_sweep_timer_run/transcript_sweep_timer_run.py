@@ -2,7 +2,7 @@
 
 Each run sweeps the last 65 minutes (5 minutes of overlap, so a late timer misses nothing) and appends one line to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
-reported twice. When a hard_stop or denial flag is new, it posts one scratchpad entry to maintenance_manager, which
+reported twice. When a hard_stop or denial flag is new, it sends one message to maintenance_manager, which
 judges the window with Fable (NN Maintenance__hld §3). It also posts, to agy and nn-leader, any open NN or nn-gdocs PR
 whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
 failed stays unseen, so the next run retries.
@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
 
 _TOOL_NAME = "transcript_sweep_timer_run"
@@ -34,7 +35,9 @@ MAX_FLAGS_POSTED = 10
 # (seen-file entries expire after SEEN_KEEP, so a still-stuck review is posted again every few hours).
 STUCK_REVIEW_AFTER = timedelta(minutes=30)
 REVIEW_REPOS = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
-STUCK_REVIEW_RECIPIENTS = "agy,nn-leader"
+# agy still reads the scratchpad; agent_systems_manager gets a message, and tells nn-leader if agy is down.
+STUCK_REVIEW_SCRATCHPAD_RECIPIENT = "agy"
+STUCK_REVIEW_MESSAGE_RECIPIENT = "agent_systems_manager"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -138,11 +141,22 @@ def stuck_review_key(pr: dict[str, Any]) -> str:
 def build_stuck_review_entry(stuck: list[dict[str, Any]]) -> str:
     lines = [f"Waiting for review for {STUCK_REVIEW_AFTER.seconds // 60}+ minutes at the latest head, with no review from another account:"]
     lines += [f'- {pr["repo"]} PR "{pr["title"]}" ({pr["url"]}) at {pr["head"]}, {pr["waiting_minutes"]} min' for pr in stuck]
-    lines.append("agy: please review, or say here why not. nn-leader: if agy is down, nudge it.")
+    lines.append("agy: please review, or say here why not. agent_systems_manager: if agy is down, tell nn-leader.")
     return "\n".join(lines)
 
 
-def post_entry(body: str, paths: TimerPaths, docs_account: str, run: Runner, recipients: str = RECIPIENT) -> str | None:
+def send_message(body: str, recipient: str, run: Runner) -> str | None:
+    """Send body to recipient; return a warning if it wasn't delivered."""
+    try:
+        sent = run(build_send_named_agent_message_command(SENDER, recipient, body), capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"couldn't send to {recipient} ({type(error).__name__}: {error}); the next run will retry"
+    if sent.returncode != 0:
+        return f"couldn't send to {recipient} (send_named_agent_message exit {sent.returncode}: {sent.stderr.strip()[:200]}); the next run will retry"
+    return None
+
+
+def post_entry(body: str, paths: TimerPaths, docs_account: str, run: Runner, recipients: str) -> str | None:
     """Post body to recipients on the scratchpad; return a warning if it couldn't be posted."""
     try:
         scratchpad = json.loads(paths.config.read_text(encoding="utf-8"))["scratchpad_id"]
@@ -181,17 +195,19 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, docs_account: s
         if to_judge:
             result["planned"].append(f"post {len(to_judge)} new hard-stop or denial flags to {RECIPIENT}")
         if new_stuck:
-            result["planned"].append(f"post {len(new_stuck)} stuck reviews to {STUCK_REVIEW_RECIPIENTS}")
+            result["planned"].append(f"post {len(new_stuck)} stuck reviews to {STUCK_REVIEW_SCRATCHPAD_RECIPIENT} and {STUCK_REVIEW_MESSAGE_RECIPIENT}")
         return result
     posted_ok = True
     if to_judge:
-        warning = post_entry(build_judge_entry(to_judge, paths.runs_log), paths, docs_account, run)
+        warning = send_message(build_judge_entry(to_judge, paths.runs_log), RECIPIENT, run)
         if warning:
             posted_ok = False
             result.update({"output_state": "error", "reasons": [warning]})
     stuck_posted = True
     if new_stuck:
-        warning = post_entry(build_stuck_review_entry(new_stuck), paths, docs_account, run, STUCK_REVIEW_RECIPIENTS)
+        body = build_stuck_review_entry(new_stuck)
+        warning = post_entry(body, paths, docs_account, run, STUCK_REVIEW_SCRATCHPAD_RECIPIENT)
+        warning = warning or send_message(body, STUCK_REVIEW_MESSAGE_RECIPIENT, run)
         if warning:
             stuck_posted = False
             result.update({"output_state": "error", "reasons": [*result.get("reasons", []), warning]})
@@ -220,7 +236,7 @@ def run_transcript_sweep_timer_cli(
         prog="uv run python -m nn.operations.maintenance.transcript_sweep_timer_run",
         description=(
             "Sweep the last 65 minutes of NN transcripts, log the run, and post any new hard-stop or denial flags to "
-            "maintenance_manager, and any PR stuck 30+ minutes without review to agy and nn-leader, on the scratchpad. "
+            "maintenance_manager, and any PR stuck 30+ minutes without review to agy, on the scratchpad, and to agent_systems_manager. "
             "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."
         ),

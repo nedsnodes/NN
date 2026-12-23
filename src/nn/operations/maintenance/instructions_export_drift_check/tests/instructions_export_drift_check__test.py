@@ -38,7 +38,7 @@ class _NnGdocs:
                 return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
             out.write_text(self.docs[doc_id])
             return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
-        if command == "entry-post":
+        if argv[2] == "nn.named_agents.send_named_agent_message":
             return subprocess.CompletedProcess(argv, self.post_returncode, stdout="{}", stderr="quota" if self.post_returncode else "")
         raise AssertionError(argv)
 
@@ -536,14 +536,14 @@ def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, ca
 
 def _post_paths(tmp_path):
     paths = _paths(tmp_path)
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "PAD"}))
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER"}))
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
     (paths.mac_folder / "a__instructions.md").write_text("old\n")
     return paths
 
 
 def _posts(fake):
-    return [call for call in fake.calls if call[3] == "entry-post"]
+    return [call for call in fake.calls if call[2] == "nn.named_agents.send_named_agent_message"]
 
 
 def test_post_new_posts_each_unfixed_finding_once_and_again_after_a_doc_edit(tmp_path, capsys):
@@ -551,7 +551,7 @@ def test_post_new_posts_each_unfixed_finding_once_and_again_after_a_doc_edit(tmp
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     (post,) = _posts(fake)
-    assert code == 1 and post[4:9] == ["PAD", "--from", "instructions-drift-check", "--to", "maintenance_manager"]
+    assert code == 1 and post[3:7] == ["--from", "instructions-drift-check", "--to", "maintenance_manager"]
     assert "Mac copy of a's instructions" in post[-1] and "ned-box copy" not in post[-1]  # the fixed ned-box copy isn't posted
     assert len(out["posted"]) == 1
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
@@ -580,7 +580,7 @@ def test_failed_post_exits_2_and_the_next_run_retries(tmp_path, capsys):
     fake.post_returncode = 1
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     assert (code, out["output_state"]) == (2, "error") and not paths.seen_file.exists()
-    assert "entry-post exited 1: quota" in out["reasons"][-1] and "the next run retries" in out["reasons"][-1]
+    assert "send_named_agent_message exited 1: quota" in out["reasons"][-1] and "the next run retries" in out["reasons"][-1]
     assert out["fixed"] == [str(paths.ned_box_folder / "a__instructions.md")] and len(out["findings"]) == 2  # what the run did is kept
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
     code, out = _run(paths, fake, ["--post-new"], capsys)

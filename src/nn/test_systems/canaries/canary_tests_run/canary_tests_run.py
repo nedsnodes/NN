@@ -9,7 +9,7 @@ with pytest and reads pytest's JUnit report. A check that raises CanaryNoAnswer 
 other failure is a verdict.
 
 Every run appends a results line to ~/.local/state/nn-tests/canaries.jsonl. On fail, no_answer or error it also
-writes an alert file to ~/.local/state/nn-tests/alerts/ and posts one scratchpad entry to nn-leader.
+writes an alert file to ~/.local/state/nn-tests/alerts/ and sends agent_systems_manager one message.
 
 Output is one JSON object on stdout. output_state: "pass" (every check passed), "fail" (a check failed),
 "no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.test_systems.live_test_result__shared import TEST_ALERT_KINDS, live_test_results_file, post_test_alert, write_test_result
+from nn.test_systems.live_test_result__shared import TEST_ALERT_KINDS, live_test_results_file, send_test_alert, write_test_result
 
 CANARY_TOOL_NAME = "canary_tests_run"
 CANARY_SUITE = "canaries"
@@ -53,8 +53,6 @@ Runner = Callable[..., subprocess.CompletedProcess]
 class CanaryPaths:
     canary_folder: Path = CANARY_FOLDER
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
-    alert_config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
-    nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def canary_files(self) -> list[Path]:
         return [self.canary_folder / name for name in CANARY_TEST_FILES]
@@ -119,7 +117,7 @@ def run_canary_tests(paths: CanaryPaths, run: Runner, python: str) -> dict:
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 
 
-def record_canary_result(output: dict, paths: CanaryPaths, run: Runner, docs_account: str) -> None:
+def record_canary_result(output: dict, paths: CanaryPaths, run: Runner) -> None:
     alert = write_test_result(output, paths.results_folder, CANARY_SUITE)
     if alert is None:
         return
@@ -128,7 +126,7 @@ def record_canary_result(output: dict, paths: CanaryPaths, run: Runner, docs_acc
         f"Results: {live_test_results_file(paths.results_folder, CANARY_SUITE)}. Alert file: {alert}. "
         f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.canaries.{CANARY_TOOL_NAME}"
     )
-    warning = post_test_alert(body, alert, nn_gdocs=paths.nn_gdocs, alert_config=paths.alert_config, docs_account=docs_account, sender=CANARY_SENDER, run=run)
+    warning = send_test_alert(body, alert, sender=CANARY_SENDER, run=run)
     if warning:
         output["warnings"].append(warning)
 
@@ -142,7 +140,6 @@ def build_canary_tests_run_parser() -> argparse.ArgumentParser:
             "(the outside programs and APIs NN relies on) and alerts nn-leader on failure."
         ),
     )
-    parser.add_argument("--docs-account", default="claude", help="the Google Docs account that posts alerts (default claude)")
     parser.add_argument("--dry-run", action="store_true", help="run the canaries and report; record nothing, post nothing")
     return parser
 
@@ -168,11 +165,11 @@ def main(arguments: Sequence[str], paths: CanaryPaths | None = None, run: Runner
     if args.dry_run:
         planned = [f"append a results line to {live_test_results_file(paths.results_folder, CANARY_SUITE)}"]
         if output["output_state"] != "pass":
-            planned.append("write an alert file and post one scratchpad entry to nn-leader")
+            planned.append("write an alert file and send agent_systems_manager one message")
         output["planned_actions"] = planned
     else:
         try:
-            record_canary_result(output, paths, run, args.docs_account)
+            record_canary_result(output, paths, run)
         except Exception as error:  # noqa: BLE001 - recording must never hide the verdict already reached
             output["warnings"].append(f"couldn't record the result under {paths.results_folder}: {error}")
     summary = None if output["output_state"] == "pass" else f"{output['output_state']}: {'; '.join(output['reasons'])}"

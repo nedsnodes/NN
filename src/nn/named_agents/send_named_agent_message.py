@@ -28,7 +28,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from nn.named_agents.named_agent_start import NAMED_AGENT_START_COMMAND, build_argparse_type, check_named_agent_start_argument
 from nn.prompt_file__shared import read_prompt_file
@@ -44,6 +44,11 @@ SEND_TIMEOUT_S = 90
 EXIT_CODES = {"sent": 0, "not_sent": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def build_send_named_agent_message_command(sender: str, recipients: str, text: str) -> list[str]:
+    """This tool's own command, for a program that sends through its command runner; recipients is comma-separated."""
+    return [sys.executable, "-m", f"nn.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients, "--", text]
 
 
 class SendResultUnknownError(Exception):
@@ -166,8 +171,16 @@ def parse_recipients(argument: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+class SendNamedAgentMessageArgumentParser(argparse.ArgumentParser):
+    """argparse, with its error line starting with the tool's name."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{TOOL_NAME}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = SendNamedAgentMessageArgumentParser(
         prog=COMMAND,
         description="Exit 0 if every recipient's session has the message, 1 if any refused it, 2 if it could not tell. "
         "Sends a message from a timer or tool to named agents running on this machine. Agents use SendMessage instead.",

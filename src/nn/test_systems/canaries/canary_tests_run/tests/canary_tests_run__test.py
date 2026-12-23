@@ -25,7 +25,7 @@ class FakePytestAndGdocs:
 
     def __call__(self, cmd, **kwargs):
         cmd = list(cmd)
-        if "entry-post" in cmd:
+        if "nn.named_agents.send_named_agent_message" in cmd:
             self.posts.append(cmd)
             return subprocess.CompletedProcess(cmd, self.post_exit, "", "")
         assert cmd[1:3] == ["-m", "pytest"], cmd
@@ -46,9 +46,7 @@ def paths(tmp_path: Path) -> CanaryPaths:
     folder.mkdir()
     for name in CANARY_TEST_FILES:
         (folder / name).write_text("", encoding="utf-8")
-    config = tmp_path / "nn-agents.json"
-    config.write_text(json.dumps({"scratchpad_id": "SCRATCH"}), encoding="utf-8")
-    return CanaryPaths(canary_folder=folder, results_folder=tmp_path / "results", alert_config=config, nn_gdocs=tmp_path / "nn-gdocs")
+    return CanaryPaths(canary_folder=folder, results_folder=tmp_path / "results")
 
 
 def _run(paths, fake, capsys, *args):
@@ -77,13 +75,13 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
     ("cases", "state", "code"),
     [((PASS, FAIL), "fail", 1), ((PASS, NO_ANSWER), "no_answer", 2), ((FAIL, NO_ANSWER), "fail", 1), ((NAMED_NO_ANSWER,), "fail", 1), ((SKIPPED,), "fail", 1)],
 )
-def test_failures_and_no_answers_alert_nn_leader(paths, capsys, cases, state, code) -> None:
+def test_failures_and_no_answers_alert_agent_systems_manager(paths, capsys, cases, state, code) -> None:
     fake = FakePytestAndGdocs(exit_code=1, cases=cases)
     exit_code, out = _run(paths, fake, capsys)
     assert exit_code == code and out["output_state"] == state and out["reasons"]
     assert len(list((paths.results_folder / "alerts").iterdir())) == 1
     post = fake.posts[0]
-    assert post[post.index("--to") + 1] == "nn-leader" and post[post.index("--from") + 1] == "canary-tests-run" and "SCRATCH" in post
+    assert post[post.index("--to") + 1] == "agent_systems_manager" and post[post.index("--from") + 1] == "canary-tests-run"
 
 
 @pytest.mark.parametrize(
@@ -115,7 +113,7 @@ def test_a_missing_canary_file_is_an_error(paths, capsys) -> None:
 
 def test_an_alert_that_cant_be_posted_is_a_warning_and_the_alert_file_stays(paths, capsys) -> None:
     code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(FAIL,), post_exit=1), capsys)
-    assert code == 1 and "couldn't post the alert" in out["warnings"][0] and len(list((paths.results_folder / "alerts").iterdir())) == 1
+    assert code == 1 and "couldn't send the alert" in out["warnings"][0] and len(list((paths.results_folder / "alerts").iterdir())) == 1
 
 
 def test_a_result_that_cant_be_recorded_is_a_warning_not_a_crash(paths, capsys) -> None:

@@ -137,6 +137,9 @@ class FakeLifecycle:
                 elif not self.faults.get("daemon_no_wake") and NAME not in self.sessions and any(h not in self.daemon_seen for h in headers):
                     self.start()
                 return ok()
+        if cmd[2] == "nn.named_agents.send_named_agent_message":
+            self.alerts = getattr(self, "alerts", []) + [cmd[-1]]
+            return ok("{}")
         if "nn-gdocs" in cmd[0]:
             return self.nn_gdocs(cmd, ok, fail)
         raise AssertionError(f"unexpected command {cmd}")
@@ -157,9 +160,6 @@ class FakeLifecycle:
             return ok("{}")
         if sub == "entry-post":
             sender, to, body = cmd[cmd.index("--from") + 1], cmd[cmd.index("--to") + 1], cmd[-1]
-            if cmd[4] == "REAL-SCRATCH":
-                self.alerts = getattr(self, "alerts", []) + [body]
-                return ok("{}")
             header = self.add_entry(sender, to.split(","), body)
             if body.startswith(("Park now", "Hand off now")) and not self.faults.get("agent_ignores_requests"):
                 self.at(15, "agent_parks", hand_off=body.startswith("Hand off"), cursor_after=len(self.entries))
@@ -243,7 +243,7 @@ def test_late_entry_has_its_own_sender_and_the_cursor_is_the_request(paths, caps
         ("final_helper_lingers", "final_park", "park helper nn-lifecycle-trial-park to finish"),
     ],
 )
-def test_each_broken_step_fails_names_the_step_and_alerts_nn_leader(paths, capsys, fault, step, needle) -> None:
+def test_each_broken_step_fails_names_the_step_and_alerts_agent_systems_manager(paths, capsys, fault, step, needle) -> None:
     world = FakeLifecycle(**{fault: True})
     code, out = _run(paths, world, capsys)
     assert code == 1 and out["output_state"] == "fail" and out["failed_step"] == step, out
@@ -509,24 +509,15 @@ def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
 @pytest.mark.parametrize(
     ("post", "needle"),
     [
-        (_answer(2), "nn-gdocs exit 2"),
-        (_raise(subprocess.TimeoutExpired("nn-gdocs", 120)), "timed out"),
+        (_answer(2), "send_named_agent_message exit 2"),
+        (_raise(subprocess.TimeoutExpired("claude", 120)), "timed out"),
     ],
 )
 def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, capsys, post, needle) -> None:
-    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "REAL-SCRATCH" in c, post))
+    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "nn.named_agents.send_named_agent_message" in c, post))
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail"
-    assert any("couldn't post the alert to nn-leader" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
-
-
-def test_an_alert_config_lost_mid_run_is_a_warning(paths, capsys) -> None:
-    def lose_config(world, cmd):
-        if cmd[:2] == ["tmux", "kill-session"]:  # teardown: the run is over, the alert comes next
-            paths.alert_config.unlink(missing_ok=True)
-
-    _, out = _run(paths, FakeLifecycle(no_hello=True, override=lose_config), capsys)
-    assert any("couldn't post the alert" in w for w in out["warnings"]), out["warnings"]
+    assert any("couldn't send the alert to agent_systems_manager" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
 
 
 @pytest.mark.parametrize("content", [None, "{}"])

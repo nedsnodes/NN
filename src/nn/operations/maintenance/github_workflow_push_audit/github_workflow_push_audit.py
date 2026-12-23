@@ -25,7 +25,7 @@ It can't see a workflow change pushed with any other token that carries the work
 GitHub records that push under the person, not nn-tools.
 
 With --post-new (the hourly timer) it posts each flag, and each failure to check, not posted in the last 8 days to
-maintenance_manager and code_review_manager on the scratchpad, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
+maintenance_manager and code_review_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
 A failed post is retried by the next run. Exit 0 if nothing is flagged, 1 if anything is, 2 if it could not check.
 """
 
@@ -44,6 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.pull_requests.pull_request_merge.pull_request_merge import GATE_FILE_OTHER_FAMILY_APPROVERS, TRUSTED_REVIEWERS
 from nn.pull_requests.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.pull_requests.pull_request_workflow_push.pull_request_workflow_push import WORKFLOW_FOLDER, WORKFLOW_STAGING_FOLDER
@@ -80,14 +81,6 @@ class AuditPaths:
     @property
     def seen_file(self) -> Path:
         return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "github-workflow-push-audit-seen.json"
-
-    @property
-    def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
-
-    @property
-    def nn_gdocs(self) -> Path:
-        return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 
 
 def run_gh_api(run: Runner, path: str, paginate: bool = False) -> Any:
@@ -288,7 +281,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
     if flag["kind"] == "nn_tools_activity_unexpected":
         return (
             f"nn-tools did a {flag['activity_type']} on {where} ({flag['before'][:7]}→{flag['after'][:7]}). Only pull_request_workflow_push "
-            "may use nn-tools, and it only fast-forwards a PR branch; whoever minted the token says why on the scratchpad, or nn-leader "
+            "may use nn-tools, and it only fast-forwards a PR branch; whoever minted the token says why in a message, or nn-leader "
             "asks the user whether the App's key is exposed"
         )
     if flag["kind"] == "nn_tools_push_unverified":
@@ -301,7 +294,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
         return (
             f"nn-tools pushed {flag['after'][:7]} to {where} (PR {flag['pull_request']}), a valid reviewed workflow move, but "
             "pull_request_workflow_push.jsonl on ned-box has no line for it, so it was run elsewhere (the Mac?) or by hand; "
-            "whoever ran it says so on the scratchpad"
+            "whoever ran it says so in a message"
         )
     return (
         f"pull_request_workflow_push.jsonl says it pushed {flag['after'][:7]} to {flag['repo']} PR {flag['pull_request']} at "
@@ -332,12 +325,10 @@ def post_new_flags(result: dict[str, Any], paths: AuditPaths, run: Runner, now: 
     keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(result.get("flags", [])) :]]
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
-        config = json.loads(paths.config.read_text(encoding="utf-8"))
         text = "\n".join([f"nn-tools GitHub audit ({len(new)} new):"] + [f"- {reason}" for _, reason in new])
-        command = [str(paths.nn_gdocs), "--account", "claude", "entry-post", config["scratchpad_id"], "--from", SENDER, "--to", RECIPIENTS, text]
-        done = run(command, capture_output=True, text=True, timeout=120)
+        done = run(build_send_named_agent_message_command(SENDER, RECIPIENTS, text), capture_output=True, text=True, timeout=120)
         if done.returncode != 0:
-            raise GitHubWorkflowPushAuditError(f"nn-gdocs entry-post exited {done.returncode}: {done.stderr.strip()[-300:]}")
+            raise GitHubWorkflowPushAuditError(f"send_named_agent_message exited {done.returncode}: {done.stderr.strip()[-300:]}")
     seen.update({key: now.isoformat() for key, _ in new})
     paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:

@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from nn.named_agents.send_named_agent_message import main
+from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command, main
 
 NOW = datetime(2026, 12, 22, 18, 0, 0)
 
@@ -109,4 +109,15 @@ def test_bad_arguments_exit_2_with_nothing_on_stdout(arguments, capsys):
     with pytest.raises(SystemExit) as stopped:
         main(arguments)
     assert stopped.value.code == 2
-    assert capsys.readouterr().out == ""
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "\nsend_named_agent_message: error: " in printed.err
+
+
+def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys):
+    command = build_send_named_agent_message_command("timer", "a,b", "- text that starts with a dash")
+    code = main(command[3:], folder=tmp_path / "messages", run=fake_claude({"a": OK, "b": OK}), now=lambda: NOW)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["sent"]) == (0, ["a", "b"])
+    with open(output["message_file"], encoding="utf-8") as file:
+        assert file.read() == "- text that starts with a dash\n"

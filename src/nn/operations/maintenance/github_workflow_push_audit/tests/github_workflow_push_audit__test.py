@@ -115,8 +115,6 @@ def _paths(tmp_path, logged=(NN_PUSH, GDOCS_PUSH), at=NOW - timedelta(hours=2)):
         }
     )
     paths.push_log.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    paths.config.parent.mkdir(parents=True)
-    paths.config.write_text(json.dumps({"scratchpad_id": "PAD"}))
     return paths
 
 
@@ -140,7 +138,7 @@ def test_the_real_workflow_pushes_pass_and_the_wf_test_branches_flag(tmp_path, c
         ("nn_tools_activity_unexpected", "branch_deletion", "refs/heads/code-review-manager/wf-test-head"),
         ("nn_tools_activity_unexpected", "branch_deletion", "refs/heads/code-review-manager/wf-test-base"),
     ]
-    assert "Only pull_request_workflow_push may use nn-tools" in out["reasons"][0] and "says why on the scratchpad" in out["reasons"][0]
+    assert "Only pull_request_workflow_push may use nn-tools" in out["reasons"][0] and "says why in a message" in out["reasons"][0]
 
 
 def test_only_pushes_clean_when_nothing_else_happened(tmp_path, capsys):
@@ -320,7 +318,7 @@ def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, caps
     out = _out(capsys)
     assert "HTTP 502" in out["reasons"][0] and "nothing was judged clean" in out["reasons"][0] and len(out["posted"]) == 1
     (post,) = [call for call in github.calls if call[0] != "gh"]
-    assert post[3:10] == ["entry-post", "PAD", "--from", "github-workflow-push-audit", "--to", "maintenance_manager,code_review_manager", post[9]]
+    assert post[2:7] == ["nn.named_agents.send_named_agent_message", "--from", "github-workflow-push-audit", "--to", "maintenance_manager,code_review_manager"]
     assert "Check error:" in post[-1]
     github = _GitHub(fail="orgs/")
     _run(paths, github, ["--post-new"], now=NOW + timedelta(hours=1))

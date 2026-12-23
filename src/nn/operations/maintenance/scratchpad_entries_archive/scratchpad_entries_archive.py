@@ -35,11 +35,12 @@ from nn.named_agents.named_agent_scratchpad_entries import (
     scratchpad_entry_time,
     split_scratchpad_entries,
 )
+from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
 
 _TOOL_NAME = "scratchpad_entries_archive"
 ARCHIVE_TITLE_PREFIX = "NN Scratchpad Archive"
 SENDER = "scratchpad-entries-archive"
-RECIPIENT = "nn-leader"
+RECIPIENT = "agent_systems_manager"
 DEFAULT_MIN_AGE_HOURS = 24.0
 MAC_AGENT_MIN_AGE = timedelta(days=3)
 STUCK_AFTER = timedelta(days=3)
@@ -175,8 +176,9 @@ def run_scratchpad_entries_archive_cli(
         result = {"output_state": "error", "dry_run": not args.apply, "reasons": problems}
     if args.post_problems and problems:
         try:
-            scratchpad_id = read_archive_config(paths)["scratchpad_id"]
-            run_nn_gdocs_json(paths, args.docs_account, ["entry-post", scratchpad_id, "--from", SENDER, "--to", RECIPIENT, "\n".join(problems)], run)
+            sent = run(build_send_named_agent_message_command(SENDER, RECIPIENT, "\n".join(problems)), capture_output=True, text=True, timeout=120)
+            if sent.returncode != 0:
+                raise RuntimeError(f"send_named_agent_message exited {sent.returncode}: {sent.stderr.strip()[-300:]}")
         except Exception as error:  # noqa: BLE001 - keep the run's own result in the output
             result = {**result, "output_state": "error", "reasons": [*result.get("reasons", []), f"couldn't tell {RECIPIENT}: {error}"]}
     print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -26,7 +26,7 @@ def _checkpoint(cursor: str | None) -> str:
 
 
 class FakeNnGdocs:
-    """Answers nn-gdocs read, list-folder, archive-entries and entry-post, and records every command."""
+    """Answers nn-gdocs read, list-folder, archive-entries and the send tool, and records every command."""
 
     def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
         self.docs = {"pad-1": SCRATCHPAD, "a": _checkpoint(alpha), "b": _checkpoint(beta)}
@@ -36,7 +36,7 @@ class FakeNnGdocs:
         self.calls: list[list[str]] = []
 
     def __call__(self, command: list[str], **_options: Any) -> subprocess.CompletedProcess:
-        arguments = command[3:]
+        arguments = ["send", *command[3:]] if command[2] == "nn.named_agents.send_named_agent_message" else command[3:]
         self.calls.append(arguments)
         if arguments[0] in self.fail.split():
             return subprocess.CompletedProcess(command, 2, "{}", f"nn-gdocs: {arguments[0]} broke")
@@ -50,7 +50,7 @@ class FakeNnGdocs:
                 "moved": 1,
                 "stopped_at": self.stopped_at,
             },
-            "entry-post": lambda: {"output_state": "ok"},
+            "send": lambda: {"output_state": "sent"},
         }
         return subprocess.CompletedProcess(command, 0, json.dumps(answers[arguments[0]]()), "")
 
@@ -121,12 +121,12 @@ def test_holds_a_mac_agents_entries_for_three_days_whoever_sent_them(paths, caps
     ("reason", "expected"),
     [("held", "alpha, beta hasn't handled it"), ("pending_suggestion", "Accept or reject"), ("open_comment", "Get the thread resolved")],
 )
-def test_posts_an_entry_stuck_for_days_to_nn_leader(paths, capsys, reason, expected):
+def test_posts_an_entry_stuck_for_days(paths, capsys, reason, expected):
     world = FakeNnGdocs(alpha=None, beta=None, stopped_at={"header": ONE, "reason": reason})
     code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
     assert code == 0 and expected in out["warnings"][0] and ONE in out["warnings"][0]
-    post = world.call("entry-post")
-    assert post[:6] == ["entry-post", "pad-1", "--from", "scratchpad-entries-archive", "--to", "nn-leader"] and expected in post[6]
+    post = world.call("send")
+    assert post[:5] == ["send", "--from", "scratchpad-entries-archive", "--to", "agent_systems_manager"] and expected in post[-1]
 
 
 @pytest.mark.parametrize(
@@ -135,7 +135,7 @@ def test_posts_an_entry_stuck_for_days_to_nn_leader(paths, capsys, reason, expec
 def test_a_normal_stop_posts_nothing(paths, capsys, stopped_at):
     world = FakeNnGdocs(stopped_at=stopped_at)
     code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
-    assert code == 0 and out["warnings"] == [] and world.call("entry-post") is None
+    assert code == 0 and out["warnings"] == [] and world.call("send") is None
 
 
 @pytest.mark.parametrize("command", ["read", "list-folder", "archive-entries"])
@@ -144,18 +144,18 @@ def test_a_failed_nn_gdocs_call_is_posted_and_exits_2(paths, capsys, command):
     code, out, err = _main(paths, world, capsys, "--apply", "--post-problems")
     assert code == 2 and out["output_state"] == "error" and f"nn-gdocs {command} exited 2: nn-gdocs: {command} broke" in out["reasons"][0]
     assert err.startswith("scratchpad_entries_archive: ")
-    assert f"{command} broke" in world.call("entry-post")[-1]
+    assert f"{command} broke" in world.call("send")[-1]
 
 
 def test_a_failure_is_not_posted_without_the_flag(paths, capsys):
     world = FakeNnGdocs(fail="read")
     assert _main(paths, world, capsys)[0] == 2
-    assert world.call("entry-post") is None
+    assert world.call("send") is None
 
 
 def test_a_failed_post_is_reported(paths, capsys):
-    code, out, _ = _main(paths, FakeNnGdocs(fail="archive-entries entry-post"), capsys, "--post-problems")
-    assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell nn-leader" in out["reasons"][1]
+    code, out, _ = _main(paths, FakeNnGdocs(fail="archive-entries send"), capsys, "--post-problems")
+    assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell agent_systems_manager" in out["reasons"][1]
 
 
 def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
@@ -171,7 +171,7 @@ def test_an_unusable_config_exits_2(paths, capsys, text):
     paths.config.write_text(text, encoding="utf-8")
     world = FakeNnGdocs()
     code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
-    assert code == 2 and "nn-agents.json" in out["reasons"][0] and world.calls == []
+    assert code == 2 and "nn-agents.json" in out["reasons"][0] and [call[0] for call in world.calls] == ["send"]
 
 
 def test_a_missing_program_or_bad_json_exits_2(paths, capsys):

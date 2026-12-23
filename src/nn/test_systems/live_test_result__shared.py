@@ -1,8 +1,8 @@
-"""Record a live-test or canary run and alert nn-leader on failure (NN Test Systems__hld §4.3 and §5).
+"""Record a live-test or canary run and alert agent_systems_manager on failure (NN Test Systems__hld §4.3 and §5).
 
 Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl and rewrites RESULTS_FOLDER/SUITE.last-run.
 On fail, no_answer or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
-when Drive is down) and posts one scratchpad entry to nn-leader.
+when the message fails) and sends agent_systems_manager one message.
 """
 
 from __future__ import annotations
@@ -12,7 +12,9 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-TEST_ALERT_RECIPIENT = "nn-leader"
+from nn.named_agents.send_named_agent_message import build_send_named_agent_message_command
+
+TEST_ALERT_RECIPIENT = "agent_systems_manager"  # it passes on what nn-leader must see
 TEST_ALERT_STATES = ("fail", "no_answer", "error")
 TEST_ALERT_KINDS = {
     "fail": "FAILED",
@@ -55,18 +57,12 @@ def read_alert_scratchpad_id(path: Path) -> str:
     return scratchpad_id
 
 
-def post_test_alert(body: str, alert: Path, *, nn_gdocs: Path, alert_config: Path, docs_account: str, sender: str, run: Runner) -> str | None:
-    """Post body to nn-leader on the scratchpad named in alert_config; return a warning if it couldn't be posted."""
+def send_test_alert(body: str, alert: Path, *, sender: str, run: Runner) -> str | None:
+    """Send body to TEST_ALERT_RECIPIENT; return a warning if it wasn't delivered."""
     try:
-        scratchpad = read_alert_scratchpad_id(alert_config)
-        posted = run(
-            [str(nn_gdocs), "--account", docs_account, "entry-post", scratchpad, "--from", sender, "--to", TEST_ALERT_RECIPIENT, body],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        return f"couldn't post the alert to {TEST_ALERT_RECIPIENT} ({error}); it is in {alert}"
-    if posted.returncode != 0:
-        return f"couldn't post the alert to {TEST_ALERT_RECIPIENT} (nn-gdocs exit {posted.returncode}); it is in {alert}"
+        sent = run(build_send_named_agent_message_command(sender, TEST_ALERT_RECIPIENT, body), capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"couldn't send the alert to {TEST_ALERT_RECIPIENT} ({error}); it is in {alert}"
+    if sent.returncode != 0:
+        return f"couldn't send the alert to {TEST_ALERT_RECIPIENT} (send_named_agent_message exit {sent.returncode}: {sent.stderr.strip()[-200:]}); it is in {alert}"
     return None
