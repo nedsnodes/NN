@@ -314,13 +314,19 @@ def test_dry_run_shows_the_entry_and_writes_nothing(tmp_path, capsys):
     assert not paths.runs_log.exists() and not paths.known_file.exists()
 
 
-def test_a_failed_post_leaves_the_repeats_unknown_so_the_next_run_retries(tmp_path, capsys):
+def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
     paths = _home(tmp_path, REPEATED)
     code, result = _run(paths, capsys, runner=_Runner(returncode=1))
     assert (code, result["output_state"]) == (2, "error")
-    assert "Drive said no" in result["reasons"][0] and "--hours 48" in result["reasons"][0]
+    assert "Drive said no" in result["reasons"][0] and "the next run sends it" in result["reasons"][0]
     assert not paths.known_file.exists()
     assert paths.runs_log.exists()
+    runner = _Runner()
+    for days, state in ((1, "posted"), (2, "nothing_new")):  # both runs' windows are past the calls
+        run_failed_calls_digest_cli([], paths=paths, now=NOW + timedelta(days=days), run=runner, job_runner=_Model())
+        assert json.loads(capsys.readouterr().out)["output_state"] == state
+    (message,) = runner.calls
+    assert message[-1].startswith("From an earlier run, whose message failed:") and "guessed paths" in message[-1]
 
 
 def test_a_failed_model_still_posts_repeats_by_signature(tmp_path, capsys):

@@ -368,6 +368,11 @@ class DigestPaths:
         return self.state_folder / "failed-calls-known.json"
 
     @property
+    def unsent_file(self) -> Path:
+        """The digest no recipient got, for the next run to send: its calls will be outside that run's window."""
+        return self.known_file.with_name("failed-calls-digest-unsent.md")
+
+    @property
     def pack_dir(self) -> Path:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
@@ -428,14 +433,19 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
             result["entry"] = entry
         return result
-    if entry:
-        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, entry, run)
+    unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
+    if entry or unsent:
+        result["output_state"] = "posted"
+        text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
         if outcome.problem and outcome.reached:
             result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
         if not outcome.reached:
-            reason = f"couldn't send the digest ({outcome.problem}); once {RECIPIENTS} are running, run this again with --hours 48"
+            write_atomically(paths.unsent_file, text)
+            reason = f"couldn't send the digest ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
             result.update({"output_state": "error", "reasons": [reason]})
         else:
+            paths.unsent_file.unlink(missing_ok=True)
             stamp = now.isoformat(timespec="seconds")
             known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
             write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))

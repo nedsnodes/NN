@@ -65,7 +65,7 @@ def run_send_named_agent_message(sender: str, recipients: str, text: str, run: R
     """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
     try:
         done = run(build_send_named_agent_message_command(sender, recipients, text), capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:  # ValueError: a NUL character in text
         return SendOutcome(False, f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
     if done.returncode == 0:
         return SendOutcome(True, None)

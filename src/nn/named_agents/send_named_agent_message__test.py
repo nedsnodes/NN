@@ -127,7 +127,7 @@ def test_a_program_learns_who_was_reached_and_why_another_was_not(tmp_path, caps
     assert not refused.reached and "No agent named 'b' is reachable." in refused.problem
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 120)])
+@pytest.mark.parametrize("failure", [FileNotFoundError("python"), ValueError("embedded null byte"), subprocess.TimeoutExpired("python", 120)])
 def test_a_program_learns_that_the_tool_did_not_finish(failure):
     def broken(command, **options):
         raise failure
