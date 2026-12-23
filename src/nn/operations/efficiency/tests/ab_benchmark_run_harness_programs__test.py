@@ -458,6 +458,17 @@ def test_very_large_time_limit_works(program, benchmark, harness, name):
     assert (record.status, record.error or None, record.quality.value) == ("ok", None, 1)
 
 
+@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
+def test_very_large_time_limit_works_for_a_fork_and_its_base_session(program, benchmark, harness, name):
+    replies = {
+        "claude": [reply(claude_answer(s), logs=claude_log(s, ("NOW", 100))) for s in ("base", "fork")],
+        "codex": [reply(codex_answer("base"), logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))],
+    }
+    calls = program(name, replies[name])
+    (record,) = benchmark(harness, prefix_text="x", warm_mode="fork", timeout_s=1e10)
+    assert (record.status, record.error or None, len(calls())) == ("ok", None, 2)
+
+
 def test_command_exits_0_when_every_run_is_ok(program, tmp_path, capsys):
     program("agy", [reply(agy_answer())])
     plan, output = tmp_path / "plan.json", tmp_path / "out" / "runs.jsonl"

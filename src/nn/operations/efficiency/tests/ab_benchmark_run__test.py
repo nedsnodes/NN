@@ -123,6 +123,15 @@ def test_plan_defaults():
     assert (only.effort, only.warm_mode, only.timeout_s, only.tool_mode) == ("", "stateless", 180, "none")
 
 
+@pytest.mark.parametrize(
+    "given, used",
+    [(0.5, 0.5), (999_999.5, 999_999.5), (1_000_000, 1_000_000), (1_000_000.5, 1_000_000), (1e308, 1_000_000), (10**400, 1_000_000)],
+    ids=["small", "just under", "at the cap", "just over", "huge float", "huge integer"],
+)
+def test_timeout_above_1_000_000_counts_as_1_000_000(given, used):
+    assert parse_ab_plan(plan_data(variants=[variant(timeout_s=given)])).variants[0].timeout_s == used
+
+
 def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
     data = plan_data(variants=[variant(prereq_files=["a.md"], tool_mode="read_only_mcp", allowed_mcp_tools=["s/t"], extra=1)], extra=1)
     plan = parse_ab_plan(data)
