@@ -452,10 +452,6 @@ class _SubprocessExecutor:
         except json.JSONDecodeError as exc:
             return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude JSON: {exc}")
 
-        if payload.get("is_error"):
-            message = f"claude reported an error: {payload.get('result') or payload.get('subtype') or 'no reason given'}"
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=message[:400])
-
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
             return ExecutionOutcome(
@@ -496,8 +492,10 @@ class _SubprocessExecutor:
                 source_log=str(log_path) if log_path else "claude-cli-json",
             )
         cost = payload.get("total_cost_usd")
+        error = _claude_reported_error(payload)
         return ExecutionOutcome(
-            status="ok",
+            status="error" if error else "ok",
+            error=error,
             started_at=started_at,
             wall_s=wall_s,
             log_path=log_path,
@@ -545,11 +543,13 @@ class _SubprocessExecutor:
                 status="error", started_at=started_at, wall_s=wall_s, error=(proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
             )
         try:
-            sid = json.loads(proc.stdout).get("session_id")
+            payload = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
             return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude base JSON: {exc}")
-        if not isinstance(sid, str) or not sid:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error="claude base prime returned no session_id")
+        sid = payload.get("session_id")
+        error = _claude_reported_error(payload)
+        if error or not isinstance(sid, str) or not sid:
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error or "claude base prime returned no session_id")
         return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid)
 
     def _run_codex_subprocess(
@@ -672,6 +672,13 @@ class _SubprocessExecutor:
             session_id=tid,
             parent_session_id=parent_tid,
         )
+
+
+def _claude_reported_error(payload: dict) -> str | None:
+    """The error in claude's JSON answer, which it can give with exit code 0; None when there is none."""
+    if not payload.get("is_error"):
+        return None
+    return f"claude reported an error: {payload.get('result') or payload.get('subtype') or 'no reason given'}"[:400]
 
 
 def _run_agy_subprocess(
@@ -1040,10 +1047,14 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
     logs_dir = args.logs_dir or (args.output.parent / "logs")
     try:
         plan = load_ab_plan(args.plan)
+    except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
+        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (no run was started)", file=sys.stderr)
+        return 2
+    try:
         records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
     except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
         print(
-            f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: runs recorded so far are in {args.output}, but the last run may be missing, so check that file before you run the plan again)",
+            f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: any runs already recorded are in {args.output}, but the last one may be missing, so check that file, if it exists, before you run the plan again)",
             file=sys.stderr,
         )
         return 2
