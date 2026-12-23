@@ -452,6 +452,10 @@ class _SubprocessExecutor:
         except json.JSONDecodeError as exc:
             return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=f"bad claude JSON: {exc}")
 
+        if payload.get("is_error"):
+            message = f"claude reported an error: {payload.get('result') or payload.get('subtype') or 'no reason given'}"
+            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=message[:400])
+
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
             return ExecutionOutcome(
@@ -1038,7 +1042,7 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
         plan = load_ab_plan(args.plan)
         records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
     except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
-        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped; any finished runs are already in {args.output})", file=sys.stderr)
+        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: runs recorded so far are in {args.output}, but the last run may be missing, so check that file before you run the plan again)", file=sys.stderr)
         return 2
     ok_count = sum(1 for r in records if r.status == "ok")
     summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}

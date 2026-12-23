@@ -28,7 +28,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.operations.efficiency.run_record__shared import RunRecord, RunRecordError, read_run_records
+from nn.operations.efficiency.run_record__shared import RunRecord, read_run_records
 
 
 @dataclass(frozen=True)
@@ -186,7 +186,7 @@ def run_efficiency_report_cli(argv: list[str] | None = None) -> int:
         parser.error("--later-calls must not be negative")
     try:
         records = list(read_run_records(args.runs))
-    except (OSError, RunRecordError) as exc:
+    except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1
         print(f"efficiency_report: {exc}", file=sys.stderr)
         return 2
     if not records:
