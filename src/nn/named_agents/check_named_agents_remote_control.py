@@ -1,4 +1,4 @@
-"""Check that every named agent running on this machine is connected to Remote Control.
+"""Check that every named agent running on ned-box is connected to Remote Control.
 
 Usage:
     uv run --project ~/NN python -m nn.named_agents.check_named_agents_remote_control
@@ -6,7 +6,7 @@ Usage:
 Remote Control is how agents on another machine, and the user's phone, reach a session. named_agent_start turns it on;
 this finds a session that has lost it. An agent is running if the tmux session with its name exists. Claude Code
 records each session in ~/.claude/sessions/PID.json, where bridgeSessionId is the Remote Control session's ID, or
-null when it's disconnected. That field isn't documented, so a Claude Code update may change it.
+null when it's disconnected. It reads /proc, so it runs on Linux only. That field isn't documented, so a Claude Code update may change it.
 
 Output is one JSON object on stdout: output_state "all_connected", "not_connected" (names in not_connected, with
 what to do in reasons) or "error". Exit 0, 1 or 2 in that order. It changes nothing.
@@ -18,24 +18,27 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
+
+from nn.named_agents.named_agent_park import NAMED_AGENT_PARK_COMMAND
 
 TOOL_NAME = "check_named_agents_remote_control"
 COMMAND = f"uv run --project ~/NN python -m nn.named_agents.{TOOL_NAME}"
 DEFAULT_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_SESSIONS_FOLDER = Path.home() / ".claude" / "sessions"
 EXIT_CODES = {"all_connected": 0, "not_connected": 1}
+# What tmux prints when its server has stopped, and when it hasn't run since the last reboot.
+NO_TMUX_SERVER = ("no server running", "No such file or directory")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def list_running_named_agents(config: Path, run: Runner) -> list[str]:
-    """The agents in config whose tmux session exists."""
-    names = json.loads(config.read_text(encoding="utf-8"))["agents"]
+def list_running_named_agents(names: Iterable[str], run: Runner) -> list[str]:
+    """The named agents whose tmux session exists."""
     listed = run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, timeout=30)
-    if listed.returncode != 0 and "no server running" not in listed.stderr:
+    if listed.returncode != 0 and not any(sign in listed.stderr for sign in NO_TMUX_SERVER):
         raise RuntimeError(f"tmux list-sessions exited {listed.returncode}: {listed.stderr.strip()}")
     return sorted(set(names) & set(listed.stdout.split()))
 
@@ -66,7 +69,10 @@ def read_connected_tmux_sessions(sessions_folder: Path) -> set[str]:
 
 
 def check_named_agents_remote_control(config: Path, sessions_folder: Path, run: Runner) -> dict[str, Any]:
-    running = list_running_named_agents(config, run)
+    if not Path("/proc/self/stat").exists():
+        raise RuntimeError("this check reads /proc, so run it on ned-box")
+    agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
+    running = list_running_named_agents(agents, run)
     connected = read_connected_tmux_sessions(sessions_folder) if running else set()
     missing = [name for name in running if name not in connected]
     return {
@@ -74,8 +80,10 @@ def check_named_agents_remote_control(config: Path, sessions_folder: Path, run: 
         "connected": [name for name in running if name in connected],
         "not_connected": missing,
         "reasons": [
-            f"{name} is running but not on Remote Control. If it started under a minute ago, check again. Otherwise ask it with SendMessage to hand itself "
-            f"off (named_agent_park --hand-off), which restarts it with Remote Control on; if it can't, type /remote-control in tmux session {name}."
+            f"{name} is running but not on Remote Control. Run this check again first, and act only if {name} is still listed.\n"
+            f"If {name} answers SendMessage, ask it to save its checkpoint and restart itself, which turns Remote Control on: "
+            f"{NAMED_AGENT_PARK_COMMAND} {name} {agents[name].get('github_account', 'GITHUB_ACCOUNT')} --hand-off\n"
+            f"If it can't, type /remote-control in its terminal: tmux attach -t {name}"
             for name in missing
         ],
     }
@@ -89,7 +97,7 @@ def main(
 ) -> int:
     argparse.ArgumentParser(
         prog=COMMAND,
-        description="Exit 0 if every named agent running on this machine is on Remote Control, 1 if any isn't, 2 if it could not tell.",
+        description="Exit 0 if every named agent running on ned-box is on Remote Control, 1 if any isn't, 2 if it could not tell.",
     ).parse_args(arguments)
     try:
         output = check_named_agents_remote_control(config, sessions_folder, run)

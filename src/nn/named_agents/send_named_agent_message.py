@@ -13,7 +13,8 @@ stays either way, as the record.
 
 Output is one JSON object on stdout: output_state "sent" (every recipient's session has the message, which isn't
 proof that its agent read it), "not_sent" (at least one refused; see refused) or "error" (at least one unknown; see
-sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes and sends nothing.
+sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes and sends nothing: it
+reports not_sent if a recipient has no tmux session here.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.named_agent_start import build_argparse_type, check_named_agent_start_argument
+from nn.named_agents.named_agent_start import NAMED_AGENT_START_COMMAND, build_argparse_type, check_named_agent_start_argument
 
 TOOL_NAME = "send_named_agent_message"
 COMMAND = f"uv run --project ~/NN python -m nn.named_agents.{TOOL_NAME}"
@@ -119,14 +120,14 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
     file = folder / f"{now:%Y-%m-%d_%H%M%S}_{sender}_{uuid.uuid4().hex[:6]}.md"
     file.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
     message = f"Message from {sender}: read {file} and act on it."
-    output: dict[str, Any] = {"message_file": str(file), "sent": [], "refused": {}, "unknown": {}}
+    output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "refused": {}, "unknown": {}}
 
     def send(recipient: str) -> tuple[str, str, str | None]:
         try:
             refusal = send_to_one_agent(sender, recipient, message, folder, run)
         except SendResultUnknownError as error:
             return recipient, "unknown", str(error)
-        return recipient, "refused" if refusal else "sent", refusal
+        return recipient, "sent" if refusal is None else "refused", refusal
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         for recipient, state, reason in pool.map(send, recipients):
@@ -136,9 +137,24 @@ def send_named_agent_message(sender: str, recipients: list[str], text: str, fold
                 output[state][recipient] = reason
     output["output_state"] = "error" if output["unknown"] else "not_sent" if output["refused"] else "sent"
     output["reasons"] = [
-        f"{name} didn't get the message: {reason} It must be running on this machine. The text is in {file}." for name, reason in output["refused"].items()
+        f"{name} didn't get the message: {reason} The text is in {file}.\n{describe_how_to_start(name)}" for name, reason in output["refused"].items()
     ] + [f"Unknown whether {name} got the message: {reason}. The text is in {file}; sending again may repeat it." for name, reason in output["unknown"].items()]
     return output
+
+
+def describe_how_to_start(name: str) -> str:
+    return f"If {name} isn't running (tmux has-session -t ={name}), start it with {NAMED_AGENT_START_COMMAND} {name} GITHUB_ACCOUNT, then send again."
+
+
+def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner) -> dict[str, Any]:
+    """What a real run would do, judging whether each recipient can be reached by whether its tmux session exists."""
+    stopped = [name for name in recipients if run(["tmux", "has-session", "-t", f"={name}"], capture_output=True).returncode != 0]
+    return {
+        "output_state": "not_sent" if stopped else "sent",
+        "changed": True,
+        "planned_actions": [f"save the text in {folder}", *(f"message {name}" for name in recipients)],
+        "reasons": [f"{name} would be refused: it has no tmux session here.\n{describe_how_to_start(name)}" for name in stopped],
+    }
 
 
 def parse_recipients(argument: str) -> list[str]:
@@ -167,21 +183,17 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(arguments)
-    text = args.text if args.text is not None else sys.stdin.read()
-    if not text.strip():
-        parser.error("the message is empty: pass TEXT or pipe it on stdin")
     output: dict[str, Any]
     try:
+        text = args.text if args.text is not None else sys.stdin.read()
+        if not text.strip():
+            parser.error("the message is empty: pass TEXT or pipe it on stdin")
         if args.dry_run:
-            output = {
-                "output_state": "sent",
-                "planned_actions": [f"save the text in {folder}", *(f"message {name}" for name in args.recipients)],
-                "reasons": [],
-            }
+            output = plan_named_agent_message(args.recipients, folder, run)
         else:
             output = send_named_agent_message(args.sender, args.recipients, text, folder, run, now())
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
+        output = {"output_state": "error", "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
     output["dry_run"] = args.dry_run
     print(json.dumps(output, indent=2, ensure_ascii=False))
     for reason in output["reasons"]:

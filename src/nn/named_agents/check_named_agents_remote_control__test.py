@@ -12,7 +12,7 @@ DEAD_PID = 2**22 + 1  # above Linux's largest PID
 @pytest.fixture
 def folders(tmp_path):
     config = tmp_path / "nn-agents.json"
-    config.write_text(json.dumps({"agents": {"a_manager": {}, "b_manager": {}}}))
+    config.write_text(json.dumps({"agents": {"a_manager": {"github_account": "nn-claude"}, "b_manager": {}}}))
     sessions = tmp_path / "sessions"
     sessions.mkdir()
     return config, sessions
@@ -48,7 +48,8 @@ def test_a_null_link_or_an_ended_process_is_not_connected(folders, capsys, bridg
     write_session(folders[1], "a_manager", bridge, pid, start)
     code, output = check(folders, capsys)
     assert (code, output["not_connected"]) == (1, ["a_manager"])
-    assert "--hand-off" in output["reasons"][0]
+    assert "python -m nn.named_agents.named_agent_park a_manager nn-claude --hand-off" in output["reasons"][0]
+    assert "Run this check again first" in output["reasons"][0]
 
 
 def test_an_agent_with_no_session_file_is_not_connected_and_a_half_written_file_is_skipped(folders, capsys):
@@ -58,8 +59,9 @@ def test_an_agent_with_no_session_file_is_not_connected_and_a_half_written_file_
     assert (code, output["connected"], output["not_connected"]) == (1, ["a_manager"], ["b_manager"])
 
 
-def test_no_tmux_server_means_nothing_is_running(folders, capsys):
-    code, output = check(folders, capsys, tmux="", returncode=1, stderr="no server running on /tmp/tmux-1000/default")
+@pytest.mark.parametrize("stderr", ["no server running on /tmp/tmux-1000/default", "error connecting to /tmp/tmux-1000/default (No such file or directory)"])
+def test_no_tmux_server_means_nothing_is_running(folders, capsys, stderr):
+    code, output = check(folders, capsys, tmux="", returncode=1, stderr=stderr)
     assert (code, output["connected"]) == (0, [])
 
 

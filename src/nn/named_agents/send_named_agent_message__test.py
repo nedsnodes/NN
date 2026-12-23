@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import subprocess
@@ -53,11 +54,13 @@ def test_a_refusal_exits_1_and_still_sends_to_the_others(tmp_path, capsys):
     assert (code, output["output_state"], output["sent"]) == (1, "not_sent", ["a"])
     assert "No agent named 'b' is reachable." in output["reasons"][0]
     assert output["message_file"] in output["reasons"][0]
+    assert "python -m nn.named_agents.named_agent_start b GITHUB_ACCOUNT, then send again" in output["reasons"][0]
 
 
-def test_a_tool_error_that_is_not_json_counts_as_refused(tmp_path, capsys):
-    code, output = send(tmp_path, capsys, fake_claude({"a": "InputValidationError"}), "hi")
-    assert (code, output["refused"]) == (1, {"a": "InputValidationError"})
+@pytest.mark.parametrize("answer", ["InputValidationError", ""])
+def test_an_answer_that_is_not_json_counts_as_refused(tmp_path, capsys, answer):
+    code, output = send(tmp_path, capsys, fake_claude({"a": answer}), "hi")
+    assert (code, output["refused"]) == (1, {"a": answer})
 
 
 @pytest.mark.parametrize("failure", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 90)])
@@ -73,9 +76,26 @@ def test_a_changed_message_is_not_counted_as_sent(tmp_path, capsys):
 
 
 def test_dry_run_writes_and_sends_nothing(tmp_path, capsys):
-    code, output = send(tmp_path, capsys, fake_claude({}), "hi", "--dry-run")
-    assert (code, output["dry_run"]) == (0, True)
+    def tmux(command, **options):
+        return subprocess.CompletedProcess(command, 0 if command[-1] == "=a" else 1)
+
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run")
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "sent", True, True)
+    code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b")
+    assert (code, output["output_state"]) == (1, "not_sent")
+    assert "named_agent_start b GITHUB_ACCOUNT" in output["reasons"][0]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_text_can_come_on_stdin_and_undecodable_text_is_an_error(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO("piped é".encode()), encoding="utf-8"))
+    code, output = send(tmp_path, capsys, fake_claude({"a": OK}))
+    assert (code, output["changed"]) == (0, True)
+    with open(output["message_file"], encoding="utf-8") as file:
+        assert file.read() == "piped é\n"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"cut \xc3"), encoding="utf-8"))
+    code, output = send(tmp_path, capsys, fake_claude({"a": OK}))
+    assert (code, output["output_state"]) == (2, "error")
 
 
 def test_an_unwritable_folder_is_an_error(tmp_path, capsys):
