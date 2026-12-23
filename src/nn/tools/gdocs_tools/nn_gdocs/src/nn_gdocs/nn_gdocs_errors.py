@@ -23,6 +23,14 @@ class ApiPreconditionError(RuntimeError):
     """Google refused a request with FAILED_PRECONDITION for a reason other than a stale revision (exit 2)."""
 
 
+class ApiServerError(RuntimeError):
+    """Google answered with HTTP 5xx, so a write may or may not have landed (exit 2)."""
+
+
+class WriteUnconfirmedError(RuntimeError):
+    """A write got no clear answer from Google, so it may have landed; read the doc before sending it again (exit 2)."""
+
+
 class DocFullError(RuntimeError):
     """Google refused an append to a doc that is at its size limit (exit 2)."""
 

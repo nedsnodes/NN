@@ -28,7 +28,7 @@ exclude = ["*__test.py", "*__canary_test.py", "src/nn/tools/gdocs_tools/nn_gdocs
 testpaths = ["src"]
 python_files = ["*__test.py"]
 # nn_gdocs runs its own tests, in its own environment (a separate CI step).
-addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py", "--ignore-glob=*/tools/gdocs_tools/nn_gdocs"]
+addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py", "--ignore-glob=*nn_gdocs"]
 
 [tool.ruff]
 line-length = 160
