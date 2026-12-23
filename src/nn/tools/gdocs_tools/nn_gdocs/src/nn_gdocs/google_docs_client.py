@@ -827,7 +827,7 @@ def build_replace_all_requests(
     native ``HEADING_1``..``HEADING_6`` paragraph styles, turns line-start ``- `` lines
     into real bullets with 6 pt below, and converts inline ``[label](https://...)``
     spans into clickable hyperlinks. Intended for agent working docs (such as
-    checkpoint docs) that are rewritten at checkpoints. Note: nested (indented) and
+    handoff docs) that are rewritten each round. Note: nested (indented) and
     numbered list lines stay literal text, Markdown tables are not converted, and
     comments anchored in the replaced body become orphaned.
     """

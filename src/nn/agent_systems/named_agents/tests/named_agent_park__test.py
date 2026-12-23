@@ -37,7 +37,7 @@ class FakeWorld:
     ) -> None:
         self.session, self.helper, self.dirty, self.unpushed = session, helper, dirty, unpushed
         self.state_line, self.scratchpad, self.start_fails = state_line, scratchpad, start_fails
-        self.bullet = bullet  # "- " when nn-gdocs read shows the checkpoint doc's header lines as Docs bullets
+        self.bullet = bullet  # "- " when nn-gdocs read shows the handoff doc's header lines as Docs bullets
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, **kwargs):
@@ -150,7 +150,7 @@ def test_dry_run_starts_nothing(paths, capsys) -> None:
     assert code == 0 and out["dry_run"] and out["planned_actions"] and not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
 
 
-def test_missing_config_or_checkpoint_doc_is_an_error(paths, capsys) -> None:
+def test_missing_config_or_handoff_doc_is_an_error(paths, capsys) -> None:
     paths.config.unlink()
     code, out, _ = _main(paths, FakeWorld(), capsys)
     assert code == 2 and "nn-agents.json" in out["reasons"][0]
@@ -321,7 +321,7 @@ def test_abbreviated_options_are_refused(paths, capsys) -> None:
         main(["trial", "mac-claude", "--hand"], paths=paths, run=FakeWorld(), python="PY")
 
 
-def test_checkpoint_doc_rule_before_header_line_is_skipped(paths, capsys) -> None:
+def test_handoff_doc_rule_before_header_line_is_skipped(paths, capsys) -> None:
     world = FakeWorld(state_line=f"---\n{STATE_LINE}")
     code, out, _ = _main(paths, world, capsys)
     assert code == 0 and out["cursor"] == CURSOR
@@ -474,7 +474,7 @@ def test_park_refuses_while_an_entry_for_the_agent_follows_the_cursor(paths, cap
     world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, cursor), scratchpad=scratchpad)
     code, out, _ = _main(paths, world, capsys)
     assert code == 1 and out["output_state"] == "not_ready_to_park"
-    assert f"follow your cursor: {late}" in out["reasons"][0] and f"to {late} in the checkpoint doc" in out["reasons"][0]
+    assert f"follow your cursor: {late}" in out["reasons"][0] and f"to {late} in the handoff doc" in out["reasons"][0]
     assert not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
     world = FakeWorld(state_line=STATE_LINE.replace(CURSOR, late), scratchpad=scratchpad)
     code, out, _ = _main(paths, world, capsys)
@@ -519,7 +519,7 @@ def test_park_scratchpad_read_failure_is_an_error(paths, capsys) -> None:
     assert code == 2 and out["output_state"] == "error" and "quota exceeded" in out["reasons"][0]
 
 
-def test_bulleted_checkpoint_doc_lines_still_give_the_cursor(paths, capsys) -> None:
+def test_bulleted_handoff_doc_lines_still_give_the_cursor(paths, capsys) -> None:
     code, out, _ = _main(paths, FakeWorld(bullet="- "), capsys)
     assert code == 0 and out["output_state"] == "parking" and out["cursor"] == CURSOR
 
@@ -531,7 +531,7 @@ def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths,
     told = json.loads(capsys.readouterr().out)["next"]
     assert (
         "end your turn now" in told
-        and "commit and push, and update your checkpoint doc before you end your turn" in told
+        and "commit and push, and update your handoff doc before you end your turn" in told
         and "tmux kill-session -t =trial-park" in told
         and "Status to active" in told
     )

@@ -37,7 +37,7 @@ Call SendMessage with to set to the agent's name, such as tools_manager. ListAge
 
 ## Wait for an answer
 
-Run no scratchpad watcher unless your instructions tell you to (nn-leader's do). A message wakes you when you are idle, starts you when you are parked, and shows at your next step when you are busy. Go on with other work, or end your turn. If you have no other work and are waiting only for a message, write in your checkpoint doc what you are waiting for, and park (nn-leader never parks: it ends its turn). While a background Bash you need is running, end your turn but don't park: parking ends the session that it would wake.
+Run no scratchpad watcher unless your instructions tell you to (nn-leader's do). A message wakes you when you are idle, starts you when you are parked, and shows at your next step when you are busy. Go on with other work, or end your turn. If you have no other work and are waiting only for a message, write in your handoff doc what you are waiting for, and park (nn-leader never parks: it ends its turn). While a background Bash you need is running, end your turn but don't park: parking ends the session that it would wake.
 
 ## Ask agy for a pull request review
 

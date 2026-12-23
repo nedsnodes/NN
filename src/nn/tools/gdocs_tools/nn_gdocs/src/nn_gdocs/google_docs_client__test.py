@@ -2866,19 +2866,17 @@ _RENAMABLE = {"id": "DOC1", "name": "NN Agent State — x", "trashed": False, "c
 
 def test_rename_doc_patches_only_the_name() -> None:
     sent: list[httpx.Request] = []
-    out = _rename_client(_RENAMABLE, sent).rename_doc(
-        "https://docs.google.com/document/d/DOC1/edit", title="NN x__checkpoint", expect_title="NN Agent State — x"
-    )
+    out = _rename_client(_RENAMABLE, sent).rename_doc("https://docs.google.com/document/d/DOC1/edit", title="NN x__handoff", expect_title="NN Agent State — x")
     assert out == {
         "output_state": "renamed",
         "changed": True,
         "dry_run": False,
         "document_id": "DOC1",
         "old_title": "NN Agent State — x",
-        "title": "NN x__checkpoint",
+        "title": "NN x__handoff",
     }
     patch = [r for r in sent if r.method == "PATCH"]
-    assert len(patch) == 1 and json.loads(patch[0].content) == {"name": "NN x__checkpoint"}
+    assert len(patch) == 1 and json.loads(patch[0].content) == {"name": "NN x__handoff"}
 
 
 def test_rename_doc_dry_run_checks_and_sends_no_write() -> None:

@@ -773,7 +773,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     body = doc_tab.get("body", {}).get("content", [])
     # The header block ends at the first horizontal rule. Without one, the header is the doc's metadata line: the
     # first of the first few paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag. Body prose never
-    # counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a checkpoint
+    # counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
     header_block = _extract_header_elements(body)
     if header_block:

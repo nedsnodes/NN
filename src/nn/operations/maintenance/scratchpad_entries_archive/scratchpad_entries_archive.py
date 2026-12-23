@@ -6,7 +6,7 @@ to the newest "NN Scratchpad Archive YYYY-MM-DD" doc in the NN folder, checks th
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
 reads "Last scratchpad entry handled: [HEADER]" from NN NAME__handoff, and holds the first entry addressed to that
-agent after it. An agent whose checkpoint doc names no cursor holds the first entry addressed to it.
+agent after it. An agent whose handoff doc names no cursor holds the first entry addressed to it.
 
 The Mac's agents ("mac_agents": agy and nn-leader) never park and keep no current cursor, and nothing delivers their
 entries while the Mac sleeps. So an entry addressed to one of them stays for MAC_AGENT_MIN_AGE, long enough for a weekend.
@@ -28,11 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
-    CHECKPOINT_DOC_CURSOR_PATTERN,
-    checkpoint_doc_first_body_line,
-    describe_handoff_doc_titles,
+    HANDOFF_DOC_CURSOR_PATTERN,
+    HANDOFF_DOC_TITLE_TEMPLATE,
     find_handoff_doc_ids,
     find_scratchpad_entries_for,
+    handoff_doc_first_body_line,
     scratchpad_entry_time,
     split_scratchpad_entries,
 )
@@ -94,7 +94,7 @@ def run_nn_gdocs_json(paths: ScratchpadArchivePaths, docs_account: str, argument
 
 
 def find_held_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePaths, docs_account: str, run: Runner, now: datetime) -> dict[str, str]:
-    """Agent name -> header of the first scratchpad entry that must stay for it: the first after its checkpoint doc's
+    """Agent name -> header of the first scratchpad entry that must stay for it: the first after its handoff doc's
     cursor, or for a Mac agent the first younger than MAC_AGENT_MIN_AGE."""
     text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run)["text"]
     files = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)["files"]
@@ -103,9 +103,9 @@ def find_held_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePath
         ids = find_handoff_doc_ids(files, name)
         if len(ids) != 1:
             raise ScratchpadArchiveError(
-                f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in the NN folder; expected exactly one, since it says what {name} has handled"
+                f"found {len(ids)} docs titled {HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)!r} in the NN folder; expected exactly one, since it says what {name} has handled"
             )
-        cursor = CHECKPOINT_DOC_CURSOR_PATTERN.search(checkpoint_doc_first_body_line(run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run)["text"]))
+        cursor = HANDOFF_DOC_CURSOR_PATTERN.search(handoff_doc_first_body_line(run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run)["text"]))
         pending = find_scratchpad_entries_for(text, name, cursor.group(1) if cursor else "")
         if pending:
             held[name] = pending[0]
@@ -126,7 +126,7 @@ def describe_stuck_entry(result: dict[str, Any], held: dict[str, str], now: date
     header, reason = stopped_at["header"], stopped_at["reason"]
     if reason == "held":
         agents = ", ".join(name for name, first in held.items() if first == header)
-        cause = f"{agents} hasn't handled it: the cursor in its checkpoint doc is before it. Get the entry handled, or move that cursor past it."
+        cause = f"{agents} hasn't handled it: the cursor in its handoff doc is before it. Get the entry handled, or move that cursor past it."
     elif reason == "pending_suggestion":
         cause = "it holds a pending suggestion. Accept or reject that suggestion."
     else:

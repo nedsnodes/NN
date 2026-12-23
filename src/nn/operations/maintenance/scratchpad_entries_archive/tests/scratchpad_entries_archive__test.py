@@ -21,7 +21,7 @@ SCRATCHPAD = f"Intro\n{ONE} one\n{TWO} two\n{THREE} three\n"
 CONFIG = {"folder_id": "folder-1", "scratchpad_id": "pad-1", "agents": {"alpha": {}, "beta": {}}}
 
 
-def _checkpoint(cursor: str | None) -> str:
+def _handoff(cursor: str | None) -> str:
     return "Index: x\nStatus: parked" + (f" · Last scratchpad entry handled: {cursor}\n" if cursor else "\n")
 
 
@@ -29,7 +29,7 @@ class FakeNnGdocs:
     """Answers nn-gdocs read, list-folder, archive-entries and the send tool, and records every command."""
 
     def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
-        self.docs = {"pad-1": SCRATCHPAD, "a": _checkpoint(alpha), "b": _checkpoint(beta)}
+        self.docs = {"pad-1": SCRATCHPAD, "a": _handoff(alpha), "b": _handoff(beta)}
         self.files = [{"id": "a", "name": "NN alpha__handoff"}, {"id": "b", "name": "NN beta__handoff"}]
         self.stopped_at = stopped_at
         self.fail = fail
@@ -158,7 +158,7 @@ def test_a_failed_post_is_reported(paths, capsys):
     assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell agent_systems_manager" in out["reasons"][1]
 
 
-def test_a_missing_checkpoint_doc_moves_nothing(paths, capsys):
+def test_a_missing_handoff_doc_moves_nothing(paths, capsys):
     world = FakeNnGdocs()
     world.files.pop()
     code, out, _ = _main(paths, world, capsys, "--apply")

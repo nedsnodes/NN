@@ -8,7 +8,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin (other agents' branches in the shared repository don't count);
-  - the first line of NAME's checkpoint doc ("NN NAME__handoff") says "Status: parked" (park) or
+  - the first line of NAME's handoff doc ("NN NAME__handoff") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
@@ -48,18 +48,18 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
-    CHECKPOINT_DOC_CURSOR_PATTERN,
-    CHECKPOINT_DOC_STATUS_PATTERN,
+    HANDOFF_DOC_CURSOR_PATTERN,
+    HANDOFF_DOC_STATUS_PATTERN,
+    HANDOFF_DOC_TITLE_TEMPLATE,
     HORIZONTAL_RULE_PATTERN,
     NAMED_AGENT_NEVER_PARKS,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_RESUME_DAEMON_SENDER,
     SCRATCHPAD_ENTRY_ARROW_PATTERN,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
-    checkpoint_doc_first_body_line,
-    describe_handoff_doc_titles,
     find_handoff_doc_ids,
     find_scratchpad_entries_for,
+    handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
 from nn.agent_systems.named_agents.named_agent_start import (
@@ -153,15 +153,15 @@ def run_nn_gdocs_json(paths: NamedAgentParkPaths, docs_account: str, arguments: 
         raise NamedAgentParkError(f"nn-gdocs {arguments[0]} printed no JSON") from error
 
 
-def read_named_agent_checkpoint_doc_first_line(name: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> str:
+def read_named_agent_handoff_doc_first_line(name: str, config: dict[str, str], paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> str:
     listing = run_nn_gdocs_json(paths, docs_account, ["list-folder", config["folder_id"]], run)
     ids = find_handoff_doc_ids(listing.get("files", []), name)
     if len(ids) != 1:
         raise NamedAgentParkError(
-            f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in folder {config['folder_id']} (from {paths.config}); expected exactly one"
+            f"found {len(ids)} docs titled {HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)!r} in folder {config['folder_id']} (from {paths.config}); expected exactly one"
         )
     text = run_nn_gdocs_json(paths, docs_account, ["read", ids[0]], run).get("text", "")
-    return checkpoint_doc_first_body_line(text)
+    return handoff_doc_first_body_line(text)
 
 
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
@@ -192,14 +192,14 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if unpushed.stdout.strip():
         reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
     config = read_named_agent_park_config(paths)
-    first_line = read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run)
+    first_line = read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
-    status_match = CHECKPOINT_DOC_STATUS_PATTERN.search(first_line)
+    status_match = HANDOFF_DOC_STATUS_PATTERN.search(first_line)
     if not status_match or status_match.group(1) != wanted:
-        reasons.append(f"the first line of {name}'s checkpoint doc must say 'Status: {wanted}'; rewrite that doc first")
-    cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(first_line)
+        reasons.append(f"the first line of {name}'s handoff doc must say 'Status: {wanted}'; rewrite that doc first")
+    cursor_match = HANDOFF_DOC_CURSOR_PATTERN.search(first_line)
     if not cursor_match:
-        reasons.append("the checkpoint doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")
+        reasons.append("the handoff doc's first line must name 'Last scratchpad entry handled: [HEADER]', so the next session knows where to resume")
     elif not hand_off:
         reasons += check_named_agent_park_cursor(name, cursor_match.group(1), config, paths, docs_account, run)
     return NamedAgentParkChecks(status=status_match.group(1) if status_match else "", cursor=cursor_match.group(1) if cursor_match else "", reasons=reasons)
@@ -213,14 +213,14 @@ def check_named_agent_park_cursor(name: str, cursor: str, config: dict[str, str]
     """
     text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
     if not is_scratchpad_cursor_usable(text, cursor):
-        return [f"the checkpoint doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
+        return [f"the handoff doc's cursor {cursor} isn't an entry header on the scratchpad; copy the exact header of the last entry you handled"]
     pending = find_scratchpad_entries_for(text, name, cursor)
     if not pending:
         return []
     return [
         (
             f"entries addressed to {name} follow your cursor: {', '.join(pending)}. Handle them (an FYI needs no action), then set "
-            f"'Last scratchpad entry handled:' to {pending[-1]} in the checkpoint doc's first line"
+            f"'Last scratchpad entry handled:' to {pending[-1]} in the handoff doc's first line"
         )
     ]
 
@@ -262,7 +262,7 @@ def run_named_agent_park_helper(
             docs_account,
             run,
             log,
-            what_to_do=f"When its work is done, ask {name} to update its checkpoint doc and run named_agent_park again.",
+            what_to_do=f"When its work is done, ask {name} to update its handoff doc and run named_agent_park again.",
         )
     if waited_s:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
@@ -281,7 +281,7 @@ def run_named_agent_park_helper(
         try:
             config = read_named_agent_park_config(paths)
             # Its last turn may have handled a late entry and moved its cursor past it.
-            cursor_match = CHECKPOINT_DOC_CURSOR_PATTERN.search(read_named_agent_checkpoint_doc_first_line(name, config, paths, docs_account, run))
+            cursor_match = HANDOFF_DOC_CURSOR_PATTERN.search(read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run))
             cursor = cursor_match.group(1) if cursor_match else cursor
             text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
         except NamedAgentParkError as error:
@@ -436,8 +436,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             raise NamedAgentParkError(f"tmux could not start {args.name}-park: {started.stderr.strip()}")
         output["next"] = (
             "end your turn now with one line; this session ends once your turn is over, in 20 seconds or more. If a message has just "
-            "arrived, act on it, commit and push, and update your checkpoint doc before you end your turn. If it needs more than this turn, such as background work, first cancel the "
-            f"park (tmux kill-session -t ={args.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}) and set your checkpoint doc's Status to active. "
+            "arrived, act on it, commit and push, and update your handoff doc before you end your turn. If it needs more than this turn, such as background work, first cancel the "
+            f"park (tmux kill-session -t ={args.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}) and set your handoff doc's Status to active. "
             f"When the work is done, {'hand off' if args.hand_off else 'park'} again with the same command"
         )
         return print_named_agent_park_output(output)

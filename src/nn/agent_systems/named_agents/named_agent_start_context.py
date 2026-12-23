@@ -1,12 +1,12 @@
 """The start-up context named_agent_start puts into a named agent's first prompt.
 
 Without it, every start spends its first turns on the same reads: the identity checks, a folder listing to find
-the checkpoint doc, the checkpoint doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
+the handoff doc, the handoff doc itself and the scratchpad tail. Inside the tmux session, just before it becomes claude,
 named_agent_start runs those reads once and puts what they found into the first prompt:
 
   - the GitHub identity (gh api user, or for an agent acting as its GitHub App, gh api installation/repositories) and the Google Docs account status (nn-gdocs auth status);
-  - the checkpoint doc, "NN NAME__handoff", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
-  - the full text of each scratchpad entry addressed to NAME after the checkpoint doc's
+  - the handoff doc, "NN NAME__handoff", found in the NN folder named in ~/.config/nn-agents/nn-agents.json;
+  - the full text of each scratchpad entry addressed to NAME after the handoff doc's
     "Last scratchpad entry handled: [HEADER]", with the same skips as named_agent_park.
 
 Each part that can't be read becomes one line in the prompt saying what to read by hand, and any other failure
@@ -28,19 +28,19 @@ from zoneinfo import ZoneInfo
 
 from nn.agent_systems.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
-    CHECKPOINT_DOC_CURSOR_PATTERN,
+    HANDOFF_DOC_CURSOR_PATTERN,
+    HANDOFF_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_NEVER_PARKS,
     ScratchpadEntry,
-    checkpoint_doc_first_body_line,
-    describe_handoff_doc_titles,
     find_handoff_doc_ids,
     find_scratchpad_entries_addressed_to,
+    handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
 from nn.prompt_file__shared import read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
-NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES = 24_000
+NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES = 24_000
 NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
 # Agents started by named_agent_start run in Claude Code, whose Google Docs account is claude.
 NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT = "claude"
@@ -125,21 +125,23 @@ def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Run
     return lines
 
 
-def read_named_agent_start_checkpoint_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
+def read_named_agent_start_handoff_doc(name: str, config: dict[str, str], nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> tuple[str, str]:
     """(doc ID, text) of NN NAME__handoff."""
     listing = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["list-folder", config["folder_id"]], run, environment)
     ids = find_handoff_doc_ids([f for f in listing.get("files", []) if isinstance(f, dict)], name)
     if len(ids) != 1:
-        raise NamedAgentStartContextError(f"found {len(ids)} docs titled {describe_handoff_doc_titles(name)} in the NN folder; expected exactly one")
+        raise NamedAgentStartContextError(
+            f"found {len(ids)} docs titled {HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)!r} in the NN folder; expected exactly one"
+        )
     text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", ids[0]], run, environment).get("text")
     if not isinstance(text, str) or not text.strip():
         raise NamedAgentStartContextError(f"nn-gdocs read {ids[0]} returned no text")
     return ids[0], text
 
 
-def find_named_agent_checkpoint_doc_cursor(checkpoint_doc_text: str) -> str | None:
-    """The [HEADER] in the checkpoint doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
-    match = CHECKPOINT_DOC_CURSOR_PATTERN.search(checkpoint_doc_first_body_line(checkpoint_doc_text))
+def find_named_agent_handoff_doc_cursor(handoff_doc_text: str) -> str | None:
+    """The [HEADER] in the handoff doc's first body line ("Last scratchpad entry handled: [HEADER]"), if any."""
+    match = HANDOFF_DOC_CURSOR_PATTERN.search(handoff_doc_first_body_line(handoff_doc_text))
     return match.group(1) if match else None
 
 
@@ -160,8 +162,8 @@ def build_named_agent_start_context_prompt(
     *,
     snapshot: str,
     identity_lines: list[str],
-    checkpoint_doc: tuple[str, str] | None,
-    checkpoint_doc_error: str | None,
+    handoff_doc: tuple[str, str] | None,
+    handoff_doc_error: str | None,
     entries: list[ScratchpadEntry] | None,
     entries_note: str | None,
     opening: str,
@@ -178,14 +180,14 @@ def build_named_agent_start_context_prompt(
         *identity_lines,
         "",
     ]
-    if checkpoint_doc is not None:
-        doc_id, text = checkpoint_doc
-        text, was_cut = cut_to_utf8_bytes(text, NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES)
-        head += [f"## Your checkpoint doc ({doc_id})", "<<<CHECKPOINT DOC", text, "CHECKPOINT DOC>>>"]
+    if handoff_doc is not None:
+        doc_id, text = handoff_doc
+        text, was_cut = cut_to_utf8_bytes(text, NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES)
+        head += [f"## Your handoff doc ({doc_id})", "<<<HANDOFF DOC", text, "HANDOFF DOC>>>"]
         if was_cut:
-            head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_CHECKPOINT_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
+            head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
     else:
-        head += ["## Your checkpoint doc", f"Not preloaded ({checkpoint_doc_error}). Read it yourself."]
+        head += ["## Your handoff doc", f"Not preloaded ({handoff_doc_error}). Read it yourself."]
     head += ["", "## Scratchpad entries addressed to you after your cursor"]
     if entries_note:
         head.append(entries_note)
@@ -221,20 +223,20 @@ def build_named_agent_start_context(
     """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
     snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
     identity_lines = describe_named_agent_start_identities(account, nn_gdocs, run, environment)
-    checkpoint_doc = checkpoint_doc_error = entries = entries_note = None
+    handoff_doc = handoff_doc_error = entries = entries_note = None
     try:
         config = read_named_agent_start_context_config(instructions_folder)
     except NamedAgentStartContextError as error:
-        checkpoint_doc_error = str(error)
+        handoff_doc_error = str(error)
         entries_note = f"Not preloaded ({error}). Read the scratchpad from your cursor yourself."
     else:
         try:
-            checkpoint_doc = read_named_agent_start_checkpoint_doc(name, config, nn_gdocs, run, environment)
+            handoff_doc = read_named_agent_start_handoff_doc(name, config, nn_gdocs, run, environment)
         except NamedAgentStartContextError as error:
-            checkpoint_doc_error = str(error)
-        cursor = find_named_agent_checkpoint_doc_cursor(checkpoint_doc[1]) if checkpoint_doc else None
+            handoff_doc_error = str(error)
+        cursor = find_named_agent_handoff_doc_cursor(handoff_doc[1]) if handoff_doc else None
         if cursor is None:
-            entries_note = "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor was read from your checkpoint doc. Read the scratchpad yourself."
+            entries_note = "Not preloaded: no 'Last scratchpad entry handled: [HEADER]' cursor was read from your handoff doc. Read the scratchpad yourself."
         else:
             try:
                 text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", config["scratchpad_id"]], run, environment).get("text")
@@ -250,8 +252,8 @@ def build_named_agent_start_context(
         name,
         snapshot=snapshot,
         identity_lines=identity_lines,
-        checkpoint_doc=checkpoint_doc,
-        checkpoint_doc_error=checkpoint_doc_error,
+        handoff_doc=handoff_doc,
+        handoff_doc_error=handoff_doc_error,
         entries=entries,
         entries_note=entries_note,
         opening=opening,
