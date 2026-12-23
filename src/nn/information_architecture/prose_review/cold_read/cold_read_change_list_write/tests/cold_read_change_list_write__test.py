@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.mini_agents.cold_read_change_list_write import cold_read_change_list_write
-from nn.mini_agents.cold_read_change_list_write.cold_read_change_list_write import (
+from nn.information_architecture.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write
+from nn.information_architecture.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import (
     COLD_READ_READERS,
     ColdReadChangeListWriteError,
     ColdReadTarget,
