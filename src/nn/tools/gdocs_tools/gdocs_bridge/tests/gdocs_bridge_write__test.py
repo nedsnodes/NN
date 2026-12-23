@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.gdocs_bridge.gdocs_bridge_read import GdocsBridgeError, export_gdoc_working_copy
-from nn.gdocs_bridge.gdocs_bridge_write import (
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import GdocsBridgeError, export_gdoc_working_copy
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_write import (
     apply_bridge_write,
     plan_bridge_write,
     run_gdocs_bridge_write_cli,

@@ -379,7 +379,7 @@ def fetch_doc_via_nn_gdocs_cli(
 
 def run_gdocs_bridge_read_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m nn.gdocs_bridge.gdocs_bridge_read",
+        prog="python -m nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read",
         description="Export a Google Doc into clean base Markdown + JSON metadata in a git-ignored directory.",
     )
     src = parser.add_mutually_exclusive_group(required=True)
