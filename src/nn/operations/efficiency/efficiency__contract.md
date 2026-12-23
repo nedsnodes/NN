@@ -122,7 +122,7 @@ What each reads, one JSON object per line. Any other record counts only for `sta
 
     ab_benchmark_run --plan PLAN.json --output RUNS.jsonl [--logs-dir DIR]
 
-It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Promises marked † are about how those programs are run, so only a live run can check them. `--logs-dir` defaults to `logs` beside the output file.
+It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Promises marked † are about how those programs are run, so only a live run can check them. `--logs-dir` defaults to `logs` beside the output file. Use a fresh one for each benchmark: agy's raw logs there are overwritten by a run with the same variant, task and run index.
 
 | Case | Exit | Stdout |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Pr
 | `variants[].harness` | `claude-code`, `codex` or `agy` |
 | `variants[].effort` | string, default empty. Recorded for every harness, but only codex is run with it † |
 | `variants[].prefix_text`, `.prereq_files` | string and list of paths: text the model gets before the prompt, files first † |
-| `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). `fork`: in a base session that each run forks (claude-code and codex only); the base session's own tokens and cost are in no record. A mode the harness doesn't support, or any mode with no text to give, acts as `stateless` † |
+| `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). `fork`: in a base session that each run forks (claude-code and codex only); making the base session gets no record of its own, its tokens are not counted, but on claude-code each fork's `cost_usd` includes the base session's cost. A mode the harness doesn't support, or any mode with no text to give, acts as `stateless` † |
 | `variants[].cwd` | absolute path of the directory to run in. The default is one git repo that all runs share and nothing clears, so name a fresh directory when isolation matters † |
 | `variants[].timeout_s` | number above 0, default 180. A longer run is stopped, with status `timed_out`. Making a `fork` base session has its own limit of the same length, and a claude-code one that runs over makes the run an `error` † |
 | `variants[].tool_mode` | `none` (default): no MCP tools. `read_only_mcp`: allows the MCP tools in `allowed_mcp_tools`; nothing checks that they are read-only. It is not a sandbox: on claude-code, tools the user's own settings already allow stay allowed. Has no effect on codex † |
@@ -162,7 +162,7 @@ It really runs `claude`, `codex` or `agy`, found on `PATH`, and spends money. Pr
 - `tokens`, `context`, `turns` (the reading's `calls`), `model` and `started_at` come from the reading of the harness's log, never from what the agent says. If the log has no model or start time, the plan's model and the outcome's start time are used.
 - An `ok` run whose log is missing or unreadable becomes an `error`, except that a claude-code run of one turn with no log file uses the usage `claude` itself printed; a `timed_out` run stays `timed_out`. Without a reading, tokens, context and `turns` are 0, except `context.window`.
 - `context.window` comes from `resolve_context_window`, below. If it can't tell, `ABPlanError` stops the benchmark, and that run isn't recorded.
-- A program that is missing or fails makes that run an `error`. †
+- A program or `cwd` that is missing makes that run an `error`, and so does a program that fails, claude reporting an error, or agy giving no answer because an action was denied. †
 - `prereq_sha256` is null without `prereq_files`. Otherwise it is the same for the same files in the same order, and changes when their content does.
 - `inter_call_elapsed_s` is the seconds from the end of the same variant's previous run to the start of this one, and null for its first.
 
