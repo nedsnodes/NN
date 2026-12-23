@@ -146,7 +146,17 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
 
 
 @pytest.mark.parametrize(
-    "name", ["tools_manager", "information_architecture_manager", "code_review_manager_2", "documentation_expert", "tools_expert_2", "nn-leader"]
+    "name",
+    [
+        "tools_manager",
+        "information_architecture_manager",
+        "code_review_manager_2",
+        "documentation_expert",
+        "tools_expert_2",
+        "tools_tester",
+        "code_review_tester_2",
+        "nn-leader",
+    ],
 )
 def test_system_agent_names_are_accepted(name):
     check_named_agent_name(name, trial=False)

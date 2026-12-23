@@ -8,7 +8,7 @@ Usage (from any folder):
 Runs the steps of "How to Create a Named Agent" in NN Named Agent Lifecycle__hld,
 skipping each one already done, so a run that stopped partway can simply be run
 again:
-  1. vets NAME: SYSTEM_manager or SYSTEM_expert, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
+  1. vets NAME: SYSTEM_manager, SYSTEM_expert or SYSTEM_tester, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
      optionally followed by _N, or an older AREA-leader, AREA-manager, AREA-expert or AREA-tester name,
      optionally followed by -N (NN Agents Roster); with --trial, any plain word containing
      "trial", for throwaway test agents;
@@ -80,7 +80,7 @@ NAMED_AGENT_CREATE_MODULE = "nn.named_agents.named_agent_create"
 NAMED_AGENT_CREATE_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_CREATE_MODULE}"
 NAMED_AGENT_CREATE_EXIT_CODES = {"created": 0, "not_in_roster": 1}
 NAMED_AGENT_NAME_PATTERN = re.compile(
-    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 NAMED_AGENTS_ROSTER_TITLE = "NN Agents Roster"
@@ -149,7 +149,7 @@ def check_named_agent_name(name: str, *, trial: bool) -> None:
             raise ValueError(f"{name!r} is a trial agent, so its name must contain {NAMED_AGENT_TRIAL_NAME_MARK!r} (for example nn-create-trial).")
     elif not NAMED_AGENT_NAME_PATTERN.fullmatch(name):
         raise ValueError(
-            f"{name!r} isn't a roster name: use SYSTEM_manager or SYSTEM_expert in lowercase, where SYSTEM is the name of the system's __AA page "
+            f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert or SYSTEM_tester in lowercase, where SYSTEM is the name of the system's __AA page "
             "(tools_manager for tools__AA), optionally followed by _N (NN Agents Roster). For a throwaway test agent, pass --trial."
         )
 
