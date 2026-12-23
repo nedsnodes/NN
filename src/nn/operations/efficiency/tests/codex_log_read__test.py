@@ -152,11 +152,27 @@ def test_spending_before_is_0_when_the_first_total_leaves_out_a_number(read, nam
 RESUMED = count("10:00:05", usage(10, 2, 2, 2, 2), usage(110, 20, 20, 20, 20))
 
 
+@pytest.mark.parametrize("later", [[], [count("10:00:07", usage(10), usage(310, 40, 40, 40, 40))]], ids=["last", "middle"])
 @pytest.mark.parametrize("name", list(FIELDS))
-def test_total_below_what_was_spent_before_is_an_error(read, name):
+def test_total_below_what_was_spent_before_is_an_error(read, name, later):
     total = usage(210, 30, 30, 30, 30) | {name: 5}
     with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
-        read([RESUMED, count("10:00:06", usage(10), total)])
+        read([RESUMED, count("10:00:06", usage(10), total), *later])
+
+
+@pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
+def test_reasoning_spent_before_is_no_error_when_a_middle_total_has_none(read, null):
+    middle = usage(210, 30, 30, write=30) | {"reasoning_output_tokens": None}
+    if not null:
+        del middle["reasoning_output_tokens"]
+    last = count("10:00:07", usage(100, 10, 10, 10, 10), usage(310, 40, 40, 40, 40))
+    tokens = read([RESUMED, count("10:00:06", usage(100, 10, 10, write=10), middle), last]).tokens
+    assert (tokens.reasoning, tokens.output) == (22, 22)
+
+
+def test_total_before_since_is_not_checked(read):
+    low = count("10:00:00", usage(10), usage(10))
+    assert read([low, RESUMED], since="2026-12-08T10:00:05Z").tokens.output == 2
 
 
 @pytest.mark.parametrize("null", [False, True], ids=["missing", "null"])
