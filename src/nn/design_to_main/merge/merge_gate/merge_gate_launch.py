@@ -198,7 +198,7 @@ def build_merge_gate_environment(home: Path, claude_token: bool = False) -> dict
         except (OSError, UnicodeDecodeError) as exc:
             # A UnicodeDecodeError doesn't say which file it came from. Its reason is safe to print; its bytes are the token's.
             reason = exc.strerror if isinstance(exc, OSError) else "it isn't UTF-8 text"
-            raise MergeGateError(f"couldn't read the gate's setup-token {token_file}: {reason}; see merge_gate_install") from None
+            raise MergeGateError(f"couldn't read the gate's setup-token {token_file}: {reason}; tell nn-leader, since only the user can replace it") from None
     return environment
 
 
