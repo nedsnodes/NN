@@ -72,7 +72,7 @@ CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTH
 _NEWLINE = " ⏎ "
 _LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would reformat|ruff\b.*\berror")
 _TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
-_CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,60}): error: ([^⏎]{0,160})")
+_CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,160}): error: ([^⏎]{0,160})")
 _TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been modified)|No such tool available|Unknown tool")
 _STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")

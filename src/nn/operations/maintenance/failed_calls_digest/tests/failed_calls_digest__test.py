@@ -345,3 +345,16 @@ def test_help_exits_0(capsys):
         run_failed_calls_digest_cli(["--help"])
     assert exit_info.value.code == 0
     assert "Exit 0 if there were no new repeats" in capsys.readouterr().out
+
+
+def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name():
+    prog = "uv run --project PATH python -m nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check"
+    for error in (
+        f"Exit code 2 ⏎ {prog}: error: unrecognized arguments: --x",
+        f"Exit code 2 ⏎ usage: {prog} [-h] ⏎ {prog}: error: unrecognized arguments: --x",
+    ):
+        kind, stable = classify("Bash", error)
+        assert kind == "cli_usage"
+        assert "unrecognized arguments" in stable
+    other_kind, other_stable = classify("Bash", f"Exit code 2 ⏎ {prog}: error: the following arguments are required: --y")
+    assert other_kind == "cli_usage" and other_stable != classify("Bash", f"Exit code 2 ⏎ {prog}: error: unrecognized arguments: --x")[1]
