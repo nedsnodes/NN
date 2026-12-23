@@ -319,6 +319,7 @@ def create_named_agent(
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
         handoff_doc_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
         progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, folder_id, paths, docs_account, run)
+        paths.session_record(name).unlink(missing_ok=True)  # a new agent never resumes an earlier one of the same name
 
     step(f"create {handoff_doc_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
 
@@ -349,7 +350,7 @@ def create_named_agent(
         progress.planned.append(f"start {name} with named_agent_start {name} {account}")
         return
     try:
-        start_named_agent(name, account, paths, run=run, fresh=True)  # never an earlier agent of the same name
+        start_named_agent(name, account, paths, run=run)
     except NamedAgentAlreadyRunningError:
         progress.skipped.append(f"start {name} (its tmux session is already running)")
         return

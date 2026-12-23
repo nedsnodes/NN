@@ -19,6 +19,8 @@ REAL_PROMPT_FILES = {
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_PRELOADED_FILE: {"snapshot": "2026-12-10 15:54 PST"},
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE: {},
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_ENTRIES_FILE: {},
+    named_agent_start_context.NAMED_AGENT_START_CONTEXT_RESUMED_FILE: {"snapshot": "2026-12-10 15:54 PST"},
+    named_agent_start_context.NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE: {"transcript": "/t/old.jsonl"},
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"commit": "0123456789ab"},

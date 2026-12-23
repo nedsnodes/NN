@@ -117,6 +117,14 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     assert world.commands[-1][:2] == ["tmux", "new-session"]
 
 
+def test_a_new_agent_does_not_resume_an_earlier_one_of_its_name(paths, capsys):
+    paths.state_folder.mkdir()
+    record = paths.session_record("docs-manager")
+    record.write_text("{}")
+    code, _ = run_main(capsys, paths, FakeWorld(paths), "--no-start")
+    assert code == 0 and not record.exists()
+
+
 def test_second_run_writes_nothing(paths, capsys):
     world = FakeWorld(paths)
     run_main(capsys, paths, world)

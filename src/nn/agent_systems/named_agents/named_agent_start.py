@@ -16,7 +16,7 @@ reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
            --append-system-prompt-file INSTRUCTIONS --session-id ID "FIRST PROMPT"
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
---resume ID, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
+--resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
@@ -160,7 +160,7 @@ def build_named_agent_claude_command(name: str, instructions: Path, first_prompt
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(instructions),
-        *([f"--{'resume' if session.is_resume else 'session-id'}={session.session_id}"] if session else []),
+        *(session.claude_arguments() if session else []),
         first_prompt or build_named_agent_first_prompt(name),
     ]
 

@@ -744,4 +744,5 @@ def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypa
     assert main(["--inside-tmux", "nn-trial", "mac-claude", *arguments], paths=paths) == 0
     [(_, command, _)] = calls
     assert flag in command and in_prompt in command[-1]
+    assert ("--system-prompt-snapshot=off" in command) is ("--resume" in arguments)
     assert ("## Your handoff doc" in command[-1]) is ("--resume" not in arguments)

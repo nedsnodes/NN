@@ -30,6 +30,12 @@ class SessionPlan:
     is_resume: bool = False
     crashed_transcript: Path | None = None  # new session only: the resumed session that soon died again
 
+    def claude_arguments(self) -> list[str]:
+        if not self.is_resume:
+            return [f"--session-id={self.session_id}"]
+        # By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
+        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}"]
+
     def launch_arguments(self) -> list[str]:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
         arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
