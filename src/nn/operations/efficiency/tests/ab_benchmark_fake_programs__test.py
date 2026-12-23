@@ -243,8 +243,9 @@ def agy_answer(**result):
     return [{"event": "init", "init": {"model": MODELS["agy"]}}, {"event": "result", "result": values}]
 
 
-def test_agy_run_saves_its_stream_and_is_stopped_after_its_result(program, benchmark, tmp_path):
-    calls = program("agy", [reply(agy_answer(), sleep=25, gap=0.2)])
+@pytest.mark.parametrize("gap", [0, 0.2], ids=["lines together", "lines apart"])
+def test_agy_run_saves_its_stream_and_is_stopped_after_its_result(program, benchmark, tmp_path, gap):
+    calls = program("agy", [reply(agy_answer(), sleep=25, gap=gap)])
     started = time.monotonic()
     (record,) = benchmark("agy")
     assert time.monotonic() - started < 15
