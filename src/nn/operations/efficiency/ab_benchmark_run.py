@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import queue
 import random
@@ -43,6 +42,7 @@ from nn.operations.efficiency.run_record__shared import (
     RunQuality,
     RunRecord,
     RunTokens,
+    is_number_from_0,
     log_count,
     parse_run_record,
     read_log_lines,
@@ -276,7 +276,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
         if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
             raise ABPlanError(f"variants[{i}].cwd must be an absolute path or null, got {cwd!r}")
         timeout_s = item.get("timeout_s", 180.0)
-        if isinstance(timeout_s, bool) or not isinstance(timeout_s, int | float) or not math.isfinite(timeout_s) or timeout_s <= 0:
+        if not is_number_from_0(timeout_s) or timeout_s == 0:
             raise ABPlanError(f"variants[{i}].timeout_s must be a positive, finite number")
         tool_mode = item.get("tool_mode", "none")
         if tool_mode not in TOOL_MODES:
@@ -685,7 +685,7 @@ def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: fl
 
 def _claude_cost(payload: dict) -> float | None:
     cost = payload.get("total_cost_usd")
-    return float(cost) if isinstance(cost, int | float) else None
+    return float(cost) if is_number_from_0(cost) else None
 
 
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:

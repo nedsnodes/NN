@@ -180,16 +180,22 @@ def _count(data: dict, name: str, where: str = "", optional: bool = False) -> in
     return value
 
 
+def is_number_from_0(value: object) -> bool:
+    """Whether value is an int or float, 0 or more, that fits in a finite float; true and false are not numbers."""
+    try:
+        return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    except OverflowError:  # an int too large for a float
+        return False
+
+
 def _number(data: dict, name: str, where: str = "", optional: bool = False) -> float | None:
     value = data.get(name)
     if value is None:
         if optional:
             return None
         raise RunRecordError(f"{where}{name} is missing")
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise RunRecordError(f"{where}{name} must be a number, got {type(value).__name__}")
-    if not math.isfinite(value) or value < 0:
-        raise RunRecordError(f"{where}{name} must be finite and not negative, got {value}")
+    if not is_number_from_0(value):
+        raise RunRecordError(f"{where}{name} must be a finite number, 0 or more, got {value!r}")
     return float(value)
 
 

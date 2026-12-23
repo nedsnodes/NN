@@ -30,6 +30,7 @@ from nn.operations.efficiency.run_record__shared import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,
+    is_number_from_0,
     parse_since,
     seconds_between,
 )
@@ -217,8 +218,8 @@ def _read_stream_json(path: Path, records: list[tuple[int, dict]], *, started_at
     res_think = _optional_nonneg_int(usage, "thinking_tokens", path, result_line)
 
     dur = result_obj.get("duration_seconds")
-    if isinstance(dur, bool) or not isinstance(dur, int | float) or dur < 0:
-        raise HarnessLogError(f"{path}:{result_line}: result.duration_seconds must be a non-negative number")
+    if not is_number_from_0(dur):
+        raise HarnessLogError(f"{path}:{result_line}: result.duration_seconds must be a finite number, 0 or more, got {dur!r}")
 
     if step_calls:
         calls = len(step_calls)
