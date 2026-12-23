@@ -1,4 +1,4 @@
-"""Scratchpad entries and the state-doc line that names a named agent's cursor in them.
+"""Scratchpad entries and the handoff-doc line that names a named agent's cursor in them.
 
 Shared by named_agent_start (which preloads an agent's new entries into its first prompt) and named_agent_park
 (which refuses to park while entries addressed to the agent follow its cursor). An entry starts at a dated header,

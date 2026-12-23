@@ -658,6 +658,8 @@ def start_named_agent_in_fresh_process(
         raise NamedAgentAlreadyRunningError(reasons)
     if state != "started":
         raise NamedAgentStartError(reasons)
+    for warning in output.get("warnings") or []:
+        print(f"named_agent_resume_daemon: named_agent_start warned: {_one_line(warning)}", file=sys.stderr)
     return list(output.get("tmux_command") or [])
 
 

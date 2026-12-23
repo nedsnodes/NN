@@ -81,7 +81,7 @@ def folder(tmp_path):
     return tmp_path
 
 
-def build(folder, run):
+def build(folder, run, **options):
     return build_named_agent_start_context(
         "trial",
         "mac-claude",
@@ -92,7 +92,19 @@ def build(folder, run):
         provenance=PROVENANCE,
         run=run,
         now=lambda: datetime.fromisoformat("2026-12-09T17:30:00+00:00"),
+        **options,
     )
+
+
+def test_a_resumed_session_gets_the_new_entries_but_not_the_reads_it_already_has(folder):
+    run = FakeRun()
+    prompt = build(folder, run, is_resume=True)
+    assert prompt.startswith("Your session ended without parking or handing off") and "restarted it at 2026-12-09 09:30 PST" in prompt
+    assert prompt.endswith("\n" + PROVENANCE)
+    assert "Please review PR 71." in prompt and "Second entry for trial." in prompt
+    for absent in (OPENING, "Old entry", "## Identities", "## Your handoff doc"):
+        assert absent not in prompt
+    assert not any(command[0] == "gh" for command in run.commands)
 
 
 def test_preloads_identities_handoff_doc_and_new_entries_for_the_agent_only(folder):

@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_start
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -27,6 +28,8 @@ def paths(tmp_path):
         nn_gdocs_bin_folder=tmp_path / "nn-gdocs-venv" / "bin",
         github_app_folder=tmp_path / "github-apps",
         github_app_state_folder=tmp_path / "github-app-state",
+        state_folder=tmp_path / "state",
+        claude_projects_folder=tmp_path / "claude-projects",
     )
     paths.worktree("nn-trial").mkdir(parents=True)
     paths.instructions_folder.mkdir()
@@ -66,6 +69,10 @@ class RecordingRun:
         return [command for command in self.commands if command[0] == "tmux"]
 
 
+def recorded_session(paths):
+    return json.loads(paths.session_record("nn-trial").read_text())
+
+
 def test_claude_command_matches_the_launch_proven_live():
     assert build_named_agent_claude_command("nn-leader", "/i/nn-leader__instructions.md") == [
         "claude",
@@ -101,6 +108,8 @@ def test_start_writes_presets_then_starts_tmux_running_this_module_inside(paths)
             "--inside-tmux",
             "nn-trial",
             "mac-claude",
+            "--session-id",
+            recorded_session(paths)["session_id"],
         ],
     ]
     settings = json.loads(paths.claude_json.read_text())
@@ -209,6 +218,18 @@ def test_inside_tmux_falls_back_to_the_plain_prompt_when_the_preload_crashes(pat
     calls = []
     exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun())
     assert calls[0][1] == build_named_agent_claude_command("nn-trial", paths.instructions("nn-trial"))
+
+
+def test_a_resumed_session_still_learns_that_it_crashed_when_the_preload_crashes(paths, monkeypatch):
+    def crash(*_args, **_options):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_start_context.build_named_agent_start_context", crash)
+    calls = []
+    session = SessionPlan(CRASHED_ID, is_resume=True)
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun(), session=session)
+    prompt = calls[0][1][-1]
+    assert "named_agent_start restarted it" in prompt and "Not preloaded." in prompt and "Start up as" not in prompt
 
 
 EXIT_CODE_FOR_OUTPUT_STATE = {"started": 0, "already_running": 1, "error": 2}
@@ -390,7 +411,9 @@ def test_dry_run_checks_everything_writes_nothing_and_starts_nothing(paths, caps
     assert "watch" not in output
     assert [command[1] for command in run.tmux_commands()] == ["has-session"]
     assert not paths.claude_json.exists()
-    assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command("nn-trial", "mac-claude", paths, sys.executable)
+    session = SessionPlan(output["session_id"])
+    assert output["tmux_command"] == named_agent_start.build_named_agent_tmux_command("nn-trial", "mac-claude", paths, sys.executable, session)
+    assert not paths.session_record("nn-trial").exists()
     assert len(output["planned_actions"]) == 4
     assert err == ""
 
@@ -422,9 +445,11 @@ def test_main_inside_tmux_execs_claude_and_prints_nothing(paths, monkeypatch, ca
     monkeypatch.setattr(
         named_agent_start,
         "exec_named_agent_claude",
-        lambda name, account, paths: exec_named_agent_claude(name, account, paths, execvpe=lambda *call: calls.append(call), run=RecordingRun()),
+        lambda name, account, paths, session: exec_named_agent_claude(
+            name, account, paths, session=session, execvpe=lambda *call: calls.append(call), run=RecordingRun()
+        ),
     )
-    assert main(["--inside-tmux", "nn-trial", "mac-claude"], paths, run=RecordingRun()) == 0
+    assert main(["--inside-tmux", "nn-trial", "mac-claude", "--session-id", "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"], paths, run=RecordingRun()) == 0
     assert calls[0][0] == "claude"
     assert capsys.readouterr().out == ""
 
@@ -442,7 +467,7 @@ def test_module_help_runs_as_a_process_and_exits_0():
     assert done.stderr == ""
 
 
-@pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_worktree_refresh"])
+@pytest.mark.parametrize("helper", ["claude_json_folder_trust_and_onboarding_presets_write", "named_agent_session_record", "named_agent_worktree_refresh"])
 def test_running_a_helper_directly_refuses_with_exit_2_and_names_the_tool(helper):
     done = subprocess.run(
         [sys.executable, "-m", f"nn.agent_systems.named_agents.{helper}"],
@@ -602,3 +627,123 @@ def test_a_broken_first_prompt_file_stops_the_launch_before_anything_is_written(
         start_named_agent("nn-trial", "mac-claude", paths, run=run)
     assert run.commands == []
     assert not paths.claude_json.exists()
+
+
+CRASHED_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+
+
+def record_crashed_session(paths, *, resumed_at=None, last_write=10_000, transcript=True):
+    paths.state_folder.mkdir(exist_ok=True)
+    paths.session_record("nn-trial").write_text(json.dumps({"session_id": CRASHED_ID, "resumed_at": resumed_at}))
+    file = paths.claude_projects_folder / "-home-NN-worktrees-nn-trial" / f"{CRASHED_ID}.jsonl"
+    if transcript:
+        file.parent.mkdir(parents=True)
+        file.write_text("{}")
+        os.utime(file, (last_write, last_write))
+    return file
+
+
+def test_a_crashed_session_is_resumed_without_moving_the_worktree(paths, monkeypatch):
+    record_crashed_session(paths)
+    monkeypatch.setattr(named_agent_start, "refresh_named_agent_worktree", lambda *_: pytest.fail("moved the worktree under a resumed session"))
+    run = RecordingRun()
+    result = start_named_agent("nn-trial", "mac-claude", paths, run=run)
+    assert result.session.is_resume and run.tmux_commands()[-1][-2:] == ["--resume", CRASHED_ID]
+    assert recorded_session(paths)["session_id"] == CRASHED_ID and recorded_session(paths)["resumed_at"] > 0
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '{"session_id": "../../etc"}',
+        '{"session_id": 5}',
+        '{"session_id": null}',
+        f'{{"session_id": "{CRASHED_ID}", "resumed_at": 1{"0" * 400}}}',
+    ],
+)
+def test_an_unusable_session_record_starts_a_new_session(paths, record):
+    paths.state_folder.mkdir()
+    paths.session_record("nn-trial").write_text(record)
+    assert not start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun()).session.is_resume
+
+
+def test_a_forked_copy_of_the_transcript_does_not_hide_the_session_s_own(paths):
+    own = record_crashed_session(paths, resumed_at=10_000, last_write=20_000)
+    for folder in ("-a-fork", "-z-fork"):
+        copy = paths.claude_projects_folder / folder / own.name
+        copy.parent.mkdir()
+        copy.write_text("{}")
+        os.utime(copy, (10_001, 10_001))
+    assert start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun()).session.is_resume
+
+
+def test_a_crashed_session_without_a_transcript_starts_a_new_session(paths):
+    record_crashed_session(paths, transcript=False)
+    session = start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun()).session
+    assert not session.is_resume and session.session_id != CRASHED_ID
+
+
+def test_fresh_ignores_a_crashed_session(paths, capsys):
+    record_crashed_session(paths)
+    assert main(["nn-trial", "mac-claude", "--fresh"], paths=paths, run=RecordingRun()) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["resumed"] is False and output["session_id"] == recorded_session(paths)["session_id"] != CRASHED_ID
+
+
+@pytest.mark.parametrize(("lived_s", "is_resume"), [(-5, False), (599, False), (600, True)])
+def test_a_resumed_session_that_soon_died_is_not_resumed_again(paths, lived_s, is_resume):
+    transcript = record_crashed_session(paths, resumed_at=10_000, last_write=10_000 + lived_s)
+    run = RecordingRun()
+    session = start_named_agent("nn-trial", "mac-claude", paths, run=run).session
+    assert session.is_resume is is_resume
+    if not is_resume:
+        assert run.tmux_commands()[-1][-4:] == ["--session-id", session.session_id, "--crashed-transcript", str(transcript)]
+
+
+def test_a_failed_tmux_start_keeps_the_crashed_session_for_the_next_try(paths):
+    record_crashed_session(paths)
+    with pytest.raises(NamedAgentStartError):
+        start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun(new_session_returncode=1))
+    assert recorded_session(paths) == {"session_id": CRASHED_ID, "resumed_at": None}
+
+
+def test_a_session_that_cannot_be_recorded_still_starts(paths, capsys):
+    paths.state_folder.write_text("a file where the folder should be")
+    code, output, _ = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun())
+    assert code == 0 and output["output_state"] == "started"
+    assert f"Delete {paths.session_record('nn-trial')}" in output["warnings"][0]
+
+
+def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):
+    record_crashed_session(paths)
+    before = recorded_session(paths)
+    assert main(["nn-trial", "mac-claude", "--dry-run"], paths=paths, run=RecordingRun()) == 0
+    planned = json.loads(capsys.readouterr().out)["planned_actions"]
+    assert f"resuming crashed session {CRASHED_ID}" in planned[-1] and not any("origin/main" in action for action in planned)
+    assert recorded_session(paths) == before
+
+
+@pytest.mark.parametrize(
+    ("arguments", "flag", "in_prompt"),
+    [
+        (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start restarted it"),
+        (["--session-id", CRASHED_ID, "--crashed-transcript", "/t/old.jsonl"], f"--session-id={CRASHED_ID}", "/t/old.jsonl"),
+        (["--session-id", CRASHED_ID], f"--session-id={CRASHED_ID}", "Start up as nn-trial."),
+    ],
+)
+def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypatch, arguments, flag, in_prompt):
+    calls = []
+    real = exec_named_agent_claude
+    monkeypatch.setattr(
+        named_agent_start,
+        "exec_named_agent_claude",
+        lambda *args, session: real(*args, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun(), session=session),
+    )
+    assert main(["--inside-tmux", "nn-trial", "mac-claude", *arguments], paths=paths) == 0
+    [(_, command, _)] = calls
+    assert flag in command and in_prompt in command[-1]
+    assert ("--system-prompt-snapshot=off" in command) is ("--resume" in arguments)
+    assert ("## Your handoff doc" in command[-1]) is ("--resume" not in arguments)

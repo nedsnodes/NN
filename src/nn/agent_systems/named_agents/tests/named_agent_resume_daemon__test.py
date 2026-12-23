@@ -48,6 +48,8 @@ def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-cla
         claude_json=tmp_path / ".claude.json",
         github_app_folder=tmp_path / "github-apps",
         github_app_state_folder=tmp_path / "github-app-state",
+        state_folder=tmp_path / "state",
+        claude_projects_folder=tmp_path / "claude-projects",
     )
     paths.claude_json.write_text(json.dumps({"projects": {}}), encoding="utf-8")
     paths.github_token_folder.mkdir(parents=True, exist_ok=True)
@@ -801,6 +803,12 @@ def test_fresh_process_start_runs_named_agent_start_as_its_own_process_and_retur
 def test_fresh_process_start_turns_each_outcome_into_the_daemons_errors(stdout, returncode, stderr, error, needle):
     with pytest.raises(error, match=needle):
         mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=_start_output_runner(stdout, returncode, stderr))
+
+
+def test_fresh_process_start_logs_the_starts_warnings(capsys):
+    started = json.dumps({"output_state": "started", "tmux_command": ["tmux"], "warnings": ["Delete x-session.json"]})
+    assert mod.start_named_agent_in_fresh_process("x", "nn-claude", dry_run=False, run=_start_output_runner(started)) == ["tmux"]
+    assert "Delete x-session.json" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 180)])

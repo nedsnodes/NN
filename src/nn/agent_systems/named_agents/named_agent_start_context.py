@@ -14,6 +14,9 @@ falls back to the plain "Start up as NAME." prompt, so a preload never stops an 
 kept under NAMED_AGENT_START_CONTEXT_MAX_BYTES of UTF-8, well inside Linux's 128 KiB limit on one argument and the
 Mac's limit on all arguments plus the environment. Entries that don't fit are named by header for the agent to read.
 The launcher only reads: the agent still sets Status: active itself.
+
+A resumed session (named_agent_session_record.py) already has its identities and handoff doc in its conversation, so its
+prompt holds only what happened and the scratchpad entries.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
-from nn.prompt_file__shared import read_prompt_file
+from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
 NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES = 24_000
@@ -50,6 +53,8 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 NAMED_AGENT_START_CONTEXT_PRELOADED_FILE = Path(__file__).with_name("named_agent_start_context__preloaded__prompt.md")
 NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE = Path(__file__).with_name("named_agent_start_context__skip_hello__prompt.md")
 NAMED_AGENT_START_CONTEXT_ENTRIES_FILE = Path(__file__).with_name("named_agent_start_context__entries__prompt.md")
+NAMED_AGENT_START_CONTEXT_RESUMED_FILE = Path(__file__).with_name("named_agent_start_context__resumed__prompt.md")
+NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE = Path(__file__).with_name("named_agent_start_context__crashed_again__prompt.md")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -168,11 +173,13 @@ def build_named_agent_start_context_prompt(
     entries_note: str | None,
     opening: str,
     provenance: str,
+    crashed_transcript: Path | None = None,
 ) -> str:
     """The first prompt: the opening line, the preloaded reads, then the provenance line last."""
     head = [
         opening,
         "",
+        *([read_prompt_file(NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE, transcript=crashed_transcript), ""] if crashed_transcript else []),
         read_prompt_file(NAMED_AGENT_START_CONTEXT_PRELOADED_FILE, snapshot=snapshot),
         *(["", read_prompt_file(NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE)] if entries and name not in NAMED_AGENT_NEVER_PARKS else []),
         "",
@@ -188,7 +195,12 @@ def build_named_agent_start_context_prompt(
             head.append(f"(Cut at {NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES} bytes: read the rest of {doc_id} yourself.)")
     else:
         head += ["## Your handoff doc", f"Not preloaded ({handoff_doc_error}). Read it yourself."]
-    head += ["", "## Scratchpad entries addressed to you after your cursor"]
+    return add_scratchpad_entries(head, entries, entries_note, provenance)
+
+
+def add_scratchpad_entries(head: list[str], entries: list[ScratchpadEntry] | None, entries_note: str | None, provenance: str) -> str:
+    """The finished prompt: head, the entries that fit, then the provenance line."""
+    head = [*head, "", "## Scratchpad entries addressed to you after your cursor"]
     if entries_note:
         head.append(entries_note)
     tail = ["", provenance]
@@ -219,10 +231,11 @@ def build_named_agent_start_context(
     provenance: str,
     run: Runner = subprocess.run,
     now: Callable[[], datetime] = lambda: datetime.now(PACIFIC),
+    is_resume: bool = False,
+    crashed_transcript: Path | None = None,
 ) -> str:
     """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
     snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
-    identity_lines = describe_named_agent_start_identities(account, nn_gdocs, run, environment)
     handoff_doc = handoff_doc_error = entries = entries_note = None
     try:
         config = read_named_agent_start_context_config(instructions_folder)
@@ -248,23 +261,37 @@ def build_named_agent_start_context(
                     entries = find_scratchpad_entries_addressed_to(text, name, cursor)
             except NamedAgentStartContextError as error:
                 entries_note = f"Not preloaded ({error}). Read the scratchpad from {cursor} yourself."
+    if is_resume:
+        return add_scratchpad_entries([read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=snapshot)], entries, entries_note, provenance)
     return build_named_agent_start_context_prompt(
         name,
         snapshot=snapshot,
-        identity_lines=identity_lines,
+        identity_lines=describe_named_agent_start_identities(account, nn_gdocs, run, environment),
         handoff_doc=handoff_doc,
         handoff_doc_error=handoff_doc_error,
         entries=entries,
         entries_note=entries_note,
         opening=opening,
         provenance=provenance,
+        crashed_transcript=crashed_transcript,
     )
 
 
+def build_named_agent_resumed_prompt_or_none(provenance: str) -> str | None:
+    try:
+        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M PST"))
+    except PromptFileError:
+        return None
+    return add_scratchpad_entries([resumed], None, "Not preloaded. Read the scratchpad from your handoff doc's cursor yourself.", provenance)
+
+
 def build_named_agent_start_context_or_none(name: str, account: str, **options) -> str | None:
-    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt."""
+    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt.
+
+    A resumed session falls back to the resume prompt with no entries, so it still learns that it crashed.
+    """
     try:
         return build_named_agent_start_context(name, account, **options)
     except Exception as error:  # noqa: BLE001 - a preload must never stop an agent from starting
         print(f"named_agent_start: start-up context not preloaded: {type(error).__name__}: {error}", file=sys.stderr)
-        return None
+        return build_named_agent_resumed_prompt_or_none(options["provenance"]) if options.get("is_resume") else None

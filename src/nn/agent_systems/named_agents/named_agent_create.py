@@ -279,9 +279,9 @@ def create_named_agent(
         raise NamedAgentCreateError(str(error)) from error
     folder_id, scratchpad_id = config["folder_id"], config["scratchpad_id"]
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
-    state_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
+    handoff_doc_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.handoff_doc_id = find_doc_id_by_title(files, state_title, folder_id)
+    progress.handoff_doc_id = find_doc_id_by_title(files, handoff_doc_title, folder_id)
     progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
     markdown = None
     if progress.instructions_doc_id is None:  # read before any write, so a missing or bad file fails cleanly
@@ -317,10 +317,11 @@ def create_named_agent(
 
     def create_handoff_doc() -> None:
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
-        state_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
-        progress.handoff_doc_id = create_doc_from_markdown(state_title, state_markdown, folder_id, paths, docs_account, run)
+        handoff_doc_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
+        progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, folder_id, paths, docs_account, run)
+        paths.session_record(name).unlink(missing_ok=True)  # a new agent never resumes an earlier one of the same name
 
-    step(f"create {state_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
+    step(f"create {handoff_doc_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
 
     def create_instructions_doc() -> None:
         filled = (
@@ -349,12 +350,13 @@ def create_named_agent(
         progress.planned.append(f"start {name} with named_agent_start {name} {account}")
         return
     try:
-        start_named_agent(name, account, paths, run=run)
+        started = start_named_agent(name, account, paths, run=run)
     except NamedAgentAlreadyRunningError:
         progress.skipped.append(f"start {name} (its tmux session is already running)")
         return
     except NamedAgentStartError as error:
         raise NamedAgentCreateError(f"named_agent_start failed: {error}") from error
+    progress.warnings += started.warnings
     progress.done.append(f"start {name}: tmux attach -t {name}, or open {name} in claude.ai Remote Control")
 
 

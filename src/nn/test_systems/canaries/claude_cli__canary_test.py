@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import build_named_agent_claude_command
 from nn.test_systems.canaries.canary__shared import (
     CANARY_CLAUDE_MODEL,
@@ -33,8 +34,12 @@ def test_claude_version() -> None:
 
 
 def test_claude_takes_the_flags_nn_passes(tmp_path: Path) -> None:
+    session_id = "00000000-0000-4000-8000-000000000000"
     commands = {
-        "named_agent_start": build_named_agent_claude_command("canary-trial", tmp_path / "instructions.md"),
+        "named_agent_start": build_named_agent_claude_command("canary-trial", tmp_path / "instructions.md", session=SessionPlan(session_id)),
+        "named_agent_start (resume)": build_named_agent_claude_command(
+            "canary-trial", tmp_path / "instructions.md", session=SessionPlan(session_id, is_resume=True)
+        ),
         "mini_agent_start": _mini_agent_command(tmp_path / "pack.txt"),
     }
     validate_claude_flags_accepted(commands, subprocess.run)

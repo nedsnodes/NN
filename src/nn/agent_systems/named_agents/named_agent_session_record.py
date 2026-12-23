@@ -1,0 +1,81 @@
+"""The record of a named agent's current Claude Code session, so the next start can resume it after a crash.
+
+named_agent_start writes NAME-session.json once NAME's tmux session has started, and named_agent_park deletes it just
+before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed.
+See project_and_agent_state__HLD, section 3.1.
+
+It is a helper of named_agent_start and named_agent_park, not a command.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+# A resumed session that dies this soon would probably die again, so the next start is fresh.
+RESUME_MIN_LIFETIME_S = 600
+
+
+@dataclass(frozen=True)
+class SessionPlan:
+    """Which Claude Code session a start uses: a new one, or the crashed one that it resumes."""
+
+    session_id: str
+    is_resume: bool = False
+    crashed_transcript: Path | None = None  # new session only: the resumed session that soon died again
+
+    def claude_arguments(self) -> list[str]:
+        if not self.is_resume:
+            return [f"--session-id={self.session_id}"]
+        # By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
+        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}"]
+
+    def launch_arguments(self) -> list[str]:
+        """The arguments that carry this plan to named_agent_start --inside-tmux."""
+        arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
+        return arguments + (["--crashed-transcript", str(self.crashed_transcript)] if self.crashed_transcript else [])
+
+
+def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
+    """Resume the recorded session if it has a transcript and didn't die soon after its last resume; otherwise plan a new one.
+
+    An unusable record means a new session: a broken record must never stop an agent from starting.
+    """
+    new_session = SessionPlan(str(uuid.uuid4()))
+    if fresh:
+        return new_session
+    try:
+        recorded = json.loads(record.read_text(encoding="utf-8"))
+        session_id = str(uuid.UUID(recorded["session_id"]))
+        resumed_at = float(recorded.get("resumed_at") or 0)
+        # agent_session_fork leaves copies in other project folders; the session's own transcript is the one written last.
+        transcript = max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
+        if transcript is None:  # it died before its first turn, and claude --resume would exit at once
+            return new_session
+        last_write = transcript.stat().st_mtime
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return new_session
+    if resumed_at and last_write - resumed_at < RESUME_MIN_LIFETIME_S:
+        return SessionPlan(new_session.session_id, crashed_transcript=transcript)
+    return SessionPlan(session_id, is_resume=True)
+
+
+def write_session_record(record: Path, plan: SessionPlan, clock: Callable[[], float] = time.time) -> None:
+    record.parent.mkdir(parents=True, exist_ok=True)
+    temporary = record.with_name(f".{record.name}.{uuid.uuid4().hex}")
+    temporary.write_text(json.dumps({"session_id": plan.session_id, "resumed_at": clock() if plan.is_resume else None}) + "\n", encoding="utf-8")
+    os.replace(temporary, record)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_start: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )
+    sys.exit(2)
