@@ -1478,3 +1478,15 @@ def test_keep_agents_running_config_must_be_true_or_false_and_defaults_to_off(tm
             load_named_agent_resume_daemon_config(path)
     else:
         assert load_named_agent_resume_daemon_config(path).keep_agents_running is expected
+
+
+@pytest.mark.parametrize(
+    ("agent_count", "limits", "live", "hourly"),
+    [(50, {}, 50, 100), (2, {}, 2, 12), (50, {"max_live_sessions": 7, "max_starts_per_hour_total": 9}, 7, 9)],
+)
+def test_live_and_hourly_limits_follow_the_agent_count_unless_set(tmp_path: Path, agent_count: int, limits: dict[str, int], live: int, hourly: int) -> None:
+    path = tmp_path / "nn-agents.json"
+    agents = {f"agent-{i}": {"github_account": "mac-claude"} for i in range(agent_count)}
+    path.write_text(json.dumps({"scratchpad_id": "S", "agents": agents, "resume_daemon": limits}), encoding="utf-8")
+    config = load_named_agent_resume_daemon_config(path)
+    assert (config.max_live_sessions, config.max_starts_per_hour_total) == (live, hourly)

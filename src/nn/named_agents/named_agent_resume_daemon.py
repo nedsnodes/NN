@@ -45,6 +45,9 @@ Safety guards:
   - Enforces ``max_live_sessions``, ``cooldown_seconds``,
     ``max_starts_per_hour_per_agent``, and ``max_starts_per_hour_total`` —
     keeping blocked wakes pending until the cap clears instead of dropping them.
+  - Without a value in the config, ``max_live_sessions`` is the number of ``agents``, and
+    ``max_starts_per_hour_total`` is twice that (at least 12), so a reboot can start them all
+    within the hour with room for restarts.
   - Enforces ``max_starts_per_day_total``, which catches a runaway loop: while
     the last 24 hours hold that many tmux starts, further wakes stay pending,
     and starts resume by themselves once the count falls below the cap. Alerts
@@ -340,9 +343,10 @@ def load_named_agent_resume_daemon_config(
             raise NamedAgentResumeDaemonError(f"Config file {path}: resume_daemon.{key} must be an integer >= 1.")
         return val
 
-    max_live = _pos_int("max_live_sessions", DEFAULT_MAX_LIVE_SESSIONS)
+    # Both defaults follow the agent count, so adding agents never leaves some unable to run. Only agents listed here count as live.
+    max_live = _pos_int("max_live_sessions", len(agents))
     max_per_agent = _pos_int("max_starts_per_hour_per_agent", DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT)
-    max_total = _pos_int("max_starts_per_hour_total", DEFAULT_MAX_STARTS_PER_HOUR_TOTAL)
+    max_total = _pos_int("max_starts_per_hour_total", max(DEFAULT_MAX_STARTS_PER_HOUR_TOTAL, 2 * len(agents)))
     max_daily = _pos_int("max_starts_per_day_total", DEFAULT_MAX_STARTS_PER_DAY_TOTAL)
 
     raw_cooldown = limits.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS)
