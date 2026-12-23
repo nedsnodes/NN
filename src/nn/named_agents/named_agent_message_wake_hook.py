@@ -20,8 +20,8 @@ On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.
 there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If ssh fails, the
 send goes ahead, and SendMessage says itself whether NAME can be reached.
 
---wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0) or "refused" (exit 1),
-with reasons. The hook always exits 0.
+--wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1) or
+"error" (exit 2), with reasons. The hook always exits 0.
 
 It is stdlib only and is run by path, so each worktree's settings and code match and no install step is needed.
 """
@@ -41,7 +41,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TOOL_NAME = "named_agent_message_wake_hook"
-# Long enough for a park helper to end NAME (20 s, then its scratchpad read) and for a start behind a few others.
+# Long enough for a park helper to end an idle NAME (20 s, then its scratchpad read) and for a start behind a few others.
+# A NAME still working on a late message can take longer to park; then the sender is told so.
 WAKE_DEADLINE_S = 180
 SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10  # .claude/settings.json gives the hook 200 s
 CHECK_EVERY_S = 0.5
@@ -102,8 +103,11 @@ def can_receive(name: str, sessions: Path, run: Runner, *, over_remote_control: 
     session = find_live_session(name, sessions)
     if session is None or (over_remote_control and not session.get("bridgeSessionId")):
         return False
-    park = run(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], capture_output=True, timeout=15)
-    return park.returncode != 0
+    return not is_parking(name, run)
+
+
+def is_parking(name: str, run: Runner) -> bool:
+    return run(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], capture_output=True, timeout=15).returncode == 0
 
 
 def is_daemon_running(requests: Path) -> bool:
@@ -137,7 +141,8 @@ def wake_named_agent(
     if not is_daemon_running(paths.requests):
         return (
             f"{name} isn't running, or is parking, and named_agent_resume_daemon, which would start it, isn't running on ned-box. "
-            "Tell nn-leader: systemctl --user status nn-named-agent-resume-daemon shows why. Send again once it runs."
+            "Tell nn-leader. To see why, run on ned-box: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user status nn-named-agent-resume-daemon. "
+            "Send again once it runs."
         )
     deadline = clock() + WAKE_DEADLINE_S
     request_id = uuid.uuid4().hex
@@ -154,8 +159,10 @@ def wake_named_agent(
     finally:
         request.unlink(missing_ok=True)
         reply.unlink(missing_ok=True)
+    if is_parking(name, run):
+        return f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
     return (
-        f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s. It may still be parking or starting. "
+        f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
         f"Send again once; if that fails too, tell agent_systems_manager, and look at it with: tmux capture-pane -p -t ={name}:"
     )
 
@@ -184,7 +191,7 @@ def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | 
     try:
         done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
         output = json.loads(done.stdout)
-        return " ".join(output["reasons"]) if output["output_state"] == "refused" else None
+        return " ".join(output["reasons"]) if output["output_state"] in ("refused", "error") else None
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
 
@@ -204,21 +211,33 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
     try:
         return wake_named_agent(name, sender, paths, run=run)
     except Exception as error:  # noqa: BLE001 - denied, because a send to a parking agent would be lost with no error
-        return f"{TOOL_NAME} failed while waking {name}: {type(error).__name__}: {error}. Tell coordination_manager."
+        return describe_failure(name, error)
+
+
+def describe_failure(name: str, error: Exception) -> str:
+    return f"{TOOL_NAME} failed while waking {name}: {type(error).__name__}: {error}. Tell coordination_manager."
 
 
 def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_control: bool) -> int:
     if not is_named_agent(name, paths.config):
         print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
         return 0
-    reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
+    try:
+        reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = describe_failure(name, error)
+        print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
+        return 2
     print(json.dumps({"output_state": "refused" if reason else "can_receive", "reasons": [reason] if reason else []}))
     return 1 if reason else 0
 
 
 def main(arguments: list[str]) -> int:
     defaults = WakePaths()
-    parser = argparse.ArgumentParser(prog=TOOL_NAME, description="Exit 0 if NAME can receive a message (or, as a hook, always); 1 if it can't.")
+    parser = argparse.ArgumentParser(
+        prog=TOOL_NAME, description="Exit 0 if NAME can receive a message (or, as a hook, always), 1 if it can't, 2 if it could not tell."
+    )
     parser.add_argument("--wake", metavar="NAME", help="wake NAME and print the result, instead of reading a hook's input on stdin")
     parser.add_argument("--sender", default="unknown", help="with --wake: who is sending, for the daemon's log")
     parser.add_argument("--over-remote-control", action="store_true", help="with --wake: also wait until NAME has joined Remote Control")

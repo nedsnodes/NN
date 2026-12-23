@@ -1393,6 +1393,22 @@ def test_two_requests_for_one_agent_start_it_once(tmp_path: Path) -> None:
     assert tmux.started_order == ["agent-a"] and requests.reason("r1") is None and requests.reason("r2") is None
 
 
+def test_a_request_withdrawn_while_an_earlier_one_is_served_starts_no_one(tmp_path: Path) -> None:
+    requests = _Requests(tmp_path)
+    requests.add("agent-a", "r1")
+    requests.add("agent-b", "r2")
+
+    class SlowStart(_FakeTmuxRunner):
+        def __call__(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+            if cmd[:2] == ["tmux", "new-session"]:
+                for file in requests.folder.glob(f"*{REQUEST_SUFFIX}"):
+                    file.unlink()  # both hooks gave up
+            return super().__call__(cmd, **kwargs)
+
+    tmux, _, _ = _drive_with_requests(tmp_path, requests, _make_config(["agent-a", "agent-b"]), ["", ""], tmux=SlowStart())
+    assert len(tmux.started_order) == 1
+
+
 def test_a_request_for_a_parking_agent_waits_until_its_helper_ends_and_then_starts_it(tmp_path: Path) -> None:
     requests = _Requests(tmp_path)
     requests.add("agent-a")

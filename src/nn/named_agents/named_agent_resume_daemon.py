@@ -1042,8 +1042,8 @@ def run_named_agent_resume_daemon(
             requests = read_wake_requests(requests_folder, wall_time())
             started_for_requests.intersection_update({request.file for request in requests})
             for request in requests:
-                if request.reply_file.exists():
-                    continue  # refused; its hook hasn't read the reply yet
+                if request.reply_file.exists() or not request.file.exists():
+                    continue  # refused, and its hook hasn't read the reply yet; or withdrawn while an earlier start ran
                 try:
                     _serve_wake_request(request)
                 except _StateSaveError:

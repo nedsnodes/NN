@@ -404,8 +404,10 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {args.name}-park: {started.stderr.strip()}")
         output["next"] = (
-            "end your turn now with one line, unless a message has just arrived: then act on it first. "
-            "This session ends once your turn is over, in 20 seconds or more"
+            "end your turn now with one line; this session ends once your turn is over, in 20 seconds or more. If a message has just "
+            "arrived, act on it, commit and push, and update your checkpoint doc before you end your turn. If it needs more than this turn, such as background work, first cancel the "
+            f"park (tmux kill-session -t ={args.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}) and set your checkpoint doc's Status to active; "
+            "park again when the work is done"
         )
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:

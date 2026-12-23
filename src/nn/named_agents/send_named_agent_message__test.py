@@ -68,6 +68,15 @@ def test_a_parked_agent_that_cannot_be_started_is_refused_without_running_claude
     assert "named_agent_resume_daemon, which would start it, isn't running" in output["refused"]["a"]
 
 
+def test_a_failure_while_waking_one_agent_keeps_the_others_results(tmp_path, capsys, monkeypatch):
+    def broken(name, *arguments, **options):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("nn.named_agents.send_named_agent_message.wake_named_agent", broken)
+    code, output = send(tmp_path, capsys, fake_claude({"a": OK}), "hi", to="a,b", agents=["b"])
+    assert (code, output["sent"]) == (1, ["a"]) and "disk full" in output["refused"]["b"]
+
+
 @pytest.mark.parametrize("answer", ["InputValidationError", "", "null"])
 def test_an_answer_that_is_not_json_counts_as_refused(tmp_path, capsys, answer):
     code, output = send(tmp_path, capsys, fake_claude({"a": answer}), "hi")

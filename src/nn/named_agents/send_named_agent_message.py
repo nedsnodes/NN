@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent, wake_named_agent
+from nn.named_agents.named_agent_message_wake_hook import WakePaths, describe_failure, is_named_agent, wake_named_agent
 from nn.named_agents.named_agent_start import build_argparse_type, check_named_agent_start_argument
 from nn.prompt_file__shared import read_prompt_file
 
@@ -105,7 +105,10 @@ def read_send_result(stdout: str, recipient: str, message: str) -> str | None:
 def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, run: Runner, wake_paths: WakePaths) -> str | None:
     """None if sent, or the reason it was refused; SendResultUnknownError if it can't tell."""
     if is_named_agent(recipient, wake_paths.config):
-        refusal = wake_named_agent(recipient, sender, wake_paths, run=run)
+        try:
+            refusal = wake_named_agent(recipient, sender, wake_paths, run=run)
+        except Exception as error:  # noqa: BLE001 - nothing was sent to this recipient, and the others' results must survive
+            refusal = describe_failure(recipient, error)
         if refusal is not None:
             return refusal
     try:

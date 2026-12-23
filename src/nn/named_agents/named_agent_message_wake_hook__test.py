@@ -124,8 +124,16 @@ def test_an_agent_that_never_gets_ready_is_refused_before_the_settings_timeout(m
     open_wake_requests_folder(machine.paths.requests)
     reason = machine.wake()
     assert "couldn't receive a message within 180 s" in reason and "tmux capture-pane -p -t =agent_a:" in reason
+    assert "of being asked to start" in reason
     assert machine.now - 1000 <= hook.WAKE_DEADLINE_S + hook.CHECK_EVERY_S
     assert machine.requests() == []
+
+
+def test_an_agent_still_finishing_its_last_turn_at_the_deadline_is_said_to_be_parking(machine):
+    open_wake_requests_folder(machine.paths.requests)
+    machine.start_session("agent_a")
+    machine.parking.add("agent_a")
+    assert "finishing its last turn before it parks" in machine.wake()
 
 
 @pytest.mark.parametrize("pid", [None, "", "999999999"])
@@ -188,6 +196,7 @@ def test_a_machine_without_a_config_does_nothing(tmp_path):
         ('{"output_state": "can_receive", "reasons": []}', None),
         ('{"output_state": "not_a_named_agent", "reasons": []}', None),
         ('{"output_state": "refused", "reasons": ["the cap."]}', "the cap."),
+        ('{"output_state": "error", "reasons": ["no tmux."]}', "no tmux."),
         ("", None),
     ],
 )
@@ -231,6 +240,14 @@ def test_wake_mode_prints_its_result(machine):
     assert (refused.returncode, json.loads(refused.stdout)["output_state"]) == (1, "refused")
     unknown = run_script(machine, "--wake", "someone")
     assert (unknown.returncode, json.loads(unknown.stdout)["output_state"]) == (0, "not_a_named_agent")
+
+
+def test_wake_mode_reports_an_unexpected_failure_as_an_error(machine, monkeypatch, capsys):
+    monkeypatch.setattr(hook, "wake_named_agent", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    assert hook.main(["--wake", "agent_a", "--config", str(machine.paths.config)]) == 2
+    printed = capsys.readouterr()
+    assert json.loads(printed.out)["output_state"] == "error" and "disk full" in printed.out
+    assert printed.err.startswith("named_agent_message_wake_hook: ")
 
 
 def test_expired_and_broken_requests_and_orphan_replies_are_deleted(machine):

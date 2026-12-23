@@ -508,3 +508,14 @@ def test_park_scratchpad_read_failure_is_an_error(paths, capsys) -> None:
 def test_bulleted_checkpoint_doc_lines_still_give_the_cursor(paths, capsys) -> None:
     code, out, _ = _main(paths, FakeWorld(bullet="- "), capsys)
     assert code == 0 and out["output_state"] == "parking" and out["cursor"] == CURSOR
+
+
+def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths, capsys) -> None:
+    assert main(["trial", "mac-claude"], paths=paths, run=FakeWorld(), python="PY") == 0
+    told = json.loads(capsys.readouterr().out)["next"]
+    assert (
+        "end your turn now" in told
+        and "commit and push, and update your checkpoint doc before you end your turn" in told
+        and "tmux kill-session -t =trial-park" in told
+        and "Status to active" in told
+    )
