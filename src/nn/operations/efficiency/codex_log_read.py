@@ -37,7 +37,7 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
     filled: list[int] = []
     before: dict | None = None  # what the session had spent before its first counted response
     last_total: dict | None = None
-    has_reasoning = False
+    has_reasoning = started_with_reasoning = False
     window: int | None = None
     model = ""
     calls = 0
@@ -66,6 +66,7 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             last, total = ({name: log_count(usage, name, f"{path}:{number}") for name in _COUNTERS} for usage in (last, total))
             if before is None:
                 # The total includes this response. A total can leave out a number that its response reports, hence the 0.
+                started_with_reasoning = has_reasoning
                 before = {name: max(total[name] - last[name], 0) for name in _COUNTERS}
             for name in _COUNTERS:
                 if total[name] < before[name] and (name != "reasoning_output_tokens" or has_reasoning):
@@ -90,7 +91,8 @@ def read_codex_log(path: Path, since: str | None = None) -> HarnessLogReading:
             cache_write=written,
             cache_read=cached,
             output=spent["output_tokens"],
-            reasoning=spent["reasoning_output_tokens"] if has_reasoning else None,
+            # Without a first number, what the session had spent before is unknown.
+            reasoning=spent["reasoning_output_tokens"] if started_with_reasoning and has_reasoning else None,
         ),
         filled_start=filled[0],
         filled_end=filled[-1],
