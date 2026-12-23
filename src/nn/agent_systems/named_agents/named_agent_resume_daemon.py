@@ -1313,7 +1313,7 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
         "--alert-after-errors",
         type=int,
         default=DEFAULT_ALERT_AFTER_ERRORS,
-        help=f"Alert nn-leader once after this many consecutive failed poll ticks while continuing to retry (default: {DEFAULT_ALERT_AFTER_ERRORS}).",
+        help=f"Alert a manager once after this many consecutive failed poll ticks while continuing to retry (default: {DEFAULT_ALERT_AFTER_ERRORS}).",
     )
     parser.add_argument("--once", action="store_true", help="Run one check pass and exit 0.")
     parser.add_argument(
