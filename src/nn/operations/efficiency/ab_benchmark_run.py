@@ -1042,7 +1042,10 @@ def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
         plan = load_ab_plan(args.plan)
         records = run_ab_benchmark(plan, output_jsonl=args.output, logs_dir=logs_dir, base_dir=args.plan.parent)
     except Exception as exc:  # noqa: BLE001 - an uncaught exception would exit 1, which means "some runs failed"
-        print(f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: runs recorded so far are in {args.output}, but the last run may be missing, so check that file before you run the plan again)", file=sys.stderr)
+        print(
+            f"ab_benchmark_run: {' '.join(str(exc).split())} (stopped: runs recorded so far are in {args.output}, but the last run may be missing, so check that file before you run the plan again)",
+            file=sys.stderr,
+        )
         return 2
     ok_count = sum(1 for r in records if r.status == "ok")
     summary = {"plan": plan.name, "total_runs": len(records), "ok_runs": ok_count, "output": str(args.output)}
