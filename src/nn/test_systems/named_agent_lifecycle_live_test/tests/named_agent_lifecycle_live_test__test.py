@@ -137,7 +137,15 @@ class FakeLifecycle:
                 resumed = self.crashed and "--fresh" not in args and not self.faults.get("crash_not_resumed")
                 self.crashed = False
                 self.start()
-                return ok(json.dumps({"output_state": "started", "resumed": resumed}))
+                return ok(
+                    json.dumps(
+                        {
+                            "output_state": "started",
+                            "resumed": resumed,
+                            "session_id": "other" if self.faults.get("crash_resumes_another_session") and resumed else "first",
+                        }
+                    )
+                )
             if module.endswith("named_agent_resume_daemon"):
                 headers = [e[0] for e in self.entries]
                 if self.daemon_seen is None:
@@ -546,6 +554,11 @@ def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> N
 
     code, out = _run(paths, FakeLifecycle(override=started_nothing), capsys)
     assert code == 1 and out["failed_step"] == "start" and "doesn't exist" in out["reasons"][0]
+
+
+def test_a_resume_of_another_session_fails_the_crash_step(paths, capsys) -> None:
+    code, out = _run(paths, FakeLifecycle(crash_resumes_another_session=True), capsys)
+    assert code == 1 and out["failed_step"] == "crash" and "'other'" in out["reasons"][0]
 
 
 def test_a_crashed_session_that_is_not_resumed_fails_the_crash_step(paths, capsys) -> None:

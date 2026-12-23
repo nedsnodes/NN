@@ -652,11 +652,32 @@ def test_a_crashed_session_is_resumed_without_moving_the_worktree(paths, monkeyp
     assert recorded_session(paths)["session_id"] == CRASHED_ID and recorded_session(paths)["resumed_at"] > 0
 
 
-@pytest.mark.parametrize("record", ["not json", "[]", "{}", '{"session_id": "../../etc"}', '{"session_id": 5}', '{"session_id": null}'])
+@pytest.mark.parametrize(
+    "record",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '{"session_id": "../../etc"}',
+        '{"session_id": 5}',
+        '{"session_id": null}',
+        f'{{"session_id": "{CRASHED_ID}", "resumed_at": 1{"0" * 400}}}',
+    ],
+)
 def test_an_unusable_session_record_starts_a_new_session(paths, record):
     paths.state_folder.mkdir()
     paths.session_record("nn-trial").write_text(record)
     assert not start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun()).session.is_resume
+
+
+def test_a_forked_copy_of_the_transcript_does_not_hide_the_session_s_own(paths):
+    own = record_crashed_session(paths, resumed_at=10_000, last_write=20_000)
+    for folder in ("-a-fork", "-z-fork"):
+        copy = paths.claude_projects_folder / folder / own.name
+        copy.parent.mkdir()
+        copy.write_text("{}")
+        os.utime(copy, (10_001, 10_001))
+    assert start_named_agent("nn-trial", "mac-claude", paths, run=RecordingRun()).session.is_resume
 
 
 def test_a_crashed_session_without_a_transcript_starts_a_new_session(paths):

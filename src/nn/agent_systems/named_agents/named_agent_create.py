@@ -349,7 +349,7 @@ def create_named_agent(
         progress.planned.append(f"start {name} with named_agent_start {name} {account}")
         return
     try:
-        start_named_agent(name, account, paths, run=run)
+        start_named_agent(name, account, paths, run=run, fresh=True)  # never an earlier agent of the same name
     except NamedAgentAlreadyRunningError:
         progress.skipped.append(f"start {name} (its tmux session is already running)")
         return

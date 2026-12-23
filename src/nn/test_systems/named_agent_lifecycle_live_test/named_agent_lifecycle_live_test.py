@@ -168,6 +168,7 @@ class LiveTestRun:
     timings: dict[str, float] = field(default_factory=dict)
     step: str = "preflight"
     sha: str = ""
+    session_id: str = ""  # the trial agent's first Claude Code session
 
     # --- outside programs -------------------------------------------------
 
@@ -391,6 +392,7 @@ def run_live_test_start(live: LiveTestRun) -> None:
         raise LiveTestStepFailed(
             f"named_agent_start printed {output.get('output_state')!r}, expected 'started': {output.get('reasons') or started.stderr.strip()[-300:]}"
         )
+    live.session_id = output.get("session_id") or ""
     pane = live.session_pane(live.settings.name)
     if pane is None:
         raise LiveTestStepFailed(f"named_agent_start said started, but tmux session {live.settings.name} doesn't exist")
@@ -411,10 +413,10 @@ def run_live_test_crash(live: LiveTestRun) -> None:
         output = json.loads(started.stdout)
     except json.JSONDecodeError:
         output = {}
-    if output.get("output_state") != "started" or output.get("resumed") is not True:
+    if output.get("output_state") != "started" or output.get("resumed") is not True or output.get("session_id") != live.session_id:
         raise LiveTestStepFailed(
-            f"named_agent_start after a crash printed output_state {output.get('output_state')!r} and resumed {output.get('resumed')!r}, "
-            f"expected 'started' and True: {output.get('reasons') or started.stderr.strip()[-300:]}"
+            f"named_agent_start after a crash printed output_state {output.get('output_state')!r} resumed {output.get('resumed')!r} and session_id {output.get('session_id')!r}, "
+            f"expected 'started', True and {live.session_id!r}: {output.get('reasons') or started.stderr.strip()[-300:]}"
         )
     live.timings["crash_hello_s"] = live.wait_until(f"a hello from the resumed {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
     check_live_test_claude_alive(live)

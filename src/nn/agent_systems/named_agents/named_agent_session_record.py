@@ -48,11 +48,12 @@ def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = Fa
         recorded = json.loads(record.read_text(encoding="utf-8"))
         session_id = str(uuid.UUID(recorded["session_id"]))
         resumed_at = float(recorded.get("resumed_at") or 0)
-        transcript = next(claude_projects_folder.glob(f"*/{session_id}.jsonl"), None)
+        # agent_session_fork leaves copies in other project folders; the session's own transcript is the one written last.
+        transcript = max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
         if transcript is None:  # it died before its first turn, and claude --resume would exit at once
             return new_session
         last_write = transcript.stat().st_mtime
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return new_session
     if resumed_at and last_write - resumed_at < RESUME_MIN_LIFETIME_S:
         return SessionPlan(new_session.session_id, crashed_transcript=transcript)
