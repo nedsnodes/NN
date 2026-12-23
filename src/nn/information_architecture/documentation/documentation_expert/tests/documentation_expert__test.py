@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.documentation_expert import documentation_expert_ask, documentation_expert_refresh
-from nn.documentation_expert.documentation_expert_shared import (
+from nn.information_architecture.documentation.documentation_expert import documentation_expert_ask, documentation_expert_refresh
+from nn.information_architecture.documentation.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CONFIG,
     DocumentationExpertError,
     DocumentationExpertPaths,
@@ -186,7 +186,12 @@ def test_read_state_rejects_a_corrupt_file(paths):
 
 
 def test_shared_module_refuses_to_run_directly():
-    done = subprocess.run(["python", "-m", "nn.documentation_expert.documentation_expert_shared"], check=False, capture_output=True, text=True)
+    done = subprocess.run(
+        ["python", "-m", "nn.information_architecture.documentation.documentation_expert.documentation_expert_shared"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
     assert done.returncode == 2 and "documentation_expert_ask" in done.stderr
 
 

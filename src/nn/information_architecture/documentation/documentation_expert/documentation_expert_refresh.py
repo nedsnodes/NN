@@ -1,7 +1,7 @@
 """Bring documentation-expert's warm session up to the newest corpus on origin/main.
 
 Usage (on ned-box, from any folder):
-    uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_refresh [--rebuild] [--dry-run]
+    uv run --project ~/NN python -m nn.information_architecture.documentation.documentation_expert.documentation_expert_refresh [--rebuild] [--dry-run]
         [--no-fetch] [--model MODEL] [--home FOLDER]
 
 Steps (design: NN Documentation Expert__hld, section 6):
@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
-from nn.documentation_expert.documentation_expert_shared import (
+from nn.information_architecture.documentation.documentation_expert.documentation_expert_shared import (
     CORPUS_TOO_BIG,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
