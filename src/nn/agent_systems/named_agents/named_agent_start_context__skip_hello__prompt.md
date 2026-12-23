@@ -1,1 +1,1 @@
-If the entries below need nothing from you and your checkpoint doc lists no work to do, skip the hello: save your cursor and park without posting, since a no-action entry wakes its recipients for nothing.
+If the entries below need nothing from you, no message has arrived and your checkpoint doc lists no work to do, put the last entry's header in your checkpoint doc as the last scratchpad entry handled, set Status: parked and park.

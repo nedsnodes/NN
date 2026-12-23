@@ -227,12 +227,10 @@ def test_find_named_agent_checkpoint_doc_cursor_reads_bulleted_header_lines():
     assert find_named_agent_checkpoint_doc_cursor(f"- Index: x\n\n- Last updated: today · Last scratchpad entry handled: {CURSOR}") == CURSOR
 
 
-SKIP_HELLO = "skip the hello: save your cursor and park without posting"
+SKIP_HELLO = "set Status: parked and park"
 
 
-def test_skip_the_hello_only_when_woken_by_entries_and_never_for_nn_leader(folder):
-    # A no-action hello wakes nn-leader for nothing, but a fresh start or a hand-off (no new entries) still says hello,
-    # and nn-leader never parks.
+def test_what_to_do_when_the_entries_need_nothing_is_said_only_with_entries_and_never_to_nn_leader(folder):
     entry = "[2026-12-09 09:05 PST — agy → trial] An entry.\n"
     assert SKIP_HELLO in build(folder, FakeRun(scratchpad=f"{CURSOR} The cursor entry.\n{entry}"))
     assert SKIP_HELLO not in build(folder, FakeRun(scratchpad=f"{CURSOR} The cursor entry.\n"))
