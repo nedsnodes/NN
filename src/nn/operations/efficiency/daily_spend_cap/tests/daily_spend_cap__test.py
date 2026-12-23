@@ -2,12 +2,14 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from decimal import Decimal
 
 import pytest
 
+from nn.agent_systems.named_agents.send_named_agent_message import COMMAND as SEND_COMMAND
 from nn.operations.efficiency.daily_spend_cap.daily_spend_cap import reserve_daily_spend, run_daily_spend_cap_cli
 
 NOW = 1_000_000
@@ -67,8 +69,10 @@ def test_run_over_the_cap_is_refused_and_not_recorded(command, ledger):
     assert (Decimal(out["total_usd"]), Decimal(out["cap_usd"])) == (6, 5)
     assert out["reasons"] and all(isinstance(reason, str) for reason in out["reasons"])
     reason = " ".join(out["reasons"])
-    for part in ("batch", "6", "5", "Skip this run and message agent_systems_manager", "send_named_agent_message"):
+    for part in ("batch", "6", "5", "Skip this run and message agent_systems_manager"):
         assert part in reason
+    send = f"{SEND_COMMAND} --from YOUR-NAME --to agent_systems_manager "
+    assert re.search(re.escape(send) + r"""(["']).+\1""", reason)
     assert len(err.splitlines()) == 1
     assert ledger.read_bytes() == before
 
