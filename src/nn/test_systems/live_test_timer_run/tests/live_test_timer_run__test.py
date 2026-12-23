@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.live_tests.live_test_timer_run.live_test_timer_run import LIVE_TEST_TIMER_WEEK_S, LiveTestTimerPaths, main
+from nn.test_systems.live_test_timer_run.live_test_timer_run import LIVE_TEST_TIMER_WEEK_S, LiveTestTimerPaths, main
 
 NOW = 1_000_000_000.0
 MAIN = "c" * 40
@@ -62,9 +62,9 @@ def test_first_run_runs_the_suite_on_main_and_records_it(paths, capsys) -> None:
 
 def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
     _state(paths)
-    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/live_tests/a.py\n")
+    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/test_systems/live_test_timer_run/a.py\n")
     code, out = _run(paths, fake, capsys)
-    assert code == 0 and len(fake.suite_runs) == 1 and "src/nn/live_tests/a.py" in out["suites"][SUITE]["reason"]
+    assert code == 0 and len(fake.suite_runs) == 1 and "src/nn/test_systems/live_test_timer_run/a.py" in out["suites"][SUITE]["reason"]
 
 
 def test_a_new_sha_touching_nothing_watched_doesnt_run_and_keeps_the_diff_base(paths, capsys) -> None:

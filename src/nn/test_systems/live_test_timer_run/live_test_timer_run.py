@@ -1,11 +1,11 @@
 """Decide whether a live-test suite is due, and if so run it once: the job ned-box's systemd user timer runs.
 
 Usage (the timer runs it every 15 minutes; run it by hand the same way):
-    uv run --project ~/NN python -m nn.live_tests.live_test_timer_run [--dry-run]
+    uv run --project ~/NN python -m nn.test_systems.live_test_timer_run [--dry-run]
 
 A suite is due when either holds (NN Test Systems__hld §6):
   - origin/main's newest SHA hasn't been attempted, and the commits since the last attempted SHA change a path
-    the suite watches (for the lifecycle suite: src/nn/named_agents/ and src/nn/live_tests/);
+    the suite watches (for the lifecycle suite: src/nn/named_agents/ and the live-test files in src/nn/test_systems/);
   - the suite's last run started 7 or more days ago (catches outside changes, such as a claude update).
 A SHA is attempted once, whatever its outcome, so a broken merge can't repeat a paid run every 15 minutes; the
 weekly run or a run by hand tries again. The suite itself records results and alerts nn-leader; this job only
@@ -49,8 +49,13 @@ class LiveTestSuite:
 LIVE_TEST_SUITES = (
     LiveTestSuite(
         name="named_agent_lifecycle",
-        module="nn.live_tests.named_agent_lifecycle_live_test",
-        watched_paths=("src/nn/named_agents/", "src/nn/live_tests/"),
+        module="nn.test_systems.named_agent_lifecycle_live_test",
+        watched_paths=(
+            "src/nn/named_agents/",
+            "src/nn/test_systems/named_agent_lifecycle_live_test/",
+            "src/nn/test_systems/live_test_timer_run/",
+            "src/nn/test_systems/live_test_result__shared.py",
+        ),
         arguments=("--config", str(Path.home() / ".config" / "nn-agents" / "nn-agents__test.json")),
     ),
 )
@@ -168,7 +173,7 @@ def run_live_test_timer(paths: LiveTestTimerPaths, run: Runner, clock: Callable[
 
 def build_live_test_timer_run_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=f"uv run --project ~/NN python -m nn.live_tests.{LIVE_TEST_TIMER_TOOL_NAME}",
+        prog=f"uv run --project ~/NN python -m nn.test_systems.{LIVE_TEST_TIMER_TOOL_NAME}",
         allow_abbrev=False,
         description=(
             "Exit 0 if no suite was due or every suite that ran passed, 1 if a suite ran and didn't pass, 2 if it "
@@ -207,5 +212,5 @@ def main(
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{LIVE_TEST_TIMER_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.live_tests.{LIVE_TEST_TIMER_TOOL_NAME}\n")
+    sys.stderr.write(f"{LIVE_TEST_TIMER_TOOL_NAME}: run it as a package: uv run --project ~/NN python -m nn.test_systems.{LIVE_TEST_TIMER_TOOL_NAME}\n")
     sys.exit(2)
