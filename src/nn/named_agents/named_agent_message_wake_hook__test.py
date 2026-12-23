@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -212,6 +213,11 @@ def test_the_mac_asks_ned_box(machine, stdout, expected):
     assert commands[0][-1].endswith("--wake agent_a --sender sender_b --over-remote-control")
 
 
+@pytest.mark.parametrize("to", ["main", "agy"])
+def test_the_mac_does_not_ask_ned_box_about_recipients_of_its_own(machine, to):
+    assert decide(event(to), machine.paths, lambda *a, **k: pytest.fail("ran ssh"), platform="darwin") is None
+
+
 def test_the_mac_lets_the_send_go_when_ssh_fails_or_is_not_set_up(machine):
     def ssh(command, **options):
         raise subprocess.TimeoutExpired("ssh", 190)
@@ -227,6 +233,7 @@ def run_script(machine, *arguments, stdin=""):
     return subprocess.run(command, input=stdin, capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, check=False)
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac the script would run ssh")
 def test_the_script_denies_in_claude_codes_format_and_is_silent_otherwise(machine):
     denied = json.loads(run_script(machine, stdin=json.dumps(event("agent_a"))).stdout)["hookSpecificOutput"]
     assert (denied["hookEventName"], denied["permissionDecision"]) == ("PreToolUse", "deny")
@@ -264,4 +271,4 @@ def test_settings_json_runs_the_hook_on_sendmessage_with_more_time_than_it_takes
     entry = next(item for item in json.loads(SETTINGS.read_text())["hooks"]["PreToolUse"] if item["matcher"] == "SendMessage")["hooks"][0]
     script = re.search(r"\$CLAUDE_PROJECT_DIR/(\S+?)\"", entry["command"]).group(1)
     assert (SETTINGS.parents[1] / script).samefile(hook.__file__)
-    assert hook.WAKE_DEADLINE_S < hook.SSH_TIMEOUT_S < entry["timeout"]
+    assert hook.WAKE_DEADLINE_S < hook.SSH_TIMEOUT_S < hook.HOOK_TIMEOUT_S == entry["timeout"]

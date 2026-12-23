@@ -84,7 +84,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
-from nn.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, wake_requests_folder
+from nn.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
 from nn.named_agents.named_agent_resume_daemon_codex_reviews import (
     CODEX_REVIEW_RECIPIENT,
     CODEX_REVIEW_SENDER,
@@ -1010,9 +1010,9 @@ def run_named_agent_resume_daemon(
                 return
             cap = _find_start_cap(name, _list_live_sessions(), now_ts, with_cooldown=False)
             if cap is not None:
+                refuse(cap.reason, cap.explanation)  # first, since the alert can take longer than the hook still waits
                 if cap.reason == "daily_cap_reached":
                     _alert_daily_cap_once_a_day(name, now_ts)
-                refuse(cap.reason, cap.explanation)
                 return
             try:
                 tmux_command = start(spec.name, spec.github_account, dry_run=False)
@@ -1289,6 +1289,8 @@ def run_named_agent_resume_daemon(
             if not dry_run and (fresh or counts_changed or emitted_this_tick or state.pending_wakes != prev_pending):
                 _save_resume_daemon_state(state_file, config.scratchpad_id, state)
     finally:
+        if requests_folder is not None:
+            (requests_folder / DAEMON_PID_FILE_NAME).unlink(missing_ok=True)
         if codex is not None:
             codex.stop()
         if lock_fh is not None:

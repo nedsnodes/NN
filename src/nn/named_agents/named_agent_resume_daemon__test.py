@@ -1487,13 +1487,16 @@ def test_a_tmux_failure_while_serving_a_request_is_answered_and_the_daemon_goes_
     assert "tmux has-session failed" in requests.reason("r1") and tmux.started_order == ["agent-a"]
 
 
-def test_an_expired_request_starts_no_one_and_the_daemon_records_its_pid(tmp_path: Path) -> None:
+def test_an_expired_request_starts_no_one_and_the_daemon_records_its_pid_while_it_runs(tmp_path: Path) -> None:
     requests = _Requests(tmp_path)
     requests.add("agent-a", expires_at=999.0)
-    tmux, events, _ = _drive_with_requests(tmp_path, requests, _make_config(["agent-a"]), ["", ""])
+    pid_file = requests.folder / DAEMON_PID_FILE_NAME
+    pids: list[int] = []
+    tmux, events, _ = _drive_with_requests(
+        tmp_path, requests, _make_config(["agent-a"]), ["", ""], on_step=lambda _step, _tmux: pids.append(int(pid_file.read_text()))
+    )
     assert tmux.started_order == [] and events == []
-    assert [file.name for file in requests.folder.iterdir()] == [DAEMON_PID_FILE_NAME]
-    assert int((requests.folder / DAEMON_PID_FILE_NAME).read_text()) == os.getpid()
+    assert set(pids) == {os.getpid()} and list(requests.folder.iterdir()) == []
 
 
 def test_once_and_dry_run_serve_no_requests(tmp_path: Path) -> None:

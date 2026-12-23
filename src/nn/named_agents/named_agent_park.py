@@ -15,8 +15,9 @@ It checks, in plain code, and refuses unless every check passes:
     handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
 Then it starts a helper tmux session, NAME-park, which outlives the agent: it waits 20 seconds for the
-agent's turn to end, and longer while the session is still busy (a message that arrived just before the park keeps it
-working, and killing it then would lose the message), kills tmux session NAME, waits for it to be gone, and then
+agent's turn to end, and up to 30 minutes longer while the session is still busy (a message that arrived just before the
+park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
+reports a failed park), kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
@@ -250,6 +251,10 @@ def run_named_agent_park_helper(
     while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
         sleep(1)
         waited_s += 1
+    if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
+        return report_named_agent_park_helper_failure(
+            name, f"{name} was still working {waited_s}s after it asked to park, so its session was left running", paths, docs_account, run, log
+        )
     if waited_s:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)

@@ -44,7 +44,8 @@ TOOL_NAME = "named_agent_message_wake_hook"
 # Long enough for a park helper to end an idle NAME (20 s, then its scratchpad read) and for a start behind a few others.
 # A NAME still working on a late message can take longer to park; then the sender is told so.
 WAKE_DEADLINE_S = 180
-SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10  # .claude/settings.json gives the hook 200 s
+SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10
+HOOK_TIMEOUT_S = SSH_TIMEOUT_S + 10  # as in .claude/settings.json
 CHECK_EVERY_S = 0.5
 REQUEST_SUFFIX = ".request.json"
 REPLY_SUFFIX = ".reply.json"
@@ -58,7 +59,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 def wake_requests_folder(resume_daemon_state_file: Path) -> Path:
     """Beside the daemon's state file, so a test's daemon with its own state file never serves the real daemon's requests."""
-    return resume_daemon_state_file.with_suffix(".wake-requests")
+    return resume_daemon_state_file.with_name(resume_daemon_state_file.name + ".wake-requests")
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,12 @@ class WakePaths:
         default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json")
     )
     sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
+
+
+def build_hook_settings(python: str, paths: WakePaths) -> dict:
+    """Claude Code settings that run this hook, for a headless claude outside the repo."""
+    command = shlex.join([python, str(Path(__file__).resolve()), "--config", str(paths.config), "--requests-folder", str(paths.requests)])
+    return {"hooks": {"PreToolUse": [{"matcher": "SendMessage", "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}]}}
 
 
 def write_json_atomically(path: Path, payload: dict) -> None:
@@ -100,10 +107,10 @@ def find_live_session(name: str, sessions: Path) -> dict | None:
 
 
 def can_receive(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> bool:
-    session = find_live_session(name, sessions)
-    if session is None or (over_remote_control and not session.get("bridgeSessionId")):
+    if is_parking(name, run):  # first: a park that ends after this check takes its old session with it
         return False
-    return not is_parking(name, run)
+    session = find_live_session(name, sessions)
+    return session is not None and (not over_remote_control or bool(session.get("bridgeSessionId")))
 
 
 def is_parking(name: str, run: Runner) -> bool:
@@ -204,7 +211,10 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
         return None
     sender = Path(event.get("cwd") or "unknown").name
     if platform == "darwin":
-        destination = read_config(paths.config).get("ned_box_ssh_destination")
+        config = read_config(paths.config)
+        destination = config.get("ned_box_ssh_destination")
+        if name in ("main", *config.get("mac_agents", [])):
+            return None
         return ask_ned_box(name, sender, destination, run) if destination else None
     if not is_named_agent(name, paths.config):
         return None

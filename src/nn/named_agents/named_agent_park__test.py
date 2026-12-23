@@ -205,11 +205,12 @@ def test_helper_lets_a_busy_session_finish_before_ending_it(paths, monkeypatch) 
     assert any("waited 2s more" in line for line in lines)
 
 
-def test_helper_ends_a_session_that_stays_busy_past_the_limit(paths, monkeypatch) -> None:
+def test_helper_leaves_a_session_that_stays_busy_past_the_limit_running_and_reports_it(paths, monkeypatch) -> None:
     monkeypatch.setattr("nn.named_agents.named_agent_park.find_live_session", lambda name, folder: {"status": "busy"})
     world = FakeWorld()
     code, lines = _helper(paths, world, hand_off=False)
-    assert code == 0 and not world.session and any("waited 1800s more" in line for line in lines)
+    assert code == 2 and world.session and any("was still working 1800s after it asked to park" in line for line in lines)
+    assert any("entry-post" in call for call in world.calls)
 
 
 def test_helper_park_without_late_entry_stays_parked(paths) -> None:
