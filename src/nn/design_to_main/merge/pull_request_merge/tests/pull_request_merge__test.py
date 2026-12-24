@@ -522,6 +522,8 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/identity_and_security/github_token_mint/github_token_mint.py",
         "src/nn/identity_and_security/github_tokens__shared.py",
         "src/nn/github_tokens/github_token_mint/__main__.py",
+        "src/nn/identity_and_security/mac_requests/mac_request_from_ned_box_forced_command.py",
+        "src/nn/mac_requests/mac_request_from_ned_box_forced_command.py",
         "src/nn/design_to_main/git_and_github/__init__.py",
         # Changed under its old path by a branch from before the move.
         "src/nn/mini_agents/code_review/code_review__mini_agent_setup.json",
