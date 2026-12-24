@@ -7,15 +7,16 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 from nn.PIA.prose_review.cold_read import cold_read_linked_docs_hook as hook
+from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
 
 LINK = "Please read https://docs.google.com/document/d/DOC1/edit?tab=t.0."
-STATE = Path(".local/state/nn-agents/cold-read-linked-docs-hook")
+STATE = Path(".local/state/nn-agents/cold_read_linked_docs_hook")
 
 
 READ_AT = "2026-12-24T19:00:00+00:00"
 
 
-def record_read(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
+def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
     folder = home / ".local/state/nn-agents/cold_reads"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x"}))
@@ -41,7 +42,7 @@ class Gdocs:
 CHANGED = {"output_state": "changed", "words_changed": 31, "read_at": READ_AT}
 
 
-def saved_record(home: Path) -> dict:
+def saved_snapshot(home: Path) -> dict:
     return json.loads((home / ".local/state/nn-agents/cold_reads/DOC1.json").read_text())
 
 
@@ -102,35 +103,35 @@ def test_not_ready_goes_through_once_and_is_checked_again_next_time(tmp_path):
 
 
 @pytest.mark.parametrize("active", [True, False])  # True: the reply after a block; False: read and fixed without one
-def test_the_record_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path, active):
-    record_read(tmp_path)
+def test_the_snapshot_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path, active):
+    save_snapshot(tmp_path)
     gdocs = Gdocs(DOC1=CHANGED)
     assert stop(tmp_path, gdocs, "Fixed.", active=active) is None
-    assert saved_record(tmp_path) == {"doc_id": "DOC1", "read_at": READ_AT, "session_id": "s1", "text": "Text after the fixes.", "fixes_included": True}
+    assert saved_snapshot(tmp_path) == {"doc_id": "DOC1", "read_at": READ_AT, "session_id": "s1", "text": "Text after the fixes.", "fixes_included": True}
     assert stop(tmp_path, gdocs, "Something else.") is None
     assert gdocs.asked == ["DOC1 --with_text"]
     assert [f.name for f in (tmp_path / ".local/state/nn-agents/cold_reads").iterdir()] == ["DOC1.json"]
 
 
-def test_the_record_moves_on_before_the_linked_doc_is_compared(tmp_path):
-    record_read(tmp_path)
+def test_the_snapshot_moves_on_before_the_linked_doc_is_compared(tmp_path):
+    save_snapshot(tmp_path)
     gdocs = Gdocs(DOC1=CHANGED)
     stop(tmp_path, gdocs)
     assert gdocs.asked == ["DOC1 --with_text", "DOC1"]
 
 
-def test_another_sessions_changes_never_move_the_record_on(tmp_path):
-    record_read(tmp_path, session="s2")
+def test_another_sessions_changes_never_move_the_snapshot_on(tmp_path):
+    save_snapshot(tmp_path, session="s2")
     assert stop(tmp_path, Gdocs(DOC1=CHANGED))
-    assert saved_record(tmp_path)["text"] == "x"
+    assert saved_snapshot(tmp_path)["text"] == "x"
 
 
-def test_a_record_that_cant_move_on_is_tried_again_at_the_next_stop(tmp_path):
-    record_read(tmp_path)
+def test_a_snapshot_that_cant_move_on_is_tried_again_at_the_next_stop(tmp_path):
+    save_snapshot(tmp_path)
     assert stop(tmp_path, Gdocs(DOC1=OSError("Drive is down")), "Fixed.") is None
-    assert "couldn't check DOC1" in errors(tmp_path) and saved_record(tmp_path)["text"] == "x"
+    assert "couldn't check DOC1" in errors(tmp_path) and saved_snapshot(tmp_path)["text"] == "x"
     assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Done.") is None
-    assert saved_record(tmp_path)["fixes_included"] is True
+    assert saved_snapshot(tmp_path)["fixes_included"] is True
 
 
 @pytest.mark.parametrize(
@@ -162,3 +163,20 @@ def test_a_broken_hook_lets_the_reply_through(tmp_path, monkeypatch):
     assert "FileNotFoundError" in errors(tmp_path)
     stdout = io.StringIO()
     assert hook.main(io.StringIO("not json"), stdout, {}, tmp_path) == 0 and stdout.getvalue() == ""
+
+
+def test_the_hook_credits_fixes_to_a_read_the_real_tool_saved(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    snapshots = tmp_path / ".local/state/nn-agents/cold_reads"
+    snapshots.mkdir(parents=True)
+
+    def nn_gdocs(cmd, **kwargs):
+        doc = {"title": "T", "revision_id": "R", "text": "Text as read.", "output_state": "never", "doc_id": "DOC1"}
+        return subprocess.CompletedProcess(cmd, 1, json.dumps(doc), "")
+
+    answered = {"output_state": "answered", "answer": {"findings": []}}
+    argv = ["--doc", "DOC1", "--change-list-file", str(tmp_path / "cl.json")]
+    assert run_cold_read_change_list_write_cli(argv, runner=nn_gdocs, job_runner=lambda *a, **k: answered, snapshots_dir=snapshots) == 0
+    assert saved_snapshot(tmp_path)["text"] == "Text as read."
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.") is None
+    assert saved_snapshot(tmp_path)["text"] == "Text after the fixes." and saved_snapshot(tmp_path)["fixes_included"] is True

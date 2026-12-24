@@ -7,19 +7,21 @@ When an agent finishes a reply, it:
   1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a roster name (so
      mini-agents, forks and test folders stay silent);
   2. asks `nn-gdocs cold_read_check` about each doc the reply links to, in parallel. That command compares the doc
-     with the record its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
+     with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
   3. blocks the reply if any doc was never cold-read, or changed too much since. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready.
+
+A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
 
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
 through. If the agent said the doc isn't ready, the next reply that links it is checked again.
 
-One cold read covers the fixes made from it. Each record in ~/.local/state/nn-agents/cold_reads/ names the session that
-ran the read. At that session's next stop the hook replaces the record's text with the doc's text as it is then, and
+One cold read covers the fixes made from it. Each snapshot in ~/.local/state/nn-agents/cold_reads/ names the session that
+ran the read. At that session's next stop the hook replaces the snapshot's text with the doc's text as it is then, and
 sets fixes_included. From then on cold_read_check counts only the changes made after the fixes, for every agent.
 
 It is stdlib only and runs by path, so each worktree's settings and code match. It fails open: any error, or a doc
-nn-gdocs can't check, is logged in ~/.local/state/nn-agents/cold-read-linked-docs-hook/errors.log and the reply goes
+nn-gdocs can't check, is logged in ~/.local/state/nn-agents/cold_read_linked_docs_hook/errors.log and the reply goes
 through.
 """
 
@@ -73,18 +75,18 @@ def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[st
     return {"output_state": "error", "reasons": [f"exit {proc.returncode}, no output_state; stdout: {proc.stdout[:200]!r}; stderr: {proc.stderr[-300:]!r}"]}
 
 
-def include_fixes_in_records(session_id: str, records_folder: Path, check: Callable[..., dict]) -> None:
-    """Move each record of a read this session ran on to the doc's text after the session's fixes, once per read."""
-    for record_file in sorted(records_folder.glob("*.json")):
-        record = json.loads(record_file.read_text(encoding="utf-8"))
-        if record.get("session_id") != session_id or record.get("fixes_included"):
+def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: Callable[..., dict]) -> None:
+    """Move each snapshot of a read this session ran on to the doc's text after the session's fixes, once per read."""
+    for snapshot_file in sorted(snapshots_folder.glob("*.json")):
+        snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+        if snapshot.get("session_id") != session_id or snapshot.get("fixes_included"):
             continue
-        result = check(record["doc_id"], ("--with_text",))
+        result = check(snapshot["doc_id"], ("--with_text",))
         if result["output_state"] not in ("current", "changed") or not isinstance(result.get("text"), str):
             continue  # check has logged why; the next stop tries again
-        new_file = record_file.with_name(f".{record_file.name}.{os.getpid()}")
-        new_file.write_text(json.dumps({**record, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(new_file, record_file)
+        new_file = snapshot_file.with_name(f".{snapshot_file.name}.{os.getpid()}")
+        new_file.write_text(json.dumps({**snapshot, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(new_file, snapshot_file)
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
@@ -93,7 +95,7 @@ def describe_due_doc(doc_id: str, result: dict) -> str:
 
 
 def block_reason_or_none(
-    hook_input: dict, project_dir: Path, worktrees_folder: Path, records_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner
+    hook_input: dict, project_dir: Path, worktrees_folder: Path, snapshots_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner
 ) -> str | None:
     """Why this reply must not end the turn yet, or None to let it through."""
     if project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
@@ -106,7 +108,7 @@ def block_reason_or_none(
             log_problem(state_folder, f"couldn't check {doc_id} ({project_dir.name}): {result['output_state']}: {why}")
         return result
 
-    include_fixes_in_records(hook_input["session_id"], records_folder, check)
+    include_fixes_in_snapshots(hook_input["session_id"], snapshots_folder, check)
     if hook_input.get("stop_hook_active"):
         return None
     linked = list(dict.fromkeys(DOC_LINK.findall(hook_input.get("last_assistant_message") or "")))
@@ -120,13 +122,13 @@ def block_reason_or_none(
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, runner: Runner = subprocess.run) -> int:
     home = home or Path.home()
-    records_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
-    state_folder = records_folder.with_name("cold-read-linked-docs-hook")
+    snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
+    state_folder = snapshots_folder.with_name("cold_read_linked_docs_hook")
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", records_folder, state_folder, nn_gdocs_bin, runner)
+        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", snapshots_folder, state_folder, nn_gdocs_bin, runner)
         if reason:
             stdout.write(json.dumps({"decision": "block", "reason": reason}))
     except Exception:  # noqa: BLE001 - fail open: a broken hook must never hold back a reply

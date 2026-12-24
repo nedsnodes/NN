@@ -56,7 +56,7 @@ def _cli(tmp_path, argv, *, job_runner=None, runner=None):
         job_runner=job_runner or (lambda *a, **k: pytest.fail("no reader should run")),
         nn_gdocs_bin=Path("/bin/nn-gdocs"),
         pack_dir=tmp_path / "packs",
-        records_dir=tmp_path / "records",
+        snapshots_dir=tmp_path / "snapshots",
     )
     return code, out
 
@@ -478,21 +478,21 @@ READ = {"text": "Owner: x\n\nBody [+SUGGESTED_INS:new].\n", "title": "T__AA", "r
 
 
 @pytest.fixture
-def records(tmp_path):
-    (tmp_path / "records").mkdir()
-    return tmp_path / "records"
+def snapshots(tmp_path):
+    (tmp_path / "snapshots").mkdir()
+    return tmp_path / "snapshots"
 
 
-def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp_path, capsys, records, monkeypatch):
+def test_a_finished_read_saves_the_snapshot_that_cold_read_check_compares_with(tmp_path, capsys, snapshots, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    check = {"output_state": "unknown", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"}
-    runner = _gdocs(READ, subprocess.CompletedProcess([], 2, json.dumps(check), ""))  # as for a doc with no record yet
+    check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"}
+    runner = _gdocs(READ, subprocess.CompletedProcess([], 1, json.dumps(check), ""))  # exit 1: never read
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "Body", "problem": "p"}]), "defect-hunt": _answered([])})
     argv = ["--doc", "https://docs.google.com/document/d/DOC9/edit", "--reader", "fast-clarify", "--reader", "defect-hunt", "--model", "claude-sonnet-5-6"]
     code, _ = _cli(tmp_path, argv, job_runner=jr, runner=runner)
     result = json.loads(capsys.readouterr().out)
-    assert code == 1 and result["record_file"] == str(tmp_path / "records" / "DOC9.json")
-    record = json.loads((tmp_path / "records" / "DOC9.json").read_text(encoding="utf-8"))
+    assert code == 1 and result["snapshot_file"] == str(tmp_path / "snapshots" / "DOC9.json")
+    record = json.loads((tmp_path / "snapshots" / "DOC9.json").read_text(encoding="utf-8"))
     assert datetime.fromisoformat(record.pop("read_at")).tzinfo is not None
     assert record == {
         "doc_id": "DOC9",
@@ -506,22 +506,21 @@ def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp
     }
 
 
-def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path, records):
+def test_no_snapshot_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path, snapshots):
     failed = _job_runner({"fast-clarify": _answered([]), "defect-hunt": {"output_state": "error", "reasons": ["timed out"]}})
     assert _cli(tmp_path, ["--doc", "DOC9", "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=failed, runner=_gdocs(READ))[0] == 2
     clean = _job_runner({"fast-clarify": _answered([])})
     assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"output_state": "exempt"}))[0] == 0
-    dry = _gdocs(READ)
-    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=dry)[0] == 0 and len(dry.commands) == 1
-    assert list(records.iterdir()) == []
+    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ))[0] == 0
+    assert list(snapshots.iterdir()) == []
 
 
-def test_a_machine_without_the_records_folder_saves_none_and_says_so(tmp_path, capsys):
+def test_a_machine_without_the_snapshots_folder_saves_none_and_says_so(tmp_path, capsys):
     runner = _gdocs(READ)
     code, _ = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=runner)
     result = json.loads(capsys.readouterr().out)
-    assert code == 0 and "saved no record" in result["warnings"][0] and len(runner.commands) == 1
-    assert not (tmp_path / "records").exists()
+    assert code == 0 and "saved no snapshot" in result["warnings"][0] and len(runner.commands) == 1
+    assert not (tmp_path / "snapshots").exists()
 
 
 @pytest.mark.parametrize(
@@ -533,12 +532,24 @@ def test_a_machine_without_the_records_folder_saves_none_and_says_so(tmp_path, c
         (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold_read_check DOC9 --with_text exited 2: Drive is down"),
     ],
 )
-def test_a_record_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, records, check, why):
+def test_a_snapshot_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, snapshots, check, why):
     code, out = _cli(tmp_path, ["--doc", "DOC9"], runner=_gdocs(READ, check))
     assert code == 2 and why in json.loads(capsys.readouterr().out)["reasons"][0] and not out.exists()
 
 
-def test_a_record_that_cant_be_saved_is_an_error(tmp_path, capsys, records):
-    (records / "DOC9.json").mkdir()
+def test_a_snapshot_that_cant_be_saved_is_an_error(tmp_path, capsys, snapshots):
+    (snapshots / "DOC9.json").mkdir()
     code, out = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
-    assert code == 2 and "could not save the cold-read record" in json.loads(capsys.readouterr().out)["reasons"][0] and out.exists()
+    assert code == 2 and "could not save the cold-read snapshot" in json.loads(capsys.readouterr().out)["reasons"][0] and out.exists()
+
+
+def test_no_snapshot_when_the_findings_could_not_be_written(tmp_path, snapshots):
+    (tmp_path / "cl.json").mkdir()
+    code, _ = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
+    assert code == 2 and list(snapshots.iterdir()) == []
+
+
+def test_a_dry_run_plans_the_snapshot_and_fails_as_the_real_run_would(tmp_path, capsys, snapshots):
+    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ))[0] == 0
+    assert json.loads(capsys.readouterr().out)["planned_actions"][-1] == f"save what was read to {snapshots / 'DOC9.json'}"
+    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ, {"output_state": "error", "reasons": ["Drive is down"]}))[0] == 2
