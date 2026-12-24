@@ -89,15 +89,22 @@ def test_a_table_ends_the_search_for_a_header() -> None:
 )
 def test_may_edit_header_directly(find: str, new: str, allowed: bool) -> None:
     body = _body("# My Doc\n", PARENT, "Related: a\n", "<hr>", "Body text\n")
-    assert may_edit_header_directly(body, *_edit(body, find, new)) is allowed
+    assert may_edit_header_directly(body, [_edit(body, find, new)]) is allowed
 
 
 def test_a_header_edit_that_touches_a_pending_suggestion_is_not_direct() -> None:
     body = _body([("Owner: ", {}), ("old", {"suggestedDeletionIds": ["s1"]}), ("new", {"suggestedInsertionIds": ["s1"]}), (" · #suggest\n", {})])
-    assert not may_edit_header_directly(body, *_edit(body, "old", "x"))
-    assert not may_edit_header_directly(body, *_edit(body, "new", "x"))
+    assert not may_edit_header_directly(body, [_edit(body, "old", "x")])
+    assert not may_edit_header_directly(body, [_edit(body, "new", "x")])
     after_new = _edit(body, "new", "")[1]
-    assert not may_edit_header_directly(body, after_new, after_new, ", more")  # it would build on text that may be rejected
+    assert not may_edit_header_directly(body, [(after_new, after_new, ", more")])  # it would build on text that may be rejected
+
+
+def test_several_edits_are_judged_together() -> None:
+    body = _body("# T\n", "Parent: x · Owner: old · #suggest\n", "Related: a\n")
+    assert may_edit_header_directly(body, [_edit(body, "old", "newer"), _edit(body, "x", ""), _edit(body, "Related: a", "Related: b")])
+    assert not may_edit_header_directly(body, [_edit(body, "old ·", "old"), _edit(body, " #suggest", "#suggest")])
+    assert not may_edit_header_directly(body, [])
 
 
 def test_is_header_only_counts_added_field_lines_but_not_added_text() -> None:

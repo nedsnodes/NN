@@ -3366,6 +3366,13 @@ def test_accept_on_a_suggest_doc_takes_header_suggestions_only() -> None:
             client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=agent)
     with pytest.raises(SuggestionAcceptRefusedError, match="not an agent account"):
         client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=lambda _a: False)
+    # A change to the tag lies wholly in the header, and still only the user accepts it.
+    tagged = _suggest_doc()
+    runs = tagged["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"]
+    runs[1]["textRun"]["content"], runs[2]["textRun"]["content"] = "#suggest", "#edit"
+    runs[4]["textRun"]["content"] = "#last-edit: 2026-12-01\n"
+    with pytest.raises(SuggestionAcceptRefusedError, match="change its #suggest tag"):
+        _recording_client(tagged, sent).accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=agent)
     # One suggestion with a part in the header and a part in the text counts as text.
     both = _recording_client(_suggest_doc(header_id="suggest.same", body_id="suggest.same"), sent)
     with pytest.raises(SuggestionAcceptRefusedError, match="outside the header"):
