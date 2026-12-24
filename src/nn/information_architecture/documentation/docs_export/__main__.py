@@ -1,8 +1,8 @@
-"""CLI entry point for ``python -m nn.information_architecture.documentation.docs_export``."""
+"""Run docs_export from its old path, until ci.yml and the Mac's GEMINI.md name the new one."""
 
-from __future__ import annotations
+import sys
 
-from nn.information_architecture.documentation.docs_export.docs_export import run_docs_export_cli
+from nn.PIA.prose_info.docs_export.docs_export import run_docs_export_cli
 
 if __name__ == "__main__":
-    raise SystemExit(run_docs_export_cli())
+    sys.exit(run_docs_export_cli())

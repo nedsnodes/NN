@@ -266,12 +266,12 @@ def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewrit
     ]
     edited = {**out["findings"][0], "doc_digest": "def456"}  # a new edit to the master is posted again
     assert finding_key(out["findings"][0]) != finding_key(edited)
-    assert "'uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export' from an NN worktree" in out["reasons"][0]
+    assert "'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree" in out["reasons"][0]
     assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
 
 
 def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, capsys):
-    from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
 
     paths = _paths(tmp_path)
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
@@ -291,8 +291,8 @@ def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, 
 
 
 def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
-    from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
     from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
 
     calls = []
 
@@ -309,8 +309,8 @@ def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
 
 
 def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path):
-    from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths
     from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
+    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths
 
     repo = tmp_path / "NN"
     for relative in PLAIN_TEXT_MASTERS.values():
@@ -619,7 +619,7 @@ def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
 
 
 def test_post_new_posts_check_errors_once(tmp_path, capsys):
-    from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
 
     paths = _post_paths(tmp_path)
 

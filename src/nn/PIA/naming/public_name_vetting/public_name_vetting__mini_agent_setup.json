@@ -1,0 +1,12 @@
+{
+  "kind": "public-name-vetting",
+  "model": "claude-sonnet-5-6",
+  "files": [
+    "AGENTS.md",
+    "docs/naming-rules.md",
+    "docs/glossary.md",
+    "src/nn/PIA/naming/public_name_vetting/public_name_vetting__prompt.md"
+  ],
+  "tools": ["Read", "Grep", "Glob"],
+  "timeout_s": 600
+}
