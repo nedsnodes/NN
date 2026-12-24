@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/peer-agents\_\_hld.md) · Owner: agent-ops-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [coordination\_\_hld](./working-with-other-agents__hld.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [project\_and\_agent\_state\_\_hld](./project-and-agent-state__hld.md)
+Related: [coordination\_\_hld](../src/nn/agent_systems/coordination/coordination__AA.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [project\_and\_agent\_state\_\_hld](./project-and-agent-state__hld.md)
 
 ---
 

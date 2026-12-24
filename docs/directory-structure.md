@@ -66,7 +66,7 @@ Everything a system is made of lives together under src/nn/\<system\>/. The part
 
 The expert that owns each system is listed in the roster:  [NN Agents Roster](./named-agents-roster.md). The worktree folders names correspond to these names, less their final agent type suffix. While remote control names can change we don’t plan to change their worktree folder names. Put the agent worktrees at `~/NN-worktrees/`.
 
-[NN Machine Setup (Mac & ned-box)](./machine-setup.md)
+[NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md)
 
 Directory names follow [NN Naming Rules](./naming-rules.md)
 

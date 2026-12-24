@@ -1,6 +1,6 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [documentation\_\_aa](./documentation__hld.md)
+Related: [gdocs\_tools\_\_runbook](./gdocs_tools__runbook.md) · [efficiency\_\_hld](../../../../../docs/token-and-context-efficiency__hld.md) · [documentation\_\_aa](../../../../../docs/documentation__hld.md)
 
 ---
 
@@ -30,7 +30,7 @@ Measured 2026-12-08: the same doc as JSON blocks is 1.19–1.23 times the bytes 
 
 Run the A/B harness (efficiency\_\_hld) on real doc-editing tasks: today's MCP tools against the bridge, scored on correct edits, misplaced or failed edits, tokens spent, context filled and wall time.
 
-First A/B results (2026-12-08, 12 runs on claude-sonnet; full breakdown in [benchmark\_systems\_\_aa](./experiments__hld.md) §4.1): Direct nn-gdocs MCP beat the bridge overall (1.000 accuracy, $0.0753/run, 13.8s vs. Bridge 0.976, $0.2794/run, 46.1s). On prose-only multi-edit + comments (multi\_edit\_suggest), Bridge matched 1.000 accuracy and cut turns 70% (3.0 vs. 10.0) and cost 11% ($0.0944 vs. $0.1065) — short of the 25% bar on a 5-section doc. Root bottleneck found: gdocs\_bridge\_write returns needs\_human on appended Markdown headings (causing 15–18 turn / $0.65 retry loops on batch\_terminology\_edit). Next step before re-testing: add native appended-section/heading support to gdocs\_bridge\_write, then test larger prose batches (\>= 10 edits).
+First A/B results (2026-12-08, 12 runs on claude-sonnet; full breakdown in [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) §4.1): Direct nn-gdocs MCP beat the bridge overall (1.000 accuracy, $0.0753/run, 13.8s vs. Bridge 0.976, $0.2794/run, 46.1s). On prose-only multi-edit + comments (multi\_edit\_suggest), Bridge matched 1.000 accuracy and cut turns 70% (3.0 vs. 10.0) and cost 11% ($0.0944 vs. $0.1065) — short of the 25% bar on a 5-section doc. Root bottleneck found: gdocs\_bridge\_write returns needs\_human on appended Markdown headings (causing 15–18 turn / $0.65 retry loops on batch\_terminology\_edit). Next step before re-testing: add native appended-section/heading support to gdocs\_bridge\_write, then test larger prose batches (\>= 10 edits).
 
 ## 5. Open Questions
 

@@ -1,4 +1,4 @@
-**Index:** [NN\_home](./README.md) (this doc exports to docs/prose-code-data\_\_hld.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [code\_review\_\_runbook](./code-review__runbook.md) · [prose\_review\_\_aa](./prose-review__runbook.md) · [NN Directory Structure](./directory-structure.md) · [file\_subtypes\_\_glossary](./file-subtypes__glossary.md)
+**Index:** [NN\_home](./README.md) (this doc exports to docs/prose-code-data\_\_hld.md) · Owner: documentation-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending Related: [gdocs\_tools\_\_runbook](../src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [code\_review\_\_runbook](./code-review__runbook.md) · [prose\_review\_\_aa](./prose-review__runbook.md) · [NN Directory Structure](./directory-structure.md) · [file\_subtypes\_\_glossary](./file-subtypes__glossary.md)
 
 ---
 

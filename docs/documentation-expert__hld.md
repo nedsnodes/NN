@@ -1,6 +1,6 @@
 Index: [documentation\_\_aa](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](./experiments__hld.md)
+Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md)
 
 ---
 

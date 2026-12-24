@@ -1,6 +1,6 @@
 Parent: prose\_information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
 
-Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_AA](./glossary__hld.md) · [prose\_review\_\_AA](./prose-review__runbook.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [tags\_\_glossary](./tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
+Related: [gdocs\_tools\_\_runbook](../src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](./glossary__hld.md) · [prose\_review\_\_AA](./prose-review__runbook.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [tags\_\_glossary](../src/nn/PIA/naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
 
 ---
 
@@ -8,7 +8,7 @@ NN's documentation system: what it is, how it works and why
 
 ## 1. Summary
 
-This page covers how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
+This page covers how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](../src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
 
 When info changes, update every doc it affects, in the same PR, to minimize duplication and potential drift.
 
@@ -95,7 +95,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 | **Topic** | **Canonical page** |
 | --- | --- |
 | Citing docs, files, PRs and other evidence | [citations\_\_best\_practices](./citations.md) |
-| Editing a page (who may edit what, links, suggestions, privacy) | [gdocs\_tools\_\_runbook](./google-docs__runbook.md) |
+| Editing a page (who may edit what, links, suggestions, privacy) | [gdocs\_tools\_\_runbook](../src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md) |
 | Glossaries | [glossaries\_\_AA](./glossary__hld.md) |
 | Prose vs code tracks | [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) |
 | Reviewing prose | [prose\_review\_\_AA](./prose-review__runbook.md) |

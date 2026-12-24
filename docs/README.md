@@ -23,18 +23,18 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
   - [glossaries\_\_AA](./glossary__hld.md) · information\_architecture\_manager
   - [directory\_structure\_\_AA](./directory-structure.md) · information\_architecture\_manager
 - agent\_systems\_\_AA (Drive only) · agent\_systems\_manager
-  - [coordination\_\_AA](./working-with-other-agents__hld.md) · agent\_systems\_manager
+  - [coordination\_\_AA](../src/nn/agent_systems/coordination/coordination__AA.md) · agent\_systems\_manager
   - [agent\_instructions\_\_AA](./agent-instructions.md) · agent\_systems\_manager
 - code\_to\_design\_\_AA (Drive only) · code\_to\_design\_manager
 - design\_to\_main\_\_AA (Drive only) · design\_to\_main\_manager
-  - [code\_review\_\_AA](./code-review__hld.md) · code\_review\_manager
-  - [git\_and\_github\_\_AA](./git-and-github__overview.md) · design\_to\_main\_manager
-- [test\_systems\_\_AA](./test-systems__hld.md) · test\_systems\_manager
-- [benchmark\_systems\_\_AA](./experiments__hld.md) · benchmark\_systems\_manager
+  - [code\_review\_\_AA](../src/nn/design_to_main/code_review/code_review__AA.md) · code\_review\_manager
+  - [git\_and\_github\_\_AA](../src/nn/design_to_main/git_and_github/git_and_github__AA.md) · design\_to\_main\_manager
+- [test\_systems\_\_AA](../src/nn/test_systems/test_systems__AA.md) · test\_systems\_manager
+- [benchmark\_systems\_\_AA](../src/nn/benchmark_systems/benchmark_systems__AA.md) · benchmark\_systems\_manager
 - tools\_\_AA (Drive only) · tools\_manager
   - meta\_tools\_\_AA (Drive only) · tools\_manager
 - operations\_\_AA (Drive only) · operations\_manager
-  - [setup\_\_AA](./machine-setup.md) · setup\_manager
+  - [setup\_\_AA](../src/nn/operations/setup/setup__AA.md) · setup\_manager
   - [maintenance\_\_AA](./maintenance__hld.md) · maintenance\_manager
   - [efficiency\_\_AA](./token-and-context-efficiency__hld.md) · efficiency\_manager
 - identity\_and\_security\_\_AA (Drive only) · identity\_and\_security\_manager
