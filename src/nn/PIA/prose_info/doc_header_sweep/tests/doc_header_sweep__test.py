@@ -73,7 +73,7 @@ def sweep(drive, tmp_path, capsys):
 
     def run(*arguments, sleep=lambda _: None):
         code = run_doc_header_sweep_cli(
-            [*arguments, "--agents-config", str(agents), "--export-config", str(export), "--settled-owners", str(settled)], drive, sleep
+            [*arguments, "--agents_config", str(agents), "--export_config", str(export), "--settled_owners", str(settled)], drive, sleep
         )
         output = json.loads(capsys.readouterr().out)
         found = {(d["doc"], d["field"]): d for d in output.get("differences", [])}
@@ -169,9 +169,9 @@ def test_deliberate_parent_in_a_system_with_no_page_is_kept(drive, sweep):
 
 
 def test_docs_folder_of_no_system_is_exempt_too(drive, sweep):
-    for folder in ("docs", "agents/docs"):
-        drive.add(f"{folder[:3]}__list", folder, header("PIA__AA", "nn-leader"))
-    assert sweep()[0] == 0
+    for folder in ("docs", "agents/docs", "agents/tools_manager"):
+        drive.add(f"{folder.replace('/', '_')}__list", folder, header("PIA__AA", "nn-leader"))
+    assert sweep("--field", "parent")[0] == 0
 
 
 def test_top_page_is_known_beside_a_second_one(drive, sweep):
@@ -183,6 +183,35 @@ def test_hyphenated_roster_row_is_the_same_agent(drive, sweep):
     folder, *texts = drive.docs["agents_roster"]
     drive.docs["agents_roster"] = (folder, *(text.replace("`tools_manager`", "tools-manager") for text in texts))
     assert sweep()[0] == 0
+
+
+def test_system_page_in_docs_is_the_systems_page(drive, sweep):
+    drive.add("naming__AA", "PIA/naming/docs", header("PIA__AA", "pia_manager"))
+    drive.add("rules__HLD", "PIA/naming/docs", header("naming__AA", "pia_manager"))
+    drive.add("vet__HLD", "PIA/naming/vetting", header("rules__HLD", "pia_manager"))
+    assert sweep()[0] == 0
+
+
+def test_second_page_of_the_same_system_may_be_the_parent(drive, sweep):
+    drive.add("writing__AA", "tools", header("tools__AA", "tools_manager"))
+    drive.add("steps__runbook", "tools/docs", header("writing__AA", "tools_manager"))
+    assert sweep()[0] == 0
+
+
+def test_parent_must_be_a_link_to_another_doc(drive, sweep):
+    drive.add("plain__HLD", "PIA", "Parent: PIA__AA · Owner: pia_manager · Status: #raw · #edit\n")
+    drive.add("self__HLD", "PIA", header("self__HLD", "pia_manager"))
+    drive.add("NN tools_manager__handoff", "agents/tools_manager", "Parent: agents_roster · Owner: tools_manager · #edit\n")
+    _, _, found = sweep()
+    assert {key: (d["kind"], d["should_be"]) for key, d in found.items()} == {
+        ("plain__HLD", "parent"): ("fix", "PIA__AA"),
+        ("self__HLD", "parent"): ("fix", "PIA__AA"),
+    }
+
+
+def test_blank_fields_do_not_read_the_next_line():
+    found = parse_doc_header("Owner:\n\nStatus:\n\n#edit · Related: x\n\n---\n")
+    assert (found.owner, found.status, found.edit_mode) == ("", "", "edit")
 
 
 def test_settled_owner_wins_over_the_folder(drive, sweep):
@@ -251,6 +280,7 @@ def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
         ("**Index:** " + link("H") + " *(this doc exports to `docs/a.md`)* · **Owner:** `x-y` · **Status:** `#raw`\n\n## Body\n", ("H", "x-y", "docs/a.md")),
         ("Index: " + link("H") + " (this doc exports to docs/a.md) · Parent: " + link("P") + " · Owner: x\n", ("P", "x", "docs/a.md")),
         ("Parent: [P](https://docs.google.com/document/u/0/d/P/edit) (exports to docs/n.md in Git) · Owner: x\n", ("P", "x", "docs/n.md")),
+        ("Parent: " + link("P") + " · <strong>Owner:</strong>x\n", ("P", "x", "")),
         ("Parent: NN Agents Roster · Owner: x\n\nLast updated: now · Status: parked\n", ("", "x", "")),
         ("Text only, with Owner: x inside.\n", ("", "", "")),
     ],

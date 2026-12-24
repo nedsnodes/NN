@@ -4,8 +4,8 @@ Plain code, no model. Read-only: it changes no doc. For each doc it lists each h
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
 "NN Test" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
-    and instructions belong to the roster. A parent below that __AA page's folder that isn't an __AA page is
-    deliberate, and is kept.
+    and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
+    deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
     A handoff belongs to its agent, and an agent's instructions to nn-leader. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
@@ -65,17 +65,17 @@ LEADER = "nn-leader"
 # nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
 TAGS_READ_WITH_HYPHENS = ("last-edit",)
 TEST_DOC_PREFIX = "NN Test"
-FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc here may belong to any system
+FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 _HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
-_PARENT_PATTERN = r"{label}:\s*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
+_PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
-_OWNER_RE = re.compile(r"Owner:\s*([\w-]+)")
-_EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[\s\[]*([\w./-]*\w)", re.IGNORECASE)
-_STATUS_RE = re.compile(r"Status:\s*#?([a-z]+)")
+_OWNER_RE = re.compile(r"Owner:[ \t]*([\w-]+)")
+_EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
+_STATUS_RE = re.compile(r"Status:[ \t]*#?([a-z]+)")
 _EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
 _HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
 _APPROVAL_RE = re.compile(r"#last[_-]user[_-]approval:\s*\d{4}-\d{2}-\d{2}")
@@ -140,7 +140,7 @@ class DocTree:
         pages: dict[str, list[Doc]] = {}
         for doc in self.docs.values():
             if doc.subtype == "AA":
-                pages.setdefault(doc.folder, []).append(doc)
+                pages.setdefault(doc.system_folder, []).append(doc)
         self.main_pages, self.unclear_folders = {}, {}
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
@@ -201,7 +201,7 @@ def extract_header_text(markdown: str) -> str:
 
     Without backslash escapes, bold, italics or code marks, which may surround any label or value.
     """
-    plain = re.sub(r"[*`]", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
+    plain = re.sub(r"[*`]|</?(?:strong|em)>", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
     lines = [line for line in plain.splitlines() if line.strip()]
     for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
         if line.strip() == "---":
@@ -239,16 +239,18 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
     now = header.parent_title
     if expected is None:
         return {"kind": "decide", "now": now, "best_guess": "", "why": "its folder has several __AA pages, none named after it, or no __AA page above it"}
-    if header.parent_id == expected.doc_id or (not header.parent_id and now == expected.name):
+    if header.parent_id == expected.doc_id:
         return None
     fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
     if tree.agent_of_doc(doc):
-        return fix
-    current = tree.docs.get(header.parent_id)
-    below_expected = current is not None and expected.folder != "" and f"{current.folder}/".startswith(f"{expected.folder}/")
+        return None if not header.parent_id and now == expected.name else fix
+    current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
+    below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
     if current and current.subtype != "AA" and (below_expected or current.system_folder == doc.system_folder != ""):
         return None
-    if doc.system_folder in FOLDERS_OF_NO_SYSTEM:
+    if current and current.subtype == "AA" and current.system_folder == doc.system_folder != "":
+        return None
+    if doc.system_folder.split("/")[0] in FOLDERS_OF_NO_SYSTEM:
         return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
     if doc.subtype in SPECIAL_SUBTYPES and now:
         return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
@@ -400,9 +402,9 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         "Exit 0 if no header differs, 1 if some do, 2 if it could not tell.",
     )
     parser.add_argument("--field", action="append", choices=HEADER_FIELDS, help="Report only this field (repeatable; default: all).")
-    parser.add_argument("--agents-config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
-    parser.add_argument("--export-config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
-    parser.add_argument("--settled-owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
+    parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
+    parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
+    parser.add_argument("--settled_owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
     return parser
 
