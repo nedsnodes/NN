@@ -366,6 +366,7 @@ def test_subtype_is_the_last_ending_of_the_title(title, subtype):
         ("# NN\n\n**Index:** NN Home (#aspirational)\n\nProse.\n", "**Index:** NN Home (#aspirational)"),
         ("Index: h · Owner: x\nChildren: c\nRelated: r\n\nStatus of #live things\n", "Index: h · Owner: x\nChildren: c\nRelated: r"),
         ("Related: [a](#live)\n\nProse.\n", None),
+        ("Parent: p · Owner: x · #edit\n\n- Last updated: today · Status: parked\n", "Parent: p · Owner: x · #edit"),
         ("Parent: p · Owner: x\nRelated: r\n\nProse.\nStatus: a · b\n", "Parent: p · Owner: x\nRelated: r"),
         ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nStatus: #raw · body\n", "Index: h · #suggest\nOwner: x · Status: #live"),
         ("Parent: p · Owner: x\n\nBuilds: b\n\nRunbooks: none\n\nRelated: r\n\n---\nBody\n", "Parent: p · Owner: x\nBuilds: b\nRunbooks: none\nRelated: r"),
@@ -384,6 +385,21 @@ def test_a_google_docs_header_is_what_stands_above_its_first_rule(tmp_path, caps
     code, _ = _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
     result = json.loads(capsys.readouterr().out)
     assert code == 0 and result["header"] == "Parent: NN__AA · Owner: x · Status: #raw\nBuilds: the tool.\nRelated: r"
+
+
+def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them():
+    text = "Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit]\n\nBody.\n"
+    about = _about(text, "t")
+    assert about.header == "Owner: x · Status: #raw · #suggest" and list(about.tag_meanings) == ["#raw", "#suggest"]
+    target = ColdReadTarget(text=text, doc="D", title="t", revision_id="r", before_rule="Owner: x · [-SUGGESTED_DEL:#raw][+SUGGESTED_INS:#live]\n")
+    about = describe_cold_read_target(target, read_glossary_meanings())
+    assert list(about.tag_meanings) == ["#raw"] and "[+SUGGESTED_INS:#edit]" in build_cold_read_brief("defect-hunt", target, about)
+
+
+def test_title_with_a_google_doc_is_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        _cli(tmp_path, ["--doc", "D", "--title", "x__AA"])
+    assert exc.value.code == 2
 
 
 def test_a_tag_inside_a_links_target_is_not_the_docs_tag():

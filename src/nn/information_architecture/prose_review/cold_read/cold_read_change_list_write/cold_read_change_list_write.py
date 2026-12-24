@@ -87,10 +87,12 @@ INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\./|mailto:)[^)\s]*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
-HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related):|this doc exports to\b)| · .*\b(?:Owner|Status):")
+HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related):|this doc exports to\b)")
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
+SUGGESTED_DELETION = re.compile(r"\[-SUGGESTED_DEL:([^\]]*)\]")
+SUGGESTED_INSERTION = re.compile(r"\[\+SUGGESTED_INS:[^\]]*\]")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
@@ -135,6 +137,11 @@ def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str
     return meanings
 
 
+def accepted_text(text: str) -> str:
+    """nn-gdocs text as it stands until its pending suggestions are accepted: without insertions, with what deletions would remove."""
+    return SUGGESTED_DELETION.sub(r"\1", SUGGESTED_INSERTION.sub("", text))
+
+
 def find_header(text: str, before_rule: str | None = None) -> str | None:
     """The doc's header lines, without a title line above them, or None if it has no header.
 
@@ -160,7 +167,7 @@ def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) 
     found = SUBTYPE.search(target.title)
     # Titles join a kind to a name with __, so try the last part only: cold_read__fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
-    header = find_header(target.text, target.before_rule)
+    header = find_header(accepted_text(target.text), None if target.before_rule is None else accepted_text(target.before_rule))
     tags = list(dict.fromkeys(TAG.findall(LINK_TARGET.sub("]", header or ""))))
     return ColdReadAbout(
         title=target.title,
@@ -273,7 +280,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
     return ColdReadTarget(
         text=visible_text_from_gdocs_read(data["text"]),
         doc=args.doc,
-        title=args.title or str(data.get("title") or args.doc),
+        title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
         before_rule=visible_text_from_gdocs_read(data.get("header_before_first_hr") or "") or None,
     )
@@ -462,6 +469,8 @@ def run_cold_read_change_list_write_cli(
 ) -> int:
     parser = build_cold_read_change_list_write_parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args.title and args.doc:
+        parser.error("--title is for --file; a Google Doc's own title is used")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     try:
