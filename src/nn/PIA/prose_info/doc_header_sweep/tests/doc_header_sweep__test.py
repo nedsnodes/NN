@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from nn.PIA.prose_info.doc_header_sweep import doc_header_sweep
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     GOOGLE_DOC_MIME_TYPE,
     PARALLEL_READS,
@@ -51,12 +52,15 @@ class FakeDrive:
         if arguments[0] == "list-folder":
             files = [{"id": name, "name": name, "mimeType": GOOGLE_DOC_MIME_TYPE, "folder": folder} for name, (folder, *_) in self.docs.items()]
             return {"files": [*files, {"id": "S", "name": "a sheet", "mimeType": "application/vnd.google-apps.spreadsheet"}]}
-        name, mode = arguments[1], arguments[3]
+        name, mode = arguments[1], arguments[-1]
         if self.failures.get(name):
             raise DocsExportError(self.failures[name].pop(0))
         _, accepted, applied = self.docs[name]
-        ids = ["suggest.a"] if accepted != applied else []
-        return {"markdown": applied, "applied_suggestion_ids": ids} if mode == "apply" else {"markdown": accepted}
+        if arguments[0] == "read":
+            text = accepted if accepted == applied else f"[+SUGGESTED_INS:x]{accepted}"
+            block, rule, _ = text.partition("\n---\n")
+            return {"header_before_first_hr": block if rule else "", "text": text}
+        return {"markdown": applied if mode == "apply" else accepted}
 
 
 @pytest.fixture
@@ -69,11 +73,11 @@ def sweep(drive, tmp_path, capsys):
     agents, export, settled = (tmp_path / name for name in ("agents.json", "export.json", "settled.json"))
     settled.write_text(json.dumps({"kept__HLD": {"owner": "agy", "why": "on purpose"}}))
     agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster", "scratchpad_id": "scratchpad"}))
-    export.write_text(json.dumps({"account": "claude", "doc_export_map": {"names__runbook": "docs/names.md", "manifesto": "README.md"}}))
+    export.write_text(json.dumps({"account": "codex", "doc_export_map": {"names__runbook": "docs/names.md", "manifesto": "README.md"}}))
 
-    def run(*arguments, sleep=lambda _: None):
+    def run(*arguments, sleep=lambda _: None, runner=drive):
         code = run_doc_header_sweep_cli(
-            [*arguments, "--agents_config", str(agents), "--export_config", str(export), "--settled_owners", str(settled)], drive, sleep
+            [*arguments, "--agents_config", str(agents), "--export_config", str(export), "--settled_owners", str(settled)], runner, sleep
         )
         output = json.loads(capsys.readouterr().out)
         found = {(d["doc"], d["field"]): d for d in output.get("differences", [])}
@@ -209,11 +213,13 @@ def test_system_page_with_a_parent_inside_its_system_is_a_loop(drive, sweep):
 
 def test_parent_must_be_a_link_to_another_doc(drive, sweep):
     drive.add("plain__HLD", "PIA", "Parent: PIA__AA · Owner: pia_manager · Status: #raw · #edit\n")
+    drive.add("NN plain__prompt", "PIA", "Parent: PIA__AA · Owner: pia_manager · Status: #raw · #edit\n")
     drive.add("self__HLD", "PIA", header("self__HLD", "pia_manager"))
     drive.add("NN tools_manager__handoff", "agents/tools_manager", "Parent: agents_roster · Owner: tools_manager · #edit\n")
     _, _, found = sweep()
     assert {key: (d["kind"], d["should_be"]) for key, d in found.items()} == {
         ("plain__HLD", "parent"): ("fix", "PIA__AA"),
+        ("NN plain__prompt", "parent"): ("fix", "PIA__AA"),
         ("self__HLD", "parent"): ("fix", "PIA__AA"),
     }
 
@@ -266,11 +272,11 @@ def test_exports_tags_and_missing_values(drive, sweep):
     assert found["names__runbook", "tag_spelling"]["now"] == "#last-full-review" and found["names__runbook", "tag_spelling"]["should_be"] == "#last_full_review"
 
 
-def test_pending_suggestion_is_marked_and_only_such_docs_are_read_twice(drive, sweep):
+def test_pending_suggestion_is_marked_and_only_such_docs_are_exported(drive, sweep):
     drive.add("a__HLD", "tools", header("tools__AA", "tools-manager"), header("tools__AA", "tools_manager"))
     _, output, found = sweep()
     assert found["a__HLD", "owner"]["suggestion_pending"] is True and output["suggestions_pending"] == 1
-    assert [call[1] for call in drive.calls if call[-1] == "exclude"] == ["a__HLD"]
+    assert [call[1] for call in drive.calls if call[0] == "export"] == ["agents_roster", "a__HLD", "a__HLD"]
 
 
 def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
@@ -288,6 +294,7 @@ def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
         ("Owner: x · #edit\n\nExports to: [docs/README.md](http://docs/README.md) in nedsnodes/NN.\n\nBody. Parent: z\n", ("", "x", "docs/README.md")),
         ("**Index:** " + link("H") + " *(this doc exports to `docs/a.md`)* · **Owner:** `x-y` · **Status:** `#raw`\n\n## Body\n", ("H", "x-y", "docs/a.md")),
         ("Index: " + link("H") + " (this doc exports to docs/a.md) · Parent: " + link("P") + " · Owner: x\n", ("P", "x", "docs/a.md")),
+        ("Index: " + link("H") + " › " + link("P") + " (this doc exports to docs/a.md) · Owner: x\n", ("P", "x", "docs/a.md")),
         ("Parent: [P](https://docs.google.com/document/u/0/d/P/edit) (exports to docs/n.md in Git) · Owner: x\n", ("P", "x", "docs/n.md")),
         ("Parent: " + link("P") + " · <strong>Owner:</strong>x\n", ("P", "x", "")),
         ("Parent: NN Agents Roster · Owner: x\n\nLast updated: now · Status: parked\n", ("", "x", "")),
@@ -304,6 +311,20 @@ def test_quota_error_is_waited_out(drive, sweep):
     waits = []
     code, _, _ = sweep(sleep=waits.append)
     assert (code, tuple(waits)) == (0, QUOTA_WAITS_S) and PARALLEL_READS <= 2
+
+
+def test_quota_that_stays_used_up_exits_2_and_keeps_the_rest(drive, sweep):
+    drive.failures["PIA__AA"] = ["HTTP 429"] * (len(QUOTA_WAITS_S) + 1)
+    drive.add("a__HLD", "tools", header("tools__AA", "tools-manager"))
+    code, output, found = sweep()
+    assert code == 2 and "HTTP 429" in output["reasons"][0] and ("a__HLD", "owner") in found
+
+
+def test_runs_as_the_export_configs_account(drive, sweep, monkeypatch):
+    accounts = []
+    monkeypatch.setattr(doc_header_sweep, "resolve_nn_gdocs_bin", lambda explicit: "nn-gdocs")
+    monkeypatch.setattr(doc_header_sweep, "make_subprocess_runner", lambda binary, account: accounts.append(account) or drive)
+    assert sweep(runner=None)[0] == 0 and accounts == ["codex"]
 
 
 def test_unread_doc_exits_2_and_keeps_the_rest_of_the_report(drive, sweep):

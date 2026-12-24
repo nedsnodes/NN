@@ -2,7 +2,7 @@
 
 Plain code, no model. Read-only: it changes no doc. For each doc it lists each header field that differs from
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
-"NN Test" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
+"NN Test —" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
@@ -10,7 +10,8 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does shared/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
-  - tag spelling: snake_case (#last_full_review, not #last-full-review), except tags nn-gdocs reads only with hyphens.
+  - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags, except those
+    nn-gdocs reads only with hyphens.
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
 
 Each difference has a kind:
@@ -55,7 +56,6 @@ GdocsRunner = Callable[[list[str]], dict[str, Any]]
 _TOOL_NAME = "doc_header_sweep"
 DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep__settled_owners.json")
-DOC_ACCOUNT = "claude"
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 # Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
 PARALLEL_READS = 2
@@ -64,23 +64,26 @@ HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edi
 LEADER = "nn-leader"
 # nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
 TAGS_READ_WITH_HYPHENS = ("last-edit",)
-TEST_DOC_PREFIX = "NN Test"
+TEST_DOC_PREFIX = "NN Test —"
 SHARED_FOLDER = "shared"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 _HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
+HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
 _PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
+_INDEX_LINE_RE = re.compile(r"Index:[^·\n]*")
+_INDEX_LINK_RE = re.compile(r"\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)(?P<plain>)")
 _OWNER_RE = re.compile(r"Owner:[ \t]*([\w-]+)")
 _EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _STATUS_RE = re.compile(r"Status:[ \t]*#?([a-z]+)")
 _EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
 _HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
 _APPROVAL_RE = re.compile(r"#last[_-]user[_-]approval:\s*\d{4}-\d{2}-\d{2}")
-_ROSTER_ROW_RE = re.compile(r"^\|\s*`?([\w-]+)`?\s*\|.*\|\s*yes\s*\|\s*$", re.MULTILINE)
+_ROSTER_ROW_RE = re.compile(r"^\|\s*([\w-]+)\s*\|.*\|\s*yes\s*\|\s*$", re.MULTILINE)
 
 
 class DocHeaderSweepError(Exception):
@@ -218,7 +221,11 @@ def extract_header_text(markdown: str) -> str:
 
 def parse_doc_header(markdown: str) -> DocHeader:
     text = extract_header_text(markdown)
-    parent = _PARENT_RE.search(text) or _INDEX_RE.search(text)  # older headers have Index, and some have both
+    parent = _PARENT_RE.search(text)
+    if not parent:  # an older header has Index, which may be a path of links (NN Home › its parent) or stand beside a Parent
+        index = _INDEX_LINE_RE.search(text)
+        links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
+        parent = links[-1] if links else _INDEX_RE.search(text)
     owner, exports, status, mode = (pattern.search(text) for pattern in (_OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
     parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
     return DocHeader(
@@ -255,7 +262,7 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None
     if doc.system_folder.split("/")[0] in FOLDERS_OF_NO_SYSTEM:
         return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
-    if doc.subtype in SPECIAL_SUBTYPES and now:
+    if doc.subtype in SPECIAL_SUBTYPES and current:
         return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
     return fix
 
@@ -326,6 +333,21 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_o
     return DocHeaderSweepConfig(*ids, export=load_export_config(export_path), settled_owners={name: entry["owner"] for name, entry in settled.items()})
 
 
+def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader]:
+    """The header as it is, and with the pending suggestions accepted.
+
+    One Google Docs read for most docs. Only a header with suggestions in it needs the two exports, which take three more.
+    """
+    doc = run(["read", doc_id])
+    block = doc["header_before_first_hr"]
+    text = f"{block}\n---\n" if block.strip() else doc["text"]
+    if "SUGGESTED_" not in extract_header_text(text) and "SUGGESTED_" not in text[:HEADER_SEARCH_CHARS]:
+        header = parse_doc_header(text)
+        return header, header
+    now, accepted = (parse_doc_header(run(["export", doc_id, "--pending-suggestions", mode])["markdown"]) for mode in ("exclude", "apply"))
+    return now, accepted
+
+
 def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRunner:
     """The same runner, trying again after a wait when Google answers HTTP 429."""
 
@@ -356,7 +378,8 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
     if roster_id not in docs:
         raise DocHeaderSweepError(f"the roster, doc {roster_id}, isn't in the Drive folder's list: check agents_roster_id in the config")
     # An agent runs before the user accepts its suggested roster row, so read the roster with its suggestions accepted.
-    roster = run(["export", roster_id, "--pending-suggestions", "apply"])["markdown"].replace("\\", "")
+    roster = run(["export", roster_id, "--pending-suggestions", "apply"])["markdown"]
+    roster = re.sub(r"[\\*`]", "", roster)
     live_agents = frozenset(map(normalize_agent_name, _ROSTER_ROW_RE.findall(roster)))
     if LEADER not in live_agents:
         raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
@@ -367,9 +390,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
     tree = read_doc_tree(run, config)
 
     def compare(doc: Doc) -> list[dict[str, Any]]:
-        with_suggestions = run(["export", doc.doc_id, "--pending-suggestions", "apply"])
-        without = run(["export", doc.doc_id, "--pending-suggestions", "exclude"]) if with_suggestions["applied_suggestion_ids"] else with_suggestions
-        now, accepted = (compare_doc_header(doc, parse_doc_header(export["markdown"]), tree) for export in (without, with_suggestions))
+        now, accepted = (compare_doc_header(doc, header, tree) for header in read_doc_header(run, doc.doc_id))
         place = {"doc": doc.name, "folder": doc.folder, "doc_id": doc.doc_id}
         return [{"field": name, **place, **found, "suggestion_pending": name not in accepted} for name, found in now.items() if name in fields]
 
@@ -416,7 +437,7 @@ def run_doc_header_sweep_cli(argv: list[str] | None = None, runner: GdocsRunner 
     args = build_doc_header_sweep_parser().parse_args(argv)
     try:
         config = load_doc_header_sweep_config(args.agents_config, args.export_config, args.settled_owners)
-        run = runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), DOC_ACCOUNT)
+        run = runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account)
         fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
         output = sweep_doc_headers(wait_out_quota(run, sleep), config, fields)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
