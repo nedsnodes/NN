@@ -12,13 +12,16 @@ When an agent finishes a reply, it:
      cold-read the doc now, or to answer that it isn't ready.
 
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
-through. If a cold read of a blocked doc was recorded after the block, the doc has passed, so fixing that read's
-findings doesn't call for another read; it is due again after more than WORDS_CHANGED_LIMIT further changed words.
-If no read was recorded, the agent said the doc isn't ready, and the next reply that links it is checked again.
+through. If the agent said the doc isn't ready, the next reply that links it is checked again.
 
-State is under ~/.local/state/nn-agents/cold-read-linked-docs-hook/: blocked/SESSION.json (the docs last blocked in a
-session, and when), passed/DOC.json, and errors.log. It is stdlib only and runs by path, so each worktree's settings
-and code match. It fails open: any error, or a doc nn-gdocs can't check, is logged and the reply goes through.
+One cold read covers the fixes made from it. Each record names the session that ran the read, so at that session's
+next stop the hook saves how many words its fixes changed. For every agent, the doc is then due only after more than
+WORDS_CHANGED_LIMIT further changed words.
+
+It reads the records in ~/.local/state/nn-agents/cold_reads/. Its own state is under
+~/.local/state/nn-agents/cold-read-linked-docs-hook/: fixes/DOC.json (the words a read's fixes changed) and errors.log.
+It is stdlib only and runs by path, so each worktree's settings and code match. It fails open: any error, or a doc
+nn-gdocs can't check, is logged and the reply goes through.
 """
 
 import json
@@ -29,7 +32,7 @@ import sys
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the hook imports nothing from nn.
@@ -66,31 +69,23 @@ def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner) -> dict:
     return {"state": "error", "why": why}
 
 
-def read_at_or_none(result: dict) -> datetime | None:
-    return datetime.fromisoformat(result["read_at"]) if result.get("read_at") else None
+def read_json_or_none(path: Path) -> dict | None:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def record_passed_docs(blocked_file: Path, checks: dict[str, dict], passed_folder: Path) -> None:
-    """Mark each doc blocked earlier in this session as passed if it has been cold-read since the block."""
-    for doc_id, blocked_at in json.loads(blocked_file.read_text(encoding="utf-8")).items():
-        result = checks[doc_id]
-        read_at = read_at_or_none(result)
-        if read_at and read_at > datetime.fromisoformat(blocked_at):
-            passed_folder.mkdir(parents=True, exist_ok=True)
-            passed = {"read_at": result["read_at"], "words_changed": result.get("words_changed") or 0}
-            (passed_folder / f"{doc_id}.json").write_text(json.dumps(passed), encoding="utf-8")
+def reads_with_unsaved_fixes(session_id: str, records_folder: Path, fixes_folder: Path) -> list[str]:
+    """The docs whose last cold read this session ran, and whose fixes haven't been counted yet."""
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(records_folder.glob("*.json"))]
+    mine = [record for record in records if record.get("session_id") == session_id]
+    return [r["doc_id"] for r in mine if (read_json_or_none(fixes_folder / f"{r['doc_id']}.json") or {}).get("read_at") != r["read_at"]]
 
 
-def is_due(doc_id: str, result: dict, passed_folder: Path) -> bool:
-    if result["state"] == "never":
-        return True
+def is_due(doc_id: str, result: dict, fixes_folder: Path) -> bool:
     if result["state"] != "changed":
-        return False
-    passed_file = passed_folder / f"{doc_id}.json"
-    if not passed_file.exists():
-        return True
-    passed = json.loads(passed_file.read_text(encoding="utf-8"))
-    return passed["read_at"] != result["read_at"] or result["words_changed"] > passed["words_changed"] + WORDS_CHANGED_LIMIT
+        return result["state"] == "never"
+    fixes = read_json_or_none(fixes_folder / f"{doc_id}.json")
+    covered = fixes["words_changed"] if fixes and fixes["read_at"] == result["read_at"] else 0
+    return result["words_changed"] > covered + WORDS_CHANGED_LIMIT
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
@@ -98,16 +93,16 @@ def describe_due_doc(doc_id: str, result: dict) -> str:
     return f'"{result.get("title") or doc_id}" ({doc_id}: {since})'
 
 
-def block_reason_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner) -> str | None:
+def block_reason_or_none(
+    hook_input: dict, project_dir: Path, worktrees_folder: Path, records_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner
+) -> str | None:
     """Why this reply must not end the turn yet, or None to let it through."""
     if project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
         return None
-    blocked_file = state_folder / "blocked" / f"{hook_input['session_id']}.json"
-    passed_folder = state_folder / "passed"
-    earlier = list(json.loads(blocked_file.read_text(encoding="utf-8"))) if blocked_file.exists() else []
-    continuing = bool(hook_input.get("stop_hook_active"))
-    linked = [] if continuing else list(dict.fromkeys(DOC_LINK.findall(hook_input.get("last_assistant_message") or "")))
-    doc_ids = list(dict.fromkeys([*earlier, *linked]))
+    fixes_folder = state_folder / "fixes"
+    just_read = reads_with_unsaved_fixes(hook_input["session_id"], records_folder, fixes_folder)
+    linked = [] if hook_input.get("stop_hook_active") else DOC_LINK.findall(hook_input.get("last_assistant_message") or "")
+    doc_ids = list(dict.fromkeys([*just_read, *linked]))
     if not doc_ids:
         return None
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
@@ -115,28 +110,26 @@ def block_reason_or_none(hook_input: dict, project_dir: Path, worktrees_folder: 
     for doc_id, result in checks.items():
         if result["state"] in ("error", "unknown"):
             log_problem(state_folder, f"let {doc_id} through unchecked ({project_dir.name}): {result.get('why') or result['state']}")
-    if earlier:
-        record_passed_docs(blocked_file, checks, passed_folder)
-        blocked_file.unlink()
-    due = [doc_id for doc_id in linked if is_due(doc_id, checks[doc_id], passed_folder)]
+    for doc_id in just_read:
+        if checks[doc_id]["state"] in ("current", "changed"):  # otherwise it is counted at the next stop
+            fixes_folder.mkdir(parents=True, exist_ok=True)
+            fixes = {"read_at": checks[doc_id]["read_at"], "words_changed": checks[doc_id]["words_changed"]}
+            (fixes_folder / f"{doc_id}.json").write_text(json.dumps(fixes), encoding="utf-8")
+    due = [doc_id for doc_id in dict.fromkeys(linked) if is_due(doc_id, checks[doc_id], fixes_folder)]
     if not due:
         return None
-    # Built before the block is saved, so a broken prompt file leaves no block behind.
-    reason = REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(describe_due_doc(d, checks[d]) for d in due))
-    blocked_file.parent.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    blocked_file.write_text(json.dumps(dict.fromkeys(due, now)), encoding="utf-8")
-    return reason
+    return REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(describe_due_doc(d, checks[d]) for d in due))
 
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, runner: Runner = subprocess.run) -> int:
     home = home or Path.home()
-    state_folder = home / ".local" / "state" / "nn-agents" / "cold-read-linked-docs-hook"
+    records_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
+    state_folder = records_folder.with_name("cold-read-linked-docs-hook")
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", state_folder, nn_gdocs_bin, runner)
+        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", records_folder, state_folder, nn_gdocs_bin, runner)
         if reason:
             stdout.write(json.dumps({"decision": "block", "reason": reason}))
     except Exception:  # noqa: BLE001 - fail open: a broken hook must never hold back a reply

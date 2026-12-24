@@ -1,7 +1,6 @@
 import io
 import json
 import subprocess
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,8 +12,13 @@ LINK = "Please read https://docs.google.com/document/d/DOC1/edit?tab=t.0."
 STATE = Path(".local/state/nn-agents/cold-read-linked-docs-hook")
 
 
-def at(minutes: int) -> str:
-    return (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat()
+READ_AT = "2026-12-24T19:00:00+00:00"
+
+
+def record_read(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
+    folder = home / ".local/state/nn-agents/cold_reads"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x"}))
 
 
 class Gdocs:
@@ -30,6 +34,10 @@ class Gdocs:
         if isinstance(result, Exception):
             raise result
         return subprocess.CompletedProcess(cmd, 0, stdout=result if isinstance(result, str) else json.dumps(result), stderr="")
+
+
+def changed(words: int, read_at: str = READ_AT) -> Gdocs:
+    return Gdocs(DOC1={"state": "changed", "words_changed": words, "read_at": read_at})
 
 
 def stop(home: Path, gdocs: Gdocs, message: str = LINK, *, active: bool = False, project: str = "NN-worktrees/trial_manager") -> str | None:
@@ -69,8 +77,8 @@ def test_a_reply_without_doc_links_checks_nothing(tmp_path):
 def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
     gdocs = Gdocs(
         DOC1={"state": "never", "title": "naming__AA"},
-        DOC2={"state": "changed", "title": "Two", "words_changed": 31, "read_at": at(-60)},
-        DOC3={"state": "current", "title": "Three", "words_changed": 3, "read_at": at(-60)},
+        DOC2={"state": "changed", "title": "Two", "words_changed": 31, "read_at": READ_AT},
+        DOC3={"state": "current", "title": "Three", "words_changed": 3, "read_at": READ_AT},
         DOC4={"state": "exempt", "title": "Four"},
     )
     links = " ".join(f"[x](https://docs.google.com/document/u/0/d/{d}/edit)" for d in ("DOC1", "DOC2", "DOC3", "DOC4", "DOC1"))
@@ -88,28 +96,39 @@ def test_not_ready_goes_through_once_and_is_checked_again_next_time(tmp_path):
     assert stop(tmp_path, gdocs)
 
 
-@pytest.mark.parametrize("active", [True, False])  # False: the user wrote while the agent was cold-reading
-def test_fixes_from_the_read_a_block_called_for_dont_block_again(tmp_path, active):
+def test_a_read_that_a_block_called_for_covers_its_fixes(tmp_path):
     assert stop(tmp_path, Gdocs(DOC1={"state": "never"}))
-    read_at = at(1)
-    fixed = Gdocs(DOC1={"state": "changed", "words_changed": 50, "read_at": read_at})
-    assert stop(tmp_path, fixed, active=active) is None
-    assert stop(tmp_path, fixed) is None
-    assert stop(tmp_path, Gdocs(DOC1={"state": "changed", "words_changed": 80, "read_at": read_at})) is None
-    assert "81 words changed" in stop(tmp_path, Gdocs(DOC1={"state": "changed", "words_changed": 81, "read_at": read_at}))
+    record_read(tmp_path)
+    assert stop(tmp_path, changed(50), active=True) is None
+    assert stop(tmp_path, changed(80)) is None
+    assert "81 words changed" in stop(tmp_path, changed(81))
 
 
-def test_a_pass_ends_with_the_next_cold_read(tmp_path):
-    assert stop(tmp_path, Gdocs(DOC1={"state": "never"}))
-    assert stop(tmp_path, Gdocs(DOC1={"state": "changed", "words_changed": 50, "read_at": at(1)}), active=True) is None
-    assert stop(tmp_path, Gdocs(DOC1={"state": "changed", "words_changed": 40, "read_at": at(2)}))
+@pytest.mark.parametrize("first_reply", [LINK, "Fixed; I'll send it soon."])
+def test_an_agent_that_reads_and_fixes_before_linking_is_not_blocked(tmp_path, first_reply):
+    record_read(tmp_path)
+    assert stop(tmp_path, changed(50), first_reply) is None
+    assert stop(tmp_path, changed(50)) is None
+    assert stop(tmp_path, changed(81))
 
 
-def test_a_read_from_before_the_block_is_no_pass(tmp_path):
-    gdocs = Gdocs(DOC1={"state": "changed", "words_changed": 50, "read_at": at(-5)})
-    assert stop(tmp_path, gdocs)
-    assert stop(tmp_path, gdocs, active=True) is None
-    assert stop(tmp_path, gdocs)
+def test_another_sessions_read_does_not_cover_later_changes(tmp_path):
+    record_read(tmp_path, session="s2")
+    assert stop(tmp_path, changed(50))
+
+
+def test_a_new_read_starts_the_count_again(tmp_path):
+    record_read(tmp_path)
+    assert stop(tmp_path, changed(50)) is None
+    later = "2026-12-24T20:00:00+00:00"
+    record_read(tmp_path, read_at=later, session="s2")
+    assert stop(tmp_path, changed(40, later))
+
+
+def test_fixes_that_cant_be_counted_are_counted_at_the_next_stop(tmp_path):
+    record_read(tmp_path)
+    assert stop(tmp_path, Gdocs(DOC1=OSError("Drive is down")), "Fixed.") is None
+    assert stop(tmp_path, changed(50)) is None
 
 
 @pytest.mark.parametrize(
@@ -129,6 +148,5 @@ def test_a_broken_hook_lets_the_reply_through(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "REASON_FILE", tmp_path / "missing.md")
     assert stop(tmp_path, Gdocs(DOC1={"state": "never"})) is None
     assert "FileNotFoundError" in errors(tmp_path)
-    assert not list((tmp_path / STATE).glob("blocked/*"))
     stdout = io.StringIO()
     assert hook.main(io.StringIO("not json"), stdout, {}, tmp_path) == 0 and stdout.getvalue() == ""

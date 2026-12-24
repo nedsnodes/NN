@@ -31,7 +31,9 @@ A full cold read gives that one file to another company's model, so that every r
 For --doc, once every reader has answered, the tool saves what was read as COLD_READ_RECORDS_DIR/DOC-ID.json (the last
 read only): the text with every pending suggestion applied and the header left out, as nn-gdocs cold-read-check
 --with-text gives it. cold-read-check later compares the doc with it to say whether a new cold read is due. A doc it
-calls exempt gets no record.
+calls exempt gets no record. The record names the Claude session that ran the tool, so that cold_read_linked_docs_hook
+knows whose fixes the read covers. Only a machine that has COLD_READ_RECORDS_DIR keeps records, so that no machine
+starts a partial set of its own; without the folder the tool saves none and says so under warnings.
 
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
@@ -44,6 +46,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -422,7 +425,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     # Fetched before the readers run, so that the record holds the text they read, not the author's later fixes.
-    cold_read_record = read_cold_read_record(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if target.doc else None
+    cold_read_record = read_cold_read_record(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if target.doc and records_dir.is_dir() else None
 
     def run_reader(reader: str) -> dict:
         with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
@@ -472,11 +475,20 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         reasons.append(f"could not write the change list to {args.change_list_file}: {exc}; pick a writable --change-list-file and run again")
     else:
         result["change_list_file"] = str(args.change_list_file.resolve())
+    if target.doc and not records_dir.is_dir():
+        result["warnings"] = [
+            f"saved no record of this read, because this machine has no {records_dir}; nothing to do, unless this is ned-box: then tell prose_review_manager"
+        ]
     if cold_read_record and len(findings_by_reader) == len(readers):
         record_file = records_dir / f"{cold_read_record['doc_id']}.json"
-        saved = {**cold_read_record, "readers": readers, "model": setup.model, "context": base["context"]}
+        saved = {
+            **cold_read_record,
+            "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
+            "readers": readers,
+            "model": setup.model,
+            "context": base["context"],
+        }
         try:
-            records_dir.mkdir(parents=True, exist_ok=True)
             _write_mini_agent_file_atomically(record_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
         except OSError as exc:
             reasons.append(f"could not save the cold-read record {record_file}: {exc}; make it writable and run again, or the doc will still count as not read")

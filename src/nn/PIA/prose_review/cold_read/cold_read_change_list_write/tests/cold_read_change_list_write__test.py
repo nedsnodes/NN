@@ -477,7 +477,14 @@ def test_an_unusable_about_document_prompt_is_an_error_naming_it(tmp_path, monke
 READ = {"text": "Owner: x\n\nBody [+SUGGESTED_INS:new].\n", "title": "T__AA", "revision_id": "REV"}
 
 
-def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp_path, capsys):
+@pytest.fixture
+def records(tmp_path):
+    (tmp_path / "records").mkdir()
+    return tmp_path / "records"
+
+
+def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp_path, capsys, records, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     runner = _gdocs(READ, {"state": "changed", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"})
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "Body", "problem": "p"}]), "defect-hunt": _answered([])})
     argv = ["--doc", "https://docs.google.com/document/d/DOC9/edit", "--reader", "fast-clarify", "--reader", "defect-hunt", "--model", "claude-sonnet-5-6"]
@@ -491,19 +498,28 @@ def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp
         "title": "T__AA",
         "revision_id": "REV",
         "text": "Body new.\n",
+        "session_id": "s1",
         "readers": ["fast-clarify", "defect-hunt"],
         "model": "claude-sonnet-5-6",
         "context": "minimal",
     }
 
 
-def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path):
+def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path, records):
     failed = _job_runner({"fast-clarify": _answered([]), "defect-hunt": {"output_state": "error", "reasons": ["timed out"]}})
     assert _cli(tmp_path, ["--doc", "DOC9", "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=failed, runner=_gdocs(READ))[0] == 2
     clean = _job_runner({"fast-clarify": _answered([])})
     assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"state": "exempt"}))[0] == 0
     dry = _gdocs(READ)
     assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=dry)[0] == 0 and len(dry.commands) == 1
+    assert list(records.iterdir()) == []
+
+
+def test_a_machine_without_the_records_folder_saves_none_and_says_so(tmp_path, capsys):
+    runner = _gdocs(READ)
+    code, _ = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=runner)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and "saved no record" in result["warnings"][0] and len(runner.commands) == 1
     assert not (tmp_path / "records").exists()
 
 
@@ -515,12 +531,12 @@ def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_
         (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold-read-check DOC9 --with-text exited 2: Drive is down"),
     ],
 )
-def test_a_record_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, check, why):
+def test_a_record_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, records, check, why):
     code, out = _cli(tmp_path, ["--doc", "DOC9"], runner=_gdocs(READ, check))
     assert code == 2 and why in json.loads(capsys.readouterr().out)["reasons"][0] and not out.exists()
 
 
-def test_a_record_that_cant_be_saved_is_an_error(tmp_path, capsys):
-    (tmp_path / "records").write_text("a file, not a folder")
+def test_a_record_that_cant_be_saved_is_an_error(tmp_path, capsys, records):
+    (records / "DOC9.json").mkdir()
     code, out = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
     assert code == 2 and "could not save the cold-read record" in json.loads(capsys.readouterr().out)["reasons"][0] and out.exists()
