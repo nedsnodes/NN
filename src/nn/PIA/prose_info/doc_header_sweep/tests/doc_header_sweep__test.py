@@ -1,0 +1,233 @@
+import json
+
+import pytest
+
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
+    GOOGLE_DOC_MIME_TYPE,
+    PARALLEL_READS,
+    QUOTA_WAITS_S,
+    parse_doc_header,
+    run_doc_header_sweep_cli,
+)
+from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
+
+ROSTER = """| **Agent Name** | **Area** | **Live?** |
+| --- | --- | --- |
+| `nn-leader` | All of NN | yes |
+| `pia_manager` | PIA | yes |
+| `naming_manager` | Names | not yet |
+| `tools_manager` | Tools | yes |
+| `tools_tester` | Tests the tools | yes |
+"""
+
+
+def link(title: str) -> str:
+    return f"[{title.replace('_', chr(92) + '_')}](https://docs.google.com/document/d/{title}/edit)"
+
+
+def header(parent="", owner="", rest="Status: #raw · #edit") -> str:
+    parts = [f"Parent: {link(parent)}" if parent else "", f"Owner: {owner}" if owner else "", rest]
+    return " · ".join(part for part in parts if part) + "\n\n---\n\nText. Owner: nobody\n"
+
+
+class FakeDrive:
+    """Docs by name, which is also the doc ID: (folder, accepted text, text with suggestions)."""
+
+    def __init__(self):
+        self.docs: dict[str, tuple[str, str, str]] = {}
+        self.failures: dict[str, list[str]] = {}
+        self.calls: list[list[str]] = []
+        self.add("NN__AA", "", header("", "nn-leader"))
+        self.add("agents_roster", "", header("NN__AA", "nn-leader") + ROSTER)
+        self.add("PIA__AA", "PIA", header("NN__AA", "pia_manager"))
+        self.add("tools__AA", "tools", header("NN__AA", "tools_manager"))
+
+    def add(self, name, folder, text, with_suggestions=None):
+        self.docs[name] = (folder, text, with_suggestions or text)
+
+    def __call__(self, arguments):
+        self.calls.append(arguments)
+        if arguments[0] == "list-folder":
+            files = [{"id": name, "name": name, "mimeType": GOOGLE_DOC_MIME_TYPE, "folder": folder} for name, (folder, *_) in self.docs.items()]
+            return {"files": [*files, {"id": "S", "name": "a sheet", "mimeType": "application/vnd.google-apps.spreadsheet"}]}
+        name, mode = arguments[1], arguments[3]
+        if self.failures.get(name):
+            raise DocsExportError(self.failures[name].pop(0))
+        _, accepted, applied = self.docs[name]
+        ids = ["suggest.a"] if accepted != applied else []
+        return {"markdown": applied, "applied_suggestion_ids": ids} if mode == "apply" else {"markdown": accepted}
+
+
+@pytest.fixture
+def drive():
+    return FakeDrive()
+
+
+@pytest.fixture
+def sweep(drive, tmp_path, capsys):
+    agents, export = tmp_path / "agents.json", tmp_path / "export.json"
+    agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster"}))
+    export.write_text(json.dumps({"account": "claude", "doc_export_map": {"names__runbook": "docs/names.md", "manifesto": "README.md"}}))
+
+    def run(*arguments, sleep=lambda _: None):
+        code = run_doc_header_sweep_cli([*arguments, "--agents-config", str(agents), "--export-config", str(export)], drive, sleep)
+        output = json.loads(capsys.readouterr().out)
+        found = {(d["doc"], d["field"]): d for d in output.get("differences", [])}
+        return code, output, found
+
+    run.agents = agents
+    return run
+
+
+def test_clean_tree_exits_0(sweep):
+    code, output, _ = sweep()
+    assert (code, output["output_state"], output["changed"], output["docs_read"]) == (0, "clean", False, 4)
+
+
+def test_parent_follows_the_nearest_system_page(drive, sweep):
+    drive.add("naming__AA", "PIA/naming", header("PIA__AA", "pia_manager"))
+    drive.add("wrong__HLD", "PIA/naming/docs", header("PIA__AA", "pia_manager"))
+    drive.add("deep__HLD", "PIA/naming/vetting/docs", header("naming__AA", "pia_manager"))
+    drive.add("details__HLD", "PIA/naming/vetting/docs", header("deep__HLD", "pia_manager"))
+    drive.add("none__HLD", "PIA/docs", header("", "pia_manager"))
+    drive.add("NN vet__prompt", "PIA/naming/vetting", header("PIA__AA", "pia_manager"))
+    code, _, found = sweep("--field", "parent")
+    assert code == 1 and set(found) == {("wrong__HLD", "parent"), ("none__HLD", "parent"), ("NN vet__prompt", "parent")}
+    assert (found["wrong__HLD", "parent"]["kind"], found["wrong__HLD", "parent"]["should_be_id"]) == ("fix", "naming__AA")
+    assert found["none__HLD", "parent"]["should_be"] == "PIA__AA"
+    assert (found["NN vet__prompt", "parent"]["kind"], found["NN vet__prompt", "parent"]["best_guess"]) == ("decide", "PIA__AA")
+
+
+def test_folder_with_two_main_pages_uses_the_one_named_after_it_or_asks(drive, sweep):
+    drive.add("writing__AA", "tools", header("tools__AA", "tools_manager"))
+    drive.add("one__AA", "PIA/mixed", header("PIA__AA", "pia_manager"))
+    drive.add("two__AA", "PIA/mixed", header("PIA__AA", "pia_manager"))
+    drive.add("page__HLD", "PIA/mixed", header("one__AA", "pia_manager"))
+    _, output, found = sweep("--field", "parent")
+    assert ("writing__AA", "parent") not in found
+    assert output["folders_with_no_main_page"] == {"PIA/mixed": ["one__AA", "two__AA"]}
+    assert found["page__HLD", "parent"]["kind"] == "decide" and found["page__HLD", "parent"]["best_guess"] == ""
+
+
+def test_folders_of_no_system_are_never_fixed(drive, sweep):
+    drive.add("loose__list", "", header("PIA__AA", "pia_manager"))
+    drive.add("tasks__list", "agents", header("", "nn-leader"))
+    _, _, found = sweep("--field", "parent")
+    assert {key[0]: d["kind"] for key, d in found.items()} == {"tasks__list": "decide"}
+    assert found["tasks__list", "parent"]["best_guess"] == "NN__AA"
+
+
+def test_agents_own_docs(drive, sweep):
+    drive.add("NN tools-manager__handoff", "agents/tools_manager", header("agents_roster", "tools_manager", "#edit"))
+    drive.add("NN tools_manager__instructions", "agents/tools_manager", header("agents_roster", "nn-leader"))
+    drive.add("NN pia_manager__handoff", "", header("NN__AA", "nn-leader", "#edit"))
+    _, _, found = sweep()
+    assert set(found) == {("NN pia_manager__handoff", "parent"), ("NN pia_manager__handoff", "owner")}
+    assert found["NN pia_manager__handoff", "parent"]["should_be"] == "agents_roster"
+    assert found["NN pia_manager__handoff", "owner"]["best_guess"] == "pia_manager"
+
+
+@pytest.mark.parametrize(
+    ("name", "folder", "owner", "kind", "value", "why"),
+    [
+        ("a__HLD", "tools/docs", "tools-manager", "fix", "tools_manager", ""),
+        ("a__HLD", "tools/docs", "agent-ops-manager", "decide", "tools_manager", "not a live agent"),
+        ("a__HLD", "tools/docs", "nn-leader", "decide", "tools_manager", "its own manager"),
+        ("a__HLD", "tools/docs", "pia-manager", "decide", "pia_manager", "its folder says tools_manager"),
+        ("a__HLD", "tools/docs", "", "decide", "tools_manager", "no Owner"),
+        ("a__HLD", "PIA/naming", "naming_manager", "decide", "pia_manager", "not a live agent"),
+        ("b__AA", "tools", "pia_manager", "decide", "tools_manager", "own page"),
+        ("a__HLD", "shared/docs", "pia-manager", "fix", "pia_manager", ""),
+        ("a__HLD", "shared/docs", "old-manager", "decide", "", "not a live agent"),
+        ("a__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
+    ],
+)
+def test_owner(drive, sweep, name, folder, owner, kind, value, why):
+    drive.add(name, folder, header("tools__AA", owner))
+    found = sweep("--field", "owner")[2][name, "owner"]
+    assert (found["kind"], found.get("should_be", found.get("best_guess"))) == (kind, value) and why in found.get("why", "")
+
+
+def test_tester_owns_its_test_plan(drive, sweep):
+    drive.add("a__test_plan", "tools/docs", header("tools__AA", "tools_tester"))
+    assert sweep()[0] == 0
+
+
+def test_exports_tags_and_missing_values(drive, sweep):
+    drive.add("names__runbook", "PIA/docs", header("PIA__AA", "pia_manager", "Exports To: docs/old.md · Status: #live · #suggest · #last-edit: 2026-12-24"))
+    drive.add("extra__HLD", "PIA/docs", header("PIA__AA", "pia_manager", "Exports To: docs/extra.md"))
+    _, _, found = sweep()
+    assert {key: d["kind"] for key, d in found.items()} == {
+        ("names__runbook", "exports_to"): "fix",
+        ("names__runbook", "tag_spelling"): "fix",
+        ("names__runbook", "last_user_approval"): "missing",
+        ("extra__HLD", "exports_to"): "decide",
+        ("extra__HLD", "status"): "missing",
+        ("extra__HLD", "edit_mode"): "missing",
+    }
+    assert found["names__runbook", "exports_to"]["should_be"] == "docs/names.md"
+    assert found["names__runbook", "tag_spelling"]["should_be"] == "#last_edit"
+
+
+def test_pending_suggestion_is_marked_and_only_such_docs_are_read_twice(drive, sweep):
+    drive.add("a__HLD", "tools", header("tools__AA", "tools-manager"), header("tools__AA", "tools_manager"))
+    _, output, found = sweep()
+    assert found["a__HLD", "owner"]["suggestion_pending"] is True and output["suggestions_pending"] == 1
+    assert [call[1] for call in drive.calls if call[-1] == "exclude"] == ["a__HLD"]
+
+
+def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
+    for name, folder in (("old__HLD", "archived"), ("NN Test — x", "tools"), ("manifesto", "")):
+        drive.add(name, folder, "no header\n")
+    code, output, _ = sweep()
+    assert (code, output["docs_read"]) == (0, 4)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "expected"),
+    [
+        ("# naming\n\nParent: " + link("PIA__AA") + " *· Exports To: docs/n.md* · Owner: pia\\_manager\n\n---\n", ("PIA__AA", "pia_manager", "docs/n.md")),
+        ("Index: [NN Home](https://docs.google.com/document/d/H/edit) (this doc exports to docs/a\\_\\_b.md) · Owner: x\n\nBody\n", ("H", "x", "docs/a__b.md")),
+        ("Owner: x · #edit\n\nExports to: [docs/README.md](http://docs/README.md) in nedsnodes/NN.\n\nBody. Parent: z\n", ("", "x", "docs/README.md")),
+        ("**Index:** " + link("H") + " *(this doc exports to `docs/a.md`)* · **Owner:** `x-y` · **Status:** `#raw`\n\n## Body\n", ("H", "x-y", "docs/a.md")),
+        ("Parent: NN Agents Roster · Owner: x\n\nLast updated: now · Status: parked\n", ("", "x", "")),
+        ("Text only, with Owner: x inside.\n", ("", "", "")),
+    ],
+)
+def test_parse_doc_header(markdown, expected):
+    found = parse_doc_header(markdown)
+    assert (found.parent_id, found.owner, found.exports_to) == expected
+
+
+def test_quota_error_is_waited_out(drive, sweep):
+    drive.failures["PIA__AA"] = ["HTTP 429"] * len(QUOTA_WAITS_S)
+    waits = []
+    code, _, _ = sweep(sleep=waits.append)
+    assert (code, tuple(waits)) == (0, QUOTA_WAITS_S) and PARALLEL_READS <= 2
+
+
+def test_unread_doc_exits_2_and_keeps_the_rest_of_the_report(drive, sweep):
+    drive.failures["PIA__AA"] = ["HTTP 500 broken"]
+    drive.add("a__HLD", "tools", header("tools__AA", "tools-manager"))
+    code, output, found = sweep()
+    assert (code, output["output_state"]) == (2, "error") and ("a__HLD", "owner") in found
+    assert "PIA__AA" in output["reasons"][0] and "Run the tool again once" in output["reasons"][0]
+
+
+def test_unusable_roster_or_config_exits_2(drive, sweep):
+    drive.docs["agents_roster"] = ("", header("NN__AA", "nn-leader"), header("NN__AA", "nn-leader"))
+    code, output, _ = sweep()
+    assert code == 2 and "no live nn-leader row" in output["reasons"][0]
+    del drive.docs["agents_roster"]
+    code, output, _ = sweep()
+    assert code == 2 and "agents_roster_id" in output["reasons"][0]
+    for text in ("{", "[]", '{"folder_id": "F"}'):
+        sweep.agents.write_text(text)
+        code, output, _ = sweep()
+        assert code == 2 and str(sweep.agents) in output["reasons"][0]
+
+
+def test_unknown_field_is_a_usage_error(drive):
+    with pytest.raises(SystemExit) as stopped:
+        run_doc_header_sweep_cli(["--field", "colour"], drive)
+    assert stopped.value.code == 2

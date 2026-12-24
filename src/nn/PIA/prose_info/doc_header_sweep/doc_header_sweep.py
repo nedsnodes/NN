@@ -1,0 +1,395 @@
+"""Compare the header of every Google Doc in the NN Drive folder with what its place in the tree says it should be.
+
+Plain code, no model. Read-only: it changes no doc. For each doc it lists each header field that differs from
+the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
+"NN Test" docs, and docs whose export docs_export never overwrites (the manifesto).
+  - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
+    and instructions belong to the roster. A parent below that __AA page's folder that isn't an __AA page is
+    deliberate, and is kept.
+  - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
+    A handoff belongs to its agent, and an agent's instructions to nn-leader. In a folder of no system, any live agent.
+  - Exports To: the doc's path in docs_export's doc_export_map.
+  - tag spelling: snake_case (#last_edit, not #last-edit).
+  - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
+
+Each difference has a kind:
+  - "fix": the right value is certain.
+  - "decide": a person or the doc's owner must choose; best_guess is the tool's suggestion.
+  - "missing": a value only a person sets.
+
+Run via:
+    uv run python -m nn.PIA.prose_info.doc_header_sweep [--field FIELD ...]
+
+IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id) and ~/.config/nedsnodes/docs-export.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from nn.PIA.prose_info.docs_export.docs_export import (
+    DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH,
+)
+from nn.PIA.prose_info.docs_export.docs_export import (
+    DocsExportError,
+    ExportConfig,
+    load_export_config,
+    make_subprocess_runner,
+    resolve_nn_gdocs_bin,
+)
+
+GdocsRunner = Callable[[list[str]], dict[str, Any]]
+
+_TOOL_NAME = "doc_header_sweep"
+DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+DOC_ACCOUNT = "claude"
+GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
+# Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
+PARALLEL_READS = 2
+QUOTA_WAITS_S = (20, 40)
+HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
+LEADER = "nn-leader"
+TEST_DOC_PREFIX = "NN Test"
+FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc here may belong to any system
+SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
+
+_HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
+_MAX_LINES_BEFORE_RULE = 8
+_DOC_ID_RE = re.compile(r"/document/d/([\w-]+)")
+_MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
+_PARENT_RE = re.compile(r"(?:Parent|Index):\s*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))")
+_OWNER_RE = re.compile(r"Owner:\s*([\w-]+)")
+_EXPORTS_RE = re.compile(r"(?:Exports To:|this doc exports to)[\s\[]*([\w./-]*\w)", re.IGNORECASE)
+_STATUS_RE = re.compile(r"Status:\s*#?([a-z]+)")
+_EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
+_HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
+_APPROVAL_RE = re.compile(r"#last[_-]user[_-]approval:\s*\d{4}-\d{2}-\d{2}")
+_ROSTER_ROW_RE = re.compile(r"^\|\s*`?([\w-]+)`?\s*\|.*\|\s*yes\s*\|\s*$", re.MULTILINE)
+
+
+class DocHeaderSweepError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Doc:
+    doc_id: str
+    name: str
+    folder: str  # path below the NN Drive folder; "" for the top
+
+    @property
+    def subtype(self) -> str:
+        return self.name.rpartition("__")[2] if "__" in self.name else ""
+
+    @property
+    def system_folder(self) -> str:
+        """The folder of the system the doc belongs to: docs/ and tests/ belong to the folder above them."""
+        parts = self.folder.split("/")
+        return "/".join(parts[:-1] if parts[-1] in ("docs", "tests") else parts)
+
+
+@dataclass(frozen=True)
+class DocHeader:
+    parent_id: str = ""
+    parent_title: str = ""
+    owner: str = ""
+    exports_to: str = ""
+    status: str = ""
+    edit_mode: str = ""
+    has_user_approval: bool = False
+    hyphen_tags: tuple[str, ...] = ()
+
+
+@dataclass
+class DocTree:
+    """What the Drive folder, the roster and the export map say, against which each header is compared."""
+
+    docs: dict[str, Doc]
+    live_agents: frozenset[str]
+    roster_id: str
+    export_paths: dict[str, str]
+    main_pages: dict[str, Doc] = field(init=False)  # folder -> its __AA page
+    unclear_folders: dict[str, list[str]] = field(init=False)  # folder -> its __AA pages, when none is the main one
+
+    def __post_init__(self) -> None:
+        pages: dict[str, list[Doc]] = {}
+        for doc in self.docs.values():
+            if doc.subtype == "AA":
+                pages.setdefault(doc.folder, []).append(doc)
+        self.main_pages, self.unclear_folders = {}, {}
+        for folder, found in pages.items():
+            named_after_folder = [doc for doc in found if doc.name == f"{folder.rpartition('/')[2]}__AA"]
+            choice = found if len(found) == 1 else named_after_folder
+            if len(choice) == 1:
+                self.main_pages[folder] = choice[0]
+            else:
+                self.unclear_folders[folder] = sorted(doc.name for doc in found)
+
+    def agent_of_doc(self, doc: Doc) -> str:
+        """The named agent whose handoff or instructions this doc is, or "". Old names use hyphens."""
+        if doc.subtype not in ("handoff", "instructions"):
+            return ""
+        name = doc.name.rpartition("__")[0].removeprefix("NN ")
+        agent = normalize_agent_name(name)
+        return agent if agent in self.live_agents or doc.subtype == "handoff" else ""
+
+    def find_expected_parent(self, doc: Doc) -> Doc | None:
+        """None when the tree gives no clear parent, as for the top page."""
+        if self.agent_of_doc(doc):
+            return self.docs.get(self.roster_id)
+        folder = doc.system_folder
+        if self.main_pages.get(folder) == doc:
+            if not folder:
+                return None
+            folder = folder.rpartition("/")[0]
+        while folder not in self.main_pages:
+            if not folder or folder in self.unclear_folders:
+                return None
+            folder = folder.rpartition("/")[0]
+        return self.main_pages[folder]
+
+    def find_expected_owner(self, doc: Doc) -> str:
+        """ "" when no live agent is named after a folder the doc is in."""
+        agent = self.agent_of_doc(doc)
+        if agent:
+            return agent if doc.subtype == "handoff" else LEADER
+        parts = [part for part in doc.system_folder.lower().split("/") if part]
+        while parts:
+            system = parts.pop()
+            if doc.subtype == "test_plan" and f"{system}_tester" in self.live_agents:
+                return f"{system}_tester"
+            if f"{system}_manager" in self.live_agents:
+                return f"{system}_manager"
+        return ""
+
+
+def normalize_agent_name(name: str) -> str:
+    """Agent names are snake_case, except nn-leader."""
+    return LEADER if name.replace("_", "-").lower() == LEADER else name.replace("-", "_").lower()
+
+
+def extract_header_text(markdown: str) -> str:
+    """The lines above the first horizontal line when it comes early, else the first run of lines that start with a header field.
+
+    Without backslash escapes, bold, italics or code marks, which may surround any label or value.
+    """
+    plain = re.sub(r"[*`]", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
+    lines = [line for line in plain.splitlines() if line.strip()]
+    for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
+        if line.strip() == "---":
+            return "\n".join(lines[:index])
+    header: list[str] = []
+    for index, line in enumerate(lines):
+        if _HEADER_LINE_RE.match(line):
+            header.append(line)
+        elif header or index >= _MAX_LINES_BEFORE_RULE:
+            break
+    return "\n".join(header)
+
+
+def parse_doc_header(markdown: str) -> DocHeader:
+    text = extract_header_text(markdown)
+    parent, owner, exports, status, mode = (pattern.search(text) for pattern in (_PARENT_RE, _OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
+    parent_id = _DOC_ID_RE.search(parent["url"] or "") if parent else None
+    return DocHeader(
+        parent_id=parent_id[1] if parent_id else "",
+        parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
+        owner=owner[1] if owner else "",
+        exports_to=exports[1] if exports else "",
+        status=status[1] if status else "",
+        edit_mode=mode[1] if mode else "",
+        has_user_approval=bool(_APPROVAL_RE.search(text)),
+        hyphen_tags=tuple(dict.fromkeys(_HYPHEN_TAG_RE.findall(text))),
+    )
+
+
+def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
+    if tree.main_pages.get("") == doc:
+        return None
+    expected = tree.find_expected_parent(doc)
+    now = header.parent_title
+    if expected is None:
+        return {"kind": "decide", "now": now, "best_guess": "", "why": "its folder has several __AA pages, none named after it, or no __AA page above it"}
+    if header.parent_id == expected.doc_id or (not header.parent_id and now == expected.name):
+        return None
+    current = tree.docs.get(header.parent_id)
+    below_expected = current is not None and (not expected.folder or f"{current.folder}/".startswith(f"{expected.folder}/"))
+    if below_expected and expected.folder and current.subtype != "AA":
+        return None
+    if doc.subtype in SPECIAL_SUBTYPES and not tree.agent_of_doc(doc) and now:
+        return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
+    if doc.folder in FOLDERS_OF_NO_SYSTEM and not tree.agent_of_doc(doc):
+        return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
+    return {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
+
+
+def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
+    expected, now = tree.find_expected_owner(doc), header.owner
+    if now and now == expected:
+        return None
+    respelled = normalize_agent_name(now)
+    if not expected and respelled in tree.live_agents:  # its folder says nothing, so any live agent may own it
+        return {"kind": "fix", "now": now, "should_be": respelled} if now != respelled else None
+    if respelled == expected and now:
+        return {"kind": "fix", "now": now, "should_be": expected}
+    if not now:
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": "it has no Owner"}
+    if respelled not in tree.live_agents:
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"{now} is not a live agent on the roster"}
+    if doc.subtype == "AA":
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"a system's own page, and its folder says {expected}"}
+    if respelled == LEADER:
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": "the system has its own manager now"}
+    return {"kind": "decide", "now": now, "best_guess": respelled, "why": f"its folder says {expected}"}
+
+
+def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, dict[str, str]]:
+    """Every field that differs, by field name."""
+    differences = {"parent": compare_parent(doc, header, tree), "owner": compare_owner(doc, header, tree)}
+
+    export_path = tree.export_paths.get(doc.doc_id, "")
+    if export_path and header.exports_to != export_path:
+        differences["exports_to"] = {"kind": "fix", "now": header.exports_to, "should_be": export_path}
+    elif header.exports_to.endswith(".md") and not export_path:
+        differences["exports_to"] = {
+            "kind": "decide",
+            "now": header.exports_to,
+            "best_guess": "",
+            "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map",
+        }
+    if header.hyphen_tags:
+        now = " ".join(f"#{tag}" for tag in header.hyphen_tags)
+        differences["tag_spelling"] = {"kind": "fix", "now": now, "should_be": now.replace("-", "_")}
+    if not header.status and doc.subtype != "handoff":  # a handoff's Status is the agent's, on its own line
+        differences["status"] = {"kind": "missing", "now": ""}
+    if not header.edit_mode:
+        differences["edit_mode"] = {"kind": "missing", "now": ""}
+    if header.status in ("live", "aspirational") and not header.has_user_approval:
+        differences["last_user_approval"] = {"kind": "missing", "now": "", "why": f"only the user's approval makes a doc #{header.status}"}
+    return {name: found for name, found in differences.items() if found}
+
+
+def load_agents_config(path: Path) -> tuple[str, str]:
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise DocHeaderSweepError(f"can't read {path}: {error}") from error
+    values = [config.get(key) if isinstance(config, dict) else None for key in ("folder_id", "agents_roster_id")]
+    if not all(isinstance(value, str) and value for value in values):
+        raise DocHeaderSweepError(f"{path} must hold folder_id and agents_roster_id, each a non-empty string")
+    return values[0], values[1]
+
+
+def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRunner:
+    """The same runner, trying again after a wait when Google answers HTTP 429."""
+
+    def run_patiently(arguments: list[str]) -> dict[str, Any]:
+        for wait_s in QUOTA_WAITS_S:
+            try:
+                return run(arguments)
+            except DocsExportError as error:
+                if "HTTP 429" not in str(error):
+                    raise
+                sleep(wait_s)
+        return run(arguments)
+
+    return run_patiently
+
+
+def read_doc_tree(run: GdocsRunner, folder_id: str, roster_id: str, export_config: ExportConfig) -> DocTree:
+    export_paths = export_config.doc_export_map
+    docs = {
+        file["id"]: Doc(file["id"], file["name"], file.get("folder") or "")
+        for file in run(["list-folder", folder_id]).get("files", [])
+        if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
+        and (file.get("folder") or "").split("/")[0] != "archived"
+        and not file["name"].startswith(TEST_DOC_PREFIX)
+        and export_paths.get(file["id"]) not in export_config.never_overwrite_files
+    }
+    if roster_id not in docs:
+        raise DocHeaderSweepError(f"the roster, doc {roster_id}, isn't in the Drive folder's list: check agents_roster_id in the config")
+    # An agent runs before the user accepts its suggested roster row, so read the roster with its suggestions accepted.
+    roster = run(["export", roster_id, "--pending-suggestions", "apply"])["markdown"].replace("\\", "")
+    live_agents = frozenset(_ROSTER_ROW_RE.findall(roster))
+    if LEADER not in live_agents:
+        raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
+    return DocTree(docs, live_agents, roster_id, export_paths)
+
+
+def sweep_doc_headers(run: GdocsRunner, folder_id: str, roster_id: str, export_config: ExportConfig, fields: tuple[str, ...] = HEADER_FIELDS) -> dict[str, Any]:
+    tree = read_doc_tree(run, folder_id, roster_id, export_config)
+
+    def compare(doc: Doc) -> list[dict[str, Any]]:
+        with_suggestions = run(["export", doc.doc_id, "--pending-suggestions", "apply"])
+        without = run(["export", doc.doc_id, "--pending-suggestions", "exclude"]) if with_suggestions["applied_suggestion_ids"] else with_suggestions
+        now, accepted = (compare_doc_header(doc, parse_doc_header(export["markdown"]), tree) for export in (without, with_suggestions))
+        place = {"doc": doc.name, "folder": doc.folder, "doc_id": doc.doc_id}
+        return [{"field": name, **place, **found, "suggestion_pending": name not in accepted} for name, found in now.items() if name in fields]
+
+    def try_compare(doc: Doc) -> list[dict[str, Any]] | str:
+        try:
+            return compare(doc)
+        except Exception as error:  # noqa: BLE001 - one unreadable doc must not lose the report on the others; it is listed and the run exits 2
+            return f"{doc.name} ({doc.doc_id}): {' '.join(str(error).split())}"
+
+    ordered = sorted(tree.docs.values(), key=lambda doc: (doc.folder, doc.name))
+    with ThreadPoolExecutor(PARALLEL_READS) as pool:
+        results = list(pool.map(try_compare, ordered))
+    unread = [result for result in results if isinstance(result, str)]
+    differences = [found for result in results if not isinstance(result, str) for found in result]
+    differences.sort(key=lambda found: fields.index(found["field"]))
+    counts = Counter(f"{found['field']}: {found['kind']}" for found in differences)
+    return {
+        "output_state": "error" if unread else "differences_found" if differences else "clean",
+        "changed": False,
+        "docs_read": len(ordered) - len(unread),
+        "counts": dict(counts),
+        "suggestions_pending": sum(found["suggestion_pending"] for found in differences),
+        "folders_with_no_main_page": tree.unclear_folders,
+        "differences": differences,
+        "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell prose_info_manager." for line in unread],
+    }
+
+
+def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=_TOOL_NAME,
+        description="List every NN Google Doc header field that differs from what the doc's place in the tree says. Changes nothing. "
+        "Exit 0 if no header differs, 1 if some do, 2 if it could not tell.",
+    )
+    parser.add_argument("--field", action="append", choices=HEADER_FIELDS, help="Report only this field (repeatable; default: all).")
+    parser.add_argument("--agents-config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id and agents_roster_id.")
+    parser.add_argument("--export-config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
+    parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
+    return parser
+
+
+def run_doc_header_sweep_cli(argv: list[str] | None = None, runner: GdocsRunner | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
+    args = build_doc_header_sweep_parser().parse_args(argv)
+    try:
+        folder_id, roster_id = load_agents_config(args.agents_config)
+        export_config = load_export_config(args.export_config)
+        run = runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), DOC_ACCOUNT)
+        fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
+        output = sweep_doc_headers(wait_out_quota(run, sleep), folder_id, roster_id, export_config, fields)
+    except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
+    for reason in output["reasons"]:
+        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
+    print(json.dumps(output, indent=1, ensure_ascii=False))
+    return {"clean": 0, "differences_found": 1, "error": 2}[output["output_state"]]
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.PIA.prose_info.doc_header_sweep\n")
+    sys.exit(2)
