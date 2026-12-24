@@ -322,7 +322,7 @@ def gdocs_edit_replace(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Replace live text directly and stamp the header ``#last-edit`` date when present, unless only the header changes.
+    """Replace live text directly and stamp the header ``#last-edit`` time when present, unless only the header changes.
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
