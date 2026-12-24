@@ -226,7 +226,7 @@ def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> lis
 def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, at_start: bool, tab_id: str | None, tab_id_only: bool) -> bool:
     """Return whether writing text over [start, end) is a header change an agent may make directly on a #suggest doc."""
     plain, _links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start)
-    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
+    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), start, end, plain)
 
 
 class WriteResult(BaseModel):
@@ -2816,7 +2816,10 @@ class GoogleDocsClient:
                     f"Refusing to accept suggestions on {doc_id}: together they would change its #suggest tag or its header lines, which only the user does."
                 )
             reason = HEADER_DIRECT_REASON
-        stamp_info, _stamp_range, stamp_reqs = plan_last_edit_stamp(raw, header_only=not in_text, dry_run=dry_run)
+        # The date stamped is the first tab's, so only text accepted in that tab counts.
+        first_tab_ids = collect_tab_suggestion_ids(raw)
+        header_only = not any(sid in first_tab_ids for sid in in_text)
+        stamp_info, _stamp_range, stamp_reqs = plan_last_edit_stamp(raw, header_only=header_only, dry_run=dry_run)
         if dry_run:
             return WriteResult(
                 changed=False,

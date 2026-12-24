@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Iterable
 from typing import Any
 
 from nn_gdocs.doc_text_index import _HEADER_LINE_START_RE, _HEADER_TAG_RE, _MAX_HEADER_PARAGRAPHS, _build_char_index_map_with_links, resolve_write_mode
@@ -21,8 +20,6 @@ HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is who
 _FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
-
-HeaderEdit = tuple[int, int, str]  # start index, end index (the same for an insert), new text
 
 
 def _accepted_chars(element: dict[str, Any]) -> tuple[str, list[int], list[int]]:
@@ -67,9 +64,15 @@ def _header_line_at(lines: list[dict[str, Any]], start: int, end: int) -> int | 
 
 def is_header_only(body: list[dict[str, Any]], start: int, end: int, new_text: str) -> bool:
     """Return whether a change touches only the header, so it doesn't count as an edit of the doc's text."""
-    if _header_line_at(header_lines(body), start, end) is None:
+    lines = header_lines(body)
+    i = _header_line_at(lines, start, end)
+    if i is None:
         return False
-    return all(_FIELD_LINE_RE.match(line.strip()) for line in new_text.split("\n")[1:] if line.strip())
+    if "\n" not in new_text:
+        return True
+    # Unless the change starts a header line, its first line continues one.
+    added = new_text.split("\n")[0 if start == lines[i]["startIndex"] else 1 :]
+    return all(_FIELD_LINE_RE.match(line.strip()) for line in added if line.strip())
 
 
 def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:
@@ -77,7 +80,7 @@ def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:
         run = next((v for v in pe.values() if isinstance(v, dict)), {})
         if any(run.get(k) for k in run if k.startswith("suggested")):
             s, e = pe["startIndex"], pe["endIndex"]
-            if (s < start < e) if start == end else (start < e and s < end):
+            if (s < start <= e) if start == end else (start < e and s < end):
                 return True
     return False
 
@@ -100,28 +103,16 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     return resolve_write_mode({"body": {"content": after}}, "auto", None, False)[0] == "SUGGEST"
 
 
-def may_edit_header_directly(body: list[dict[str, Any]], edits: Iterable[HeaderEdit]) -> bool:
-    """Return whether every edit, and all of them together, may be made directly on a #suggest doc."""
+def may_edit_header_directly(body: list[dict[str, Any]], start: int, end: int, new_text: str) -> bool:
+    """Return whether writing new_text over [start, end) (an insert when they are equal) may be done directly on a #suggest doc."""
     lines = header_lines(body)
-    by_line: dict[int, list[HeaderEdit]] = {}
-    for start, end, new in edits:
-        i = _header_line_at(lines, start, end)
-        if i is None or _LINE_BREAK_RE.search(new) or _touches_pending(lines[i], start, end):
-            return False
-        by_line.setdefault(i, []).append((start, end, new))
-    new_texts: dict[int, str] = {}
-    for i, line_edits in by_line.items():
-        text, starts, ends = _accepted_chars(lines[i])
-        for start, end, new in sorted(line_edits, reverse=True):
-            before = "".join(c for c, e in zip(text, ends, strict=True) if e <= start)
-            after = "".join(c for c, s in zip(text, starts, strict=True) if s >= end)
-            text = before + new + after
-            # Edits run from the end of the line back, so only the indices before this edit are used again.
-            keep = len(before)
-            starts = starts[:keep] + [end] * (len(text) - keep)
-            ends = ends[:keep] + [end + 1] * (len(text) - keep)
-        new_texts[i] = text.rstrip("\n")
-    return bool(new_texts) and _keeps_header(body, lines, new_texts)
+    i = _header_line_at(lines, start, end)
+    if i is None or _touches_pending(lines[i], start, end):
+        return False
+    text, starts, ends = _accepted_chars(lines[i])
+    before = "".join(c for c, e in zip(text, ends, strict=True) if e <= start)
+    after = "".join(c for c, s in zip(text, starts, strict=True) if s >= end)
+    return _keeps_header(body, lines, {i: before + new_text + after.rstrip("\n")})
 
 
 def _mentions(node: Any, suggestion_id: str) -> bool:
