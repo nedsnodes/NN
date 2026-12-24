@@ -75,13 +75,13 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
     ("cases", "state", "code"),
     [((PASS, FAIL), "fail", 1), ((PASS, NO_ANSWER), "no_answer", 2), ((FAIL, NO_ANSWER), "fail", 1), ((NAMED_NO_ANSWER,), "fail", 1), ((SKIPPED,), "fail", 1)],
 )
-def test_failures_and_no_answers_alert_agent_systems_manager(paths, capsys, cases, state, code) -> None:
+def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases, state, code) -> None:
     fake = FakePytestAndGdocs(exit_code=1, cases=cases)
     exit_code, out = _run(paths, fake, capsys)
     assert exit_code == code and out["output_state"] == state and out["reasons"]
     assert len(list((paths.results_folder / "alerts").iterdir())) == 1
     post = fake.posts[0]
-    assert post[post.index("--to") + 1] == "agent_systems_manager" and post[post.index("--from") + 1] == "canary-tests-run"
+    assert post[post.index("--to") + 1] == "maintenance_manager" and post[post.index("--from") + 1] == "canary-tests-run"
 
 
 @pytest.mark.parametrize(

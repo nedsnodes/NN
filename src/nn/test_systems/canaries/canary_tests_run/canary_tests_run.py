@@ -9,7 +9,7 @@ with pytest and reads pytest's JUnit report. A check that raises CanaryNoAnswer 
 other failure is a verdict.
 
 Every run appends a results line to ~/.local/state/nn-tests/canaries.jsonl. On fail, no_answer or error it also
-writes an alert file to ~/.local/state/nn-tests/alerts/ and sends agent_systems_manager one message.
+writes an alert file to ~/.local/state/nn-tests/alerts/ and sends TEST_ALERT_RECIPIENT one message.
 
 Output is one JSON object on stdout. output_state: "pass" (every check passed), "fail" (a check failed),
 "no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.test_systems.live_test_result__shared import TEST_ALERT_KINDS, live_test_results_file, send_test_alert, write_test_result
+from nn.test_systems.live_test_result__shared import TEST_ALERT_KINDS, TEST_ALERT_RECIPIENT, live_test_results_file, send_test_alert, write_test_result
 
 CANARY_TOOL_NAME = "canary_tests_run"
 CANARY_SUITE = "canaries"
@@ -137,7 +137,7 @@ def build_canary_tests_run_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if every canary check passed, 1 if one failed, 2 if it couldn't reach a verdict. Runs NN's canary tests "
-            "(the outside programs and APIs NN relies on) and alerts agent_systems_manager on failure."
+            f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="run the canaries and report; record nothing, post nothing")
@@ -165,7 +165,7 @@ def main(arguments: Sequence[str], paths: CanaryPaths | None = None, run: Runner
     if args.dry_run:
         planned = [f"append a results line to {live_test_results_file(paths.results_folder, CANARY_SUITE)}"]
         if output["output_state"] != "pass":
-            planned.append("write an alert file and send agent_systems_manager one message")
+            planned.append(f"write an alert file and send {TEST_ALERT_RECIPIENT} one message")
         output["planned_actions"] = planned
     else:
         try:

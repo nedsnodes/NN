@@ -312,7 +312,7 @@ def test_late_entry_has_its_own_sender_and_the_cursor_is_the_request(paths, caps
         ("final_helper_lingers", "final_park", "park helper nn-lifecycle-trial-park to finish"),
     ],
 )
-def test_each_broken_step_fails_names_the_step_and_alerts_agent_systems_manager(paths, capsys, fault, step, needle) -> None:
+def test_each_broken_step_fails_names_the_step_and_sends_one_alert(paths, capsys, fault, step, needle) -> None:
     world = FakeLifecycle(**{fault: True})
     code, out = _run(paths, world, capsys)
     assert code == 1 and out["output_state"] == "fail" and out["failed_step"] == step, out
@@ -634,7 +634,7 @@ def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, caps
     world = FakeLifecycle(no_turn_at_starts=(1,), override=_when(lambda c: "nn.agent_systems.named_agents.send_named_agent_message" in c, post))
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail"
-    assert any("couldn't send the alert to agent_systems_manager" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
+    assert any("couldn't send the alert to maintenance_manager" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
 
 
 @pytest.mark.parametrize("content", [None, "{}"])
