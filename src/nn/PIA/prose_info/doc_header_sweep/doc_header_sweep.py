@@ -7,7 +7,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
-    A handoff belongs to its agent, and an agent's instructions to nn-leader, as does shared/. In a folder of no system, any live agent.
+    A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
   - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags, except those
@@ -58,7 +58,7 @@ LEADER = "nn-leader"
 # nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
 TAGS_READ_WITH_HYPHENS = ("last-edit",)
 TEST_DOC_PREFIX = "NN Test —"
-SHARED_FOLDER = "shared"  # nn-leader owns it (directory_structure__AA)
+COMMON_FOLDERS = ("common", "shared")  # nn-leader owns it (directory_structure__AA); "shared" is its old name, kept until the Drive folder is renamed
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
@@ -186,7 +186,7 @@ class DocTree:
                 return f"{system}_tester"
             if f"{system}_manager" in self.live_agents:
                 return f"{system}_manager"
-        return LEADER if doc.folder.split("/")[0] == SHARED_FOLDER else ""
+        return LEADER if doc.folder.split("/")[0] in COMMON_FOLDERS else ""
 
 
 def normalize_agent_name(name: str) -> str:
