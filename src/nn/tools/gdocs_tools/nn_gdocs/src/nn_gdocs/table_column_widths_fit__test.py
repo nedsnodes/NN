@@ -104,6 +104,13 @@ def test_a_very_long_word_may_be_split_so_it_does_not_take_the_table() -> None:
     assert widths[1] > widths[0]
 
 
+def test_one_long_name_stays_whole_beside_short_columns() -> None:
+    rows = _rows(["h", "h", "h"], *[["a" * 20, "a" * 10, "a" * 10] for _ in range(19)], ["a" * 45, "a", "a"])
+    widths = _fit(rows, 468.0)
+    assert sum(widths) <= 468
+    assert widths[0] >= rows[-1][0].widest_word_pt
+
+
 def test_when_words_must_be_split_the_most_names_stay_whole() -> None:
     # The two name columns have a name in every row; Notes has one long name, which is the one to split.
     names = [["code_review_manager", "agent_task_researched", "short note"] for _ in range(8)]

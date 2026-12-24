@@ -277,14 +277,15 @@ def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: f
     floors = base if words_fit else [minimum] * ncols
 
     table = _Table(rows, ncols)
-    spare = max(0, total - sum(base))
     text_widths = [table.words_width(ci) for ci in range(ncols)]
-    # The search only improves on where it starts, so start from several places: three splits of the spare width, and
-    # when words must be split, widths that keep different columns' words whole.
+    # The search only improves on where it starts, so start from several places: three splits of the spare width, from
+    # widths that keep every word whole too if they fit, and otherwise from ones that keep different columns' words whole.
     starts = []
-    for weights in ([1.0] * ncols, text_widths, [width**0.5 for width in text_widths]):
-        weight_sum = sum(weights) or 1.0
-        starts.append([width + int(spare * weight / weight_sum) for width, weight in zip(base, weights, strict=True)])
+    for lowest in [base, whole_words] if words_fit else [base]:
+        spare = max(0, total - sum(lowest))
+        for weights in ([1.0] * ncols, text_widths, [width**0.5 for width in text_widths]):
+            weight_sum = sum(weights) or 1.0
+            starts.append([width + int(spare * weight / weight_sum) for width, weight in zip(lowest, weights, strict=True)])
     if not words_fit:
         starts += _whole_word_starts(whole_words, minimum, total)
     results = []
