@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/agent-tasks\_\_hld.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Goals](./goals.md) · [NN\_glossary](./glossary.md) · [user\_tasks\_\_runbook](./user-tasks__runbook.md) · [benchmark\_systems\_\_aa](./experiments__hld.md) · [test\_systems\_\_hld](./test-systems__hld.md) · [project\_and\_agent\_state\_\_hld](./project-and-agent-state__hld.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [root\_cause](./root-cause.md)
+Related: [NN Goals](./goals.md) · [NN\_glossary](./glossary.md) · [user\_tasks\_\_runbook](../src/nn/user_experience/docs/user_tasks__runbook.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md) · [test\_systems\_\_hld](../src/nn/test_systems/test_systems__AA.md) · [project\_and\_agent\_state\_\_hld](./project-and-agent-state__hld.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [root\_cause](./root-cause.md)
 
 Scope: the shared list of work NN's agents do (agent\_tasks\_\_list), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs the user (user\_tasks\_\_runbook), how experiments are run and budgeted (benchmark\_systems\_\_aa), and where tests run (test\_systems\_\_hld).
 

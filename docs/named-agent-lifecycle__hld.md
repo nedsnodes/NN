@@ -1,6 +1,6 @@
 # NN Named Agent Lifecycle\_\_hld
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agent-lifecycle__hld.md`)* · **Owner:** `agent-ops-manager` · `Status: #aspirational · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](./machine-setup.md) · [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)
+**Index:** [NN Home](./README.md) *(this doc exports to `docs/named-agent-lifecycle__hld.md`)* · **Owner:** `agent-ops-manager` · `Status: #aspirational · #suggest` **Related:** [NN Agents Roster](./named-agents-roster.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md) · [github\_accounts\_and\_tokens\_\_hld](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 ---
 
@@ -32,13 +32,13 @@ What: launch a session in the worktree with the instructions file; it checks its
 
 ### Hand Off (Reincarnate)
 
-What: the session rewrites its state doc, and a helper tmux session ends it and starts a fresh one that resumes from the doc. Why: keeps context small without compaction, whose summary is private to one harness and outside NN's control. Who: the agent, when its context passes half the window (or, if the harness does not show this, at a task boundary), before a compaction, or when Ned asks. Before: running work finished or recorded; work committed and pushed; state doc rewritten and read back; the launcher's dry run reports already\_running, proving its inputs work before the old session ends. After: a new session, watcher and hello; item 1 of First Actions on Waking started. If the relaunch fails, the helper posts an alert addressed to nn-leader (see Unplanned End). Link: [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md). Status: today, by hand.
+What: the session rewrites its state doc, and a helper tmux session ends it and starts a fresh one that resumes from the doc. Why: keeps context small without compaction, whose summary is private to one harness and outside NN's control. Who: the agent, when its context passes half the window (or, if the harness does not show this, at a task boundary), before a compaction, or when Ned asks. Before: running work finished or recorded; work committed and pushed; state doc rewritten and read back; the launcher's dry run reports already\_running, proving its inputs work before the old session ends. After: a new session, watcher and hello; item 1 of First Actions on Waking started. If the relaunch fails, the helper posts an alert addressed to nn-leader (see Unplanned End). Link: [NN Agent Reincarnation\_\_runbook](../src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md). Status: today, by hand.
 
 Work in flight: in-process subagents (Claude Code's Agent tool) die with the session that started them; only their transcripts survive, so a hand-off loses their reports (old nedsnodes made background agents independent of the named agent for this reason). Design: a long job that must outlive the session runs as its own headless process (for example claude -p in a separate tmux session), writes its result to a file in the agent's durable state folder and posts an entry addressed to the agent, which the successor reads after its hello. Short reviews can stay in-process if they finish first. This is also the basis for automated hand-offs. Status: #aspirational, to be tested next on a small job.
 
 ### Park
 
-What: a hand off without the relaunch: the agent rewrites its state doc (Status: parked, wake condition, cursor), posts a park notice and ends its session and watcher; the worktree stays. Why: an idle session holds memory and adds nothing. Waiting on review or CI counts: push the AGENT-NAME/TASK branch, record the open PR in the state doc, and park. Who: the agent itself, when its queue is empty and no work or standing monitor it started is still needed. nn-leader may ask an idle agent to park; the agent parks itself, and killing one that does not answer is an unplanned end. nn-leader itself never parks. Before, checked in plain code that fails closed: no in-process workers or child processes; nothing uncommitted or unpushed; state doc rewritten and read back. Late entries: after the session ends, the park step rereads the scratchpad and restarts the agent if an entry for it arrived past its cursor. Link: none yet; it would reuse steps 1, 2 and 4 of [NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md). Status: #aspirational.
+What: a hand off without the relaunch: the agent rewrites its state doc (Status: parked, wake condition, cursor), posts a park notice and ends its session and watcher; the worktree stays. Why: an idle session holds memory and adds nothing. Waiting on review or CI counts: push the AGENT-NAME/TASK branch, record the open PR in the state doc, and park. Who: the agent itself, when its queue is empty and no work or standing monitor it started is still needed. nn-leader may ask an idle agent to park; the agent parks itself, and killing one that does not answer is an unplanned end. nn-leader itself never parks. Before, checked in plain code that fails closed: no in-process workers or child processes; nothing uncommitted or unpushed; state doc rewritten and read back. Late entries: after the session ends, the park step rereads the scratchpad and restarts the agent if an entry for it arrived past its cursor. Link: none yet; it would reuse steps 1, 2 and 4 of [NN Agent Reincarnation\_\_runbook](../src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md). Status: #aspirational.
 
 ### Resume
 
@@ -58,7 +58,7 @@ Not a stage: a session ends without parking, through a crash, an out-of-memory k
 | --- | --- | --- |
 | Create | Steps by hand (this page) | A command that runs the setup steps, including the instructions export #aspirational |
 | Start | named\_agent\_start, claude only | The same for agy and codex once a roster agent runs on them #aspirational |
-| Hand off | Steps by hand ([NN Agent Reincarnation\_\_runbook](./agent-reincarnation__runbook.md)) | Automated hand-offs: park, then start, with long jobs in their own processes #aspirational |
+| Hand off | Steps by hand ([NN Agent Reincarnation\_\_runbook](../src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md)) | Automated hand-offs: park, then start, with long jobs in their own processes #aspirational |
 | Park | By hand (runbook steps 1, 2 and 4; untested) | A park command with plain-code checks (open question 5) #aspirational |
 | Resume | named\_agent\_start by hand | A waker starts the agent when an entry is addressed to it #aspirational |
 | Retire | Steps by hand (this page) | Part of the same tool family (open question 5) #aspirational |
@@ -82,7 +82,7 @@ Open question (#open-question): how do start, park and resume work on agy and co
 - **Worktree folder derivation:** Every named agent's permanent worktree folder at `~/NN-worktrees/<agent-name>`
 - **Helper agent numbering:** When additional helper agents share an area of responsibility, add a dash and a number after the name (for example code-review-manager-2).
 - **Per-task topic branch inside permanent worktree:** Each task starts a new topic branch from `origin/main` inside the agent's permanent worktree (never commit directly on `main`, and no need to create a throwaway worktree per task).
-- **Isolation:** Each permanent worktree keeps its own local-disk `.venv/` and its own injected `GH_TOKEN` identity (see [NN Machine Setup (Mac & ned-box)](./machine-setup.md) and [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)).
+- **Isolation:** Each permanent worktree keeps its own local-disk `.venv/` and its own injected `GH_TOKEN` identity (see [NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md) and [github\_accounts\_and\_tokens\_\_hld](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
 
 ## How to Create a Named Agent
 

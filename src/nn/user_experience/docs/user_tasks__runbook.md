@@ -1,12 +1,12 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../docs/README.md) (this doc exports to docs/user-tasks\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: user\_tasks\_\_list (Drive only) · [runbook\_writing\_\_runbook](./runbook-writing__runbook.md) · [gdocs\_tools\_\_runbook](./google-docs__runbook.md)
+Related: user\_tasks\_\_list (Drive only) · [runbook\_writing\_\_runbook](../../../../docs/runbook-writing__runbook.md) · [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)
 
 ---
 
 user\_tasks\_\_list is a digest the user reads when they like, not an approval queue: what agents did, plus the few items that need them. This runbook says how agents keep it, so that they can cold-read it in about two minutes, act on the most important item, and answer in the doc.
 
-When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a checkpoint (the end of a round of work, before a compaction, or at half its context window, as in [agent\_reincarnation\_\_runbook](./agent-reincarnation__runbook.md)).
+When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a checkpoint (the end of a round of work, before a compaction, or at half its context window, as in [agent\_reincarnation\_\_runbook](../../agent_systems/named_agents/docs/agent_reincarnation__runbook.md)).
 
 Who does it: nn-leader owns user\_tasks\_\_list and is the only agent that edits it, so edits never collide. Other agents send items to nn-leader on the scratchpad (NN AGY-Claude Scratchpad (Drive only), posted with nn-gdocs entry-post), already in the item format below; nn-leader confirms each one there. If nn-leader is offline (reincarnating, for example) and the item blocks work now, the sending agent tells the user directly in its own chat and posts it on the scratchpad for nn-leader to add when it wakes. Owner: nn-leader.
 

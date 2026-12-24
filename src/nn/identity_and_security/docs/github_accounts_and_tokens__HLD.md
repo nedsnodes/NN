@@ -1,6 +1,6 @@
-Index: [NN\_home](./README.md) › [git\_and\_github\_rules](./git-and-github-rules.md) (this doc exports to docs/github-accounts-and-tokens\_\_hld.md) · Owner: nn-leader · Status: #live (unbuilt parts marked #aspirational) · #edit · #last-edit: 2026-12-22
+Index: [NN\_home](../../../../docs/README.md) › [git\_and\_github\_rules](../../../../docs/git-and-github-rules.md) (this doc exports to docs/github-accounts-and-tokens\_\_hld.md) · Owner: nn-leader · Status: #live (unbuilt parts marked #aspirational) · #edit · #last-edit: 2026-12-22
 
-Related: [merge\_\_hld](./merge__hld.md) · [code\_review\_and\_release\_\_hld](./code-review-and-release__hld.md) · [setup\_\_aa](./machine-setup.md)
+Related: [merge\_\_hld](../../design_to_main/merge/docs/merge__HLD.md) · [code\_review\_and\_release\_\_hld](../../../../docs/code-review-and-release__hld.md) · [setup\_\_aa](../../operations/setup/setup__AA.md)
 
 ---
 
@@ -63,7 +63,7 @@ Who gets which identity:
 
 Each tool writes its own name in what it posts (for example "Filed by failed\_calls\_digest"), so a shared identity still shows which tool acted.
 
-Rulesets on main (both active on nedsnodes/NN; [merge\_\_hld](./merge__hld.md) §3 plans the target):
+Rulesets on main (both active on nedsnodes/NN; [merge\_\_hld](../../design_to_main/merge/docs/merge__HLD.md) §3 plans the target):
 
 - nn-main-merge-restriction blocks updates, force pushes and deletion of main. Bypass actors: the nn-merge App in pull-request-only mode (set on 2026-12-10, per NN PR 98) and the repository admin role (the user).
 - nn-main-review-required requires a pull request with one approving review (stale approvals dismissed on push) and the lint-and-test check, with no bypass actors, so nn-merge can't skip review. GitHub never lets an account approve its own PR, so the approval always comes from a different identity than the author's.
@@ -102,14 +102,14 @@ Only the review tool's approval counts (the user, 2026-12-10, answering whether 
 ## 7. How the Manual Work Gets Automated
 
 - gh and the GitHub API, run as nedlern: covers organization members, repository access, rulesets, App installs and the canary repository. An agent never holds nedlern's credentials: nn-leader prepares each command, and the user runs it with ! COMMAND in nn-leader's chat (or approves it step by step), so the user sees every admin action.
-- A browser agent in Brave on the Mac (see [browser\_use\_\_runbook](./browser-use__runbook.md)): for pages with no API (creating tokens, account settings, the App create button). The Claude extension in Brave can do this; so can Antigravity's built-in browser and Codex. The user signs in and does two-factor checks; the agent never types a password and never reads a secret off the page. A token or key goes from the page straight into an install script that stores it without echoing it.
+- A browser agent in Brave on the Mac (see [browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)): for pages with no API (creating tokens, account settings, the App create button). The Claude extension in Brave can do this; so can Antigravity's built-in browser and Codex. The user signs in and does two-factor checks; the agent never types a password and never reads a secret off the page. A token or key goes from the page straight into an install script that stores it without echoing it.
 - The App manifest flow: the most automated path for step 2. A local script serves a one-page form describing each App; the user clicks Create; GitHub redirects back to the script with a code the script exchanges for the App's ID and private key. No secret is seen by a model.
 - A GitHub MCP server (github/github-mcp-server): covers repositories, PRs, issues and Actions, but not account settings, token creation or App creation, so it adds little over gh for this work.
-- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_and\_release\_\_hld](./code-review-and-release__hld.md) §2).
+- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_and\_release\_\_hld](../../../../docs/code-review-and-release__hld.md) §2).
 
 ## 8. Open Questions
 
 - Resolved (the user, 2026-12-10: "approved"): four personal accounts (the user, claude, agy, codex), an App per named agent under its family's account, and the shared Apps under the nedsnodes organization (section 3). Cost: about half a day of agent work (nn-github-token with tests, switching every launcher and tool, the merge-gate PR, the canary run), and about 30 minutes of the user's time, mostly sign-ins, since a browser agent does the clicks. No PR waits for the user: gate-file PRs merge on nn-review1's approval plus a second family's (the user, 2026-12-10).
 - #open-question Build our own review tool, or evaluate Claude Approvals first? Recommendation: evaluate it first on the canary repository; build only what it lacks. - Approved
-- #open-question Which browser agent drives the user's Chrome? Recommendation: Claude in Chrome, with the user present for sign-ins; Antigravity's browser as the fallback. - Approved Changed (the user, 2026-12-11): agents use Brave, not Chrome, with its Claude extension signed in to Claude Code's account; see [browser\_use\_\_runbook](./browser-use__runbook.md).
+- #open-question Which browser agent drives the user's Chrome? Recommendation: Claude in Chrome, with the user present for sign-ins; Antigravity's browser as the fallback. - Approved Changed (the user, 2026-12-11): agents use Brave, not Chrome, with its Claude extension signed in to Claude Code's account; see [browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md).
 - #open-question When is NN GitHub Identities & Permissions retired? Recommendation: when this doc is approved; its still-true parts (rulesets, accepted risks) move here. - Approved. Done 2026-12-22: they are in §4 (rulesets) and §5 (HTTPS remotes, token limits, accepted risks), and links to the old doc now point here.

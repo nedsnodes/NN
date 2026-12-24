@@ -1,16 +1,16 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](./tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](./glossary.md) · [tool\_writing\_\_runbook](./tool-writing__runbook.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](./experiments__hld.md) · [agent\_tasks\_\_hld](./agent-tasks__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · meta\_tools\_\_aa (Drive only)
+Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../../../docs/glossary.md) · [tool\_writing\_\_runbook](../../../../../docs/tool-writing__runbook.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../../../docs/agent-tasks__hld.md) · [efficiency\_\_hld](../../../../../docs/token-and-context-efficiency__hld.md) · meta\_tools\_\_aa (Drive only)
 
 ---
 
 Why (user, 2026-12-08): "The more focused the agent is, the smaller its context. Not only is it faster and cheaper, but it also does a better job because it seems like the extraneous factors or the interruptions is what kind of messes up judgment and makes mistakes more likely ... by moving things from prompts to stronger tools and simpler prompts or no prompts at all, it's just a improvement of everything: speed, efficiency, safety, testability, context size. It's a huge win."
 
-Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (tool\_writing\_\_runbook) and how experiments run (benchmark\_systems\_\_aa). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [meta\_tool\_plans\_\_hld](./meta-tool-plans__hld.md).
+Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (tool\_writing\_\_runbook) and how experiments run (benchmark\_systems\_\_aa). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [meta\_tool\_plans\_\_hld](./meta_tool_plans__HLD.md).
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN\_glossary](./glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN\_glossary](../../../../../docs/glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
 
 The user's design (2026-12-08): one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -19,7 +19,7 @@ The user's design (2026-12-08): one generic meta-tool framework, plus project-sp
 - A simple chain is a pipe: each step's output feeds the next.
 - A chain with branches or judgment is a small state machine.
 
-Tools and meta-tools are peer pages. [tools\_\_list](./tools-list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
+Tools and meta-tools are peer pages. [tools\_\_list](../../../../../docs/tools-list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
 
 Why a meta-tool saves money: every agent turn re-reads the agent's whole context. A real NN Opus tool turn re-reads 165K to 229K cached tokens and costs $0.127 to $0.158 (median and mean, NN transcripts 2026-12-03 to 12-09). A meta-tool removes the calling agent's turns between steps. Its own judgment steps run on a small model with a small context, at about $0.0005 each.
 
@@ -39,7 +39,7 @@ Savings scale with spend. If NN's daily spend grows, the dollar figure grows wit
 
 These figures exclude two things that other tools already capture:
 
-- Moving review subagents to cheaper models is mini-agent work ([mini\_agents\_\_hld](./mini-agent__hld.md)), not meta-tool work.
+- Moving review subagents to cheaper models is mini-agent work ([mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md)), not meta-tool work.
 - Old-fleet plumbing that NN replaced (idle sweeps, Yield polling) is gone already.
 
 ### 2.1 Evidence Against

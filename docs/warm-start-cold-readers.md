@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · `Owner: prose-review-manager · Status: #aspirational · #edit · #last-edit: 2026-12-22` · `#last-fast-review: pending` · `#last-full-review: pending`
 
-Related: [prose\_review\_\_aa](./prose-review__runbook.md) · [coordination\_\_hld](./working-with-other-agents__hld.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [prose\_review\_\_aa](./prose-review__runbook.md) · [coordination\_\_hld](../src/nn/agent_systems/coordination/coordination__AA.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
 
 ---
 
@@ -135,7 +135,7 @@ Real Unseeded Live-Doc Bugs Surfaced by Experiment 1 (Bonus Value):
 
 1\. Default Fast Cold-Read mode = Minimal-Context (AGENTS.md + [NN\_glossary](./glossary.md) + [naming\_rules](./naming-rules.md)): On the 4 bundle-independent defect classes (broken commands, missing steps, newcomer gaps, undefined terms), both modes were nearly tied (Zero 92%–100%, Minimal 100%). Minimal-Context's overall recall edge (98.6% vs. 81.9%) comes primarily from the 2 NN-rule classes that require the prerequisite bundle (agents\_md\_contradiction: 100% vs. 50%; naming\_tag\_violation: 91.7% vs. 50%), at equal recall elsewhere, while cutting false-positive noise by 37%–50% (precision 76.6% vs. 64.8%) with zero blind-spot penalty on newcomer unexpanded-acronym gaps (100% recall) when the rubric asks for newcomer friction. (Caveat: n is small — 3 docs, 18 seeds, 2 runs/cell — so treat exact per-cell percentages as directional.)
 
-2\. Keep Zero-Context for newcomer/public docs & opening briefs (and as the second leg of dual-audience Full cold-reads): Zero-Context surfaced nearly 2x as many real unseeded fresh-eyes structural questions (6.75 vs. 3.75/run; 8.5/run on Codex). Use Zero-Context on README, [setup\_\_aa](./machine-setup.md), and cross-agent opening briefs; in Full 2-family passes on dual-audience docs, pair one Minimal-Context family with one Zero-Context family.
+2\. Keep Zero-Context for newcomer/public docs & opening briefs (and as the second leg of dual-audience Full cold-reads): Zero-Context surfaced nearly 2x as many real unseeded fresh-eyes structural questions (6.75 vs. 3.75/run; 8.5/run on Codex). Use Zero-Context on README, [setup\_\_aa](../src/nn/operations/setup/setup__AA.md), and cross-agent opening briefs; in Full 2-family passes on dual-audience docs, pair one Minimal-Context family with one Zero-Context family.
 
 3\. No standing Middle tier: Confirmed by all 3 families and data — escalate straight from Fast to Full whenever the task probe fails or a blocking ambiguity remains.
 

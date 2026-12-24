@@ -1,14 +1,14 @@
-Index: [NN\_home](./README.md) · [git\_and\_github\_\_aa](./git-and-github__overview.md) (this doc exports to docs/merge\_\_hld.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../docs/README.md) · [git\_and\_github\_\_aa](../../git_and_github/git_and_github__AA.md) (this doc exports to docs/merge\_\_hld.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
 
 Builds: NN's merge system: the local gate script, the merge tool (pull\_request\_merge), the rulesets on main, and the scheduled merge job.
 
 Runbooks: none yet.
 
-Related: git\_and\_github\_rules · [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md) · code\_review\_\_hld · [code\_review\_and\_release\_\_hld](./code-review-and-release__hld.md) · [documentation\_\_aa](./documentation__hld.md)
+Related: git\_and\_github\_rules · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · code\_review\_\_hld · [code\_review\_and\_release\_\_hld](../../../../../docs/code-review-and-release__hld.md) · [documentation\_\_aa](../../../../../docs/documentation__hld.md)
 
 ---
 
-This page covers how an NN code change gets from an agent's branch onto main: its states, who or what moves it, the one gate at GitHub, and send-backs. It doesn't cover how to review code ([code\_review\_\_hld](./code-review__hld.md)) or how accounts, Apps and tokens are provisioned ([github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)). Parts are marked #live (runs today) or #aspirational (target); almost all of the state machine is #aspirational.
+This page covers how an NN code change gets from an agent's branch onto main: its states, who or what moves it, the one gate at GitHub, and send-backs. It doesn't cover how to review code ([code\_review\_\_hld](../../code_review/code_review__AA.md)) or how accounts, Apps and tokens are provisioned ([github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)). Parts are marked #live (runs today) or #aspirational (target); almost all of the state machine is #aspirational.
 
 ## 1. Goal and Principles
 
@@ -177,7 +177,7 @@ The Target ownership column is where each concern lives after the cutover (§5).
 
 \| Delete head branch after merge \| GitHub repo setting (kept, optional) \| Off today; pull\_request\_merge deletes the branch by API, which closes a stacked child PR, so the child is retargeted first (git\_and\_github\_rules §1) \|
 
-So the two rulesets (recorded in [github\_accounts\_and\_tokens\_\_hld](./github-accounts-and-tokens__hld.md)) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
+So the two rulesets (recorded in [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
 
 - Rules: update, non\_fast\_forward and deletion on main.
 - Bypass: the nn-merge App in pull-request-only mode, and the user as org admin, always.
@@ -206,7 +206,7 @@ Agents keep passwordless sudo, so even the separate user guards against accident
 
 \| pull\_request\_merge \| One PR per run, as nn-merge; counts only nn-review1's approval and checks the gate-files rule; reports merged, blocked or error; pins the head \| Computes the state and runs every check in §2.3 \| merge-manager \|
 
-\| Approval bridge \| The review tool (pull\_request\_mini\_agent\_review, whose code\_review setup sets its model and effort) posts APPROVE or REQUEST\_CHANGES as nn-review1 and logs its effort and claude version \| pull\_request\_review's panel of three families posts as nn-review1 ([code\_review\_and\_release\_\_hld](./code-review-and-release__hld.md)) \| merge-manager \|
+\| Approval bridge \| The review tool (pull\_request\_mini\_agent\_review, whose code\_review setup sets its model and effort) posts APPROVE or REQUEST\_CHANGES as nn-review1 and logs its effort and claude version \| pull\_request\_review's panel of three families posts as nn-review1 ([code\_review\_and\_release\_\_hld](../../../../../docs/code-review-and-release__hld.md)) \| merge-manager \|
 
 \| Merge job \| None; once approved, the interactive author agent runs pull\_request\_merge by hand \| Scheduled every 5 minutes on ned-box, as the review-and-merge Unix user (§4), from its own private clone hard-reset to origin/main each run; hand runs stop once it is installed \| merge-manager builds; the user installs \|
 
