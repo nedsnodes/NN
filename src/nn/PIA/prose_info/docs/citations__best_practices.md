@@ -1,6 +1,6 @@
 Index: [NN\_\_AA](../../../../../docs/README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_rules](../../../../../docs/naming-rules.md)
+Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_rules](../../naming/naming__AA.md)
 
 ---
 

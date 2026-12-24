@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/root-cause.md) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../src/nn/PIA/naming/docs/tags__glossary.md) · [code\_review\_\_runbook](./code-review__runbook.md)
+Related: [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../src/nn/PIA/naming/docs/tags__glossary.md) · [code\_review\_\_runbook](../src/nn/design_to_main/code_review/docs/code_review__runbook.md)
 
 ---
 

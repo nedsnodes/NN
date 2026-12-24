@@ -9,9 +9,6 @@
     "docs/code-review-and-release__hld.md": {
       "applied_suggestion_ids": []
     },
-    "docs/code-review__runbook.md": {
-      "applied_suggestion_ids": []
-    },
     "docs/dic__best-practices.md": {
       "applied_suggestion_ids": []
     },
@@ -54,11 +51,6 @@
         "suggest.yiu6l2m0ppei"
       ]
     },
-    "docs/naming-rules.md": {
-      "applied_suggestion_ids": [
-        "suggest.zamlvp4eyinf"
-      ]
-    },
     "docs/peer-agents__hld.md": {
       "applied_suggestion_ids": []
     },
@@ -71,29 +63,12 @@
     "docs/prose-review__runbook.md": {
       "applied_suggestion_ids": []
     },
-    "docs/python-tooling-and-pre-tool-hooks.md": {
-      "applied_suggestion_ids": [
-        "suggest.2j4xi0f83b7a",
-        "suggest.5nw69qavh3i7",
-        "suggest.eqw4eun6nnzx",
-        "suggest.ibaxd42499l",
-        "suggest.mrcxc2uidhxn",
-        "suggest.myk5q6x727on",
-        "suggest.o13ckzi10uol",
-        "suggest.q6h9jrxie2j0",
-        "suggest.srr4te5f337g",
-        "suggest.x5xb1kzdvwef"
-      ]
-    },
     "docs/root-cause.md": {
       "applied_suggestion_ids": [
         "suggest.hzy4p3pzottr"
       ]
     },
     "docs/skills-list.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/tool-writing__runbook.md": {
       "applied_suggestion_ids": []
     },
     "docs/tools-list.md": {
@@ -110,6 +85,11 @@
     },
     "src/nn/PIA/naming/docs/tags__glossary.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/PIA/naming/naming__AA.md": {
+      "applied_suggestion_ids": [
+        "suggest.zamlvp4eyinf"
+      ]
     },
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
       "applied_suggestion_ids": []
@@ -170,6 +150,9 @@
     "src/nn/design_to_main/code_review/code_review__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/design_to_main/code_review/docs/code_review__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -207,11 +190,28 @@
         "suggest.zb2yza4n5oh2"
       ]
     },
+    "src/nn/tools/meta_tool_writing__AA.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/tools/meta_tools/docs/meta_tool_plans__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/tools/meta_tools/docs/meta_tools__HLD.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/tools/python_tooling/docs/python_tooling__HLD.md": {
+      "applied_suggestion_ids": [
+        "suggest.2j4xi0f83b7a",
+        "suggest.5nw69qavh3i7",
+        "suggest.eqw4eun6nnzx",
+        "suggest.ibaxd42499l",
+        "suggest.mrcxc2uidhxn",
+        "suggest.myk5q6x727on",
+        "suggest.o13ckzi10uol",
+        "suggest.q6h9jrxie2j0",
+        "suggest.srr4te5f337g",
+        "suggest.x5xb1kzdvwef"
+      ]
     },
     "src/nn/user_experience/docs/user_tasks__runbook.md": {
       "applied_suggestion_ids": []

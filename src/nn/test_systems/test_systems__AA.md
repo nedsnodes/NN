@@ -1,10 +1,10 @@
 Index: [NN\_home](../../../docs/README.md) · (this doc exports to docs/test-systems\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) · [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../../../docs/tool-writing__runbook.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
+Related: [python\_tooling\_\_hld](../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../tools/meta_tool_writing__AA.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
 
 ---
 
-Scope: the systems that test NN's code and its running setup, where each runs, what starts it, and who hears about a failure. Out of scope: how to write a unit test or a canary test (the rules live in [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) §1–2), and experiments that compare methods ([benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md)).
+Scope: the systems that test NN's code and its running setup, where each runs, what starts it, and who hears about a failure. Out of scope: how to write a unit test or a canary test (the rules live in [python\_tooling\_\_hld](../tools/python_tooling/docs/python_tooling__HLD.md) §1–2), and experiments that compare methods ([benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md)).
 
 ## 1. Why
 
@@ -112,7 +112,7 @@ At the recommended trigger (§6), about 2 runs a week from merges that touch src
 
 ## 5. Canary Tests (#live)
 
-What: the NN-canary-test files (`*__canary_test.py`, defined in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). They check that the outside programs and APIs NN relies on still behave as NN's code expects. Plain uv run pytest skips them; the rules for writing and running them are in [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) §1–2. Live on ned-box (NN PR 59): canary\_tests\_run (src/nn/canaries/canary\_tests\_run/) runs the files in its CANARY\_TEST\_FILES daily from nn-canary-tests.timer (07:00, Persistent=true). A validation raises CanaryFailed (fail) or CanaryNoAnswer (no\_answer); pytest exits 2–5 are error. Results go to \~/.local/state/nn-tests/canaries.jsonl. All four canaries below are live (NN PRs 59–61). Two differ from the table: the claude CLI flag check appends a flag that doesn't exist and expects claude's parser to reject it first, because claude --help omits flags NN uses; the mini-agent isolation probe reads a planted sentinel file (\~/.config/nn-tests/canary-sentinel.txt) with a control file in its cwd. The Google Docs canary writes only to "NN Test — Canary Doc" (canary\_doc\_id in the test config).
+What: the NN-canary-test files (`*__canary_test.py`, defined in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). They check that the outside programs and APIs NN relies on still behave as NN's code expects. Plain uv run pytest skips them; the rules for writing and running them are in [python\_tooling\_\_hld](../tools/python_tooling/docs/python_tooling__HLD.md) §1–2. Live on ned-box (NN PR 59): canary\_tests\_run (src/nn/canaries/canary\_tests\_run/) runs the files in its CANARY\_TEST\_FILES daily from nn-canary-tests.timer (07:00, Persistent=true). A validation raises CanaryFailed (fail) or CanaryNoAnswer (no\_answer); pytest exits 2–5 are error. Results go to \~/.local/state/nn-tests/canaries.jsonl. All four canaries below are live (NN PRs 59–61). Two differ from the table: the claude CLI flag check appends a flag that doesn't exist and expects claude's parser to reject it first, because claude --help omits flags NN uses; the mini-agent isolation probe reads a planted sentinel file (\~/.config/nn-tests/canary-sentinel.txt) with a control file in its cwd. The Google Docs canary writes only to "NN Test — Canary Doc" (canary\_doc\_id in the test config).
 
 First canaries to write:
 
@@ -161,7 +161,7 @@ Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. Th
 
 1. Prerequisites in code: --config on named\_agent\_park, passed on to --inside-helper (PR [named\_agent\_park: add --config, passed on to the park helper](https://github.com/nedsnodes/NN/pull/37)); and named\_agent\_resume\_daemon merged. Unit tests cover each (CI).
 2. Create the test Drive folder, the test scratchpad, nn-agents\_\_test.json, the \~/NN-test checkout and the trial worktree's Haiku setting on ned-box; the user or nn-leader records the IDs in working\_docs.
-3. Write the lifecycle driver as an NN tool under src/nn/, following [tool\_writing\_\_runbook](../../../docs/tool-writing__runbook.md): one entry point, JSON output, exit codes, a dry run.
+3. Write the lifecycle driver as an NN tool under src/nn/, following [tool\_writing\_\_runbook](../tools/meta_tool_writing__AA.md): one entry point, JSON output, exit codes, a dry run.
 4. Run it by hand on ned-box until it passes three times in a row; then install the timer.
 5. Write the first canaries and add them to the daily timer.
 

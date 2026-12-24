@@ -84,7 +84,7 @@ GLOSSARY_FILE = REPO_ROOT / "src/nn/PIA/glossaries/docs/NN_glossary.md"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*\[(\"])")
-INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\./|mailto:)[^)\s]*\)")
+INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)[^)\s]*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")

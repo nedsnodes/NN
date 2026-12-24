@@ -2,7 +2,7 @@ Index: [NN\_\_AA](../../../../docs/README.md) (this doc exports to docs/glossary
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../../../docs/skills-list.md) · [tools\_\_list](../../../../docs/tools-list.md)
 
-Related: [naming\_rules](../../../../docs/naming-rules.md) · [NN Agents Roster](../../../../docs/named-agents-roster.md)
+Related: [naming\_rules](../naming/naming__AA.md) · [NN Agents Roster](../../../../docs/named-agents-roster.md)
 
 ---
 
@@ -39,6 +39,6 @@ Define each defined NN term in exactly one glossary, and link if that definition
 
 ## Writing an Entry
 
-- Name the term by [naming\_rules](../../../../docs/naming-rules.md), so it is unique for grep and clear to a fresh reader.
+- Name the term by [naming\_rules](../naming/naming__AA.md), so it is unique for grep and clear to a fresh reader.
 - If a term's complete definition or rule fits in under 250 words, it may sit in the glossary. Otherwise the entry gives a correct summary of under 60 words, and ends "See \<link\>" to the page that holds the full rule.
 - List every way the term is written in its Term cell, separated by commas.

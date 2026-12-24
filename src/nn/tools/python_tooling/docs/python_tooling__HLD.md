@@ -1,14 +1,14 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Index:** [NN Home](./README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](./directory-structure.md) · [NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](./file-subtypes__glossary.md)
+**Index:** [NN Home](../../../../../docs/README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../../../docs/directory-structure.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../../../docs/file-subtypes__glossary.md)
 
 ---
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the 2-condition guard rule in** [**NN Glossary**](../src/nn/PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](./tool-writing__runbook.md).
+**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](../../meta_tool_writing__AA.md).
 
-**Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
+**Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../../../../../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 
 ## 1. Standard Commands (`nedsnodes/NN`)
 
@@ -33,7 +33,7 @@ Because `~/NN` and `~/NN-worktrees/<worktree-name>` live on **local disk** (neve
   - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]`.
   - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.
   - \[tool.ruff\]: line-length = 160. Run uv run ruff format . before every push, as a local habit. CI checks no line length and no formatting: it runs uv run ruff check . (whose line-length rule, E501, is off by default) and uv run pytest (the user, 2026-12-10: "I'm fine with 160 characters, but it seems like should simply not check for line limits at all."). Why 160: long lines keep a statement on one line, so grep and line-based edits see the whole call, and past 160 almost nothing changes (measured 2026-12-08: 12,583 lines at ruff's default of 88, 10,385 at 160, 10,262 at 320). The user, 2026-12-08: "longer line limits are superior ... make it whatever is most efficient for agents to work on."
-- **Required CI status check contract (to add in the first code PR):** Define one GitHub Actions CI workflow (e.g., `.github/workflows/ci.yml` with job `lint-and-test` running `uv run ruff check .` and `uv run pytest`) and bind its exact check name into the `nn-main-review-required` ruleset (see [github\_accounts\_and\_tokens\_\_hld](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
+- **Required CI status check contract (to add in the first code PR):** Define one GitHub Actions CI workflow (e.g., `.github/workflows/ci.yml` with job `lint-and-test` running `uv run ruff check .` and `uv run pytest`) and bind its exact check name into the `nn-main-review-required` ruleset (see [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
 
 | **Check** | **Enforcement Layer** | **Scope & Rule** |
 | --- | --- | --- |

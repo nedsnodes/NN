@@ -21,4 +21,4 @@ The skills NN needs. A skill is a named, reusable procedure an agent invokes as 
 | /pr-review-write | Meta-tool based skill that writes or updates a PR review | #aspirational |
 | /sanity-check | Simplifies, cleans up or stress-tests a design | #aspirational |
 
-Open question (#open-question): [naming\_rules](./naming-rules.md) put the object before the action in names browsed in sorted lists (ghi-write, hld-write, pr-review-write). /find-info, /find-missing-file and /sanity-check put the action first. Rename them (for example /info-find, /missing-file-find), or exempt skill names?
+Open question (#open-question): [naming\_rules](../src/nn/PIA/naming/naming__AA.md) put the object before the action in names browsed in sorted lists (ghi-write, hld-write, pr-review-write). /find-info, /find-missing-file and /sanity-check put the action first. Rename them (for example /info-find, /missing-file-find), or exempt skill names?
