@@ -146,7 +146,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         )
     owner = _unlink(raw_owner)
     if not owner:
-        raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from NN Agents Roster, or "unclaimed".')
+        raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from agents_roster, or "unclaimed".')
     state = _unlink(raw_state).removeprefix("$")
     if state not in AGENT_TASK_STATES:
         raise AgentTasksError(f'Task {task_id}: $state "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
