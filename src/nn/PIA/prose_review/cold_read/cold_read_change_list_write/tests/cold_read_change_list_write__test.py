@@ -62,13 +62,13 @@ def _cli(tmp_path, argv, *, job_runner=None, runner=None):
 
 
 def _gdocs(payload, check=None):
-    """A fake nn-gdocs that answers read with payload, and cold-read-check with check (default: never read, same revision)."""
+    """A fake nn-gdocs that answers read with payload, and cold_read_check with check (default: never read, same revision)."""
     commands = []
     check = check or {"output_state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
 
     def run(cmd, **kw):
         commands.append(cmd)
-        found = check if "cold-read-check" in cmd else payload
+        found = check if "cold_read_check" in cmd else payload
         return found if isinstance(found, subprocess.CompletedProcess) else subprocess.CompletedProcess(cmd, 0, json.dumps(found), "")
 
     run.commands = commands
@@ -530,7 +530,7 @@ def test_a_machine_without_the_records_folder_saves_none_and_says_so(tmp_path, c
         ({"output_state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
         ({"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
         ({"output_state": "error", "reasons": ["Drive is down"]}, "(error: Drive is down)"),
-        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold-read-check DOC9 --with-text exited 2: Drive is down"),
+        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold_read_check DOC9 --with_text exited 2: Drive is down"),
     ],
 )
 def test_a_record_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, records, check, why):

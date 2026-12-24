@@ -29,10 +29,10 @@ Everything each reader was given (its context pack, then its brief) is written t
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
 For --doc, once every reader has answered, the tool saves what was read as COLD_READ_RECORDS_DIR/DOC-ID.json (the last
-read only): the text with every pending suggestion applied and the header left out, as nn-gdocs cold-read-check
---with-text gives it. cold-read-check later compares the doc with it to say whether a new cold read is due. A doc it
+read only): the text with every pending suggestion applied and the header left out, as nn-gdocs cold_read_check
+--with_text gives it. cold_read_check later compares the doc with it to say whether a new cold read is due. A doc it
 calls exempt gets no record. The record names the Claude session that ran the tool, so that cold_read_linked_docs_hook
-knows whose fixes the read covers. Only a machine that has COLD_READ_RECORDS_DIR keeps records, so that no machine
+knows whose fixes the read covers; that hook later replaces the text with the doc's text after those fixes. Only a machine that has COLD_READ_RECORDS_DIR keeps records, so that no machine
 starts a partial set of its own; without the folder the tool saves none and says so under warnings.
 
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
@@ -276,7 +276,7 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
     except json.JSONDecodeError:
         data = None
     if not isinstance(data, dict) or not isinstance(data.get(needs), str):
-        # cold-read-check exits 1 or 2 when a doc is due or has no record yet, so only the output tells whether it worked.
+        # cold_read_check exits 1 or 2 when a doc is due or has no record yet, so only the output tells whether it worked.
         tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
         raise ColdReadChangeListWriteError(
             f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok"
@@ -287,12 +287,12 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
 def read_cold_read_record(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> dict | None:
     """The record's fields about the doc, taken from the revision the readers get, or None if the doc is exempt."""
     read_at = datetime.now(UTC).isoformat(timespec="seconds")
-    data = _run_nn_gdocs(["cold-read-check", args.doc, "--with-text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    data = _run_nn_gdocs(["cold_read_check", args.doc, "--with_text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     if data["output_state"] == "exempt":
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
         raise ColdReadChangeListWriteError(
-            f"nn-gdocs cold-read-check {args.doc} --with-text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); run the tool again once; if it fails the same way, report it to tools_manager"
+            f"nn-gdocs cold_read_check {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); run the tool again once; if it fails the same way, report it to tools_manager"
         )
     if data.get("revision_id") != target.revision_id:
         raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")

@@ -22,22 +22,27 @@ def record_read(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, sessio
 
 
 class Gdocs:
-    """A fake nn-gdocs: each doc's cold-read-check result, or an exception to raise."""
+    """A fake nn-gdocs: each doc's cold_read_check result, or an exception to raise."""
 
     def __init__(self, **docs):
         self.docs, self.asked = docs, []
 
     def __call__(self, cmd, **kwargs):
-        assert cmd[1:4] == ["--account", "claude", "cold-read-check"]
-        self.asked.append(cmd[4])
+        assert cmd[1:4] == ["--account", "claude", "cold_read_check"]
+        self.asked.append(" ".join(cmd[4:]))
         result = self.docs[cmd[4]]
         if isinstance(result, Exception):
             raise result
+        if isinstance(result, dict) and "--with_text" in cmd:
+            result = {"text": "Text after the fixes.", **result}
         return subprocess.CompletedProcess(cmd, 0, stdout=result if isinstance(result, str) else json.dumps(result), stderr="")
 
 
-def changed(words: int, read_at: str = READ_AT) -> Gdocs:
-    return Gdocs(DOC1={"output_state": "changed", "words_changed": words, "read_at": read_at})
+CHANGED = {"output_state": "changed", "words_changed": 31, "read_at": READ_AT}
+
+
+def saved_record(home: Path) -> dict:
+    return json.loads((home / ".local/state/nn-agents/cold_reads/DOC1.json").read_text())
 
 
 def stop(home: Path, gdocs: Gdocs, message: str = LINK, *, active: bool = False, project: str = "NN-worktrees/trial_manager") -> str | None:
@@ -83,7 +88,7 @@ def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
     )
     links = " ".join(f"[x](https://docs.google.com/document/u/0/d/{d}/edit)" for d in ("DOC1", "DOC2", "DOC3", "DOC4", "DOC1"))
     reason = stop(tmp_path, gdocs, links)
-    assert '"naming__AA" (DOC1: never cold-read), "Two" (DOC2: 31 words changed since its last cold read)' in reason
+    assert '"naming__AA" (DOC1: never cold-read), "Two" (DOC2: more than 30 words changed since its last cold read)' in reason
     assert "Three" not in reason and "Four" not in reason
     assert "isn't ready" in reason and "/cold-read" in reason and "still editing" in reason
     assert sorted(gdocs.asked) == ["DOC1", "DOC2", "DOC3", "DOC4"]
@@ -96,39 +101,36 @@ def test_not_ready_goes_through_once_and_is_checked_again_next_time(tmp_path):
     assert stop(tmp_path, gdocs)
 
 
-def test_a_read_that_a_block_called_for_covers_its_fixes(tmp_path):
-    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}))
+@pytest.mark.parametrize("active", [True, False])  # True: the reply after a block; False: read and fixed without one
+def test_the_record_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path, active):
     record_read(tmp_path)
-    assert stop(tmp_path, changed(50), active=True) is None
-    assert stop(tmp_path, changed(80)) is None
-    assert "81 words changed" in stop(tmp_path, changed(81))
+    gdocs = Gdocs(DOC1=CHANGED)
+    assert stop(tmp_path, gdocs, "Fixed.", active=active) is None
+    assert saved_record(tmp_path) == {"doc_id": "DOC1", "read_at": READ_AT, "session_id": "s1", "text": "Text after the fixes.", "fixes_included": True}
+    assert stop(tmp_path, gdocs, "Something else.") is None
+    assert gdocs.asked == ["DOC1 --with_text"]
+    assert [f.name for f in (tmp_path / ".local/state/nn-agents/cold_reads").iterdir()] == ["DOC1.json"]
 
 
-@pytest.mark.parametrize("first_reply", [LINK, "Fixed; I'll send it soon."])
-def test_an_agent_that_reads_and_fixes_before_linking_is_not_blocked(tmp_path, first_reply):
+def test_the_record_moves_on_before_the_linked_doc_is_compared(tmp_path):
     record_read(tmp_path)
-    assert stop(tmp_path, changed(50), first_reply) is None
-    assert stop(tmp_path, changed(50)) is None
-    assert stop(tmp_path, changed(81))
+    gdocs = Gdocs(DOC1=CHANGED)
+    stop(tmp_path, gdocs)
+    assert gdocs.asked == ["DOC1 --with_text", "DOC1"]
 
 
-def test_another_sessions_read_does_not_cover_later_changes(tmp_path):
+def test_another_sessions_changes_never_move_the_record_on(tmp_path):
     record_read(tmp_path, session="s2")
-    assert stop(tmp_path, changed(50))
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED))
+    assert saved_record(tmp_path)["text"] == "x"
 
 
-def test_a_new_read_starts_the_count_again(tmp_path):
-    record_read(tmp_path)
-    assert stop(tmp_path, changed(50)) is None
-    later = "2026-12-24T20:00:00+00:00"
-    record_read(tmp_path, read_at=later, session="s2")
-    assert stop(tmp_path, changed(40, later))
-
-
-def test_fixes_that_cant_be_counted_are_counted_at_the_next_stop(tmp_path):
+def test_a_record_that_cant_move_on_is_tried_again_at_the_next_stop(tmp_path):
     record_read(tmp_path)
     assert stop(tmp_path, Gdocs(DOC1=OSError("Drive is down")), "Fixed.") is None
-    assert stop(tmp_path, changed(50)) is None
+    assert "couldn't check DOC1" in errors(tmp_path) and saved_record(tmp_path)["text"] == "x"
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Done.") is None
+    assert saved_record(tmp_path)["fixes_included"] is True
 
 
 @pytest.mark.parametrize(
@@ -146,7 +148,7 @@ def test_fixes_that_cant_be_counted_are_counted_at_the_next_stop(tmp_path):
 )
 def test_a_doc_that_cant_be_checked_goes_through_and_is_logged(tmp_path, result):
     assert stop(tmp_path, Gdocs(DOC1=result)) is None
-    assert "let DOC1 through unchecked (trial_manager)" in errors(tmp_path)
+    assert "couldn't check DOC1 (trial_manager)" in errors(tmp_path)
 
 
 def test_one_unreadable_doc_doesnt_hide_another_that_is_due(tmp_path):
