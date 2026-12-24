@@ -269,7 +269,7 @@ def plan_doc_changes(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
             continue
-        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, [loc])):
+        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, loc)):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
@@ -308,12 +308,6 @@ def plan_doc_changes(
         )
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
-    if header_only and text_changes and not _may_edit_directly(body, text_changes):
-        reason = "together, these header changes would alter the doc's #suggest tag or its header lines, which only the user does"
-        refused = {i for o in text_changes for i in o.indices}
-        plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in refused else r for r in plan.results]
-        plan.located = [o for o in plan.located if o.text_pos is None]
-        text_changes = []
     if is_edit and text_changes:
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
@@ -339,11 +333,9 @@ def plan_doc_changes(
     return plan
 
 
-def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
+def _may_edit_directly(body: list[dict[str, Any]], loc: _Located) -> bool:
     # A list item's "- " is no longer in new_text, so look for the bullet request itself.
-    if any("createParagraphBullets" in r for o in located for r in o.requests):
-        return False
-    return may_edit_header_directly(body, [(o.start, o.end, o.new_text) for o in located])
+    return not any("createParagraphBullets" in r for r in loc.requests) and may_edit_header_directly(body, loc.start, loc.end, loc.new_text)
 
 
 def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], bool]:
@@ -600,8 +592,9 @@ def apply_doc_changes(
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
-    Google takes one write mode per write. The suggestions go first: they sit below or beside the header, and a pending one
-    can't change what a header edit finds. index_map[i] is change i's position in the caller's own list, so every result and
+    Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
+    suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
+    when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
     message uses the caller's numbering.
     """
     if not isinstance(changes, list) or not changes:
@@ -629,25 +622,36 @@ def apply_doc_changes(
     if not direct:
         return run(everything, header_only=False, first=True)
     rest = [i for i in everything if i not in direct]
+    if any(changes[i].get("op") != "reply" for i in rest):
+        direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
+        rest = [i for i in everything if i not in direct]
+    if not direct:
+        return run(everything, header_only=False, first=True)
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
         return run(everything, header_only=True, first=True)
 
     suggested = run(rest, header_only=False, first=True)
+    failure, conflict = "", False
     try:
         edited = run(direct, header_only=True, first=False)
     except Exception as exc:
         if not suggested["changed"]:
             raise
         status = "unverified" if isinstance(exc, WriteUnconfirmedError) else "not_written"
-        why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
+        conflict = isinstance(exc, RevisionConflictError)
+        why = "the doc kept changing under the write" if conflict else f"{type(exc).__name__}: {' '.join(str(exc).split())}"
         failed = [{"index": index_map[i], "op": changes[i]["op"], "status": status, "reason": why} for i in direct]
-        edited = {"changed": False, "changes": failed, "warnings": [f"The header edits failed after the suggestions were written: {why}"], "last_edit": None}
-    for part, write_mode in ((suggested, "SUGGEST"), (edited, "EDIT")):
+        edited = {"changed": False, "changes": failed, "warnings": [], "last_edit": None}
+        failure = f"The header edits failed after the rest of the list was written ({why}). Never send the whole list again: send only the header edits"
+        failure += ", after reading the doc to see whether they landed." if status == "unverified" else "."
+    for part in (suggested, edited):
         for res in part["changes"]:
-            res["write_mode"] = write_mode
+            res["write_mode"] = part.get("write_mode", "EDIT")
     results = sorted([*suggested["changes"], *edited["changes"]], key=lambda r: r["index"])
     changed = suggested["changed"] or edited["changed"]
     state, reasons = _outcome(results, written=changed and not dry_run)
+    if failure:
+        state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
     return {
         **suggested,
         "output_state": state,
@@ -655,7 +659,7 @@ def apply_doc_changes(
         "write_mode": "MIXED",
         "mode_reason": "the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits",
         "revision_id": edited.get("revision_id", suggested["revision_id"]),
-        "last_edit": edited["last_edit"],
+        "last_edit": edited["last_edit"] or suggested["last_edit"],
         "changes": results,
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],

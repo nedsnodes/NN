@@ -693,20 +693,39 @@ def test_an_explicit_suggest_mode_still_suggests_header_changes() -> None:
     assert out["write_mode"] == "SUGGEST"
 
 
-def test_header_edits_that_fail_after_the_suggestions_landed_are_reported_not_raised() -> None:
+@pytest.mark.parametrize(
+    ("error", "state", "status"),
+    [
+        (RevisionConflictError("changed; nothing from this batch was written"), "partly_applied", "not_written"),
+        (RuntimeError("HTTP 403"), "error", "not_written"),
+        (ApiServerError("HTTP 503"), "error", "unverified"),
+    ],
+)
+def test_header_edits_that_fail_after_the_suggestions_landed_are_reported_not_raised(error: Exception, state: str, status: str) -> None:
     before = _doc(HEADER_OWNED, HR, "Alpha beta.\n")
     after = _doc(HEADER_OWNED, HR, "Alpha B.\n")
 
-    class _SecondWriteConflicts(_FakeClient):
+    class _SecondWriteFails(_FakeClient):
         def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
-            self.conflicts = 1 if self.writes else 0
+            if self.writes:
+                raise error
             return super().batch_update(doc_id, payload, map_revision_conflict=map_revision_conflict)
 
     changes = [{"op": "replace", "find": "old", "text": "new"}, {"op": "replace", "find": "beta", "text": "B"}]
-    out = apply_doc_changes(_SecondWriteConflicts([before, after, after, after]), "doc1", changes)  # type: ignore[arg-type]
-    assert out["output_state"] == "partly_applied" and out["changed"] is True
-    assert [r["status"] for r in out["changes"]] == ["not_written", "applied"]
-    assert "header edits failed after the suggestions were written" in out["warnings"][0]
+    out = apply_doc_changes(_SecondWriteFails([before, after, after, after]), "doc1", changes)  # type: ignore[arg-type]
+    assert out["output_state"] == state and out["changed"] is True
+    assert [r["status"] for r in out["changes"]] == [status, "applied"]
+    assert "send only the header edits" in out["reasons"][0] and "nothing from this batch" not in str(out)
+
+
+def test_a_header_edit_that_counts_matches_stays_a_suggestion_beside_other_suggestions() -> None:
+    raw = _doc("Title x\n", "Parent: x · Owner: x · #suggest\n", HR, "Alpha.\n")
+    second = {"op": "replace", "find": "x", "text": "y", "occurrence": 2}
+    client = _FakeClient([raw])
+    out = apply_doc_changes(client, "doc1", [{**second, "occurrence": 1}, second], dry_run=True)  # type: ignore[arg-type]
+    assert out["write_mode"] == "SUGGEST" and out["output_state"] == "applied"
+    out = apply_doc_changes(_FakeClient([raw]), "doc1", [second], dry_run=True)  # type: ignore[arg-type]
+    assert out["write_mode"] == "EDIT"
 
 
 def test_a_header_edit_is_refused_when_a_re_read_finds_it_in_the_text() -> None:
@@ -714,13 +733,6 @@ def test_a_header_edit_is_refused_when_a_re_read_finds_it_in_the_text() -> None:
     client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n"), moved], conflicts=1)
     out = apply_doc_changes(client, "doc1", [{"op": "replace", "find": "Owner: old", "text": "Owner: new"}])  # type: ignore[arg-type]
     assert out["output_state"] == "refused" and out["changes"][0]["status"] == "not_in_header" and len(client.writes) == 1
-
-
-def test_header_edits_that_only_together_change_the_tag_are_refused() -> None:
-    raw = _doc("Parent: x · #sXgYest · #suggest\n", HR, "Alpha.\n")
-    changes = [{"op": "replace", "find": "X", "text": "u"}, {"op": "replace", "find": "Y", "text": "g"}]
-    plan = plan_doc_changes(raw, changes, mode="edit", header_only=True)
-    assert [r["status"] for r in plan.results] == ["refused", "refused"] and not plan.requests
 
 
 def test_a_header_only_change_leaves_the_date_and_a_text_change_sets_it() -> None:

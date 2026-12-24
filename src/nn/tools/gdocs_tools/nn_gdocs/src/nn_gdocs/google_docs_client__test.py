@@ -3387,6 +3387,18 @@ def test_accept_on_an_edit_doc_stamps_the_date_only_when_the_text_changes(monkey
     assert res.last_edit is not None and res.last_edit.action == "skipped_header_only" and len(sent[-1]["requests"]) == 1
 
 
+def test_accepting_text_in_another_tab_leaves_the_first_tabs_date() -> None:
+    raw = _suggest_doc(body_id="suggest.first")
+    raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][-1]["textRun"]["content"] = "#draftxx · #last-edit: 2026-12-01\n"
+    raw["tabs"].append(
+        {"tabProperties": {"tabId": "t.1"}, "documentTab": _suggest_doc(header_id="suggest.x", body_id="suggest.other")["tabs"][0]["documentTab"]}
+    )
+    raw["suggestions"].append(_thread("suggest.other", "Agent Beta"))
+    sent: list[dict[str, Any]] = []
+    res = _recording_client(raw, sent).accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.other"], is_agent=lambda _a: True)
+    assert res.last_edit is not None and res.last_edit.action == "skipped_header_only" and len(sent[0]["requests"]) == 1
+
+
 def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> None:
     sent: list[dict[str, Any]] = []
     client = _recording_client(_build_header_doc("Parent: NN__AA · Owner: alice · #suggest\n"), sent)

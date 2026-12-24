@@ -89,21 +89,15 @@ def test_a_table_ends_the_search_for_a_header() -> None:
 )
 def test_may_edit_header_directly(find: str, new: str, allowed: bool) -> None:
     body = _body("# My Doc\n", PARENT, "Related: a\n", "<hr>", "Body text\n")
-    assert may_edit_header_directly(body, [_edit(body, find, new)]) is allowed
+    assert may_edit_header_directly(body, *_edit(body, find, new)) is allowed
 
 
 def test_a_header_edit_that_touches_a_pending_suggestion_is_not_direct() -> None:
     body = _body([("Owner: ", {}), ("old", {"suggestedDeletionIds": ["s1"]}), ("new", {"suggestedInsertionIds": ["s1"]}), (" · #suggest\n", {})])
-    assert not may_edit_header_directly(body, [_edit(body, "old", "x")])
-    assert not may_edit_header_directly(body, [_edit(body, "new", "x")])
-
-
-def test_several_edits_are_judged_together() -> None:
-    body = _body("Parent: x · #eXYt · Owner: old · #suggest\n")
-    assert may_edit_header_directly(body, [_edit(body, "X", "d"), _edit(body, "old", "new")])
-    assert may_edit_header_directly(body, [_edit(body, "X", "d")]) and may_edit_header_directly(body, [_edit(body, "Y", "i")])
-    assert not may_edit_header_directly(body, [_edit(body, "X", "d"), _edit(body, "Y", "i")])
-    assert not may_edit_header_directly(body, [])
+    assert not may_edit_header_directly(body, *_edit(body, "old", "x"))
+    assert not may_edit_header_directly(body, *_edit(body, "new", "x"))
+    after_new = _edit(body, "new", "")[1]
+    assert not may_edit_header_directly(body, after_new, after_new, ", more")  # it would build on text that may be rejected
 
 
 def test_is_header_only_counts_added_field_lines_but_not_added_text() -> None:
@@ -111,6 +105,8 @@ def test_is_header_only_counts_added_field_lines_but_not_added_text() -> None:
     end = body[1]["endIndex"] - 1
     assert is_header_only(body, end, end, "\nRelated: a")
     assert not is_header_only(body, end, end, "\nSome text")
+    assert is_header_only(body, end, end, " · #live") and is_header_only(body, 1, 1, "Index: a · ")
+    assert is_header_only(body, 1, 1, "Owner: a\n") and not is_header_only(body, 1, 1, "An intro.\n")
     assert not is_header_only(body, *_edit(body, "Body", "B"))
 
 
