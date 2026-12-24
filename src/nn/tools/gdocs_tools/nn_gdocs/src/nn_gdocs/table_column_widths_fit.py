@@ -52,8 +52,20 @@ _OTHER_CHAR_WIDTH = 611
 class Word:
     """Text that stays on one line, and the space after it, which may hang past the line's end."""
 
-    width_pt: float
+    char_widths_pt: tuple[float, ...]
     space_pt: float
+    width_pt: float
+
+    def split(self, room_pt: float) -> tuple[int, float]:
+        """Fill lines this wide with whole characters; return the line breaks needed and the last line's width."""
+        breaks = 0
+        used = 0.0
+        for width in self.char_widths_pt:
+            if used and used + width > room_pt:
+                breaks += 1
+                used = 0.0
+            used += width
+        return breaks, used
 
 
 @dataclass(frozen=True)
@@ -81,10 +93,9 @@ class CellText:
                     used = 0.0
                 width = word.width_pt
                 if width > room:
-                    extra_lines = int(width // room)
-                    lines += extra_lines
-                    splits += extra_lines
-                    width -= extra_lines * room
+                    breaks, width = word.split(room)
+                    lines += breaks
+                    splits += breaks
                 used += width + word.space_pt
         return max(lines, 1), splits
 
@@ -104,36 +115,44 @@ def _char_width(char: str, *, bold: bool, mono: bool) -> int:
     return table[index] if 0 <= index < len(table) else _OTHER_CHAR_WIDTH
 
 
-def _measure_text(text: str, style: dict[str, Any]) -> float:
+def _measure_chars(text: str, style: dict[str, Any]) -> list[float]:
     family = str((style.get("weightedFontFamily") or {}).get("fontFamily", ""))
     size = float((style.get("fontSize") or {}).get("magnitude", _DEFAULT_FONT_SIZE_PT))
     bold = bool(style.get("bold"))
     mono = any(name in family for name in ("Mono", "Courier", "Consolas"))
-    return sum(_char_width(char, bold=bold, mono=mono) for char in text) * size / 1000
+    return [_char_width(char, bold=bold, mono=mono) * size / 1000 for char in text]
 
 
 def _split_words(runs: list[tuple[str, dict[str, Any]]]) -> tuple[Word, ...]:
     """Measure the words in styled runs; a word may cross runs. Docs breaks lines at spaces only, not after hyphens."""
     words: list[Word] = []
-    width = space = 0.0
+    chars: list[float] = []
+    space = 0.0
     for text, style in runs:
         for part in re.findall(r"\s+|\S+", text):
+            widths = _measure_chars(part, style)
             if part.isspace():
-                space += _measure_text(part, style)
+                space += sum(widths)
                 continue
             if space:
-                words.append(Word(width, space))
-                width = space = 0.0
-            width += _measure_text(part, style)
-    if width or space:
-        words.append(Word(width, space))
+                words.append(Word(tuple(chars), space, sum(chars)))
+                chars, space = [], 0.0
+            chars.extend(widths)
+    if chars or space:
+        words.append(Word(tuple(chars), space, sum(chars)))
     return tuple(words)
+
+
+def _padding_pt(cell_style: dict[str, Any], side: str) -> float:
+    """A cell's padding on one side; the API leaves out a magnitude of 0."""
+    padding = cell_style.get(side)
+    return _DEFAULT_CELL_PADDING_PT if padding is None else float(padding.get("magnitude", 0.0))
 
 
 def measure_cell(cell: dict[str, Any], normal_text_style: dict[str, Any]) -> CellText:
     """Measure a raw Docs API table cell; normal_text_style is the tab's NORMAL_TEXT text style."""
     cell_style = cell.get("tableCellStyle") or {}
-    padding = sum(float((cell_style.get(side) or {}).get("magnitude", _DEFAULT_CELL_PADDING_PT)) for side in ("paddingLeft", "paddingRight"))
+    padding = _padding_pt(cell_style, "paddingLeft") + _padding_pt(cell_style, "paddingRight")
     paragraphs: list[tuple[float, tuple[Word, ...]]] = []
     for element in cell.get("content", []):
         paragraph = element.get("paragraph")

@@ -61,6 +61,16 @@ def test_counts_lines_and_split_words() -> None:
     assert _cell("aaaa", "aaaa").count_lines(200) == (2, 0)
     assert _cell("aaaa\vaaaa").count_lines(200) == (2, 0)
     assert _cell("a" * 10).count_lines(10 + 4.5 * a) == (3, 2)
+    # A line holds whole letters: 5 + 5 + 1, though 11 letters are narrower than two lines of 5.9.
+    assert _cell("a" * 11).count_lines(10 + 5.9 * a) == (3, 2)
+
+
+def test_cell_padding_is_5_points_unless_set_and_0_when_the_api_omits_the_number() -> None:
+    def padding(style: dict[str, Any]) -> float:
+        return measure_cell({"content": [], "tableCellStyle": style}, ARIAL_11).padding_pt
+
+    assert padding({}) == 10
+    assert padding({"paddingLeft": {"unit": "PT"}, "paddingRight": {"magnitude": 7, "unit": "PT"}}) == 7
 
 
 def test_a_word_may_cross_runs() -> None:
