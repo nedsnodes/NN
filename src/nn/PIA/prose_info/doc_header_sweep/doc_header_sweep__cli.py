@@ -1,0 +1,98 @@
+"""The command line of doc_header_sweep: the report by default, the writes with --apply."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
+    HEADER_FIELDS,
+    SETTLED_OWNERS_PATH,
+    TOOL_NAME,
+    GdocsRunner,
+    load_doc_header_sweep_config,
+    sweep_doc_headers,
+    wait_out_quota,
+)
+from nn.PIA.prose_info.doc_header_sweep.doc_header_write import MAX_DOCS_WRITTEN, WRITABLE_FIELDS, write_doc_headers
+from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH
+from nn.PIA.prose_info.docs_export.docs_export import make_subprocess_runner, resolve_nn_gdocs_bin
+
+DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+DEFAULT_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "doc_header_sweep" / "header_records.json"
+PROBLEMS_RECIPIENT = "prose_info_manager"
+
+
+def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=TOOL_NAME,
+        description="List every NN Google Doc header field that differs from what the doc's place in the tree says. Changes nothing without --apply. "
+        "Exit 0 if no header differs, 1 if some do, 2 if it could not tell. "
+        f"With --apply, write the fields given by --field ({' or '.join(WRITABLE_FIELDS)}) where the right value is certain, in at most {MAX_DOCS_WRITTEN} "
+        "docs per run. Then exit 0 if every write landed or none was needed (docs over the limit are listed in left_over), 1 if some were refused, "
+        "2 if it could not finish.",
+        allow_abbrev=False,
+    )
+    choices = tuple(dict.fromkeys((*HEADER_FIELDS, *WRITABLE_FIELDS)))
+    parser.add_argument("--field", action="append", choices=choices, help="Only this field (repeatable; the report's default is all; --apply needs it).")
+    parser.add_argument("--apply", action="store_true", help="Write the fields given by --field.")
+    parser.add_argument("--dry_run", action="store_true", help="With --apply: list what would be written, and write nothing.")
+    parser.add_argument("--post_problems", action="store_true", help=f"With --apply: message {PROBLEMS_RECIPIENT} when the run could not finish.")
+    parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="With --apply: the JSON file that remembers each doc's text.")
+    parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
+    parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
+    parser.add_argument("--settled_owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
+    parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
+    return parser
+
+
+def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    given = args.field or []
+    if args.apply and (not given or not set(given) <= set(WRITABLE_FIELDS)):
+        parser.error(f"--apply writes only the fields named with --field, and only these: {', '.join(WRITABLE_FIELDS)}")
+    if not args.apply and "last_edit" in given:
+        parser.error("the report can't show last_edit, which is judged against the last --apply run: use --apply --dry_run --field last_edit")
+    if not args.apply and (args.dry_run or args.post_problems):
+        parser.error("--dry_run and --post_problems go with --apply; the report never writes")
+
+
+def run_doc_header_sweep_cli(
+    argv: list[str] | None = None,
+    runner: GdocsRunner | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> int:
+    parser = build_doc_header_sweep_parser()
+    args = parser.parse_args(argv)
+    check_arguments(parser, args)
+    try:
+        config = load_doc_header_sweep_config(args.agents_config, args.export_config, args.settled_owners)
+        run = wait_out_quota(runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account), sleep)
+        if args.apply:
+            fields = tuple(name for name in WRITABLE_FIELDS if name in args.field)
+            output = write_doc_headers(run, config, fields, args.state, dry_run=args.dry_run)
+        else:
+            fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
+            output = sweep_doc_headers(run, config, fields)
+    except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
+    if args.post_problems and output["reasons"]:
+        text = f"{TOOL_NAME}: the timer run could not finish.\n" + "\n".join(output["reasons"])
+        outcome = run_send_named_agent_message(TOOL_NAME, PROBLEMS_RECIPIENT, text, run_message)
+        if not outcome.reached:
+            output["reasons"].append(f"couldn't tell {PROBLEMS_RECIPIENT}: {outcome.problem}")
+    for reason in output["reasons"]:
+        print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
+    print(json.dumps(output, indent=1, ensure_ascii=False))
+    return {"clean": 0, "done": 0, "differences_found": 1, "refused": 1, "error": 2}[output["output_state"]]
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.PIA.prose_info.doc_header_sweep\n")
+    sys.exit(2)

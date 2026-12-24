@@ -2,15 +2,16 @@ import json
 
 import pytest
 
-from nn.PIA.prose_info.doc_header_sweep import doc_header_sweep
+from nn.PIA.prose_info.doc_header_sweep import doc_header_sweep__cli
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     GOOGLE_DOC_MIME_TYPE,
     PARALLEL_READS,
     QUOTA_WAITS_S,
     SETTLED_OWNERS_PATH,
     parse_doc_header,
-    run_doc_header_sweep_cli,
+    split_doc_header,
 )
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep__cli import run_doc_header_sweep_cli
 from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
 
 ROSTER = """| **Agent Name** | **Area** | **Live?** |
@@ -322,8 +323,8 @@ def test_quota_that_stays_used_up_exits_2_and_keeps_the_rest(drive, sweep):
 
 def test_runs_as_the_export_configs_account(drive, sweep, monkeypatch):
     accounts = []
-    monkeypatch.setattr(doc_header_sweep, "resolve_nn_gdocs_bin", lambda explicit: "nn-gdocs")
-    monkeypatch.setattr(doc_header_sweep, "make_subprocess_runner", lambda binary, account: accounts.append(account) or drive)
+    monkeypatch.setattr(doc_header_sweep__cli, "resolve_nn_gdocs_bin", lambda explicit: "nn-gdocs")
+    monkeypatch.setattr(doc_header_sweep__cli, "make_subprocess_runner", lambda binary, account: accounts.append(account) or drive)
     assert sweep(runner=None)[0] == 0 and accounts == ["codex"]
 
 
@@ -352,3 +353,16 @@ def test_unknown_field_is_a_usage_error(drive):
     with pytest.raises(SystemExit) as stopped:
         run_doc_header_sweep_cli(["--field", "colour"], drive)
     assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("markdown", "text"),
+    [
+        ("Parent: x\n\nRelated: y\n\n---\n\nBody **one**\n", "Body one"),
+        ("Parent: x · #edit\nOwner: y\n\nBody\n\nOwner: quoted\n", "Body\nOwner: quoted"),
+        ("# Title\n\nParent: x\n\nBody\n", "# Title\nBody"),
+        ("Body only\n", "Body only"),
+    ],
+)
+def test_text_below_the_header(markdown, text):
+    assert split_doc_header(markdown)[1] == text

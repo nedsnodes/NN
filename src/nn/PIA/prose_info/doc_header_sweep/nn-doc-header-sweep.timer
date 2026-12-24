@@ -1,0 +1,10 @@
+[Unit]
+Description=Late each evening, bring NN doc headers up to date
+
+[Timer]
+# Drive's modified time says which day an edit was made, so run before that day ends: a later comment would move it to the next day.
+OnCalendar=*-*-* 23:30:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
