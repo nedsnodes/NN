@@ -1,6 +1,6 @@
 Index: [NN\_home](../../../docs/README.md) · (this doc exports to docs/test-systems\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [python\_tooling\_\_hld](../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../tools/meta_tool_writing__AA.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
+Related: [python\_tooling\_\_hld](../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../tools/tool_and_meta_tool_writing__AA.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
 
 ---
 
@@ -161,7 +161,7 @@ Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. Th
 
 1. Prerequisites in code: --config on named\_agent\_park, passed on to --inside-helper (PR [named\_agent\_park: add --config, passed on to the park helper](https://github.com/nedsnodes/NN/pull/37)); and named\_agent\_resume\_daemon merged. Unit tests cover each (CI).
 2. Create the test Drive folder, the test scratchpad, nn-agents\_\_test.json, the \~/NN-test checkout and the trial worktree's Haiku setting on ned-box; the user or nn-leader records the IDs in working\_docs.
-3. Write the lifecycle driver as an NN tool under src/nn/, following [tool\_writing\_\_runbook](../tools/meta_tool_writing__AA.md): one entry point, JSON output, exit codes, a dry run.
+3. Write the lifecycle driver as an NN tool under src/nn/, following [tool\_writing\_\_runbook](../tools/tool_and_meta_tool_writing__AA.md): one entry point, JSON output, exit codes, a dry run.
 4. Run it by hand on ned-box until it passes three times in a row; then install the timer.
 5. Write the first canaries and add them to the daily timer.
 

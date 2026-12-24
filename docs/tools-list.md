@@ -4,7 +4,7 @@ Related: [skills\_\_list](./skills-list.md) · [meta\_tools\_\_HLD](../src/nn/to
 
 ---
 
-The programs NN has or needs. Each named program is a tool (defined in NN\_glossary) and is listed here; how to write one is in [meta\_tool\_writing\_\_AA](../src/nn/tools/meta_tool_writing__AA.md). Standard external tools (git, gh, uv, ruff, pytest) are documented in [python\_tooling\_\_HLD](../src/nn/tools/python_tooling/docs/python_tooling__HLD.md) and are not repeated here.
+The programs NN has or needs. Each named program is a tool (defined in NN\_glossary) and is listed here; how to write one is in [meta\_tool\_writing\_\_AA](../src/nn/tools/tool_and_meta_tool_writing__AA.md). Standard external tools (git, gh, uv, ruff, pytest) are documented in [python\_tooling\_\_HLD](../src/nn/tools/python_tooling/docs/python_tooling__HLD.md) and are not repeated here.
 
 | **Tool** | **What it does** | **Status** | **Owner** |
 | --- | --- | --- | --- |

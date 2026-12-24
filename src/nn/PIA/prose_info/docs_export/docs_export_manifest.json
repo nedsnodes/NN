@@ -190,9 +190,6 @@
         "suggest.zb2yza4n5oh2"
       ]
     },
-    "src/nn/tools/meta_tool_writing__AA.md": {
-      "applied_suggestion_ids": []
-    },
     "src/nn/tools/meta_tools/docs/meta_tool_plans__HLD.md": {
       "applied_suggestion_ids": []
     },
@@ -212,6 +209,9 @@
         "suggest.srr4te5f337g",
         "suggest.x5xb1kzdvwef"
       ]
+    },
+    "src/nn/tools/tool_and_meta_tool_writing__AA.md": {
+      "applied_suggestion_ids": []
     },
     "src/nn/user_experience/docs/user_tasks__runbook.md": {
       "applied_suggestion_ids": []

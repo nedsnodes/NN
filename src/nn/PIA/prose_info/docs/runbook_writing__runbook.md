@@ -1,6 +1,6 @@
 Parent: [documentation\_\_AA](../documentation__AA.md) (this doc exports to docs/runbook-writing\_\_runbook.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
 
-Related: [meta\_tool\_writing\_\_AA](../../../tools/meta_tool_writing__AA.md) · [naming\_\_AA](../../naming/naming__AA.md)
+Related: [meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming/naming__AA.md)
 
 ---
 

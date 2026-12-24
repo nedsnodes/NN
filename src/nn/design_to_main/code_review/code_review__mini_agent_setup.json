@@ -4,7 +4,7 @@
   "files": [
     "AGENTS.md",
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md",
-    "src/nn/tools/meta_tool_writing__AA.md",
+    "src/nn/tools/tool_and_meta_tool_writing__AA.md",
     "src/nn/PIA/naming/naming__AA.md",
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md"
   ],

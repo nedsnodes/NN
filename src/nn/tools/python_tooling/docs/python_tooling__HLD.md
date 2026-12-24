@@ -6,7 +6,7 @@
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](../../meta_tool_writing__AA.md).
+**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](../../tool_and_meta_tool_writing__AA.md).
 
 **Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../../../../../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 

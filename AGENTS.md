@@ -22,4 +22,4 @@
 | Cold-read a doc or opening brief | [NN Prose Review\_\_runbook](docs/prose-review__runbook.md) |
 | Review a code PR | [NN Code Review\_\_runbook](src/nn/design_to_main/code_review/docs/code_review__runbook.md) |
 | Design a meta-tool node or resolve an edge case | [NN Goals](docs/goals.md), [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) |
-| Write or change a tool, meta-tool or script | [NN Tool Writing\_\_runbook](src/nn/tools/meta_tool_writing__AA.md) |
+| Write or change a tool, meta-tool or script | [NN Tool Writing\_\_runbook](src/nn/tools/tool_and_meta_tool_writing__AA.md) |
