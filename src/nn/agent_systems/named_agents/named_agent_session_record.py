@@ -41,7 +41,7 @@ class SessionPlan:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
         arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
         arguments += ["--crashed-transcript", str(self.crashed_transcript)] if self.crashed_transcript else []
-        return arguments + (["--previous-transcript", str(self.previous_transcript)] if self.previous_transcript else [])
+        return arguments + (["--previous_transcript", str(self.previous_transcript)] if self.previous_transcript else [])
 
 
 def find_session_transcript(session_id: str, claude_projects_folder: Path) -> Path | None:

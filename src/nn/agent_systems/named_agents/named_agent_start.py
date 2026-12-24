@@ -118,7 +118,7 @@ class NamedAgentStartPaths:
         return self.state_folder / f"{name}-session.json"
 
     def previous_dialog(self, name: str) -> Path:
-        return self.state_folder / f"{name}-previous-dialog.md"
+        return self.state_folder / f"{name}_previous_dialog.md"
 
 
 class NamedAgentStartError(Exception):
@@ -405,7 +405,7 @@ def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
     which.add_argument("--session-id")
     which.add_argument("--resume")
     parser.add_argument("--crashed-transcript", type=Path)
-    parser.add_argument("--previous-transcript", type=Path)
+    parser.add_argument("--previous_transcript", type=Path)
     return parser
 
 

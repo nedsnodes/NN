@@ -579,9 +579,9 @@ def test_a_hand_off_passes_the_ended_sessions_transcript_to_the_new_one(paths, m
     start = next(call for call in world.calls if call[:2] == ["tmux", "new-session"])
     assert code == 0
     if source == "neither":
-        assert "--previous-transcript" not in start and any("can't check trial's handoff doc" in line for line in lines)
+        assert "--previous_transcript" not in start and any("can't check trial's handoff doc" in line for line in lines)
     else:
-        assert start[-2:] == ["--previous-transcript", str(transcript)]
+        assert start[-2:] == ["--previous_transcript", str(transcript)]
 
 
 def test_a_restart_after_a_park_passes_no_transcript(paths) -> None:
@@ -593,4 +593,4 @@ def test_a_restart_after_a_park_passes_no_transcript(paths) -> None:
     transcript.write_text("{}")
     world = FakeWorld(scratchpad=SCRATCHPAD)
     code, _ = _helper(paths, world, hand_off=False)
-    assert code == 0 and "--previous-transcript" not in next(call for call in world.calls if call[:2] == ["tmux", "new-session"])
+    assert code == 0 and "--previous_transcript" not in next(call for call in world.calls if call[:2] == ["tmux", "new-session"])

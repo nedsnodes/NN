@@ -113,9 +113,9 @@ def test_only_queued_messages_the_session_never_read_come_last(read, tmp_path):
 
 def test_a_queued_message_the_user_took_back_is_not_shown_as_unread(read):
     pop_all = {"type": "queue-operation", "operation": "popAll", "content": "delete the branch"}
-    dialog = read(enqueue("delete the branch"), pop_all, enqueue("keep the branch"), user("keep the branch"), enqueue("thanks"))
+    dialog = read(enqueue("delete the branch"), enqueue(PEER_TEXT), pop_all, enqueue("keep the branch"), user("keep the branch"), enqueue("thanks"))
     assert said(dialog) == [("USER", "keep the branch")]
-    assert [turn.text for turn in dialog.unread] == ["thanks"]
+    assert [turn.text for turn in dialog.unread] == ["Please review.", "thanks"]
 
 
 def test_an_earlier_message_with_the_same_words_does_not_hide_an_unread_one(read):
@@ -134,7 +134,7 @@ def test_what_the_user_pasted_stays_theirs(read, pasted):
 
 
 def test_the_prompt_names_a_private_file_that_replaces_the_last_one(tmp_path):
-    transcript, dialog_file = tmp_path / "old.jsonl", tmp_path / "state" / "trial-previous-dialog.md"
+    transcript, dialog_file = tmp_path / "old.jsonl", tmp_path / "state" / "trial_previous_dialog.md"
     transcript.write_text(json.dumps(user("Keep the name.")) + "\n{cut off", encoding="utf-8")
     dialog_file.parent.mkdir()
     dialog_file.write_text("older")

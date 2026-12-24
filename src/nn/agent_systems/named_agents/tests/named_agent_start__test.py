@@ -731,7 +731,7 @@ def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):
     [
         (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start restarted it"),
         (["--session-id", CRASHED_ID, "--crashed-transcript", "/t/old.jsonl"], f"--session-id={CRASHED_ID}", "/t/old.jsonl"),
-        (["--session-id", CRASHED_ID, "--previous-transcript", "gone.jsonl"], f"--session-id={CRASHED_ID}", "Search its transcript, gone.jsonl"),
+        (["--session-id", CRASHED_ID, "--previous_transcript", "gone.jsonl"], f"--session-id={CRASHED_ID}", "Search its transcript, gone.jsonl"),
         (["--session-id", CRASHED_ID], f"--session-id={CRASHED_ID}", "Start up as nn-trial."),
     ],
 )

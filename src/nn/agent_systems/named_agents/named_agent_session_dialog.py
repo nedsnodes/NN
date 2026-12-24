@@ -1,7 +1,7 @@
 """The dialog of a named agent's previous session, for its next session to check the handoff doc against.
 
 At a hand-off, named_agent_park passes the ended session's transcript to named_agent_start, which writes the dialog to
-~/.local/state/nn-agents/NAME-previous-dialog.md and puts the previous_dialog prompt file into the new session's first
+~/.local/state/nn-agents/NAME_previous_dialog.md and puts the previous_dialog prompt file into the new session's first
 prompt. A program writes the dialog, so the retiring agent doesn't choose what its successor sees.
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
@@ -107,8 +107,8 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     add_agent_turns(dialog, content, timestamp, peer_names)
                 continue
             if kind == "queue-operation":
-                if record.get("operation") == "popAll":  # the user took every queued message back into the input box
-                    dialog.unread.clear()
+                if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
+                    dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
                 turn = read_incoming_turn(join_text(record.get("content")), timestamp, launch_provenance) if record.get("operation") == "enqueue" else None
                 dialog.unread += [turn] if turn else []
                 continue
@@ -159,7 +159,8 @@ def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
     parts = [
         f"The dialog of session {transcript.stem}, written by a program from {transcript}.\n"
         f"Left out: tool calls and results, thinking, task notifications, and what {dialog.subagent_calls} subagent and workflow calls were asked and reported. "
-        "AGENT TO shows a message the agent tried to send; the transcript says whether it was refused."
+        "AGENT TO shows a message the agent tried to send; the transcript says whether it was refused. "
+        "The user's answers to the question tool, and their reasons for rejecting a tool call, are only in the transcript."
         + (f" {dialog.unreadable_lines} transcript lines could not be read." if dialog.unreadable_lines else "")
         + "\n"
     ]
