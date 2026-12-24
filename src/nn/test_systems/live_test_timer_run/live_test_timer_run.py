@@ -117,7 +117,7 @@ def find_live_test_due_reason(suite: LiveTestSuite, record: dict, main_sha: str,
     attempted = record.get("last_attempted_sha")
     if attempted == main_sha:
         return ""
-    changed = git(paths, run, "diff", "--name-only", f"{attempted}..{main_sha}").splitlines()
+    changed = git(paths, run, "diff", "--name-only", "--no-renames", f"{attempted}..{main_sha}").splitlines()
     code = [path for path in changed if not path.endswith(".md") or path.endswith("__prompt.md")]
     touched = sorted({path for path in code if path.startswith(suite.watched_paths)})
     return f"main changed {', '.join(touched[:5])}" if touched else ""
