@@ -2,12 +2,13 @@
 
 Plain code, no model. Read-only: it changes no doc. For each doc it lists each header field that differs from
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
-"NN Test" docs, and docs whose export docs_export never overwrites (the manifesto).
+"NN Test" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
     A handoff belongs to its agent, and an agent's instructions to nn-leader. In a folder of no system, any live agent.
+    A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
   - tag spelling: snake_case (#last_edit, not #last-edit).
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
@@ -20,7 +21,7 @@ Each difference has a kind:
 Run via:
     uv run python -m nn.PIA.prose_info.doc_header_sweep [--field FIELD ...]
 
-IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id) and ~/.config/nedsnodes/docs-export.json.
+IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 _TOOL_NAME = "doc_header_sweep"
 DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep__settled_owners.json")
 DOC_ACCOUNT = "claude"
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 # Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
@@ -110,6 +112,15 @@ class DocHeader:
     hyphen_tags: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class DocHeaderSweepConfig:
+    folder_id: str
+    roster_id: str
+    scratchpad_id: str
+    export: ExportConfig
+    settled_owners: dict[str, str]  # doc name -> owner
+
+
 @dataclass
 class DocTree:
     """What the Drive folder, the roster and the export map say, against which each header is compared."""
@@ -118,6 +129,7 @@ class DocTree:
     live_agents: frozenset[str]
     roster_id: str
     export_paths: dict[str, str]
+    settled_owners: dict[str, str]
     main_pages: dict[str, Doc] = field(init=False)  # folder -> its __AA page
     unclear_folders: dict[str, list[str]] = field(init=False)  # folder -> its __AA pages, when none is the main one
 
@@ -160,6 +172,8 @@ class DocTree:
 
     def find_expected_owner(self, doc: Doc) -> str:
         """ "" when no live agent is named after a folder the doc is in."""
+        if doc.name in self.settled_owners:
+            return self.settled_owners[doc.name]
         agent = self.agent_of_doc(doc)
         if agent:
             return agent if doc.subtype == "handoff" else LEADER
@@ -226,10 +240,10 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
     below_expected = current is not None and (not expected.folder or f"{current.folder}/".startswith(f"{expected.folder}/"))
     if below_expected and expected.folder and current.subtype != "AA":
         return None
-    if doc.subtype in SPECIAL_SUBTYPES and not tree.agent_of_doc(doc) and now:
-        return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
     if doc.folder in FOLDERS_OF_NO_SYSTEM and not tree.agent_of_doc(doc):
         return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
+    if doc.subtype in SPECIAL_SUBTYPES and not tree.agent_of_doc(doc) and now:
+        return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
     return {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
 
 
@@ -237,6 +251,8 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
     expected, now = tree.find_expected_owner(doc), header.owner
     if now and now == expected:
         return None
+    if doc.name in tree.settled_owners:
+        return {"kind": "fix", "now": now, "should_be": expected}
     respelled = normalize_agent_name(now)
     if not expected and respelled in tree.live_agents:  # its folder says nothing, so any live agent may own it
         return {"kind": "fix", "now": now, "should_be": respelled} if now != respelled else None
@@ -279,15 +295,18 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
     return {name: found for name, found in differences.items() if found}
 
 
-def load_agents_config(path: Path) -> tuple[str, str]:
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise DocHeaderSweepError(f"can't read {path}: {error}") from error
-    values = [config.get(key) if isinstance(config, dict) else None for key in ("folder_id", "agents_roster_id")]
-    if not all(isinstance(value, str) and value for value in values):
-        raise DocHeaderSweepError(f"{path} must hold folder_id and agents_roster_id, each a non-empty string")
-    return values[0], values[1]
+def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_owners_path: Path) -> DocHeaderSweepConfig:
+    configs = []
+    for path in (agents_path, settled_owners_path):
+        try:
+            configs.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise DocHeaderSweepError(f"can't read {path}: {error}") from error
+    agents, settled = configs
+    ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
+    if not all(isinstance(value, str) and value for value in ids):
+        raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
+    return DocHeaderSweepConfig(*ids, export=load_export_config(export_path), settled_owners={name: entry["owner"] for name, entry in settled.items()})
 
 
 def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRunner:
@@ -306,15 +325,16 @@ def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRun
     return run_patiently
 
 
-def read_doc_tree(run: GdocsRunner, folder_id: str, roster_id: str, export_config: ExportConfig) -> DocTree:
-    export_paths = export_config.doc_export_map
+def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
+    export_paths, roster_id = config.export.doc_export_map, config.roster_id
     docs = {
         file["id"]: Doc(file["id"], file["name"], file.get("folder") or "")
-        for file in run(["list-folder", folder_id]).get("files", [])
+        for file in run(["list-folder", config.folder_id]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
         and not file["name"].startswith(TEST_DOC_PREFIX)
-        and export_paths.get(file["id"]) not in export_config.never_overwrite_files
+        and file["id"] != config.scratchpad_id
+        and export_paths.get(file["id"]) not in config.export.never_overwrite_files
     }
     if roster_id not in docs:
         raise DocHeaderSweepError(f"the roster, doc {roster_id}, isn't in the Drive folder's list: check agents_roster_id in the config")
@@ -323,11 +343,11 @@ def read_doc_tree(run: GdocsRunner, folder_id: str, roster_id: str, export_confi
     live_agents = frozenset(_ROSTER_ROW_RE.findall(roster))
     if LEADER not in live_agents:
         raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
-    return DocTree(docs, live_agents, roster_id, export_paths)
+    return DocTree(docs, live_agents, roster_id, export_paths, config.settled_owners)
 
 
-def sweep_doc_headers(run: GdocsRunner, folder_id: str, roster_id: str, export_config: ExportConfig, fields: tuple[str, ...] = HEADER_FIELDS) -> dict[str, Any]:
-    tree = read_doc_tree(run, folder_id, roster_id, export_config)
+def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...] = HEADER_FIELDS) -> dict[str, Any]:
+    tree = read_doc_tree(run, config)
 
     def compare(doc: Doc) -> list[dict[str, Any]]:
         with_suggestions = run(["export", doc.doc_id, "--pending-suggestions", "apply"])
@@ -368,8 +388,9 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         "Exit 0 if no header differs, 1 if some do, 2 if it could not tell.",
     )
     parser.add_argument("--field", action="append", choices=HEADER_FIELDS, help="Report only this field (repeatable; default: all).")
-    parser.add_argument("--agents-config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id and agents_roster_id.")
+    parser.add_argument("--agents-config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
     parser.add_argument("--export-config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
+    parser.add_argument("--settled-owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
     return parser
 
@@ -377,11 +398,10 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
 def run_doc_header_sweep_cli(argv: list[str] | None = None, runner: GdocsRunner | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
     args = build_doc_header_sweep_parser().parse_args(argv)
     try:
-        folder_id, roster_id = load_agents_config(args.agents_config)
-        export_config = load_export_config(args.export_config)
+        config = load_doc_header_sweep_config(args.agents_config, args.export_config, args.settled_owners)
         run = runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), DOC_ACCOUNT)
         fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
-        output = sweep_doc_headers(wait_out_quota(run, sleep), folder_id, roster_id, export_config, fields)
+        output = sweep_doc_headers(wait_out_quota(run, sleep), config, fields)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
     for reason in output["reasons"]:

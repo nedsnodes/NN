@@ -6,6 +6,7 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     GOOGLE_DOC_MIME_TYPE,
     PARALLEL_READS,
     QUOTA_WAITS_S,
+    SETTLED_OWNERS_PATH,
     parse_doc_header,
     run_doc_header_sweep_cli,
 )
@@ -65,12 +66,15 @@ def drive():
 
 @pytest.fixture
 def sweep(drive, tmp_path, capsys):
-    agents, export = tmp_path / "agents.json", tmp_path / "export.json"
-    agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster"}))
+    agents, export, settled = (tmp_path / name for name in ("agents.json", "export.json", "settled.json"))
+    settled.write_text(json.dumps({"kept__HLD": {"owner": "agy", "why": "on purpose"}}))
+    agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster", "scratchpad_id": "scratchpad"}))
     export.write_text(json.dumps({"account": "claude", "doc_export_map": {"names__runbook": "docs/names.md", "manifesto": "README.md"}}))
 
     def run(*arguments, sleep=lambda _: None):
-        code = run_doc_header_sweep_cli([*arguments, "--agents-config", str(agents), "--export-config", str(export)], drive, sleep)
+        code = run_doc_header_sweep_cli(
+            [*arguments, "--agents-config", str(agents), "--export-config", str(export), "--settled-owners", str(settled)], drive, sleep
+        )
         output = json.loads(capsys.readouterr().out)
         found = {(d["doc"], d["field"]): d for d in output.get("differences", [])}
         return code, output, found
@@ -148,6 +152,24 @@ def test_owner(drive, sweep, name, folder, owner, kind, value, why):
     assert (found["kind"], found.get("should_be", found.get("best_guess"))) == (kind, value) and why in found.get("why", "")
 
 
+def test_settled_owner_wins_over_the_folder(drive, sweep):
+    drive.add("kept__HLD", "tools", header("tools__AA", "agy"))
+    assert sweep()[0] == 0
+    drive.add("kept__HLD", "tools", header("tools__AA", "tools_manager"))
+    found = sweep()[2]["kept__HLD", "owner"]
+    assert (found["kind"], found["should_be"]) == ("fix", "agy")
+
+
+def test_shipped_settled_owners_each_say_why():
+    entries = json.loads(SETTLED_OWNERS_PATH.read_text(encoding="utf-8"))
+    assert entries and all(set(entry) == {"owner", "why"} and all(entry.values()) for entry in entries.values())
+
+
+def test_prompt_in_the_top_folder_keeps_its_parent(drive, sweep):
+    drive.add("NN x__prompt", "", header("tools__AA", "tools_manager"))
+    assert sweep()[0] == 0
+
+
 def test_tester_owns_its_test_plan(drive, sweep):
     drive.add("a__test_plan", "tools/docs", header("tools__AA", "tools_tester"))
     assert sweep()[0] == 0
@@ -177,7 +199,7 @@ def test_pending_suggestion_is_marked_and_only_such_docs_are_read_twice(drive, s
 
 
 def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
-    for name, folder in (("old__HLD", "archived"), ("NN Test — x", "tools"), ("manifesto", "")):
+    for name, folder in (("old__HLD", "archived"), ("NN Test — x", "tools"), ("manifesto", ""), ("scratchpad", "tools")):
         drive.add(name, folder, "no header\n")
     code, output, _ = sweep()
     assert (code, output["docs_read"]) == (0, 4)
