@@ -27,6 +27,13 @@ def _assistant_line(model: str, stop_reason: str) -> str:
 FINISHED_TURN = _assistant_line("claude-haiku-5-5", "end_turn")
 TOOL_CALL = _assistant_line("claude-haiku-5-5", "tool_use")
 SYNTHETIC = _assistant_line("<synthetic>", "stop_sequence")  # Claude Code's own note, written as it resumes a session
+API_ERROR = json.dumps(
+    {
+        "type": "assistant",
+        "isApiErrorMessage": True,
+        "message": {"model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "rate limited"}]},
+    }
+)
 
 
 class FakeLifecycle:
@@ -90,6 +97,9 @@ class FakeLifecycle:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"session_id": self.session_id}), encoding="utf-8")
         self.write_transcript(TOOL_CALL)
+        if self.starts == self.faults.get("api_error_at_start"):
+            self.write_transcript(API_ERROR + "\n")
+            return
         if self.starts in self.faults.get("no_turn_at_starts", ()):
             return
         if self.faults.get("instant_turn"):  # finished before the driver's next poll can see the new pane
@@ -150,6 +160,12 @@ class FakeLifecycle:
                 if cmd[-2] == "-l":
                     self.typed += cmd[-1]
                 elif cmd[-1] == "Enter":
+                    status = "active" if self.typed.startswith("Hand off") else "parked"
+                    cursor = self.entries[-1][0]
+                    assert f"Status: {status} · Last scratchpad entry handled: {cursor}" in self.state_text, "the handoff doc must be ready first"
+                    if self.faults.get("api_error_on_request"):
+                        self.write_transcript(API_ERROR + "\n")
+                        return ok()
                     self.requests = [*getattr(self, "requests", []), self.typed]
                     if not self.faults.get("agent_ignores_requests"):
                         self.at(15, "agent_parks", hand_off=self.typed.startswith("Hand off"), cursor_after=len(self.entries))
@@ -320,6 +336,22 @@ def test_a_start_whose_model_never_finishes_a_turn_fails_its_step(paths, capsys,
     # The old session finishes a turn as it parks, which must not count for the new one.
     code, out = _run(paths, FakeLifecycle(no_turn_at_starts=(start,), old_session_replies=True), capsys)
     assert code == 1 and out["failed_step"] == step and needle in out["reasons"][0], out
+
+
+@pytest.mark.parametrize(
+    ("fault", "step"),
+    [
+        ({"api_error_at_start": 1}, "start"),
+        ({"api_error_at_start": 2}, "crash"),
+        ({"api_error_at_start": 4}, "resume"),
+        ({"api_error_on_request": True}, "late_entry"),
+    ],
+)
+def test_a_failed_model_call_is_no_answer_not_a_regression(paths, capsys, fault, step) -> None:
+    world = FakeLifecycle(**fault)
+    code, out = _run(paths, world, capsys)
+    assert code == 2 and out["output_state"] == "no_answer" and out["failed_step"] == step and "rate limited" in out["reasons"][0], out
+    assert "not a code regression" in world.alerts[0] and NAME not in world.sessions
 
 
 @pytest.mark.parametrize(

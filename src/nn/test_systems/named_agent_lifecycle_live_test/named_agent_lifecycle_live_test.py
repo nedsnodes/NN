@@ -229,7 +229,7 @@ class LiveTestRun:
         return transcript.stat().st_size if transcript else 0
 
     def has_finished_turn(self, session_id: str, after_byte: int = 0) -> bool:
-        """Whether the session's transcript shows a finished model turn past after_byte."""
+        """Whether the session's transcript shows a finished model turn past after_byte. An API error there means no answer."""
         transcript = find_session_transcript(session_id, self.paths.claude_projects_folder)
         if transcript is None:
             return False
@@ -292,7 +292,10 @@ class LiveTestRun:
 
 
 def is_finished_model_turn(line: bytes) -> bool:
-    """Whether a transcript line ends a turn the model answered. Claude Code writes its own notes and API errors as model <synthetic>."""
+    """Whether a transcript line ends a turn the model answered; raise LiveTestNoAnswer if it is an API error.
+
+    Claude Code writes its own notes and API errors (a rate limit, a lapsed subscription) as model <synthetic>.
+    """
     try:
         entry = json.loads(line)
     except ValueError:  # the last line may be half written
@@ -300,6 +303,8 @@ def is_finished_model_turn(line: bytes) -> bool:
     if entry.get("type") != "assistant":
         return False
     message = entry["message"]
+    if entry.get("isApiErrorMessage"):
+        raise LiveTestNoAnswer(f"the trial session's model call failed: {json.dumps(message.get('content'))[:300]}")
     return message["model"] != "<synthetic>" and message["stop_reason"] == "end_turn"
 
 
@@ -475,14 +480,22 @@ def request_live_test_park(live: LiveTestRun, *, hand_off: bool, step: str) -> N
     # This entry is the cursor, so a park helper treats only entries after it as late.
     header = live.post(f"{verb} request follows in your session. This entry needs no action.")
     live.write_state_line(status, header)
+    before = live.transcript_size()
     live.type_into_session(
         f"{verb} now. Your handoff doc is already updated. Run exactly this command, then end your turn; if it prints "
         f"not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
     helper = f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"
+
+    def has_helper_started() -> bool:
+        if live.session_exists(helper):
+            return True
+        live.has_finished_turn(live.session_id, before)  # raises if the request's model call failed
+        return False
+
     live.timings[f"{step}_helper_started_s"] = live.wait_until(
         f"park helper session {helper} (the agent didn't run named_agent_park, or it refused; see the trial session)",
-        lambda: live.session_exists(helper),
+        has_helper_started,
         LIVE_TEST_PARK_REQUEST_TIMEOUT_S,
     )
 
