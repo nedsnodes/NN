@@ -238,6 +238,26 @@ def _narrow(table: _Table, widths: list[int], floors: list[int]) -> list[int]:
     return widths
 
 
+def _whole_word_starts(whole_words: list[int], minimum: int, total: int) -> list[list[int]]:
+    """For words that can't all stay whole: starts that each keep some columns' words whole while the rest share what is left.
+
+    Keep each column alone, then the two, three and more columns with the shortest words.
+    """
+    ncols = len(whole_words)
+    by_width = sorted(range(ncols), key=whole_words.__getitem__)
+    starts = []
+    for kept in [[ci] for ci in range(ncols)] + [by_width[:count] for count in range(2, ncols)]:
+        others = [ci for ci in range(ncols) if ci not in kept]
+        room = max(total - minimum * len(others), minimum * len(kept))
+        kept_widths = _limit_to_total([whole_words[ci] for ci in kept], minimum, room)
+        share = max(minimum, (total - sum(kept_widths)) // max(1, len(others)))
+        start = [share] * ncols
+        for ci, width in zip(kept, kept_widths, strict=True):
+            start[ci] = width
+        starts.append(start)
+    return starts
+
+
 def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: float, min_col_pt: float) -> list[float]:
     """Return the column widths (whole points) for these rows; pass the rows of several tables to fit them alike.
 
@@ -253,16 +273,22 @@ def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: f
         whole_words.append(max(minimum, int(widest) + 1 + _COLUMN_SLACK_PT))
     base = _limit_to_total([max(minimum, min(width, word_limit)) for width in whole_words], minimum, total)
     # When the words can't all stay whole, the search may narrow any column, to choose which words to split.
-    floors = base if sum(whole_words) <= total else [minimum] * ncols
+    words_fit = sum(whole_words) <= total
+    floors = base if words_fit else [minimum] * ncols
 
     table = _Table(rows, ncols)
     spare = max(0, total - sum(base))
     text_widths = [table.words_width(ci) for ci in range(ncols)]
-    # The search only improves on where it starts, so start from three different splits of the spare width.
-    results = []
+    # The search only improves on where it starts, so start from several places: three splits of the spare width, and
+    # when words must be split, widths that keep different columns' words whole.
+    starts = []
     for weights in ([1.0] * ncols, text_widths, [width**0.5 for width in text_widths]):
         weight_sum = sum(weights) or 1.0
-        start = [width + int(spare * weight / weight_sum) for width, weight in zip(base, weights, strict=True)]
+        starts.append([width + int(spare * weight / weight_sum) for width, weight in zip(base, weights, strict=True)])
+    if not words_fit:
+        starts += _whole_word_starts(whole_words, minimum, total)
+    results = []
+    for start in starts:
         score, widths = _improve(table, start, floors)
         widths = _narrow(table, widths, floors)
         results.append((score, sum(widths), widths))

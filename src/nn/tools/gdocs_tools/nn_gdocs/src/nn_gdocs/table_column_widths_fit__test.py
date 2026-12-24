@@ -115,6 +115,14 @@ def test_when_words_must_be_split_the_most_names_stay_whole() -> None:
     assert split[2] > 0
 
 
+def test_a_column_keeps_its_names_whole_when_that_takes_width_from_several_columns() -> None:
+    rows = _rows(["h", "h", "h"], *[["x", "x", "a" * 39] for _ in range(10)], ["a" * 30, "a" * 30, "x"])
+    widths = _fit(rows, 468.0)
+    assert sum(widths) <= 468
+    assert sum(cell.count_lines(width - 2)[1] for row in rows for cell, width in zip(row, widths, strict=True)) == 2
+    assert _height(rows, widths) == 13
+
+
 def test_the_minimum_column_width_wins_over_the_maximum_total() -> None:
     assert _fit(_rows(["a"] * 10), 300.0) == [40.0] * 10
 
