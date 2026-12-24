@@ -160,7 +160,7 @@ nn-gdocs -a agy probe-doc <DOC_ID>
 # Export accepted Google Doc content to Markdown (.md) via Docs API PREVIEW_WITHOUT_SUGGESTIONS (pass --drive-export --unescape for legacy Drive export):
 nn-gdocs -a agy export <DOC_ID> --output docs/my-doc.md
 
-# Apply a whole change list in one call (one read, one write pinned to it, one verify); prefer this over
+# Apply a whole change list in one call (one read, one write pinned to it, one verify; two when a #suggest doc gets both suggestions and header edits); prefer this over
 # several single edit/suggest/comment/reply calls. Edits or suggests by the doc's #edit/#suggest header tag:
 nn-gdocs -a agy change-list-apply <DOC_ID> --changes changes.json
 #   changes.json: [{"op": "replace", "find": "old", "text": "new"}, {"op": "insert_after", "find": "x", "text": " y"},

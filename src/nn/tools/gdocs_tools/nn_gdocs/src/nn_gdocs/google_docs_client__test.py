@@ -2119,6 +2119,29 @@ def _build_header_doc(
     }
 
 
+@pytest.mark.parametrize("tag", ["#last_edit", "#last-edit"])
+def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
+    from nn_gdocs.change_list_apply import plan_doc_changes
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    raw = _build_header_doc(f"Owner: alice · {tag}: 2026-12-04 · #edit\n")
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=raw)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"writeControl": {"requiredRevisionId": "rev-11"}, "replies": []})
+
+    res = _make_mock_client(handler).replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
+    assert res.last_edit is not None and res.last_edit.action == "stamp"
+    initial = f"Owner: alice · {tag}: 2026-12-04 · #edit\n\x01\nBody line alpha\n"
+    stamped = f"Owner: alice · {tag}: 2026-12-08 · #edit\n\x01\nBody line beta\n"
+    assert _apply_utf16_text_requests(initial, sent[0]["requests"]) == stamped
+    plan = plan_doc_changes(raw, [{"op": "replace", "find": "alpha", "text": "beta"}])
+    assert plan.last_edit is not None and plan.last_edit.action == "stamp"
+
+
 def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

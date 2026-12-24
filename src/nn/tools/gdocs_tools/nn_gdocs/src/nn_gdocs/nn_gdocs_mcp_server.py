@@ -301,7 +301,8 @@ def gdocs_change_list_apply(
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
     A change list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
-    output_state: applied, partly_applied or refused (dry_run reports what a real run would).
+    output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
+    written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet (table cells keep it literal).
@@ -321,7 +322,7 @@ def gdocs_edit_replace(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Replace live text directly and stamp the header ``#last-edit`` date when present.
+    """Replace live text directly and stamp the header ``#last-edit`` date when present, unless only the header changes.
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
@@ -355,7 +356,7 @@ def gdocs_edit_insert(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Insert live text directly after ``after`` (stamps header ``#last-edit`` when present).
+    """Insert live text directly after ``after`` (stamps header ``#last-edit`` when present, unless only the header changes).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
@@ -427,7 +428,7 @@ def gdocs_edit_link(
     tab_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present)."""
+    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present, unless only the header changes)."""
     with _client() as client:
         return client.link_text(
             doc_id_or_url,

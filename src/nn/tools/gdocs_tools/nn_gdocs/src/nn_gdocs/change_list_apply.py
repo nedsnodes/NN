@@ -8,7 +8,8 @@ Each change is one of:
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
-and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc.
+and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
+two when a #suggest doc gets both suggestions and header edits (see apply_doc_changes).
 
 Every change is located against the same read. A change that can't be placed safely (text not found,
 found several times with no occurrence given, touching a pending suggestion or another change in the
