@@ -40,7 +40,7 @@ HANDOFF_THRESHOLD = 0.33
 EXPERT_HANDOFF_THRESHOLD = 0.90
 TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold} and {name}; its master is in NN Agent Instructions.
-# Read the same way as nn.prompt_file__shared.read_prompt_file, without importing it (see above).
+# Read the same way as nn.shared.prompt_file__shared.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
 
 

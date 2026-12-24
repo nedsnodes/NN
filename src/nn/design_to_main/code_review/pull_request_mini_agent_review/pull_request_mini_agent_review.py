@@ -83,7 +83,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import (
     build_github_token_environment,
     mint_github_token,
 )
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.shared.prompt_file__shared import PromptFileError, read_prompt_file
 
 PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
 # Main's code (--project ~/NN) with the working folder off the import path (-P), from the author's own worktree.

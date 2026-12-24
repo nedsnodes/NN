@@ -65,7 +65,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     build_find_brief_template,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.shared.prompt_file__shared import PromptFileError, read_prompt_file
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_COMMAND = "uv run --project ~/NN python -m nn.design_to_main.code_review.pull_request_review"

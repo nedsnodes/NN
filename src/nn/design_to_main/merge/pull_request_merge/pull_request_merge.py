@@ -75,6 +75,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/merge_gate/",
     "src/nn/github_tokens/",
     "src/nn/mini_agents/",
+    "src/nn/claude_api_price__shared.py",
+    "src/nn/prompt_file__shared.py",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/mac_requests/",
     # What the launcher's uv sync installs, as the user holding both App keys.
@@ -89,8 +91,9 @@ GATE_FILE_PREFIXES = (
     "src/nn/design_to_main/code_review/__init__.py",
     "src/nn/design_to_main/git_and_github/__init__.py",
     "src/nn/design_to_main/merge/__init__.py",
-    "src/nn/claude_api_price__shared.py",
-    "src/nn/prompt_file__shared.py",
+    "src/nn/shared/__init__.py",
+    "src/nn/shared/claude_api_price__shared.py",
+    "src/nn/shared/prompt_file__shared.py",
 )
 # The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"

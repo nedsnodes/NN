@@ -9,9 +9,9 @@ from nn.design_to_main.code_review.pull_request_review import pull_request_revie
 from nn.PIA.prose_info.documentation_expert import documentation_expert_shared as expert
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.PIA.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write as cold_read
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.shared.prompt_file__shared import PromptFileError, read_prompt_file
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
 REAL_PROMPT_FILES = {
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},

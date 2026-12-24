@@ -69,7 +69,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.shared.prompt_file__shared import PromptFileError, read_prompt_file
 from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"

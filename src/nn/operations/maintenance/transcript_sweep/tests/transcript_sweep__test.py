@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from nn.claude_api_price__shared import price_turn
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -25,6 +24,7 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     sweep_transcript,
     sweep_transcripts,
 )
+from nn.shared.claude_api_price__shared import price_turn
 
 NOW = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
 IN_WINDOW = "2026-12-09T01:30:00.000Z"

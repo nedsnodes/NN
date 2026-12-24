@@ -21,7 +21,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment
 from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.shared.prompt_file__shared import PromptFileError, read_prompt_file
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
