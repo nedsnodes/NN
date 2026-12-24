@@ -738,6 +738,16 @@ def test_a_header_edit_that_counts_matches_stays_a_suggestion_beside_other_sugge
     assert out["write_mode"] == "SUGGEST" and out["output_state"] == "applied"
     out = apply_doc_changes(_FakeClient([raw]), "doc1", [second], dry_run=True)  # type: ignore[arg-type]
     assert out["write_mode"] == "EDIT"
+    note = {"op": "comment", "find": "Alpha", "text": "why?"}  # a comment can't shift the matches
+    out = apply_doc_changes(_FakeClient([raw]), "doc1", [second, note], dry_run=True)  # type: ignore[arg-type]
+    assert [r["write_mode"] for r in out["changes"]] == ["EDIT", "SUGGEST"]
+
+
+def test_header_edits_that_touch_are_refused_so_they_cannot_join_up_and_break_the_tag() -> None:
+    raw = _doc("Owner: a · #suggest\n", HR, "Alpha.\n")
+    changes = [{"op": "replace", "find": "Owner: a ·", "text": "Owner: a"}, {"op": "replace", "find": " #suggest", "text": "#suggest"}]
+    plan = plan_doc_changes(raw, changes, mode="edit", header_only=True)
+    assert [r["status"] for r in plan.results] == ["would_apply", "overlaps_other_change"]
 
 
 def test_a_header_edit_is_refused_when_a_re_read_finds_it_in_the_text() -> None:

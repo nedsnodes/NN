@@ -273,7 +273,9 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
-        clash = next((o for o in plan.located if _overlaps(span, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
+        # Header edits are each checked alone, so two that touch could join up into something neither check saw, such as "x#suggest".
+        reach = (span[0] - 1, span[1] + 1) if header_only and loc.text_pos is not None else span
+        clash = next((o for o in plan.located if _overlaps(reach, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
@@ -624,7 +626,7 @@ def apply_doc_changes(
     if not direct:
         return run(everything, header_only=False, first=True)
     rest = [i for i in everything if i not in direct]
-    if any(changes[i].get("op") != "reply" for i in rest):
+    if any(changes[i].get("op") not in ("reply", "comment") for i in rest):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if not direct:
