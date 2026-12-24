@@ -1171,7 +1171,7 @@ def _render_accepted_paragraph_runs(
     for pe in elements:
         if "textRun" in pe:
             tr = pe["textRun"]
-            txt = tr.get("content", "")
+            txt = tr.get("content", "").replace(CODE_BLOCK_EDGE, "")
             if not txt:
                 continue
             ts = tr.get("textStyle") or {}
