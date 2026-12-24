@@ -8,7 +8,6 @@ import math
 import os
 import re
 import sys
-import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -51,6 +50,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
 )
+from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths, measure_cell
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
@@ -1057,27 +1057,12 @@ def _cell_plain_text(cell: dict[str, Any]) -> str:
     return "".join(parts).strip()
 
 
-def _visual_char_units(text: str) -> float:
-    """Estimate Latin-equivalent character units (counting wide CJK/fullwidth chars as 1.75)."""
-    units = 0.0
-    for ch in text:
-        if unicodedata.east_asian_width(ch) in ("W", "F"):
-            units += 1.75
-        else:
-            units += 1.0
-    return units
-
-
-def _cell_longest_paragraph_units(cell: dict[str, Any]) -> float:
-    """Measure a cell by its longest single paragraph so short multi-line bullets stay compact."""
-    longest = 0.0
-    for el in cell.get("content", []):
-        if "paragraph" in el:
-            para_parts = [str(pe["textRun"].get("content", "")) for pe in el["paragraph"].get("elements", []) if pe.get("textRun")]
-            para_text = "".join(para_parts).strip()
-            if para_text:
-                longest = max(longest, _visual_char_units(para_text))
-    return longest
+def _normal_text_style(doc_tab: dict[str, Any]) -> dict[str, Any]:
+    """The text style that table text has unless its own runs override it."""
+    for style in (doc_tab.get("namedStyles") or {}).get("styles", []):
+        if style.get("namedStyleType") == "NORMAL_TEXT":
+            return style.get("textStyle") or {}
+    return {}
 
 
 def _table_contains_nested_table(table: dict[str, Any]) -> bool:
@@ -1098,32 +1083,9 @@ def _resolve_paged_width_pt(doc_tab: dict[str, Any]) -> float:
     return round(usable, 1) if usable >= 150.0 else 468.0
 
 
-DEFAULT_TARGET_TABLE_WIDTH_PT = 940.0
-DEFAULT_MIN_COL_PT = 75.0
-DEFAULT_MAX_LABEL_COL_PT = 245.0
-_CHAR_WIDTH_PT = 6.2
-_HEADER_CHAR_WIDTH_PT = 6.5
-_CELL_PADDING_PT = 22.0
+DEFAULT_MAX_TABLE_WIDTH_PT = 700.0
+DEFAULT_MIN_COL_PT = 40.0
 _WIDTH_TOLERANCE_PT = 0.15
-
-
-def _compute_percentile(values: list[float], pct: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    rank = max(1, math.ceil(pct * len(ordered)))
-    return float(ordered[min(rank - 1, len(ordered) - 1)])
-
-
-def _compute_representative_units(values: list[float]) -> float:
-    """Return a 90th-percentile visual length that ignores a single outlier in small groups."""
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    # In small tables (3..9 rows), nearest-rank p90 picks the single max; drop the top outlier
-    # so one very long name wraps instead of widening the entire label column.
-    sample = ordered[:-1] if 3 <= len(ordered) < 10 else ordered
-    return _compute_percentile(sample, 0.90)
 
 
 def _validate_positive_pt(name: str, value: float) -> None:
@@ -1131,146 +1093,34 @@ def _validate_positive_pt(name: str, value: float) -> None:
         raise ValueError(f"{name} must be a finite positive number of points, got {value!r}.")
 
 
-def _share_width_by_weight(total_pt: float, weights: list[float], min_col_pt: float) -> list[float]:
-    """Split total_pt by weight with every share at least min_col_pt.
-
-    Raising a small share to the minimum takes the difference from the other columns, so the shares
-    still sum to total_pt (or to the minimums' sum, if that is more).
-    """
-    widths = [min_col_pt] * len(weights)
-    above_min = list(range(len(weights)))
-    while above_min:
-        available = total_pt - min_col_pt * (len(weights) - len(above_min))
-        weight_sum = sum(weights[i] for i in above_min)
-        shares = {i: available * weights[i] / weight_sum for i in above_min}
-        still_above = [i for i in above_min if shares[i] > min_col_pt]
-        if len(still_above) == len(above_min):
-            for i, share in shares.items():
-                widths[i] = share
-            break
-        above_min = still_above
-    return widths
-
-
-def _compute_group_column_widths(
-    group_unit_rows: list[list[list[float]]],
-    ncols: int,
-    *,
-    target_width_pt: float,
-    min_col_pt: float,
-    max_label_col_pt: float,
-) -> list[float]:
-    """Compute best-fit column widths (PT) shared by one schema group of tables.
-
-    A column is classified as a short/label column when its representative visual length
-    fits within ``max_label_col_pt`` and its longest cell is at most twice that limit
-    (getting ``max_label_col_pt`` if any cell exceeds the one-line limit, otherwise a
-    tight 1-line fit). Long/prose columns share all remaining width up to
-    ``target_width_pt`` proportionally to their length.
-    """
-    label_max_units = max(8.0, (max_label_col_pt - _CELL_PADDING_PT) / _CHAR_WIDTH_PT)
-    header_units = [0.0] * ncols
-    body_units: list[list[float]] = [[] for _ in range(ncols)]
-    for rows in group_unit_rows:
-        if not rows:
-            continue
-        for ci, units in enumerate(rows[0][:ncols]):
-            header_units[ci] = max(header_units[ci], units)
-        data_rows = rows[1:] if len(rows) > 1 else rows
-        for row in data_rows:
-            for ci, units in enumerate(row[:ncols]):
-                if units > 0:
-                    body_units[ci].append(units)
-
-    rep_units = [_compute_representative_units(vals) for vals in body_units]
-    max_units = [max(vals, default=0.0) for vals in body_units]
-    label_cols: list[int] = []
-    prose_cols: list[int] = []
-    tight_pts = [min_col_pt] * ncols
-
-    for ci in range(ncols):
-        if header_units[ci] == 0.0 and not body_units[ci]:
-            tight_pts[ci] = min_col_pt
-            label_cols.append(ci)
-            continue
-        est_pt = max(header_units[ci] * _HEADER_CHAR_WIDTH_PT, rep_units[ci] * _CHAR_WIDTH_PT) + _CELL_PADDING_PT
-        if rep_units[ci] <= label_max_units and max_units[ci] <= 2.0 * label_max_units:
-            if max_units[ci] > label_max_units:
-                tight_pts[ci] = max(min_col_pt, max_label_col_pt)
-            else:
-                tight_pts[ci] = max(min_col_pt, min(est_pt, max_label_col_pt))
-            label_cols.append(ci)
-        else:
-            tight_pts[ci] = max(min_col_pt, est_pt)
-            prose_cols.append(ci)
-
-    widths = [min_col_pt] * ncols
-    if label_cols and prose_cols:
-        label_sum = sum(tight_pts[ci] for ci in label_cols)
-        prose_floor = min_col_pt * len(prose_cols)
-        max_label_budget = max(min_col_pt * len(label_cols), target_width_pt - prose_floor)
-        if label_sum <= max_label_budget:
-            for ci in label_cols:
-                widths[ci] = tight_pts[ci]
-        else:
-            excess_avail = max(0.0, max_label_budget - min_col_pt * len(label_cols))
-            excess_want = sum(max(0.0, tight_pts[ci] - min_col_pt) for ci in label_cols)
-            for ci in label_cols:
-                want = max(0.0, tight_pts[ci] - min_col_pt)
-                widths[ci] = min_col_pt + (excess_avail * want / excess_want if excess_want > 0 else 0.0)
-        remaining = max(prose_floor, target_width_pt - sum(widths[ci] for ci in label_cols))
-        weights = [max(rep_units[ci], max_units[ci] * 0.6, 20.0) ** 0.85 for ci in prose_cols]
-        for ci, width in zip(prose_cols, _share_width_by_weight(remaining, weights, min_col_pt), strict=True):
-            widths[ci] = width
-    elif prose_cols:
-        weights = [max(rep_units[ci], max_units[ci] * 0.6, 20.0) ** 0.85 for ci in prose_cols]
-        for ci, width in zip(prose_cols, _share_width_by_weight(target_width_pt, weights, min_col_pt), strict=True):
-            widths[ci] = width
-    else:
-        label_sum = sum(tight_pts)
-        if label_sum <= target_width_pt:
-            widths = list(tight_pts)
-        else:
-            excess_avail = max(0.0, target_width_pt - min_col_pt * ncols)
-            excess_want = sum(max(0.0, w - min_col_pt) for w in tight_pts)
-            for ci in range(ncols):
-                want = max(0.0, tight_pts[ci] - min_col_pt)
-                widths[ci] = min_col_pt + (excess_avail * want / excess_want if excess_want > 0 else 0.0)
-
-    return [round(w, 1) for w in widths]
-
-
 def plan_table_column_widths(
     raw_doc: dict[str, Any],
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    target_width_pt: float | None = DEFAULT_TARGET_TABLE_WIDTH_PT,
+    max_width_pt: float | None = DEFAULT_MAX_TABLE_WIDTH_PT,
     min_col_pt: float = DEFAULT_MIN_COL_PT,
-    max_label_col_pt: float = DEFAULT_MAX_LABEL_COL_PT,
     pageless: bool = True,
 ) -> dict[str, Any]:
-    """Plan consistent best-fit column widths for every top-level table in a tab.
+    """Plan, for every top-level table in a tab, the column widths that need the fewest lines (table_column_widths_fit).
 
-    Tables sharing the same column count and normalized header row receive identical
-    widths computed across all rows in the group. Empty columns, jagged rows, and
+    No table is wider than ``max_width_pt``. Tables sharing the same column count and normalized
+    header row receive identical widths computed across all rows in the group. Empty columns, jagged rows, and
     nested tables produce ``warnings`` (nested tables are skipped; nothing is deleted).
     Unchanged column widths (within 0.15 PT) are omitted from ``requests``.
     """
-    if target_width_pt is not None:
-        _validate_positive_pt("target_width_pt", target_width_pt)
+    if max_width_pt is not None:
+        _validate_positive_pt("max_width_pt", max_width_pt)
     _validate_positive_pt("min_col_pt", min_col_pt)
-    _validate_positive_pt("max_label_col_pt", max_label_col_pt)
 
     doc_tab, resolved_tab = select_tab(raw_doc, tab_id=tab_id, id_only=tab_id_only)
     current_mode = ((doc_tab.get("documentStyle") or {}).get("documentFormat") or {}).get("documentMode")
     effective_pageless = pageless or current_mode == "PAGELESS"
-    effective_target_pt = (
-        target_width_pt if target_width_pt is not None else (DEFAULT_TARGET_TABLE_WIDTH_PT if effective_pageless else _resolve_paged_width_pt(doc_tab))
-    )
+    effective_max_pt = max_width_pt if max_width_pt is not None else (DEFAULT_MAX_TABLE_WIDTH_PT if effective_pageless else _resolve_paged_width_pt(doc_tab))
     warnings: list[str] = []
     parsed_tables: list[dict[str, Any]] = []
-    groups: dict[tuple[int, tuple[str, ...]], list[list[list[float]]]] = {}
+    groups: dict[tuple[int, tuple[str, ...]], list[list[CellText]]] = {}
+    normal_text_style = _normal_text_style(doc_tab)
 
     table_index = 0
     for el in doc_tab.get("body", {}).get("content", []):
@@ -1290,7 +1140,7 @@ def plan_table_column_widths(
             warnings.append(f"Table {table_index} contains a nested table; skipped to avoid squeezing nested content.")
             continue
 
-        rows_units = [[_cell_longest_paragraph_units(cell) for cell in r.get("tableCells", [])] for r in rows]
+        cell_rows = [[measure_cell(cell, normal_text_style) for cell in r.get("tableCells", [])] for r in rows]
 
         for ri, row_cells in enumerate(rows_texts):
             if len(row_cells) != ncols:
@@ -1304,7 +1154,7 @@ def plan_table_column_widths(
         header_norm = tuple(" ".join(cell.lower().split()) for cell in header_row)
         group_key: tuple[int, tuple[str, ...]] | None = (ncols, header_norm) if len(header_row) == ncols and any(header_norm) else None
         if group_key is not None:
-            groups.setdefault(group_key, []).append(rows_units)
+            groups.setdefault(group_key, []).extend(cell_rows)
 
         prev_cols = table.get("tableStyle", {}).get("tableColumnProperties", [])[:ncols]
         prev_widths: list[float | None] = []
@@ -1322,23 +1172,14 @@ def plan_table_column_widths(
                 "header": header_row,
                 "rows": len(rows_texts),
                 "ncols": ncols,
-                "rows_units": rows_units,
+                "cell_rows": cell_rows,
                 "group_key": group_key,
                 "previous_widths_pt": prev_widths,
                 "previous_fixed": prev_fixed,
             }
         )
 
-    group_widths: dict[tuple[int, tuple[str, ...]], list[float]] = {
-        key: _compute_group_column_widths(
-            group_unit_rows,
-            key[0],
-            target_width_pt=effective_target_pt,
-            min_col_pt=min_col_pt,
-            max_label_col_pt=max_label_col_pt,
-        )
-        for key, group_unit_rows in groups.items()
-    }
+    group_widths = {key: fit_column_widths(cell_rows, key[0], max_total_pt=effective_max_pt, min_col_pt=min_col_pt) for key, cell_rows in groups.items()}
 
     requests: list[dict[str, Any]] = []
     table_summaries: list[dict[str, Any]] = []
@@ -1347,13 +1188,7 @@ def plan_table_column_widths(
         widths_pt = (
             group_widths[gkey]
             if gkey is not None
-            else _compute_group_column_widths(
-                [item["rows_units"]],
-                item["ncols"],
-                target_width_pt=effective_target_pt,
-                min_col_pt=min_col_pt,
-                max_label_col_pt=max_label_col_pt,
-            )
+            else fit_column_widths(item["cell_rows"], item["ncols"], max_total_pt=effective_max_pt, min_col_pt=min_col_pt)
         )
         start_loc: dict[str, Any] = {"index": item["start_index"]}
         if resolved_tab:
@@ -1393,7 +1228,7 @@ def plan_table_column_widths(
 
     return {
         "tab_id": resolved_tab,
-        "target_width_pt": effective_target_pt,
+        "max_width_pt": effective_max_pt,
         "tables": table_summaries,
         "warnings": warnings,
         "requests": requests,
@@ -1405,11 +1240,10 @@ def build_pageless_and_table_width_requests(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    target_width_pt: float = DEFAULT_TARGET_TABLE_WIDTH_PT,
+    max_width_pt: float = DEFAULT_MAX_TABLE_WIDTH_PT,
     min_col_pt: float = DEFAULT_MIN_COL_PT,
-    max_label_col_pt: float = DEFAULT_MAX_LABEL_COL_PT,
 ) -> dict[str, Any]:
-    """Build a batchUpdate payload enabling Pageless mode and best-fit wide table columns."""
+    """Build a batchUpdate payload enabling Pageless mode and best-fit table columns."""
     doc_style_req: dict[str, Any] = {
         "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}},
         "fields": "documentFormat",
@@ -1425,9 +1259,8 @@ def build_pageless_and_table_width_requests(
         raw_doc,
         tab_id=tab_id,
         tab_id_only=tab_id_only,
-        target_width_pt=target_width_pt,
+        max_width_pt=max_width_pt,
         min_col_pt=min_col_pt,
-        max_label_col_pt=max_label_col_pt,
         pageless=True,
     )
     if plan["tab_id"]:
@@ -3045,25 +2878,23 @@ class GoogleDocsClient:
         doc_id_or_url: str,
         *,
         tab_id: str | None = None,
-        target_width_pt: float | None = None,
+        max_width_pt: float | None = None,
         min_col_pt: float = DEFAULT_MIN_COL_PT,
-        max_label_col_pt: float = DEFAULT_MAX_LABEL_COL_PT,
         expected_revision_id: str | None = None,
         pageless: bool = True,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        """Resize all top-level tables in one tab (default: first tab) to consistent content-fit widths.
+        """Resize the columns of all top-level tables in one tab (default: first tab) so they need the fewest lines.
 
-        Tables sharing the same header row get identical widths; label columns fit tightly
-        while prose columns share the remaining width up to ``target_width_pt`` (default
-        940 PT when ``pageless=True``, or page width minus margins when ``pageless=False``).
+        No table is wider than ``max_width_pt`` (default DEFAULT_MAX_TABLE_WIDTH_PT, or page width minus
+        margins when ``pageless=False``), and one that needs less stays narrower. Tables sharing the same
+        header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
         Skips writing when Pageless mode and all column widths already match.
         """
-        if target_width_pt is not None:
-            _validate_positive_pt("target_width_pt", target_width_pt)
+        if max_width_pt is not None:
+            _validate_positive_pt("max_width_pt", max_width_pt)
         _validate_positive_pt("min_col_pt", min_col_pt)
-        _validate_positive_pt("max_label_col_pt", max_label_col_pt)
 
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
@@ -3078,9 +2909,8 @@ class GoogleDocsClient:
             raw,
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
-            target_width_pt=target_width_pt,
+            max_width_pt=max_width_pt,
             min_col_pt=min_col_pt,
-            max_label_col_pt=max_label_col_pt,
             pageless=pageless,
         )
         requests: list[dict[str, Any]] = []
@@ -3131,7 +2961,7 @@ class GoogleDocsClient:
             "url": doc_url(doc_id),
             "tab_id": plan["tab_id"],
             "pageless": pageless,
-            "target_width_pt": plan["target_width_pt"],
+            "max_width_pt": plan["max_width_pt"],
             "dry_run": dry_run,
             "changed": changed,
             "tables_formatted": len(plan["tables"]),

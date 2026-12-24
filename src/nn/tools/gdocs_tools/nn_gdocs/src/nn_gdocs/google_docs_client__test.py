@@ -16,8 +16,6 @@ from nn_gdocs import nn_gdocs_mcp_server as mcp_server
 from nn_gdocs.doc_text_index import TextRange, find_text_range, render_document_markdown
 from nn_gdocs.google_docs_client import (
     GoogleDocsClient,
-    _compute_group_column_widths,
-    _share_width_by_weight,
     build_append_requests,
     build_delete_suggestion_requests,
     build_insert_after_requests,
@@ -1224,7 +1222,7 @@ def test_pageless_and_table_width_requests_builder() -> None:
     assert len(reqs) == 3  # 1 doc style + 2 columns
     w0 = reqs[1]["updateTableColumnProperties"]["tableColumnProperties"]["width"]["magnitude"]
     w1 = reqs[2]["updateTableColumnProperties"]["tableColumnProperties"]["width"]["magnitude"]
-    assert w1 > w0 >= 75.0
+    assert w1 > w0 >= 40.0
 
 
 def test_create_doc_applies_pageless_by_default_and_skips_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1595,42 +1593,26 @@ def test_plan_table_column_widths_unifies_same_header_tables_and_warns_without_d
     # T1 and T2 share ['Document', 'Summary'] -> identical widths across sections!
     assert tables[0]["widths_pt"] == tables[1]["widths_pt"]
     doc_w, sum_w = tables[0]["widths_pt"]
-    assert 190.0 <= doc_w <= 245.0  # tight fit for ~32-34 char doc names
-    assert sum_w >= 695.0  # wide prose summary column taking remaining budget
-    assert round(doc_w + sum_w, 1) == 940.0
+    assert doc_w < sum_w
+    assert doc_w + sum_w <= 700.0
 
-    # T3 (['Key', 'Value']) stays tight and independent, not stretched to 940 PT.
-    assert sum(tables[2]["widths_pt"]) < 300.0
+    # T3 (['Key', 'Value']) stays tight and independent, not stretched to the maximum.
+    assert sum(tables[2]["widths_pt"]) < 200.0
 
     # T4 triggers empty-column and jagged-row warnings and NEVER emits deleteTableColumn.
     assert any("Table 4 column 3 is completely empty" in w for w in plan["warnings"])
     assert any("Table 4 row 3 has 2 cell(s), expected 3" in w for w in plan["warnings"])
     assert all("deleteTableColumn" not in req for req in plan["requests"])
 
-    # Invalid widths raise ValueError (including max_label_col_pt).
-    with pytest.raises(ValueError, match="target_width_pt"):
-        plan_table_column_widths(raw_doc, target_width_pt=0)
+    # Invalid widths raise ValueError.
+    with pytest.raises(ValueError, match="max_width_pt"):
+        plan_table_column_widths(raw_doc, max_width_pt=0)
     with pytest.raises(ValueError, match="min_col_pt"):
         plan_table_column_widths(raw_doc, min_col_pt=float("nan"))
-    with pytest.raises(ValueError, match="max_label_col_pt"):
-        plan_table_column_widths(raw_doc, max_label_col_pt=-10)
 
 
-def test_plan_table_widths_small_group_outlier_nested_table_multiline_bullets_cjk_and_paged() -> None:
-    # 1. Small-group outlier (5x 32-char + 1x 46-char): outlier wraps instead of widening col 1.
-    outlier_tbl = _make_table_element(
-        10,
-        [
-            ["Document", "Summary"],
-            ["A" * 32, "Prose summary text explaining what this document covers in detail."],
-            ["B" * 32, "Prose summary text explaining what this document covers in detail."],
-            ["C" * 32, "Prose summary text explaining what this document covers in detail."],
-            ["D" * 32, "Prose summary text explaining what this document covers in detail."],
-            ["E" * 32, "Prose summary text explaining what this document covers in detail."],
-            ["F" * 46, "Prose summary text explaining what this document covers in detail."],
-        ],
-    )
-    # 2. Multi-paragraph short-bullet cell: measured by longest paragraph, stays compact label!
+def test_plan_table_widths_nested_table_multiline_bullets_cjk_and_paged() -> None:
+    # 1. Multi-paragraph short-bullet cell: measured by longest paragraph, stays compact label!
     bullet_cell = {"content": [{"paragraph": {"elements": [{"textRun": {"content": f"Item {i}\n"}}]}} for i in range(1, 6)]}
     prose_cell = {
         "content": [{"paragraph": {"elements": [{"textRun": {"content": "Long prose explanation covering all five short bullet items cleanly.\n"}}]}}]
@@ -1650,7 +1632,7 @@ def test_plan_table_widths_small_group_outlier_nested_table_multiline_bullets_cj
             "tableStyle": {"tableColumnProperties": []},
         },
     }
-    # 3. Nested table inside a cell: skipped with a warning (zero resize requests for it).
+    # 2. Nested table inside a cell: skipped with a warning (zero resize requests for it).
     nested_tbl = {
         "startIndex": 500,
         "table": {
@@ -1665,7 +1647,7 @@ def test_plan_table_widths_small_group_outlier_nested_table_multiline_bullets_cj
             "tableStyle": {"tableColumnProperties": []},
         },
     }
-    # 4. CJK wide characters get wider allocation than the same number of ASCII chars.
+    # 3. CJK wide characters get wider allocation than the same number of ASCII chars.
     cjk_tbl = _make_table_element(
         700,
         [
@@ -1692,160 +1674,53 @@ def test_plan_table_widths_small_group_outlier_nested_table_multiline_bullets_cj
                         "marginLeft": {"magnitude": 72, "unit": "PT"},
                         "marginRight": {"magnitude": 72, "unit": "PT"},
                     },
-                    "body": {"content": [outlier_tbl, bullet_tbl, nested_tbl, cjk_tbl, ascii_tbl]},
+                    "body": {"content": [bullet_tbl, nested_tbl, cjk_tbl, ascii_tbl]},
                 },
             }
         ],
     }
 
     plan = plan_table_column_widths(raw_doc, pageless=True)
-    # Outlier table (5x 32-char + 1x 46-char): classified as label and given max_label_col_pt (245 PT)
-    # because the 46-char outlier exceeds the 1-line label ceiling (36 chars) without exceeding 2x it.
-    assert plan["tables"][0]["widths_pt"] == [245.0, 695.0]
-    # Bullet table: col 0 stays compact (< 120 PT), col 1 gets prose width (> 800 PT).
-    assert plan["tables"][1]["widths_pt"][0] < 120.0
-    assert plan["tables"][1]["widths_pt"][1] > 800.0
+    # Bullet table: col 0 is as narrow as its longest bullet allows.
+    assert plan["tables"][0]["widths_pt"][0] < 60.0
     # Nested table was skipped with warning and emitted zero requests for startIndex=500.
     assert any("nested table" in w.lower() for w in plan["warnings"])
     assert all(r["updateTableColumnProperties"]["tableStartLocation"]["index"] != 500 for r in plan["requests"])
     # CJK label column wider than same-char-count ASCII label column.
-    assert plan["tables"][2]["widths_pt"][0] > plan["tables"][3]["widths_pt"][0]
+    assert plan["tables"][1]["widths_pt"][0] > plan["tables"][2]["widths_pt"][0]
 
-    # Paged mode (--no-pageless on a paged doc, target_width_pt=None) uses printable Letter width 468 PT.
-    paged = plan_table_column_widths(raw_doc, target_width_pt=None, pageless=False)
-    assert paged["target_width_pt"] == 468.0
-    assert round(sum(paged["tables"][0]["widths_pt"]), 1) == 468.0
+    # Paged mode (--no-pageless on a paged doc, max_width_pt=None) uses printable Letter width 468 PT.
+    paged = plan_table_column_widths(raw_doc, max_width_pt=None, pageless=False)
+    assert paged["max_width_pt"] == 468.0
+    assert all(sum(table["widths_pt"]) <= 468.0 for table in paged["tables"])
 
 
-def test_plan_table_widths_n1_n2_long_outliers_and_n3_no_pageless_on_pageless_doc() -> None:
-    # N1 probe: Document | Summary with "Short", "Short too", and one 150-char summary ->
-    # Summary exceeds 2x label limit so it stays a wide prose column (not squeezed to 77.8 PT!).
-    n1_tbl = _make_table_element(
-        10,
-        [
-            ["Document", "Summary"],
-            ["Doc A", "Short"],
-            ["Doc B", "Short too"],
-            ["Doc C", "X" * 150],
-        ],
-    )
-    # N2 probe: Status | Notes with 6x "n/a" and 2 long notes -> NO 75% cliff!
-    n2_tbl = _make_table_element(
-        200,
-        [
-            ["Status", "Notes"],
-            ["ok", "n/a"],
-            ["ok", "n/a"],
-            ["ok", "n/a"],
-            ["ok", "n/a"],
-            ["ok", "n/a"],
-            ["ok", "n/a"],
-            ["warn", "Long note explaining the exact failure mode and remediation steps in detail."],
-            ["warn", "Another long note explaining a separate operational finding and next step."],
-        ],
-    )
-    raw_pageless = {
-        "documentId": "DOC_N123",
+def test_no_pageless_on_a_pageless_doc_keeps_the_pageless_maximum() -> None:
+    raw_doc = {
+        "documentId": "DOC_PAGELESS",
         "revisionId": "rev-1",
         "tabs": [
             {
                 "tabProperties": {"tabId": "t.0", "title": "Main"},
                 "documentTab": {
-                    "documentStyle": {
-                        "documentFormat": {"documentMode": "PAGELESS"},
-                        "pageSize": {"width": {"magnitude": 612, "unit": "PT"}},
-                        "marginLeft": {"magnitude": 72, "unit": "PT"},
-                        "marginRight": {"magnitude": 72, "unit": "PT"},
-                    },
-                    "body": {"content": [n1_tbl, n2_tbl]},
+                    "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}, "pageSize": {"width": {"magnitude": 612, "unit": "PT"}}},
+                    "body": {"content": [_make_table_element(10, [["Status", "Notes"], ["warn", "word " * 200]])]},
                 },
             }
         ],
     }
-
-    # N3 probe: --no-pageless (pageless=False, target_width_pt=None) on an ALREADY-PAGELESS doc
-    # keeps the 940 PT Pageless target width instead of shrinking to 468 PT!
-    plan = plan_table_column_widths(raw_pageless, target_width_pt=None, pageless=False)
-    assert plan["target_width_pt"] == 940.0
-    assert plan["tables"][0]["widths_pt"] == [75.0, 865.0]
-    assert plan["tables"][1]["widths_pt"] == [75.0, 865.0]
+    plan = plan_table_column_widths(raw_doc, max_width_pt=None, pageless=False)
+    assert plan["max_width_pt"] == 700.0
+    assert 468.0 < sum(plan["tables"][0]["widths_pt"]) <= 700.0
 
 
-def test_share_width_by_weight_keeps_the_total_when_small_shares_are_raised() -> None:
-    assert _share_width_by_weight(900.0, [1.0, 2.0], 75.0) == [300.0, 600.0]
-    # Raising the first column pushes the second below the minimum too, so it takes a second pass.
-    assert _share_width_by_weight(300.0, [1.0, 26.0, 73.0], 75.0) == [75.0, 75.0, 150.0]
-    assert _share_width_by_weight(100.0, [1.0, 9.0], 75.0) == [75.0, 75.0]
+def test_table_text_is_measured_in_the_docs_normal_text_font() -> None:
+    def widths(size: int) -> list[float]:
+        styles = [{"namedStyleType": "TITLE"}, {"namedStyleType": "NORMAL_TEXT", "textStyle": {"fontSize": {"magnitude": size, "unit": "PT"}}}]
+        tab = {"namedStyles": {"styles": styles}, "body": {"content": [_make_table_element(10, [["Status", "Notes"], ["warning", "remediation"]])]}}
+        return plan_table_column_widths({"tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": tab}]})["tables"][0]["widths_pt"]
 
-
-@pytest.mark.parametrize("label_units", [[], [10.0]])
-def test_column_widths_stay_within_the_target_with_a_narrow_prose_column(label_units: list[float]) -> None:
-    # The first column is prose because of one long cell, yet its share is below the minimum.
-    row = [80.0, 2000.0, 2000.0, 2000.0, *label_units]
-    widths = _compute_group_column_widths([[row, row]], len(row), target_width_pt=940.0, min_col_pt=75.0, max_label_col_pt=245.0)
-    assert min(widths) == 75.0
-    assert sum(widths) == pytest.approx(940.0, abs=0.5)
-
-
-def test_plan_table_widths_pins_37_to_72_char_label_column_boundary() -> None:
-    # Default label_max_units = (245 - 22) / 6.2 = 35.97 (~36 chars), 2x limit = 71.94 (~72 chars).
-    # A column with mostly short rows and a long cell in the 37..71-char range stays a label
-    # column and receives max_label_col_pt (245 PT). Once max_units reaches 72 (> 71.94), it
-    # switches to a wide prose column taking remaining width (865 PT next to a 75 PT label col).
-    def make_boundary_doc(long_len: int) -> dict[str, Any]:
-        tbl = _make_table_element(
-            10,
-            [
-                ["Key", "Notes"],
-                ["k1", "short"],
-                ["k2", "short"],
-                ["k3", "short"],
-                ["k4", "X" * long_len],
-            ],
-        )
-        return {
-            "documentId": f"DOC_BOUNDARY_{long_len}",
-            "revisionId": "rev-1",
-            "tabs": [
-                {
-                    "tabProperties": {"tabId": "t.0", "title": "Main"},
-                    "documentTab": {"body": {"content": [tbl]}},
-                }
-            ],
-        }
-
-    # <= 35 chars stays tightly fitted BELOW 245 PT (never capped to max_label_col_pt), pinning
-    # against any regression that widens every label column to 245 PT:
-    # - 3x "short" + 1x 35-char outlier -> rep_units=5 -> min_col_pt (75.0 PT)
-    # - 4x 35-char rows -> 35 * 6.2 + 22 = 239.0 PT (< 245.0 PT)
-    assert plan_table_column_widths(make_boundary_doc(35))["tables"][0]["widths_pt"] == [75.0, 75.0]
-    uniform_35 = {
-        "documentId": "DOC_BOUNDARY_ALL35",
-        "revisionId": "rev-1",
-        "tabs": [
-            {
-                "tabProperties": {"tabId": "t.0", "title": "Main"},
-                "documentTab": {
-                    "body": {
-                        "content": [
-                            _make_table_element(
-                                10,
-                                [["Key", "Notes"], *[(f"k{i}", "X" * 35) for i in range(1, 5)]],
-                            )
-                        ]
-                    }
-                },
-            }
-        ],
-    }
-    assert plan_table_column_widths(uniform_35)["tables"][0]["widths_pt"] == [75.0, 239.0]
-    # 36..71 chars exceed label_max_units (~35.97) while staying <= 2 * label_max_units (~71.94),
-    # so they remain label columns pinned at max_label_col_pt (245.0 PT).
-    assert plan_table_column_widths(make_boundary_doc(36))["tables"][0]["widths_pt"] == [75.0, 245.0]
-    assert plan_table_column_widths(make_boundary_doc(37))["tables"][0]["widths_pt"] == [75.0, 245.0]
-    assert plan_table_column_widths(make_boundary_doc(71))["tables"][0]["widths_pt"] == [75.0, 245.0]
-    # 72 chars crosses 2 * label_max_units (~71.94) and flips to wide prose (865.0 PT).
-    assert plan_table_column_widths(make_boundary_doc(72))["tables"][0]["widths_pt"] == [75.0, 865.0]
+    assert sum(widths(20)) > sum(widths(10))
 
 
 def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1919,7 +1794,7 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
     assert noop["changed"] is False
     assert len(sent_payloads) == 1  # still only 1 batchUpdate
 
-    # CLI and MCP wire through cleanly (including min_col_pt, max_label_col_pt, expected_revision_id).
+    # CLI and MCP wire through cleanly (including min_col_pt, expected_revision_id).
     from nn_gdocs import nn_gdocs__cli as cli
 
     class _FakeFormatClient:
@@ -1937,18 +1812,16 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
             doc: str,
             *,
             tab_id: str | None = None,
-            target_width_pt: float | None = None,
-            min_col_pt: float = 75.0,
-            max_label_col_pt: float = 245.0,
+            max_width_pt: float | None = None,
+            min_col_pt: float = 40.0,
             expected_revision_id: str | None = None,
             pageless: bool = True,
             dry_run: bool = False,
         ) -> dict[str, Any]:
             return {
                 "doc": doc,
-                "target_width_pt": target_width_pt,
+                "max_width_pt": max_width_pt,
                 "min_col_pt": min_col_pt,
-                "max_label_col_pt": max_label_col_pt,
                 "expected_revision_id": expected_revision_id,
                 "pageless": pageless,
                 "dry_run": dry_run,
@@ -1962,10 +1835,8 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
             [
                 "format-tables",
                 "DOC_FMT_1",
-                "--target-width",
+                "--max-width",
                 "960",
-                "--max-label-col",
-                "220",
                 "--expected-revision-id",
                 "rev-5",
                 "--no-pageless",
@@ -1978,9 +1849,8 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
     assert cli_out == {
         "output_state": "ok",
         "doc": "DOC_FMT_1",
-        "target_width_pt": 960.0,
-        "min_col_pt": 75.0,
-        "max_label_col_pt": 220.0,
+        "max_width_pt": 960.0,
+        "min_col_pt": 40.0,
         "expected_revision_id": "rev-5",
         "pageless": False,
         "dry_run": True,
@@ -1988,17 +1858,15 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
 
     mcp_out = mcp_server.gdocs_format_tables(
         "DOC_FMT_1",
-        target_width_pt=900.0,
+        max_width_pt=900.0,
         min_col_pt=80.0,
-        max_label_col_pt=210.0,
         expected_revision_id="rev-5",
         dry_run=True,
     )
     assert mcp_out == {
         "doc": "DOC_FMT_1",
-        "target_width_pt": 900.0,
+        "max_width_pt": 900.0,
         "min_col_pt": 80.0,
-        "max_label_col_pt": 210.0,
         "expected_revision_id": "rev-5",
         "pageless": True,
         "dry_run": True,
@@ -2050,8 +1918,8 @@ def test_format_tables_error_paths_revision_guards_tabs_and_empty_doc() -> None:
     client = _make_mock_client(handler)
 
     # 1. Invalid width rejected BEFORE fetching the doc (zero HTTP calls!).
-    with pytest.raises(ValueError, match="max_label_col_pt"):
-        client.format_tables("DOC_ERR_1", max_label_col_pt=0)
+    with pytest.raises(ValueError, match="min_col_pt"):
+        client.format_tables("DOC_ERR_1", min_col_pt=0)
     assert calls == []
 
     # 2. expected_revision_id mismatch refuses with zero batchUpdate calls.

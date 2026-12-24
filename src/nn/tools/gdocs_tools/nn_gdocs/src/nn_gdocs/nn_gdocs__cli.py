@@ -36,7 +36,8 @@ from nn_gdocs.coordination_doc_entry_post import (
 )
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
-    DEFAULT_TARGET_TABLE_WIDTH_PT,
+    DEFAULT_MAX_TABLE_WIDTH_PT,
+    DEFAULT_MIN_COL_PT,
     GoogleDocsClient,
     add_threads_awaiting_agent,
     agent_account_matcher,
@@ -447,8 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
     twc.add_argument(
         "--max-width",
         type=float,
-        default=DEFAULT_TARGET_TABLE_WIDTH_PT,
-        help=f"Widest allowed table in points (default: {DEFAULT_TARGET_TABLE_WIDTH_PT:g}, format-tables' Pageless width).",
+        default=DEFAULT_MAX_TABLE_WIDTH_PT,
+        help=f"Widest allowed table in points (default: {DEFAULT_MAX_TABLE_WIDTH_PT:g}, format-tables' Pageless width).",
     )
 
     # read
@@ -885,31 +886,25 @@ def build_parser() -> argparse.ArgumentParser:
     # format-tables
     ft = sub.add_parser(
         "format-tables",
-        help="Resize all tables in one tab (default: first tab) to consistent content-fit widths.",
+        help="Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.",
         description=(
-            "Resize all tables in one tab to consistent content-fit widths. "
+            "Resize all tables in one tab to the column widths that need the fewest lines, within --max-width. "
             "Exit 0 if formatted (or unchanged / dry-run), 1 if doc/tab not found or revision conflict, 2 on error."
         ),
     )
     ft.add_argument("doc", help="Document ID or URL.")
     ft.add_argument("--tab", help="Optional tab ID or title (defaults to the first tab).")
     ft.add_argument(
-        "--target-width",
+        "--max-width",
         type=float,
         default=None,
-        help=f"Target total table width in points (default: {DEFAULT_TARGET_TABLE_WIDTH_PT:g} for Pageless, or page width minus margins with --no-pageless).",
+        help=f"Widest allowed table in points; a table that needs less stays narrower (default: {DEFAULT_MAX_TABLE_WIDTH_PT:g} for Pageless, or page width minus margins with --no-pageless).",
     )
     ft.add_argument(
         "--min-col",
         type=float,
-        default=75.0,
-        help="Minimum column width in points (default: 75).",
-    )
-    ft.add_argument(
-        "--max-label-col",
-        type=float,
-        default=245.0,
-        help="Maximum tight-fit width for short/label columns in points (default: 245).",
+        default=DEFAULT_MIN_COL_PT,
+        help=f"Minimum column width in points (default: {DEFAULT_MIN_COL_PT:g}).",
     )
     ft.add_argument(
         "--expected-revision-id",
@@ -1193,9 +1188,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     client.format_tables(
                         args.doc,
                         tab_id=args.tab,
-                        target_width_pt=args.target_width,
+                        max_width_pt=args.max_width,
                         min_col_pt=args.min_col,
-                        max_label_col_pt=args.max_label_col,
                         expected_revision_id=args.expected_revision_id,
                         pageless=not args.no_pageless,
                         dry_run=args.dry_run,

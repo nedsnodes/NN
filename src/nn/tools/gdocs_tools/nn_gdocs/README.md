@@ -190,10 +190,10 @@ nn-gdocs -a agy edit-link <DOC_ID> --text "NN Naming Rules" --url "https://docs.
 nn-gdocs -a agy reject-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 
-# Create a new doc (Pageless + best-fit wide tables by default; pass --no-pageless for Pages mode):
+# Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode):
 nn-gdocs -a agy create --title "My Doc" --from-md draft.md
 
-# Resize all tables in the first tab (or --tab TAB) to consistent best-fit widths (skips unchanged widths):
+# Resize all tables in the first tab (or --tab TAB) to the column widths that need the fewest lines, at most 700 PT in all (skips unchanged widths):
 nn-gdocs -a agy format-tables <DOC_ID> --dry-run
 nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 
