@@ -141,8 +141,10 @@ def test_agents_own_docs(drive, sweep):
         ("a__HLD", "tools/docs", "", "decide", "tools_manager", "no Owner"),
         ("a__HLD", "PIA/naming", "naming_manager", "decide", "pia_manager", "not a live agent"),
         ("b__AA", "tools", "pia_manager", "decide", "tools_manager", "own page"),
-        ("a__HLD", "shared/docs", "pia-manager", "fix", "pia_manager", ""),
-        ("a__HLD", "shared/docs", "old-manager", "decide", "", "not a live agent"),
+        ("a__HLD", "shared/docs", "pia-manager", "decide", "pia_manager", "its folder says nn-leader"),
+        ("a__HLD", "shared/docs", "old-manager", "decide", "nn-leader", "not a live agent"),
+        ("a__HLD", "agents", "pia-manager", "fix", "pia_manager", ""),
+        ("a__HLD", "agents", "old-manager", "decide", "", "not a live agent"),
         ("a__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
     ],
 )
@@ -196,6 +198,13 @@ def test_second_page_of_the_same_system_may_be_the_parent(drive, sweep):
     drive.add("writing__AA", "tools", header("tools__AA", "tools_manager"))
     drive.add("steps__runbook", "tools/docs", header("writing__AA", "tools_manager"))
     assert sweep()[0] == 0
+
+
+def test_system_page_with_a_parent_inside_its_system_is_a_loop(drive, sweep):
+    drive.add("tools__AA", "tools", header("steps__runbook", "tools_manager"))
+    drive.add("steps__runbook", "tools/docs", header("tools__AA", "tools_manager"))
+    _, _, found = sweep()
+    assert set(found) == {("tools__AA", "parent")} and found["tools__AA", "parent"]["should_be"] == "NN__AA"
 
 
 def test_parent_must_be_a_link_to_another_doc(drive, sweep):

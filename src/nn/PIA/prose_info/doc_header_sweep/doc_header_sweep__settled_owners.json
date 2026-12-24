@@ -8,6 +8,8 @@
   "NN send_named_agent_message__recipient__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "NN send_named_agent_message__sender__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "NN_glossary": {"owner": "pia_manager", "why": "settled by pia_manager"},
+  "NN_principles": {"owner": "pia_manager", "why": "settled by pia_manager"},
+  "root_cause": {"owner": "code_review_manager", "why": "it wrote the page, and keeps it with the root-cause skill"},
   "user_tasks__list": {"owner": "nn-leader", "why": "nn-leader updates it every day"},
   "user_tasks__runbook": {"owner": "nn-leader", "why": "it tells agents to send items to nn-leader"},
   "wcrc_and_gbir__best_practices": {"owner": "tools_manager", "why": "settled by pia_manager"}

@@ -7,7 +7,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
-    A handoff belongs to its agent, and an agent's instructions to nn-leader. In a folder of no system, any live agent.
+    A handoff belongs to its agent, and an agent's instructions to nn-leader, as does shared/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
   - tag spelling: snake_case (#last_full_review, not #last-full-review), except tags nn-gdocs reads only with hyphens.
@@ -65,6 +65,7 @@ LEADER = "nn-leader"
 # nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
 TAGS_READ_WITH_HYPHENS = ("last-edit",)
 TEST_DOC_PREFIX = "NN Test"
+SHARED_FOLDER = "shared"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
@@ -188,7 +189,7 @@ class DocTree:
                 return f"{system}_tester"
             if f"{system}_manager" in self.live_agents:
                 return f"{system}_manager"
-        return ""
+        return LEADER if doc.folder.split("/")[0] == SHARED_FOLDER else ""
 
 
 def normalize_agent_name(name: str) -> str:
@@ -246,6 +247,8 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None if not header.parent_id and now == expected.name else fix
     current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
     below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
+    if tree.main_pages.get(doc.system_folder) == doc and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
+        return fix  # a system's own page can't have a parent inside the system
     if current and current.subtype != "AA" and (below_expected or current.system_folder == doc.system_folder != ""):
         return None
     if current and current.subtype == "AA" and current.system_folder == doc.system_folder != "":
@@ -294,7 +297,7 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
             "kind": "decide",
             "now": header.exports_to,
             "best_guess": "",
-            "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map",
+            "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map. Never add a prompt, skill or instructions master, which plain_text_masters_export exports",
         }
     respellable = [f"#{tag}" for tag in header.hyphen_tags if tag not in TAGS_READ_WITH_HYPHENS]
     if respellable:
