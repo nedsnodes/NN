@@ -76,7 +76,9 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
         records = json.loads(state_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        raise DocHeaderSweepError(f"can't read the state file {state_path}: {error}. Nothing was written. Restore access to it, and keep the file.") from error
+    except ValueError as error:
         records = error
     if not isinstance(records, dict) or not all(isinstance(entry, dict) and set(entry) == _RECORD_KEYS for entry in records.values()):
         why = records if isinstance(records, Exception) else "it doesn't hold one record per doc"
@@ -90,7 +92,7 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...]) -> DocPlan:
     """What to write in one doc, reading it only if Drive says it was modified since its record."""
     changes = []
-    if old and old["modified_time"] == doc.modified_time:
+    if old and old["modified_time"] == doc.modified_time != "":
         record = old
     else:
         header_text, text = split_doc_header(run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"])
@@ -181,14 +183,18 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
                     f"Not confirmed as written: {plan.doc.name} ({plan.doc.doc_id}): {' '.join(str(error).split())}. "
                     "The next run reads the header again and writes only what is still wrong."
                 )
-        if landed or not any(change.field == "last_edit" for change in plan.changes):
-            # Drive's list shows a write's new modified time only later, so until then this record must already hold the new Owner.
-            new_owners = [change.text for change in plan.changes if landed and change.field == "owner"]
-            records[plan.doc.doc_id] = {**plan.record, "owner_text": new_owners[0]} if new_owners else plan.record
+        # Without last_edit, a new record would hide a text change from the next run that does look for one.
+        if "last_edit" in fields and (landed or not any(change.field == "last_edit" for change in plan.changes)):
+            records[plan.doc.doc_id] = plan.record
+        if any(change.field == "owner" for change in plan.changes) and plan.doc.doc_id in records:
+            # Drive's list shows a write's new modified time only later, so forget the time: the next run then reads the Owner again.
+            records[plan.doc.doc_id] = {**records[plan.doc.doc_id], "modified_time": ""}
 
-    # Without last_edit, a new record would hide a text change from the next run that does look for one.
-    if not dry_run and "last_edit" in fields and records != old_records:
-        write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
+    if not dry_run and records != old_records:
+        try:
+            write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
+        except OSError as error:
+            errors.append(f"Couldn't save {state_path}: {error}. The docs listed in written were written; the next run compares with the older records.")
     return {
         "output_state": "error" if errors else "refused" if refused else "done",
         "changed": bool(written),

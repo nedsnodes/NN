@@ -148,13 +148,43 @@ def test_owner_fix_and_date_go_in_one_write(drive, apply):
     assert drive.texts["a__HLD"] == page(date="2026-12-24", text="New. Owner: tools-manager")
 
 
-def test_written_owner_is_remembered_before_drive_lists_the_write(drive, apply):
+@pytest.mark.parametrize("fields", [BOTH, ("--field", "owner")])
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_owner_is_read_again_after_a_write_that_drive_does_not_list_yet(drive, apply, monkeypatch, fields, confirmed):
     drive.list_lags = True
     drive.edit("a__HLD", page("tools-manager", text="Quoted: Owner: tools-manager"))
-    assert apply(*BOTH)[1]["changed"] is True
-    code, output = apply(*BOTH)
-    assert (code, output["changed"], output["docs_read"]) == (0, False, 0)
+    apply("--field", "last_edit")
+    run = drive.__call__
+
+    def write_then_fail(arguments):
+        output = run(arguments)
+        if arguments[0] == "change-list-apply" and "--dry-run" not in arguments:
+            raise DocsExportError("nn-gdocs exited 1 for x: unverified")
+        return output
+
+    if not confirmed:
+        monkeypatch.setattr(FakeDrive, "__call__", lambda self, arguments: write_then_fail(arguments))
+    assert apply(*fields)[0] == (0 if confirmed else 2)
+    monkeypatch.undo()
+    code, output = apply(*fields)
+    assert (code, output["changed"], output["refused"], output["docs_read"]) == (0, False, [], 1)
     assert drive.texts["a__HLD"] == page(text="Quoted: Owner: tools-manager")
+
+
+def test_state_file_that_cannot_be_saved_still_reports_what_was_written(drive, apply, monkeypatch):
+    def fail(*_):
+        raise OSError("disk full")
+
+    drive.edit("a__HLD", page("tools-manager"))
+    monkeypatch.setattr(doc_header_write, "write_file_atomically", fail)
+    code, output = apply(*BOTH)
+    assert (code, output["changed"], output["written"][0]["doc"]) == (2, True, "a__HLD") and "disk full" in output["reasons"][0]
+
+
+def test_unreadable_state_file_is_kept(drive, apply):
+    apply.state.mkdir(parents=True)
+    code, output = apply(*BOTH)
+    assert code == 2 and "keep the file" in output["reasons"][0] and "delete" not in output["reasons"][0]
 
 
 @pytest.mark.parametrize("owner", ["nn-leader", "old-manager", ""])
@@ -255,6 +285,8 @@ def test_problems_are_posted_only_when_the_run_could_not_finish(drive, apply):
     drive.failures["export", "agents_roster"] = "HTTP 500"
     code, _ = apply(*BOTH, "--post_problems")
     assert code == 2 and "prose_info_manager" in apply.messages[0][0] and "HTTP 500" in apply.messages[0][1]
+    apply(*BOTH, "--post_problems", "--dry_run")
+    assert len(apply.messages) == 1
     apply.message_code = 1
     assert "couldn't tell prose_info_manager" in apply(*BOTH, "--post_problems")[1]["reasons"][-1]
 

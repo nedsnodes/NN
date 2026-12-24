@@ -82,7 +82,7 @@ def run_doc_header_sweep_cli(
             output = sweep_doc_headers(run, config, fields)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
-    if args.post_problems and output["reasons"]:
+    if args.post_problems and not args.dry_run and output["reasons"]:
         text = f"{TOOL_NAME}: the timer run could not finish.\n" + "\n".join(output["reasons"])
         outcome = run_send_named_agent_message(TOOL_NAME, PROBLEMS_RECIPIENT, text, run_message)
         if not outcome.reached:
