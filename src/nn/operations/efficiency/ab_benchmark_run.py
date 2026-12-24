@@ -360,7 +360,7 @@ class _SubprocessExecutor:
         safe_tag = _safe_filename(f"{variant.name}__{task.task_id}__r{run_index}")
 
         if variant.harness == "agy":
-            prompt = _agy_prompt(combined_prefix, task)
+            prompt = _agy_prompt(variant, task, combined_prefix)
             return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
             return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
@@ -716,23 +716,16 @@ def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
     return (prereq_prefix + ("\n" + variant.prefix_text if variant.prefix_text else "")).strip()
 
 
-def _agy_prompt(combined_prefix: str, task: ABTask) -> str:
-    return (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
-
-
-def _check_agy_prompt_sizes(plan: ABPlan, base_dir: Path | None) -> None:
-    """Refuse a plan with a prompt agy would cut. Splitting it would add model calls and change what is measured."""
-    for variant in plan.variants:
-        if variant.harness != "agy":
-            continue
-        combined_prefix = _combined_prefix(variant, base_dir)
-        for task in plan.tasks:
-            size = len(_agy_prompt(combined_prefix, task).encode("utf-8", errors="surrogatepass"))
-            if size > AGY_PROMPT_MAX_BYTES:
-                raise ABPlanError(
-                    f"variant {variant.name!r}, task {task.task_id!r}: the prompt with its prefix is {size} bytes, "
-                    f"and agy silently cuts a message that long; the limit is {AGY_PROMPT_MAX_BYTES}"
-                )
+def _agy_prompt(variant: ABVariant, task: ABTask, combined_prefix: str) -> str:
+    """The one message agy gets. Refuses one agy would cut; splitting it would add model calls and change what is measured."""
+    prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
+    size = len(prompt.encode("utf-8", errors="surrogatepass"))
+    if size > AGY_PROMPT_MAX_BYTES:
+        raise ABPlanError(
+            f"variant {variant.name!r}, task {task.task_id!r}: the prompt with its prefix is {size} bytes, "
+            f"and agy silently cuts a message that long; the limit is {AGY_PROMPT_MAX_BYTES}"
+        )
+    return prompt
 
 
 def _run_agy_subprocess(
@@ -928,7 +921,11 @@ def run_ab_benchmark(
         else:
             prereq_hashes[v.name] = None
     if executor is None:
-        _check_agy_prompt_sizes(plan, base_dir)
+        for v in plan.variants:
+            if v.harness == "agy":
+                combined_prefix = _combined_prefix(v, base_dir)
+                for task in plan.tasks:
+                    _agy_prompt(v, task, combined_prefix)  # raises here, before any run, if a prompt is too long
 
     last_end_by_variant: dict[str, float] = {}
     records: list[RunRecord] = []
