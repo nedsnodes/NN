@@ -254,7 +254,7 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
 
 
-def _utc_now_minute() -> str:
+def _current_UTC_minute() -> str:
     """Return the current UTC time to the minute, as NN's time tags write it: ``YYYY-MM-DDTHH:MMZ``."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
 
@@ -276,7 +276,7 @@ def plan_last_edit_stamp(
     ``main_range`` overlaps the ``#last-edit`` value span, or when the write is
     ``header_only``: the time says when the doc's text last changed.
     """
-    now = _utc_now_minute()
+    now = _current_UTC_minute()
     found = find_header_last_edit_range(raw_doc, tab_id=tab_id, tab_id_only=tab_id_only)
     if found is None:
         return LastEditStamp(action="missing", previous=None, date=now, stamped=False), None, []

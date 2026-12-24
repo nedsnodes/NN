@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
@@ -2124,7 +2124,7 @@ def _build_header_doc(
 def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
     from nn_gdocs.change_list_apply import plan_doc_changes
 
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     raw = _build_header_doc(f"Owner: alice · {tag}: 2026-12-04 · #edit\n")
     sent: list[dict[str, Any]] = []
 
@@ -2143,12 +2143,15 @@ def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.Monk
     assert plan.last_edit is not None and plan.last_edit.action == "stamp"
 
 
-def test_utc_now_minute_is_the_time_tags_format() -> None:
-    from nn_gdocs.google_docs_client import _utc_now_minute
+def test_current_UTC_minute_is_the_time_tags_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            assert tz is UTC
+            return cls(2026, 12, 8, 9, 5, 59, tzinfo=tz)
 
-    before = datetime.now(UTC).replace(second=0, microsecond=0)
-    written = datetime.strptime(_utc_now_minute(), "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC)
-    assert before <= written <= datetime.now(UTC)
+    monkeypatch.setattr(google_docs_client, "datetime", FixedClock)
+    assert google_docs_client._current_UTC_minute() == "2026-12-08T09:05Z"
 
 
 @pytest.mark.parametrize(
@@ -2163,12 +2166,14 @@ def test_utc_now_minute_is_the_time_tags_format() -> None:
         ("2026-12-08T09:04:30Z", "missing"),
         ("2026-12-08T09:04+00:00", "missing"),
         ("2026-12-08T09:04Zx", "missing"),
+        ("2026-12-08T09:04Z+00:00", "missing"),
+        ("2026-12-08 09:04", "missing"),
     ],
 )
 def test_stamp_reads_a_time_a_date_or_pending(monkeypatch: pytest.MonkeyPatch, value: str, action: str) -> None:
     from nn_gdocs.google_docs_client import plan_last_edit_stamp
 
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     stamp, _, _ = plan_last_edit_stamp(_build_header_doc(f"Owner: alice · #last_edit: {value} · #edit\n"), dry_run=True)
     assert (stamp.action, stamp.previous) == (action, None if action == "missing" else value)
 
@@ -2176,7 +2181,7 @@ def test_stamp_reads_a_time_a_date_or_pending(monkeypatch: pytest.MonkeyPatch, v
 def test_a_time_is_replaced_whole_by_a_later_time(monkeypatch: pytest.MonkeyPatch) -> None:
     from nn_gdocs.change_list_apply import plan_doc_changes
 
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     header = "Owner: alice · #last_edit: {} · #last_fast_review: 2026-12-08T08:00Z · #edit\n"
     raw = _build_header_doc(header.format("2026-12-08T09:04Z"))
     plan = plan_doc_changes(raw, [{"op": "replace", "find": "alpha", "text": "beta"}])
@@ -2195,7 +2200,7 @@ def test_a_time_in_another_header_tag_is_a_direct_edit_on_a_suggest_doc(tag: str
 def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
 
@@ -2281,7 +2286,7 @@ def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
 def test_direct_edit_insert_append_link_replace_all_stamp_last_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
 
@@ -2342,7 +2347,7 @@ def test_direct_edit_insert_append_link_replace_all_stamp_last_edit(
 def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n", with_table=True, table_widths=(250.0, 250.0))
 
@@ -2395,7 +2400,7 @@ def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_ru
 
 
 def test_suggestions_and_comments_never_stamp_last_edit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #suggest\n")
 
@@ -2445,7 +2450,7 @@ def _apply_utf16_text_requests(initial_text: str, requests: list[dict[str, Any]]
 def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overlap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     tab0_doc = _build_header_doc("Draft by alice · #last-edit: pending · #edit\n", body_line="Body alpha\n")
     tab1_doc = _build_header_doc("Owner: bob · #last-edit: 2026-12-01 · #edit\n", body_line="Tab1 alpha\n")
@@ -2497,7 +2502,7 @@ def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overla
 def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     get_count = 0
     post_payloads: list[dict[str, Any]] = []
 
@@ -3238,7 +3243,7 @@ def test_client_append_gives_up_after_repeated_revision_conflicts() -> None:
 
 
 def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     docs = {
         "suggest": _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #suggest\n"),
@@ -3456,7 +3461,7 @@ def test_accept_on_a_suggest_doc_takes_header_suggestions_only() -> None:
 
 
 def test_accept_on_an_edit_doc_stamps_the_date_only_when_the_text_changes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._utc_now_minute", lambda: "2026-12-08T09:05Z")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     raw = _suggest_doc()
     raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][-1]["textRun"]["content"] = "#draftxx · #last-edit: 2026-12-01\n"
     sent: list[dict[str, Any]] = []
