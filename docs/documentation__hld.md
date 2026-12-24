@@ -69,7 +69,7 @@ The first line of the page's content, below the header block, is a title in norm
 - An \_\_AA page: "Prose Information Architecture (PIA): what it is, what it's for and why"
 - A \_\_runbook page: "How to park a named agent: the steps"
 
-If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. Never put a title line or a Related line in a \_\_handoff doc: the tools that start and park agents read its Status and cursor from its first line of text.
 
 ## 6. Document Statuses. See [NN\_glossary](./glossary.md)
 
@@ -119,7 +119,7 @@ Replace Google Docs links with links to the exported docs/\*.md files, and never
 
 Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_AA › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.information\_architecture.documentation.docs\_export) exports AGENTS.md with accepted text only and checks the result with --verify-gate; an agent does the rest of the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.information\_architecture.documentation.docs\_export) skips AGENTS.md, so export that file by itself with nn-gdocs export DOC --pending-suggestions exclude, which leaves out pending suggestions. Then run docs\_export with --verify-gate --check-drive-suggestions, which reports any pending suggestion that got in. An agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 
