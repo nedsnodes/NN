@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 from typing import Any, Protocol
 
-from nn_gdocs.google_docs_client import DEFAULT_TARGET_TABLE_WIDTH_PT, GOOGLE_DOC_MIME_TYPE, _validate_positive_pt
+from nn_gdocs.google_docs_client import DEFAULT_MAX_TABLE_WIDTH_PT, GOOGLE_DOC_MIME_TYPE, _validate_positive_pt
 
 # format-tables rounds each column to 0.1 PT, so a formatted table can total a hair over the cap.
 WIDTH_SLACK_PT = 1.0
@@ -76,7 +76,7 @@ def check_table_widths(
     client: _DocsReader,
     folder_id_or_url: str,
     *,
-    max_width_pt: float = DEFAULT_TARGET_TABLE_WIDTH_PT,
+    max_width_pt: float = DEFAULT_MAX_TABLE_WIDTH_PT,
 ) -> dict[str, Any]:
     """Read every Google Doc in the folder and the folders below it, and report its over-wide Pageless tables."""
     _validate_positive_pt("max_width_pt", max_width_pt)

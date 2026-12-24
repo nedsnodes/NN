@@ -19,7 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_read_trim import trim_doc_read
-from nn_gdocs.google_docs_client import GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
+from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
@@ -594,18 +594,17 @@ def gdocs_entry_post(
 def gdocs_format_tables(
     doc_id_or_url: str,
     tab_id: str | None = None,
-    target_width_pt: float | None = None,
-    min_col_pt: float = 75.0,
-    max_label_col_pt: float = 245.0,
+    max_width_pt: float | None = None,
+    min_col_pt: float = DEFAULT_MIN_COL_PT,
     expected_revision_id: str | None = None,
     pageless: bool = True,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Resize all tables in one tab (default: first tab) to consistent content-fit widths.
+    """Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.
 
-    Tables with the same header row share identical widths; label columns fit tightly and prose
-    columns take the remaining width (940 PT by default for Pageless, or printable page width
-    when ``pageless=False``). Empty columns, jagged rows, and nested tables are reported as
+    No table is wider than ``max_width_pt`` (468 PT by default, or printable page width when
+    ``pageless=False``), and one that needs less stays narrower. Tables with the same header row
+    share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
     pin the revision before applying.
     """
@@ -613,9 +612,8 @@ def gdocs_format_tables(
         return client.format_tables(
             doc_id_or_url,
             tab_id=tab_id,
-            target_width_pt=target_width_pt,
+            max_width_pt=max_width_pt,
             min_col_pt=min_col_pt,
-            max_label_col_pt=max_label_col_pt,
             expected_revision_id=expected_revision_id,
             pageless=pageless,
             dry_run=dry_run,
