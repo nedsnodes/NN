@@ -4,9 +4,11 @@ Usage (on ned-box):
     uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_live_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
 
 Plain code drives a real trial agent (a name ending in -trial) through every lifecycle step and judges each
-step only by what it can observe: tmux sessions and their pane PIDs, hello entries on the test scratchpad,
-the park helper's log, and the trial agent's handoff doc. No model runs the steps or reads the results; the
-trial agent is only the subject, and its worktree's .claude/settings.local.json must pin it to Haiku.
+step only by what it can observe: tmux sessions and their pane PIDs, the trial sessions' transcripts, and the
+park helper's log. A start counts once its session has finished a model turn, whatever the agent said in it: a
+small model sometimes skips part of its instructions, and that says nothing about NN's code. No model runs the
+steps or reads the results; the trial agent is only the subject, and its worktree's .claude/settings.local.json
+must pin it to Haiku.
 
 Isolation (NN Test Systems__hld §4.4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
 SHA under test (default: origin/main); the test config (--config) names a test Drive folder and test
@@ -15,8 +17,8 @@ scratchpad, which the trial agent's park, its helper and the resume daemon all u
 NAME-park whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
 The driver plays nn-leader's part on the test scratchpad. Before each park or hand-off it rewrites the first
-line of the trial agent's handoff doc (Status and cursor) itself, then posts an entry asking the agent to run
-the exact named_agent_park command, so the agent only runs a command it was given.
+line of the trial agent's handoff doc (Status and cursor) itself, then types the exact named_agent_park command
+into the agent's tmux session, so the agent only runs a command it was given and needs no scratchpad watcher.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
 last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
@@ -49,10 +51,9 @@ from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_HELPER_DELAY_S,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_PARK_KILL_WAIT_S,
-    SCRATCHPAD_ENTRY_ARROW_PATTERN,
-    SCRATCHPAD_ENTRY_HEADER_PATTERN,
     find_handoff_doc_ids,
 )
+from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.test_systems.live_test_result__shared import (
     TEST_ALERT_KINDS,
     live_test_last_run_stamp,
@@ -71,16 +72,18 @@ LIVE_TEST_LATE_SENDER = "named-agent-lifecycle-live-test-late"
 LIVE_TEST_NAME_SUFFIX = "-trial"
 LIVE_TEST_EXIT_CODES = {"pass": 0, "fail": 1}
 LIVE_TEST_RUN_TIMEOUT_S = 30 * 60
-LIVE_TEST_HELLO_TIMEOUT_S = 120
-# The helper waits while the session is busy, so this allows for one short turn, such as the watcher picking up the late entry.
+LIVE_TEST_FIRST_TURN_TIMEOUT_S = 120
+# The helper waits while the session is busy, so this allows for one short turn, such as the one that ran named_agent_park.
 LIVE_TEST_LAST_TURN_S = 120
 # That turn, the park helper's own budget (delay, kill wait) and one command timeout of slack (HLD §4.2).
 LIVE_TEST_SESSION_END_TIMEOUT_S = LIVE_TEST_LAST_TURN_S + NAMED_AGENT_PARK_HELPER_DELAY_S + NAMED_AGENT_PARK_KILL_WAIT_S + NAMED_AGENT_PARK_COMMAND_TIMEOUT_S
-# How long the agent may take to read a request entry and run named_agent_park: its watcher polls every 60 s.
+# How long the agent may take to run named_agent_park once the request is typed into its session.
 LIVE_TEST_PARK_REQUEST_TIMEOUT_S = 180
 # After a clean park, how long the driver waits to be sure nothing restarts NAME.
 LIVE_TEST_STAYS_PARKED_S = 30
 LIVE_TEST_POLL_S = 5
+# Between typing a request and pressing Enter, so claude doesn't take the Enter as part of pasted text.
+LIVE_TEST_TYPING_PAUSE_S = 1
 LIVE_TEST_TRIAL_MODEL = "haiku"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -96,6 +99,7 @@ class LiveTestPaths:
     park_log_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     alert_config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
     instructions_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents")
+    claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def worktree(self, name: str) -> Path:
@@ -118,6 +122,9 @@ class LiveTestPaths:
 
     def park_log(self, name: str) -> Path:
         return self.park_log_folder / f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}.log"
+
+    def session_record(self, name: str) -> Path:
+        return self.park_log_folder / f"{name}-session.json"
 
 
 @dataclass(frozen=True)
@@ -168,7 +175,7 @@ class LiveTestRun:
     timings: dict[str, float] = field(default_factory=dict)
     step: str = "preflight"
     sha: str = ""
-    session_id: str = ""  # the trial agent's first Claude Code session
+    session_id: str = ""  # the trial agent's newest Claude Code session that has finished a turn
 
     # --- outside programs -------------------------------------------------
 
@@ -206,25 +213,42 @@ class LiveTestRun:
     def session_exists(self, session: str) -> bool:
         return self.command(["tmux", "has-session", "-t", f"={session}"]).returncode == 0
 
+    def type_into_session(self, text: str) -> None:
+        """Type one line into the trial agent's session and press Enter, as a user would."""
+        target = f"={self.settings.name}:"
+        for keys in (["-l", text], ["Enter"]):
+            typed = self.command(["tmux", "send-keys", "-t", target, *keys])
+            if typed.returncode != 0:
+                raise LiveTestStepFailed(f"tmux couldn't type into session {self.settings.name}: {typed.stderr.strip()[-300:]}")
+            self.clock.sleep(LIVE_TEST_TYPING_PAUSE_S)
+
+    # --- transcripts --------------------------------------------------------
+
+    def transcript_size(self) -> int:
+        transcript = find_session_transcript(self.session_id, self.paths.claude_projects_folder)
+        return transcript.stat().st_size if transcript else 0
+
+    def has_finished_turn(self, session_id: str, after_byte: int = 0) -> bool:
+        """Whether the session's transcript shows a finished model turn past after_byte."""
+        transcript = find_session_transcript(session_id, self.paths.claude_projects_folder)
+        if transcript is None:
+            return False
+        with transcript.open("rb") as lines:
+            lines.seek(after_byte)
+            return any(is_finished_model_turn(line) for line in lines)
+
+    def has_new_session_finished_turn(self) -> bool:
+        """Whether a session other than session_id has started and finished a turn; if so, it becomes session_id."""
+        try:
+            new = json.loads(self.paths.session_record(self.settings.name).read_text(encoding="utf-8"))["session_id"]
+        except FileNotFoundError:  # named_agent_park deletes it, and the next start writes a new one
+            return False
+        if new == self.session_id or not self.has_finished_turn(new):
+            return False
+        self.session_id = new
+        return True
+
     # --- scratchpad and handoff doc ------------------------------------------
-
-    def scratchpad_entries(self) -> list[tuple[str, str, list[str]]]:
-        """(header, sender, recipients) for every dated entry on the test scratchpad."""
-        text = self.nn_gdocs(["read", self.scratchpad_id]).get("text", "")
-        entries = []
-        for line in text.splitlines():
-            match = SCRATCHPAD_ENTRY_HEADER_PATTERN.match(line.strip())
-            if not match:
-                continue
-            parts = SCRATCHPAD_ENTRY_ARROW_PATTERN.split(match.group("participants").strip(), maxsplit=1)
-            recipients = [r.strip().lower() for r in parts[1].split(",") if r.strip()] if len(parts) == 2 else []
-            entries.append((match.group("header"), parts[0].strip().lower(), recipients))
-        return entries
-
-    def hellos(self) -> int:
-        """How many entries the trial agent has sent; a new one after a start is its hello."""
-        me = self.settings.name.lower()
-        return sum(1 for _, sender, _ in self.scratchpad_entries() if sender == me)
 
     def post(self, body: str, sender: str = LIVE_TEST_SENDER) -> str:
         posted = self.nn_gdocs(["entry-post", self.scratchpad_id, "--from", sender, "--to", self.settings.name, body])
@@ -267,6 +291,18 @@ class LiveTestRun:
         return command + (" --hand-off" if hand_off else "")
 
 
+def is_finished_model_turn(line: bytes) -> bool:
+    """Whether a transcript line ends a turn the model answered. Claude Code writes its own notes and API errors as model <synthetic>."""
+    try:
+        entry = json.loads(line)
+    except ValueError:  # the last line may be half written
+        return False
+    if entry.get("type") != "assistant":
+        return False
+    message = entry["message"]
+    return message["model"] != "<synthetic>" and message["stop_reason"] == "end_turn"
+
+
 # --- preflight ---------------------------------------------------------------
 
 
@@ -303,10 +339,9 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
         instructions = paths.instructions(settings.name).read_text(encoding="utf-8")
     except OSError as error:
         raise LiveTestInputError(f"can't read the trial instructions {paths.instructions(settings.name)} ({error})") from error
-    if live.scratchpad_id not in instructions or alert_scratchpad in instructions:
+    if alert_scratchpad in instructions:
         raise LiveTestInputError(
-            f"{paths.instructions(settings.name)} must name the test scratchpad {live.scratchpad_id} and never the shared one "
-            f"{alert_scratchpad}, or the trial agent's watcher and hello land on the shared scratchpad"
+            f"{paths.instructions(settings.name)} must never name the shared scratchpad {alert_scratchpad}, or the trial agent may post there"
         )
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
@@ -352,12 +387,12 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
         )
     live.handoff_doc_id = ids[0]
     return [
-        f"start {settings.name} on {live.sha[:12]} and wait for its hello",
-        "kill claude, start it again, and check that it resumes its session and posts a hello",
-        "ask it to park, post a late entry while the park helper waits, and wait for the restart and a new hello",
+        f"start {settings.name} on {live.sha[:12]} and wait for its first finished turn",
+        "kill claude, start it again, and check that it resumes its session and finishes a turn",
+        "ask it to park, post a late entry while the park helper waits, and wait for the new session's first finished turn",
         "ask it to park; check it stays parked",
-        "post an entry and run named_agent_resume_daemon --once; wait for the wake and a new hello",
-        "ask it to hand off; wait for a new session and a new hello",
+        "post an entry and run named_agent_resume_daemon --once; wait for the new session's first finished turn",
+        "ask it to hand off; wait for the new session's first finished turn",
         "ask it to park; check it and its park helper are gone and it stays parked",
     ]
 
@@ -382,7 +417,6 @@ def move_live_test_checkout(live: LiveTestRun) -> None:
 
 def run_live_test_start(live: LiveTestRun) -> None:
     live.step = "start"
-    before = live.hellos()
     started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [live.settings.name, live.settings.account, "--fresh"])
     try:
         output = json.loads(started.stdout)
@@ -396,18 +430,20 @@ def run_live_test_start(live: LiveTestRun) -> None:
     pane = live.session_pane(live.settings.name)
     if pane is None:
         raise LiveTestStepFailed(f"named_agent_start said started, but tmux session {live.settings.name} doesn't exist")
-    live.timings["start_hello_s"] = live.wait_until(f"a hello from {live.settings.name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
+    live.timings["start_first_turn_s"] = live.wait_until(
+        f"a finished first turn from {live.settings.name}", lambda: live.has_finished_turn(live.session_id), LIVE_TEST_FIRST_TURN_TIMEOUT_S
+    )
     check_live_test_claude_alive(live)
 
 
 def run_live_test_crash(live: LiveTestRun) -> None:
-    """Kill claude outright, start NAME again, and check that it resumes its session. Its instructions have it post a hello then too."""
+    """Kill claude outright, start NAME again, and check that it resumes its session and finishes a turn in it."""
     live.step = "crash"
     name = live.settings.name
     pid = check_live_test_claude_alive(live)
     live.command(["kill", "-KILL", pid])
-    live.wait_until(f"tmux session {name} to end after claude was killed", lambda: not live.session_exists(name), LIVE_TEST_HELLO_TIMEOUT_S)
-    before = live.hellos()
+    live.wait_until(f"tmux session {name} to end after claude was killed", lambda: not live.session_exists(name), LIVE_TEST_FIRST_TURN_TIMEOUT_S)
+    before = live.transcript_size()
     started = live.nn_tool("nn.agent_systems.named_agents.named_agent_start", [name, live.settings.account])
     try:
         output = json.loads(started.stdout)
@@ -418,7 +454,9 @@ def run_live_test_crash(live: LiveTestRun) -> None:
             f"named_agent_start after a crash printed output_state {output.get('output_state')!r} resumed {output.get('resumed')!r} and session_id {output.get('session_id')!r}, "
             f"expected 'started', True and {live.session_id!r}: {output.get('reasons') or started.stderr.strip()[-300:]}"
         )
-    live.timings["crash_hello_s"] = live.wait_until(f"a hello from the resumed {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
+    live.timings["crash_first_turn_s"] = live.wait_until(
+        f"a finished turn from the resumed {name}", lambda: live.has_finished_turn(live.session_id, before), LIVE_TEST_FIRST_TURN_TIMEOUT_S
+    )
     check_live_test_claude_alive(live)
 
 
@@ -430,16 +468,17 @@ def check_live_test_claude_alive(live: LiveTestRun) -> str:
 
 
 def request_live_test_park(live: LiveTestRun, *, hand_off: bool, step: str) -> None:
-    """Write the state line for this request, post it, and wait until the agent has started its park helper."""
+    """Post the cursor entry, write the state line, type the request, and wait until the agent has started its park helper."""
     status = "active" if hand_off else "parked"
     verb = "Hand off" if hand_off else "Park"
     command = live.park_command(hand_off=hand_off)
-    # The request names itself as the cursor, so a park helper treats only entries after it as late.
-    header = live.post(
+    # This entry is the cursor, so a park helper treats only entries after it as late.
+    header = live.post(f"{verb} request follows in your session. This entry needs no action.")
+    live.write_state_line(status, header)
+    live.type_into_session(
         f"{verb} now. Your handoff doc is already updated. Run exactly this command, then end your turn; if it prints "
         f"not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
-    live.write_state_line(status, header)
     helper = f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"
     live.timings[f"{step}_helper_started_s"] = live.wait_until(
         f"park helper session {helper} (the agent didn't run named_agent_park, or it refused; see the trial session)",
@@ -466,21 +505,16 @@ def park_log_size(live: LiveTestRun) -> int:
         return 0
 
 
-def wait_for_live_test_restart(live: LiveTestRun, old_pid: int, what: str) -> tuple[float, int]:
-    """Wait for the old session to go and a new one to start; return the seconds taken and the hello baseline.
-
-    The baseline is the trial agent's entry count once the old session is gone, so a reply from the old session
-    can't pass for the new session's hello, and a hello posted before the new pane is seen still counts.
-    """
+def wait_for_live_test_restart(live: LiveTestRun, old_pid: int, what: str) -> float:
+    """Wait for the old session to go and a new one to start; return the seconds taken."""
     name = live.settings.name
     ended = live.wait_until(
         f"the old {name} session to end before {what}",
         lambda: (pane := live.session_pane(name)) is None or pane[0] != old_pid,
         LIVE_TEST_SESSION_END_TIMEOUT_S,
     )
-    before = live.hellos()
-    started = live.wait_until(what, lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid, LIVE_TEST_HELLO_TIMEOUT_S)
-    return round(ended + started, 1), before
+    started = live.wait_until(what, lambda: (pane := live.session_pane(name)) is not None and pane[0] != old_pid, LIVE_TEST_FIRST_TURN_TIMEOUT_S)
+    return round(ended + started, 1)
 
 
 def run_live_test_late_entry(live: LiveTestRun) -> None:
@@ -488,10 +522,12 @@ def run_live_test_late_entry(live: LiveTestRun) -> None:
     old_pid = check_live_test_claude_alive(live)
     offset = park_log_size(live)
     request_live_test_park(live, hand_off=False, step="late_entry")
-    live.post("Late entry: this arrived after your park request. When you start again, post your hello and wait.", sender=LIVE_TEST_LATE_SENDER)
+    live.post("Late entry: this arrived after your park request. It should start you again, and needs no other action.", sender=LIVE_TEST_LATE_SENDER)
     name = live.settings.name
-    live.timings["late_entry_restart_s"], before = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the late entry")
-    live.timings["late_entry_hello_s"] = live.wait_until(f"a hello from the restarted {name}", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
+    live.timings["late_entry_restart_s"] = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the late entry")
+    live.timings["late_entry_first_turn_s"] = live.wait_until(
+        f"a finished first turn from the restarted {name}", live.has_new_session_finished_turn, LIVE_TEST_FIRST_TURN_TIMEOUT_S
+    )
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
 
@@ -521,16 +557,15 @@ def run_live_test_resume(live: LiveTestRun, state_file: Path) -> None:
     seeded = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon)
     if seeded.returncode != 0:
         raise LiveTestStepFailed(f"named_agent_resume_daemon --once (first pass) exited {seeded.returncode}: {seeded.stderr.strip()[-300:]}")
-    before = live.hellos()
-    live.post("Wake up: the resume daemon should start you for this entry. Post your hello and wait.")
+    live.post("Wake up: the resume daemon should start you for this entry. It needs no other action.")
     woke = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon, timeout=300)
     if woke.returncode != 0:
         raise LiveTestStepFailed(f"named_agent_resume_daemon --once exited {woke.returncode}: {woke.stderr.strip()[-300:]}")
     name = live.settings.name
     if not live.session_exists(name):
         raise LiveTestStepFailed(f"named_agent_resume_daemon --once finished, but tmux session {name} isn't running: {woke.stdout.strip()[-300:]}")
-    live.timings["resume_hello_s"] = live.wait_until(
-        f"a hello from {name} after the resume daemon's wake", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S
+    live.timings["resume_first_turn_s"] = live.wait_until(
+        f"a finished first turn from {name} after the resume daemon's wake", live.has_new_session_finished_turn, LIVE_TEST_FIRST_TURN_TIMEOUT_S
     )
     check_live_test_claude_alive(live)
 
@@ -541,8 +576,10 @@ def run_live_test_hand_off(live: LiveTestRun) -> None:
     offset = park_log_size(live)
     request_live_test_park(live, hand_off=True, step="hand_off")
     name = live.settings.name
-    live.timings["hand_off_new_session_s"], before = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the hand-off")
-    live.timings["hand_off_hello_s"] = live.wait_until(f"a hello from {name} after the hand-off", lambda: live.hellos() > before, LIVE_TEST_HELLO_TIMEOUT_S)
+    live.timings["hand_off_new_session_s"] = wait_for_live_test_restart(live, old_pid, f"a new {name} session after the hand-off")
+    live.timings["hand_off_first_turn_s"] = live.wait_until(
+        f"a finished first turn from {name} after the hand-off", live.has_new_session_finished_turn, LIVE_TEST_FIRST_TURN_TIMEOUT_S
+    )
     check_live_test_claude_alive(live)
     check_live_test_park_log(live, offset)
 
