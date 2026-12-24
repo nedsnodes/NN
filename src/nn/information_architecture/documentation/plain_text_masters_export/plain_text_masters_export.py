@@ -66,6 +66,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
     "NN cold_read__zero_context_pack__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
+    "NN cold_read__about_document__prompt": "src/nn/information_architecture/prose_review/cold_read/cold_read__about_document__prompt.md",
     "NN pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
     "NN pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
     "NN pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",

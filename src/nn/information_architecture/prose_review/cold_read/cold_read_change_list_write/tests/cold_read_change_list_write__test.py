@@ -10,16 +10,24 @@ from nn.information_architecture.prose_review.cold_read.cold_read_change_list_wr
     ColdReadChangeListWriteError,
     ColdReadTarget,
     add_sentence_ids,
+    build_about_document,
     build_change_list,
     build_cold_read_brief,
     build_cold_read_zero_context_pack,
     clean_anchor,
+    describe_cold_read_target,
+    find_header,
     locate_anchor,
+    read_glossary_meanings,
     run_cold_read_change_list_write_cli,
     visible_text_from_gdocs_read,
 )
 
 DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
+
+
+ABOUT = describe_cold_read_target(ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None), {})
+HEADER = "Parent: NN\\_\\_AA · Owner: x · Status: #aspirational · #last-edit: 2026-12-24 · #nonsuch"
 
 
 def _answered(findings):
@@ -101,8 +109,8 @@ def test_build_change_list_orders_merges_overlaps_and_lists_unplaced():
 
 def test_brief_has_sentence_ids_only_for_fast_clarify():
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target)
-    defect = build_cold_read_brief("defect-hunt", target)
+    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target, ABOUT)
+    defect = build_cold_read_brief("defect-hunt", target, ABOUT)
     assert "[s1]" not in defect and "Alpha beta gamma." in defect and '"findings"' in defect
 
 
@@ -260,7 +268,7 @@ def test_bad_model_is_a_usage_error(tmp_path):
 @pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
 def test_zero_context_brief_names_no_standing_context(reader):
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    brief = build_cold_read_brief(reader, target, zero_context=True)
+    brief = build_cold_read_brief(reader, target, ABOUT, zero_context=True)
     for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN_glossary", "NN Naming Rules", "naming_rules"):
         assert word not in brief
     assert "no standing context" in brief or "no repo, no glossary" in brief
@@ -275,7 +283,7 @@ def test_an_unusable_zero_context_prompt_is_an_error_naming_it(tmp_path, monkeyp
     monkeypatch.setitem(cold_read_change_list_write.COLD_READ_ZERO_CONTEXT_READERS, "defect-hunt", path)
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
     with pytest.raises(ColdReadChangeListWriteError, match="x__zero_context__prompt.md"):
-        build_cold_read_brief("defect-hunt", target, zero_context=True)
+        build_cold_read_brief("defect-hunt", target, ABOUT, zero_context=True)
 
 
 def test_an_unusable_zero_context_pack_file_is_an_error_naming_it(tmp_path, monkeypatch):
@@ -311,3 +319,88 @@ def test_default_run_sends_the_minimal_context_pack(tmp_path, capsys):
     assert code == 0
     assert "===== FILE: AGENTS.md =====" in packs[0]
     assert json.loads(capsys.readouterr().out)["context"] == "minimal"
+
+
+def _about(text, title, meanings=None):
+    return describe_cold_read_target(
+        ColdReadTarget(text=text, doc=None, title=title, revision_id=None), read_glossary_meanings() if meanings is None else meanings
+    )
+
+
+def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the_glossary():
+    about = _about(f"{HEADER}\n\n---\nBody with #live in it.\n", "information_architecture__AA")
+    meanings = read_glossary_meanings()
+    assert about.subtype == "__AA" and about.subtype_meaning == meanings["__aa"]
+    assert about.tag_meanings == {"#aspirational": meanings["#aspirational"], "#last-edit": meanings["#last_edit"], "#nonsuch": None}
+    shown = build_about_document(about)
+    assert "Title: information_architecture__AA\n" in shown and "Header line: Parent: NN__AA · Owner: x" in shown
+    assert f"- #aspirational: {meanings['#aspirational']}\n" in shown and "- #nonsuch: the glossary doesn't define it" in shown
+
+
+@pytest.mark.parametrize(
+    ("title", "subtype"),
+    [
+        ("a__HLD", "__HLD"),
+        ("cold_read__fast_clarify__prompt", "__prompt"),
+        ("dic__best-practices", "__best_practices"),
+        ("glossary", None),
+        ("x__odd", "__odd"),
+    ],
+)
+def test_subtype_is_the_last_ending_of_the_title(title, subtype):
+    about = _about("Body.\n", title)
+    assert about.subtype == subtype
+    assert (about.subtype_meaning is None) == (subtype in (None, "__odd"))
+
+
+@pytest.mark.parametrize(
+    ("text", "header"),
+    [
+        ("A plain first line.\nOwner: not a header, just text.\n", "Owner: not a header, just text."),
+        ("Just prose.\nMore.\n", None),
+        ("Related: a · b\n\nProse.\n", None),
+        ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nParent: later\n", "Index: h · #suggest\nOwner: x · Status: #live"),
+        ("1\n2\n3\n4\n5\nOwner: too late\n", None),
+    ],
+)
+def test_find_header(text, header):
+    assert find_header(text) == header
+
+
+def test_about_document_without_a_header_or_subtype_says_so():
+    shown = build_about_document(_about("Body.\n", "t"))
+    assert "Kind: its title names no subtype" in shown and "Header line: it has none" in shown and "- it has no tags" in shown
+
+
+@pytest.mark.parametrize("zero_context", [False, True])
+@pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
+def test_every_brief_puts_the_metadata_before_the_document(reader, zero_context):
+    target = ColdReadTarget(text=f"{HEADER}\n\nBody.\n", doc=None, title="x__AA", revision_id=None)
+    brief = build_cold_read_brief(reader, target, describe_cold_read_target(target, read_glossary_meanings()), zero_context=zero_context)
+    assert brief.index("Title: x__AA") < brief.index("- #aspirational:") < brief.index("===== TARGET DOCUMENT: x__AA")
+
+
+def test_a_files_title_is_its_name_unless_title_is_given_and_the_output_reports_the_metadata(tmp_path, capsys):
+    f = tmp_path / "some-page__hld.md"
+    f.write_text(f"{HEADER}\n\nBody.\n", encoding="utf-8")
+    assert _cli(tmp_path, ["--file", str(f), "--dry-run"])[0] == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["title"], result["subtype"], result["undefined"]) == ("some-page__hld", "__hld", ["#nonsuch"])
+    assert result["header"].startswith("Parent: NN__AA")
+    assert _cli(tmp_path, ["--file", str(f), "--title", "real__AA", "--dry-run"])[0] == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "real__AA"
+
+
+@pytest.mark.parametrize("content", [None, b"no table here\n", b"\xff\xfe"])
+def test_an_unusable_glossary_is_an_error_naming_it(tmp_path, content):
+    path = tmp_path / "glossary.md"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(ColdReadChangeListWriteError, match="glossary.md"):
+        read_glossary_meanings(path)
+
+
+def test_an_unusable_about_document_prompt_is_an_error_naming_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ABOUT_DOCUMENT_FILE", tmp_path / "gone__prompt.md")
+    with pytest.raises(ColdReadChangeListWriteError, match="gone__prompt.md"):
+        build_about_document(ABOUT)
