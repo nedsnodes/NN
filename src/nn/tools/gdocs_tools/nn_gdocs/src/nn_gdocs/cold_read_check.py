@@ -1,6 +1,6 @@
 """Say whether a doc has changed since its last cold read, from the record NN's cold-read tool writes on ned-box.
 
-This is the one place that counts the changed words and lists the exempt docs. The cold_read_check command, the line that
+This is the one place that counts the changed words and lists the exempt docs. The check_cold_read command, the line that
 reads and edits show, and NN's Stop hook (through the command) all use it, so they can't disagree.
 
 A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text as
@@ -147,5 +147,5 @@ def cold_read_line(raw: dict[str, Any]) -> str | None:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs cold_read_check --help\n")
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs check_cold_read --help\n")
     sys.exit(2)

@@ -1036,7 +1036,7 @@ def test_accept_suggestion_refusal_exits_1_with_refused_json(tmp_path: Path, mon
 
 
 @pytest.mark.parametrize(("state", "code"), [("current", 0), ("exempt", 0), ("changed", 1), ("never", 1), ("unknown", 2)])
-def test_cold_read_check_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, code: int) -> None:
+def test_check_cold_read_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, code: int) -> None:
     class _Client:
         def __init__(self, **_kw: Any) -> None: ...
         def __enter__(self) -> Self:
@@ -1049,5 +1049,5 @@ def test_cold_read_check_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pyt
 
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FOLDER_1")
     monkeypatch.setattr(cli, "GoogleDocsClient", _Client)
-    assert cli.run_nn_gdocs_cli(["cold_read_check", "DOC_1", "--with_text"]) == code
+    assert cli.run_nn_gdocs_cli(["check_cold_read", "DOC_1", "--with_text"]) == code
     assert json.loads(capsys.readouterr().out)["output_state"] == state

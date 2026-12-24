@@ -1,4 +1,4 @@
-"""Tests for cold_read_check: the text it compares, the word count, each state, and the line reads and edits show."""
+"""Tests for check_cold_read: the text it compares, the word count, each state, and the line reads and edits show."""
 
 from __future__ import annotations
 
