@@ -19,7 +19,7 @@ agent's turn to end, and up to 30 minutes longer while the session is still busy
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park), deletes NAME's session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the
-    new session checks the handoff doc against what was said (named_agent_session_dialog.py);
+    new session can read what was said (named_agent_session_dialog.py);
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
@@ -324,7 +324,7 @@ def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: C
     except (OSError, ValueError, KeyError, TypeError) as error:
         transcript, problem = None, f"{type(error).__name__}: {error}"
     if transcript is None:
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't check {name}'s handoff doc against the old dialog: {problem}")
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't read {name}'s old dialog: {problem}")
     return transcript
 
 

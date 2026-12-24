@@ -15,7 +15,7 @@ kept under NAMED_AGENT_START_CONTEXT_MAX_BYTES of UTF-8, well inside Linux's 128
 Mac's limit on all arguments plus the environment. Entries that don't fit are named by header for the agent to read.
 The launcher only reads: the agent still sets Status: active itself.
 
-After a hand-off the prompt also tells the agent to check the handoff doc against its previous session's dialog
+After a hand-off the prompt also tells the agent to read its previous session's dialog
 (named_agent_session_dialog.py).
 
 A resumed session (named_agent_session_record.py) already has its identities and handoff doc in its conversation, so its

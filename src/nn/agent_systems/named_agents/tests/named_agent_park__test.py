@@ -579,7 +579,7 @@ def test_a_hand_off_passes_the_ended_sessions_transcript_to_the_new_one(paths, m
     start = next(call for call in world.calls if call[:2] == ["tmux", "new-session"])
     assert code == 0
     if source == "neither":
-        assert "--previous_transcript" not in start and any("can't check trial's handoff doc" in line for line in lines)
+        assert "--previous_transcript" not in start and any("can't read trial's old dialog" in line for line in lines)
     else:
         assert start[-2:] == ["--previous_transcript", str(transcript)]
 
