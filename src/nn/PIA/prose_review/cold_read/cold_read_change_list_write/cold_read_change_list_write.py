@@ -28,6 +28,11 @@ sentence, so the author can check what the reader understood, even when the doc 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
+For --doc, once every reader has answered, the tool saves what was read as COLD_READ_RECORDS_DIR/DOC-ID.json (the last
+read only): the text with every pending suggestion applied and the header left out, as nn-gdocs cold-read-check
+--with-text gives it. cold-read-check later compares the doc with it to say whether a new cold read is due. A doc it
+calls exempt gets no record.
+
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed or gave no findings list (a lost answer is never a clean read).
@@ -46,6 +51,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
@@ -80,6 +86,7 @@ COLD_READ_ZERO_CONTEXT_READERS = {
 }
 COLD_READ_ZERO_CONTEXT_PACK_FILE = COLD_READ_DIR / "cold_read__zero_context_pack__prompt.md"
 COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
+COLD_READ_RECORDS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 GLOSSARY_FILE = REPO_ROOT / "docs" / "glossary.md"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
@@ -254,6 +261,38 @@ def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAb
     return f"{prompt}\n\n{build_about_document(about)}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
 
 
+def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> dict:
+    """The JSON object an nn-gdocs command printed; an error naming the command if its `needs` field isn't text."""
+    shown = f"nn-gdocs --account {args.account} {' '.join(command)}"
+    try:
+        proc = runner([str(nn_gdocs_bin), "--account", args.account, *command], capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ColdReadChangeListWriteError(f"{shown} failed to run: {exc}; check {nn_gdocs_bin} and try once more") from exc
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        data = None
+    if proc.returncode == 2 or not isinstance(data, dict) or not isinstance(data.get(needs), str):
+        tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
+        raise ColdReadChangeListWriteError(
+            f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok"
+        )
+    return data
+
+
+def read_cold_read_record(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> dict | None:
+    """The record's fields about the doc, taken from the revision the readers get, or None if the doc is exempt."""
+    read_at = datetime.now(UTC).isoformat(timespec="seconds")
+    data = _run_nn_gdocs(["cold-read-check", args.doc, "--with-text"], "state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    if data["state"] == "exempt":
+        return None
+    if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
+        raise ColdReadChangeListWriteError(f"nn-gdocs cold-read-check {args.doc} --with-text gave no doc_id or text; report it to tools_manager")
+    if data.get("revision_id") != target.revision_id:
+        raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")
+    return {"doc_id": data["doc_id"], "title": target.title, "read_at": read_at, "revision_id": target.revision_id, "text": data["text"]}
+
+
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
         try:
@@ -263,21 +302,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         if not text.strip():
             raise ColdReadChangeListWriteError(f"--file {args.file} is empty; there is nothing to cold-read")
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
-    cmd = [str(nn_gdocs_bin), "--account", args.account, "read", args.doc]
-    try:
-        proc = runner(cmd, capture_output=True, text=True, timeout=120, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ColdReadChangeListWriteError(f"nn-gdocs read {args.doc} failed to run: {exc}; check {nn_gdocs_bin} and try once more") from exc
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        data = None
-    if proc.returncode != 0 or not isinstance(data, dict) or not isinstance(data.get("text"), str):
-        tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
-        raise ColdReadChangeListWriteError(
-            f"nn-gdocs --account {args.account} read {args.doc} exited {proc.returncode}: {tail}; check the doc ID and that "
-            f"`nn-gdocs --account {args.account} auth status` is ok"
-        )
+    data = _run_nn_gdocs(["read", args.doc], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     return ColdReadTarget(
         text=visible_text_from_gdocs_read(data["text"]),
         doc=args.doc,
@@ -369,7 +394,7 @@ def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path) -> dict:
+def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, records_dir: Path) -> dict:
     readers = list(dict.fromkeys(args.reader or ["fast-clarify"]))
     setup = read_mini_agent_setup(COLD_READ_SETUP_FILE)
     if args.model:
@@ -395,6 +420,9 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
+
+    # Fetched before the readers run, so that the record holds the text they read, not the author's later fixes.
+    cold_read_record = read_cold_read_record(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if target.doc else None
 
     def run_reader(reader: str) -> dict:
         with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
@@ -444,6 +472,16 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         reasons.append(f"could not write the change list to {args.change_list_file}: {exc}; pick a writable --change-list-file and run again")
     else:
         result["change_list_file"] = str(args.change_list_file.resolve())
+    if cold_read_record and len(findings_by_reader) == len(readers):
+        record_file = records_dir / f"{cold_read_record['doc_id']}.json"
+        saved = {**cold_read_record, "readers": readers, "model": setup.model, "context": base["context"]}
+        try:
+            records_dir.mkdir(parents=True, exist_ok=True)
+            _write_mini_agent_file_atomically(record_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            reasons.append(f"could not save the cold-read record {record_file}: {exc}; make it writable and run again, or the doc will still count as not read")
+        else:
+            result["record_file"] = str(record_file)
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     check = (
@@ -468,6 +506,7 @@ def run_cold_read_change_list_write_cli(
     job_runner: JobRunner = run_mini_agent_job,
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
+    records_dir: Path = COLD_READ_RECORDS_DIR,
 ) -> int:
     parser = build_cold_read_change_list_write_parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
@@ -476,7 +515,7 @@ def run_cold_read_change_list_write_cli(
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     try:
-        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir)
+        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, records_dir=records_dir)
     except (ColdReadChangeListWriteError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001

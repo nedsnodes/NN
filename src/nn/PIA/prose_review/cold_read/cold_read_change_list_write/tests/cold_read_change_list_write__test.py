@@ -1,5 +1,6 @@
 import json
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -55,8 +56,23 @@ def _cli(tmp_path, argv, *, job_runner=None, runner=None):
         job_runner=job_runner or (lambda *a, **k: pytest.fail("no reader should run")),
         nn_gdocs_bin=Path("/bin/nn-gdocs"),
         pack_dir=tmp_path / "packs",
+        records_dir=tmp_path / "records",
     )
     return code, out
+
+
+def _gdocs(payload, check=None):
+    """A fake nn-gdocs that answers read with payload, and cold-read-check with check (default: never read, same revision)."""
+    commands = []
+    check = check or {"state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
+
+    def run(cmd, **kw):
+        commands.append(cmd)
+        found = check if "cold-read-check" in cmd else payload
+        return found if isinstance(found, subprocess.CompletedProcess) else subprocess.CompletedProcess(cmd, 0, json.dumps(found), "")
+
+    run.commands = commands
+    return run
 
 
 def _doc_file(tmp_path):
@@ -189,16 +205,10 @@ def test_answer_without_findings_list_is_an_error_not_clean(tmp_path):
 
 
 def test_doc_is_read_through_nn_gdocs_as_visible_text(tmp_path):
-    seen = {}
-
-    def runner(cmd, **kw):
-        seen["cmd"] = cmd
-        payload = {"text": "## Head\nSee [NN Home](https://x.y/z) now.\n", "title": "T", "revision_id": "REV"}
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
-
+    runner = _gdocs({"text": "## Head\nSee [NN Home](https://x.y/z) now.\n", "title": "T", "revision_id": "REV"})
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "See NN Home now", "problem": "p"}])})
     code, out = _cli(tmp_path, ["--doc", "DOC9", "--account", "agy"], job_runner=jr, runner=runner)
-    assert seen["cmd"] == ["/bin/nn-gdocs", "--account", "agy", "read", "DOC9"]
+    assert runner.commands[0] == ["/bin/nn-gdocs", "--account", "agy", "read", "DOC9"]
     assert code == 1
     assert json.loads(out.read_text())[0] == {"op": "comment", "doc": "DOC9", "find": "See NN Home now", "text": "Cold read (fast-clarify): p"}
     assert "[NN Home]" not in jr.calls[0] and "## Head" not in jr.calls[0]
@@ -394,7 +404,7 @@ def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them(
     )
     payload = {"text": f"{head}Body.\n", "title": "a__HLD", "header_before_first_hr": head}
     jr = _job_runner({"fast-clarify": _answered([])})
-    _cli(tmp_path, ["--doc", "D"], job_runner=jr, runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    _cli(tmp_path, ["--doc", "D"], job_runner=jr, runner=_gdocs(payload))
     result = json.loads(capsys.readouterr().out)
     assert result["header"] == "Index: Home · Owner: x · Status: #raw · #suggest" and result["undefined"] == []
     assert "- #suggest:" in jr.calls[0] and "- #edit:" not in jr.calls[0] and "[+SUGGESTED_INS:#edit #nonsuch]" in jr.calls[0]
@@ -462,3 +472,55 @@ def test_an_unusable_about_document_prompt_is_an_error_naming_it(tmp_path, monke
     monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ABOUT_DOCUMENT_FILE", tmp_path / "gone__prompt.md")
     with pytest.raises(ColdReadChangeListWriteError, match="gone__prompt.md"):
         build_about_document(ABOUT)
+
+
+READ = {"text": "Owner: x\n\nBody [+SUGGESTED_INS:new].\n", "title": "T__AA", "revision_id": "REV"}
+
+
+def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp_path, capsys):
+    runner = _gdocs(READ, {"state": "changed", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"})
+    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Body", "problem": "p"}]), "defect-hunt": _answered([])})
+    argv = ["--doc", "https://docs.google.com/document/d/DOC9/edit", "--reader", "fast-clarify", "--reader", "defect-hunt", "--model", "claude-sonnet-5-6"]
+    code, _ = _cli(tmp_path, argv, job_runner=jr, runner=runner)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 1 and result["record_file"] == str(tmp_path / "records" / "DOC9.json")
+    record = json.loads((tmp_path / "records" / "DOC9.json").read_text(encoding="utf-8"))
+    assert datetime.fromisoformat(record.pop("read_at")).tzinfo is not None
+    assert record == {
+        "doc_id": "DOC9",
+        "title": "T__AA",
+        "revision_id": "REV",
+        "text": "Body new.\n",
+        "readers": ["fast-clarify", "defect-hunt"],
+        "model": "claude-sonnet-5-6",
+        "context": "minimal",
+    }
+
+
+def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path):
+    failed = _job_runner({"fast-clarify": _answered([]), "defect-hunt": {"output_state": "error", "reasons": ["timed out"]}})
+    assert _cli(tmp_path, ["--doc", "DOC9", "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=failed, runner=_gdocs(READ))[0] == 2
+    clean = _job_runner({"fast-clarify": _answered([])})
+    assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"state": "exempt"}))[0] == 0
+    dry = _gdocs(READ)
+    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=dry)[0] == 0 and len(dry.commands) == 1
+    assert not (tmp_path / "records").exists()
+
+
+@pytest.mark.parametrize(
+    ("check", "why"),
+    [
+        ({"state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
+        ({"state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
+        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold-read-check DOC9 --with-text exited 2: Drive is down"),
+    ],
+)
+def test_a_record_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, check, why):
+    code, out = _cli(tmp_path, ["--doc", "DOC9"], runner=_gdocs(READ, check))
+    assert code == 2 and why in json.loads(capsys.readouterr().out)["reasons"][0] and not out.exists()
+
+
+def test_a_record_that_cant_be_saved_is_an_error(tmp_path, capsys):
+    (tmp_path / "records").write_text("a file, not a folder")
+    code, out = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
+    assert code == 2 and "could not save the cold-read record" in json.loads(capsys.readouterr().out)["reasons"][0] and out.exists()
