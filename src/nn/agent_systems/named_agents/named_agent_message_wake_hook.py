@@ -14,6 +14,10 @@ agents, the hook makes sure that NAME can receive:
      NAME, or writes a reply file saying why it can't. The hook waits for either, then withdraws the request.
   3. If the daemon refuses, isn't running, or NAME can't receive within WAKE_DEADLINE_S, the hook denies the send and
      says why. It must decide before the settings' timeout, because Claude Code lets a send go when its hook times out.
+The send then goes to that session's socket (`to` becomes "uds:" and its path), not to its name. Claude Code lists a
+session that has just started twice, once more over Remote Control, and refuses its name as ambiguous; and a [ref] is
+out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in bypassPermissions mode gets this, because auto mode can deny a call
+that a hook changed.
 Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched.
 
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
@@ -225,6 +229,16 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
         return describe_failure(name, error)
 
 
+def address_live_session(event: dict, paths: WakePaths, platform: str = sys.platform) -> dict | None:
+    """Return the tool input with `to` set to the socket of the named agent's session, or None to leave it as it is."""
+    tool_input = event.get("tool_input") or {}
+    name = read_recipient_name(tool_input.get("to"))
+    if platform == "darwin" or event.get("permission_mode") != "bypassPermissions" or name is None or not tool_input.get("message"):
+        return None
+    session = find_live_session(name, paths.sessions) if is_named_agent(name, paths.config) else None
+    return {**tool_input, "to": f"uds:{session['messagingSocketPath']}"} if session else None
+
+
 def describe_failure(name: str, error: Exception) -> str:
     return f"{TOOL_NAME} failed while waking {name}: {type(error).__name__}: {error}. Tell coordination_manager."
 
@@ -258,10 +272,15 @@ def main(arguments: list[str]) -> int:
     paths = WakePaths(config=args.config, requests=args.requests_folder)
     if args.wake:
         return print_wake_result(args.wake, args.sender or "unknown", paths, over_remote_control=args.over_remote_control)
-    reason = decide(json.load(sys.stdin), paths, sender=args.sender)
+    event = json.load(sys.stdin)
+    reason = decide(event, paths, sender=args.sender)
     if reason is not None:
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
-        print(json.dumps({"hookSpecificOutput": decision}))
+        output = {"permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
+    else:
+        tool_input = address_live_session(event, paths)
+        output = {"updatedInput": tool_input} if tool_input else None  # with no "allow", so the usual permission rules still apply
+    if output:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}}))
     return 0
 
 

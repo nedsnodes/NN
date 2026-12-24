@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide, wake_named_agent
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, address_live_session, decide, wake_named_agent
 from nn.agent_systems.named_agents.named_agent_wake_requests import open_wake_requests_folder, read_wake_requests, refuse_wake_request
 
 SETTINGS = Path(__file__).parents[5] / ".claude" / "settings.json"
@@ -64,8 +64,9 @@ def machine(tmp_path):
             listener.close()
 
 
-def event(to, message="hi"):
-    return {"tool_name": "SendMessage", "tool_input": {"to": to, "message": message}, "cwd": "/home/u/NN-worktrees/sender_b"}
+def event(to, message="hi", permission_mode=None, **fields):
+    tool_input = {"to": to, "message": message, **fields}
+    return {"tool_name": "SendMessage", "tool_input": tool_input, "cwd": "/home/u/NN-worktrees/sender_b", "permission_mode": permission_mode}
 
 
 def test_a_running_agent_gets_its_message_at_once_with_no_request(machine):
@@ -233,6 +234,50 @@ def test_the_mac_lets_the_send_go_when_ssh_fails_or_is_not_set_up(machine):
     assert decide(event("agent_a"), machine.paths, ssh, platform="darwin") is None
     machine.paths.config.write_text("{}")
     assert decide(event("agent_a"), machine.paths, lambda *a, **k: pytest.fail("ran ssh"), platform="darwin") is None
+
+
+@pytest.mark.parametrize("to", ["agent_a", "agent_a [0ffba2]"])
+def test_the_send_goes_to_the_live_sessions_socket_with_every_other_field_kept(machine, to):
+    machine.start_session("agent_a", bridgeSessionId="session_1")
+    sent = event(to, permission_mode="bypassPermissions", summary="s", notify_when_idle=True)
+    record = json.loads((machine.paths.sessions / "1.json").read_text())
+    expected = {"to": f"uds:{record['messagingSocketPath']}", "message": "hi", "summary": "s", "notify_when_idle": True}
+    assert address_live_session(sent, machine.paths, platform="linux") == expected
+    assert sent["tool_input"]["to"] == to
+
+
+@pytest.mark.parametrize(
+    ("to", "options", "platform"),
+    [
+        ("agent_a", {"permission_mode": "auto"}, "linux"),
+        ("agent_a", {"permission_mode": None}, "linux"),
+        ("agent_a", {}, "darwin"),
+        ("agent_a", {"message": ""}, "linux"),
+        ("some_session", {}, "linux"),  # live, but not a named agent
+        ("uds:/tmp/cc-socks/1.sock", {}, "linux"),
+        (None, {}, "linux"),
+    ],
+)
+def test_other_sends_keep_their_address(machine, to, options, platform):
+    machine.start_session("agent_a")
+    machine.start_session("some_session")
+    assert address_live_session(event(to, **{"permission_mode": "bypassPermissions", **options}), machine.paths, platform=platform) is None
+
+
+def test_a_session_that_ended_after_the_check_leaves_the_name(machine):
+    assert address_live_session(event("agent_a", permission_mode="bypassPermissions"), machine.paths, platform="linux") is None
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac the script would run ssh")
+def test_the_script_prints_the_new_address_with_no_permission_decision(machine):
+    machine.start_session("agent_a")
+    sessions = machine.paths.config.parent / ".claude" / "sessions"  # where run_script's HOME puts them
+    sessions.parent.mkdir()
+    machine.paths.sessions.rename(sessions)
+    done = run_script(machine, stdin=json.dumps(event("agent_a", permission_mode="bypassPermissions")))
+    output = json.loads(done.stdout)["hookSpecificOutput"]
+    assert set(output) == {"hookEventName", "updatedInput"}
+    assert output["updatedInput"]["to"].startswith("uds:/")
 
 
 def run_script(machine, *arguments, stdin=""):
