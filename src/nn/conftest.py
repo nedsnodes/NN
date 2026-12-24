@@ -1,0 +1,70 @@
+"""Keep every normal test (*__test.py) away from the machine it runs on.
+
+This runs before any test module is imported, so paths that a module builds from the home folder are covered too:
+- HOME is a new empty folder, and only the variables in KEPT_VARIABLES stay, so no login, token or socket path is left.
+- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message, and git reaches only local repositories.
+- Connecting to another machine raises an error. Loopback and Unix sockets still work.
+
+A program that a test starts inherits everything but the connection check. This catches mistakes and isn't a sandbox:
+code that names a real path in full still reaches it.
+
+A test that needs the real machine is a canary test: a run given only *__canary_test.py files is left unprotected.
+"""
+
+from __future__ import annotations
+
+import atexit
+import os
+import shutil
+import socket
+import tempfile
+from pathlib import Path
+
+import pytest
+
+KEPT_VARIABLES = frozenset({"PATH", "LANG", "TERM", "TMPDIR", "TZ", "USER", "LOGNAME", "SHELL", "CI", "COLUMNS", "NO_COLOR", "VIRTUAL_ENV"})
+KEPT_PREFIXES = ("LC_", "PYTEST_", "PYTHON", "UV_")
+BLOCKED_PROGRAMS = ("agy", "claude", "codex", "curl", "gh", "nn-gdocs", "notify-send", "osascript", "ssh", "sudo", "systemctl", "tmux")
+STAND_IN = """#!/bin/sh
+echo "$(basename "$0") is blocked in normal tests: pass in a fake, or write a canary test (src/nn/conftest.py)" >&2
+exit 97
+"""
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if not is_canary_run(config.args):
+        protect_machine()
+
+
+def is_canary_run(args: list[str]) -> bool:
+    return bool(args) and all(arg.split("::")[0].endswith("__canary_test.py") for arg in args)
+
+
+def protect_machine() -> None:
+    folder = Path(tempfile.mkdtemp(prefix="nn-tests-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    home, programs = folder / "home", folder / "programs"
+    home.mkdir()
+    programs.mkdir()
+    for name in BLOCKED_PROGRAMS:
+        stand_in = programs / name
+        stand_in.write_text(STAND_IN, encoding="utf-8")
+        stand_in.chmod(0o755)
+    for name in list(os.environ):
+        if name not in KEPT_VARIABLES and not name.startswith(KEPT_PREFIXES):
+            del os.environ[name]
+    os.environ.setdefault("UV_PYTHON_INSTALL_DIR", str(Path.home() / ".local" / "share" / "uv" / "python"))  # a test runs an older Python from it
+    os.environ["HOME"] = str(home)
+    os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
+    os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+    socket.socket.connect = local_only(socket.socket.connect)
+    socket.socket.connect_ex = local_only(socket.socket.connect_ex)
+
+
+def local_only(connect):
+    def connect_if_local(self, address):
+        if self.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            raise RuntimeError(f"a normal test tried to connect to {address}: pass in a fake, or write a canary test (src/nn/conftest.py)")
+        return connect(self, address)
+
+    return connect_if_local
