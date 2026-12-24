@@ -148,12 +148,12 @@ def test_another_sessions_changes_never_move_the_snapshot_on(tmp_path):
     assert saved_snapshot(tmp_path)["text"] == "x"
 
 
-def test_a_snapshot_that_cant_move_on_is_tried_again_at_the_next_stop(tmp_path):
+def test_a_failed_check_at_the_first_stop_still_ends_the_room_for_fixes(tmp_path):
     save_snapshot(tmp_path)
     assert stop(tmp_path, Gdocs(DOC1=OSError("Drive is down")), "Fixed.") is None
-    assert "couldn't check DOC1" in errors(tmp_path) and saved_snapshot(tmp_path)["text"] == "x"
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Done.") is None
-    assert saved_snapshot(tmp_path)["fixes_included"] is True
+    assert "couldn't check DOC1" in errors(tmp_path)
+    assert saved_snapshot(tmp_path)["text"] == "x" and saved_snapshot(tmp_path)["fixes_included"] is True
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED))
 
 
 @pytest.mark.parametrize(

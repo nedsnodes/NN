@@ -121,6 +121,7 @@ class ColdReadTarget:
     doc: str | None
     title: str
     revision_id: str | None
+    doc_id: str | None = None  # the bare ID, when doc is a URL or a title
     gdocs_text: str | None = None  # a Google Doc's text as nn-gdocs gave it, with links and suggestion markers whole
     before_rule: str | None = None  # the part of gdocs_text above the first horizontal rule, which the text leaves out
 
@@ -288,7 +289,7 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
 def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> dict | None:
     """The snapshot's fields about the doc, taken from the revision the readers get, or None if the doc is exempt."""
     read_at = datetime.now(UTC).isoformat(timespec="seconds")
-    data = _run_nn_gdocs(["check_cold_read", args.doc, "--with_text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    data = _run_nn_gdocs(["check_cold_read", target.doc_id or args.doc, "--with_text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     if data["output_state"] == "exempt":
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
@@ -315,6 +316,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         doc=args.doc,
         title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
+        doc_id=data.get("document_id"),
         gdocs_text=data["text"],
         before_rule=data.get("header_before_first_hr") or None,
     )

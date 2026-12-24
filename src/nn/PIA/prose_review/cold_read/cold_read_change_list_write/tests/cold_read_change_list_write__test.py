@@ -555,3 +555,9 @@ def test_a_dry_run_plans_the_snapshot_and_fails_as_the_real_run_would(tmp_path, 
     assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ))[0] == 0
     assert json.loads(capsys.readouterr().out)["planned_actions"][-1] == f"save what was read to {snapshots / 'DOC9.json'}"
     assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ, {"output_state": "error", "reasons": ["Drive is down"]}))[0] == 2
+
+
+def test_a_doc_named_by_its_title_is_checked_by_its_id(tmp_path, snapshots):
+    runner = _gdocs({**READ, "document_id": "DOC9"})
+    assert _cli(tmp_path, ["--doc", "NN Glossary"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=runner)[0] == 0
+    assert runner.commands[1][-3:] == ["check_cold_read", "DOC9", "--with_text"]

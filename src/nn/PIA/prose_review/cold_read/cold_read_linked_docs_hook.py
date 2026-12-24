@@ -18,7 +18,8 @@ through. If the agent said the doc isn't ready, the next reply that links it is 
 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
-the hook replaces the snapshot's text with the doc's text as it is then, and sets fixes_included. From then on
+the hook replaces the snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
+stays), and sets fixes_included. From then on
 check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
 read run outside a named agent's Claude session has no fixes included. That is on purpose: an extra read costs a few
 cents, and a longer allowance would let an unread rewrite through as a fix.
@@ -45,7 +46,7 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
 )
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
-CHECK_TIMEOUT_S = 20  # less than the hook's own timeout in settings.json, so a slow Drive is logged
+CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 
@@ -86,11 +87,11 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
         if snapshot.get("session_id") != session_id or snapshot.get("fixes_included"):
             continue
         result = check(snapshot["doc_id"], ("--with_text",))
-        if result["output_state"] not in ("current", "changed") or not isinstance(result.get("text"), str):
-            continue  # check has logged why; the next stop tries again
+        # If the check failed (it is logged), the text that was read stands, so no later change is taken for a fix.
+        text = result["text"] if result["output_state"] in ("current", "changed") else snapshot["text"]
         # A temporary file is private (0600), as the tool made the snapshot.
         with tempfile.NamedTemporaryFile("w", dir=snapshots_folder, prefix=f".{snapshot_file.name}.", delete=False, encoding="utf-8") as new_file:
-            new_file.write(json.dumps({**snapshot, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
+            new_file.write(json.dumps({**snapshot, "text": text, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
         os.replace(new_file.name, snapshot_file)
 
 
