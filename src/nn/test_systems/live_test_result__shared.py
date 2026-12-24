@@ -1,8 +1,8 @@
-"""Record a live-test or canary run and alert agent_systems_manager on failure (NN Test Systems__hld §4.3 and §5).
+"""Record a live-test or canary run and alert TEST_ALERT_RECIPIENT on failure (NN Test Systems__hld §4.3 and §5).
 
 Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl and rewrites RESULTS_FOLDER/SUITE.last-run.
 On fail, no_answer or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
-when the message fails) and sends agent_systems_manager one message.
+when the message fails) and sends TEST_ALERT_RECIPIENT one message.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 
-TEST_ALERT_RECIPIENT = "agent_systems_manager"  # it passes on what nn-leader must see
+TEST_ALERT_RECIPIENT = "maintenance_manager"  # it passes each failure to the agent who can fix it
 TEST_ALERT_STATES = ("fail", "no_answer", "error")
 TEST_ALERT_KINDS = {
     "fail": "FAILED",
