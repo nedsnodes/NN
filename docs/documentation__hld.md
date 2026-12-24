@@ -1,4 +1,4 @@
-Index: [NN\_\_AA](./README.md) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
+Parent: information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
 
 Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_AA](./glossary__hld.md) · [prose\_review\_\_AA](./prose-review__runbook.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [tags\_\_glossary](./tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
 
@@ -6,7 +6,7 @@ Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_
 
 ## 1. Summary
 
-This page covers prose information and documents:  how they link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
+This is documentation\_\_AA, the page that tells you all about NN's documentation system: how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
 
 When info changes, update every doc it affects, in the same PR, to minimize duplication and potential drift.
 
@@ -37,7 +37,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 ## 3. The Doc Graph
 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](./README.md).
-- Every page except [NN\_\_AA](./README.md) has exactly one parent page, linked in its header (Index:). Top-level docs have [NN\_\_AA](./README.md) as their parent; a subsystem doc's parent is its system's page.
+- Every page except [NN\_\_AA](./README.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](./README.md) as their parent; a subsystem doc's parent is its system's page.
 - NN\_\_AA lists the top-level systems, each with its agent, and the foundational documents. Other docs are linked from their system's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that builds other pages (for example a runbook or HLD that defines a kind of page) links to the pages it builds, and they link back.
@@ -49,25 +49,32 @@ Aspirational content is welcome, but it should be marked #aspirational.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](./README.md).
 - Export naming rule: the title plus .md. A title follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: today's titles still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](./root-cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
-- Suggestions on Git export: docs/\*.md exports use nn-gdocs export --pending-suggestions apply (Docs API PREVIEW\_SUGGESTIONS\_ACCEPTED) and record every doc's applied\_suggestion\_ids in a committed manifest (docs/export-manifest.json), updated by the export tool (nn.gdocs.docs\_export) and diffed against the previous manifest at each export so any rejected suggestion is caught, reported, and reverted on purpose. AGENTS.md (loaded by every agent) stays accepted-only (--pending-suggestions exclude).
+- Suggestions on Git export: the copy of a doc in Git (docs/\*.md) includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.information\_architecture.documentation.docs\_export) lists the suggestions it included in docs/export-manifest.json, and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
 
 Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds two short paragraphs:
 
-1. Index: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
-2. Related: \<links to sibling docs\>
+1. Parent: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
+2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank
 
 The owner is a named agent from [NN Agents Roster](./named-agents-roster.md). The overall information architecture is owned by the documentation manager.
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
+
+The first sentence of the page's content, below the header block, says in plain words what the page is. Agents tend to ignore a doc's title, and an exported page doesn't show it. Name the page, then say what its subtype (the ending of its name, such as \_\_AA) means for this page's subject. Take the meaning from [NN\_glossary](./glossary.md); don't just repeat the ending. For example:
+
+- An \_\_AA page: "This is information\_architecture\_\_AA, the page that tells you all about Prose Information Architecture: what it is, what it's for and why."
+- A \_\_runbook page: "This is code\_review\_\_runbook, the steps for reviewing a code PR, and when to use them."
+
+Give every new page this sentence, and add it to an existing page the next time you edit that page. Keep it off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need it, because everything below their horizontal line becomes part of the file an agent loads.
 
 ## 6. Document Statuses. See [NN\_glossary](./glossary.md)
 
 Every page's header carries exactly one status, which says how ready the page is. From most to least ready:
 
 - #live when the user approved it and most of what it describes works on main today;
-- #aspirational when the user approved it but much of it doesn't work on main yet;
+- #aspirational when the user approved it but only some of it works on main yet;
 - #raw, the default, when it holds real material that the user hasn't approved;
 - #placeholder when it says what the page should become but isn't that yet.
 
@@ -110,7 +117,7 @@ Replace Google Docs links with links to the exported docs/\*.md files, and never
 
 Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_AA › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.gdocs.docs\_export) exports AGENTS.md with accepted text only and checks the result with --verify-gate; an agent does the rest of the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.information\_architecture.documentation.docs\_export) exports AGENTS.md with accepted text only and checks the result with --verify-gate; an agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 
