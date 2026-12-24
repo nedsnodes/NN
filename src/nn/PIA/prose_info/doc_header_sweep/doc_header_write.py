@@ -8,8 +8,9 @@
     later day before the date is written, and a day early when Drive lists an edit made just before the run only after it.
 
 The state file keeps, per doc, Drive's modified time, a hash of the accepted text below the header, and the Owner. So a run reads
-only the docs modified since the last one, and a doc seen for the first time is only recorded. A doc whose date could not be
-written keeps its old record, so the next run tries again.
+only the docs modified since the last one. A doc's date can move only from its second run on, when there is an older hash to
+compare with; an Owner fix needs no older record, so the first run writes it too. A doc whose date could not be written keeps
+its old record, so the next run tries again.
 
 A header is written only when nn-gdocs would edit it directly: each write is a dry run first, since on a #suggest doc a change
 that can't be direct would become a new suggestion on every run.
