@@ -308,6 +308,7 @@ def fit_column_widths_with_fewest_splits(
     """Fit within max_total_pt; if that splits words, use the narrowest maximum up to wide_max_total_pt that splits fewest.
 
     Only split words make a table wider, never fewer lines, so a table of plain prose stays within max_total_pt.
+    A split that fit_column_widths chose to save lines, in a word wider than MAX_WORD_SHARE, counts too.
     """
     best = fit_column_widths(rows, ncols, max_total_pt=max_total_pt, min_col_pt=min_col_pt)
     fewest = _count_word_breaks(rows, best)

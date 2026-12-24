@@ -151,11 +151,11 @@ def test_a_table_that_would_split_words_gets_only_the_width_that_keeps_them_whol
     assert 468 < sum(widths) < 620
 
 
-def test_a_word_too_long_for_the_wide_maximum_does_not_widen_a_table_for_nothing() -> None:
-    rows = _rows(["Name", "State", "Notes"], ["a" * 36, "a" * 36, "b" * 300])
-    widths = _fit_wide(rows)
-    assert sum(widths) <= 648
-    assert _breaks(rows, widths) <= _breaks(rows, _fit(rows, 648.0))
+def test_a_table_is_no_wider_than_the_narrowest_maximum_that_splits_fewest() -> None:
+    rows = _rows(["Path", "Notes"], ["a" * 60, "word " * 99])
+    widths, widest = _fit_wide(rows), _fit(rows, 648.0)
+    assert _breaks(rows, _fit(rows, 468.0)) > _breaks(rows, widths) == _breaks(rows, widest)
+    assert sum(widths) < sum(widest) - 100
 
 
 def test_the_minimum_column_width_wins_over_the_maximum_total() -> None:
