@@ -6,7 +6,7 @@
 
 **Google Docs:** Always verify `gdocs_whoami` is your own agent account (`agy`, `claude`, `codex`). GDocs with a #edit (default) = agents may edit, suggest or comment; #suggest = agents can only suggest or comment. Never resolve the user’s comment threads.
 
-**Vocabulary & Naming:** NN terms are defined in [NN Glossary](docs/glossary.md) and names follow [NN Naming Rules](docs/naming-rules.md) — use those terms and rules in all code and prose, and check them before coining a name.
+**Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](docs/naming-rules.md) — use those terms and rules in all code and prose, and check them before coining a name.
 
 **Writing Code and Prose:** Spend the time today to write good, syntactically simple code and prose, that uses time and tokens efficiently, optimizing for millions of iterations and thousands of updates over the next 1000 days. Find and fix root causes of issues, test changes carefully, including every error path, run Python via `uv run` (never bare `pytest`, `python src/...`, or `sys.path` hacks), and keep standing text free of chat/PR history.
 
@@ -21,5 +21,5 @@
 | Call another agent or watch a scratchpad | [NN Working with Other Agents\_\_hld](src/nn/agent_systems/coordination/coordination__AA.md) |
 | Cold-read a doc or opening brief | [NN Prose Review\_\_runbook](docs/prose-review__runbook.md) |
 | Review a code PR | [NN Code Review\_\_runbook](docs/code-review__runbook.md) |
-| Design a meta-tool node or resolve an edge case | [NN Goals](docs/goals.md), [NN Glossary](docs/glossary.md) |
+| Design a meta-tool node or resolve an edge case | [NN Goals](docs/goals.md), [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) |
 | Write or change a tool, meta-tool or script | [NN Tool Writing\_\_runbook](docs/tool-writing__runbook.md) |

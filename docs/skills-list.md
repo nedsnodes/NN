@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/skills-list.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](./tools-list.md) · [NN\_glossary](./glossary.md) · [agent\_instructions\_\_aa](./agent-instructions.md)
+Related: [tools\_\_list](./tools-list.md) · [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) · [agent\_instructions\_\_aa](../src/nn/agent_systems/agent_instructions/agent_instructions__AA.md)
 
 ---
 

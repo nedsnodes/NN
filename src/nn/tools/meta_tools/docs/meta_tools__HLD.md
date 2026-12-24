@@ -1,6 +1,6 @@
 Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../../../docs/glossary.md) · [tool\_writing\_\_runbook](../../../../../docs/tool-writing__runbook.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../../../docs/agent-tasks__hld.md) · [efficiency\_\_hld](../../../../../docs/token-and-context-efficiency__hld.md) · meta\_tools\_\_aa (Drive only)
+Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_writing\_\_runbook](../../../../../docs/tool-writing__runbook.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · meta\_tools\_\_aa (Drive only)
 
 ---
 
@@ -10,7 +10,7 @@ Scope: what a meta-tool is, what it saves, what the one generic runner must do, 
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN\_glossary](../../../../../docs/glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. Steps are plain code, other tools, CPC steps and mini-agents. The definition lives in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) (meta-tool, meta-tool node). It replaces cpc-tool. CPC (code-prompt-code) remains as one kind of meta-tool step, described at the end of this section.
 
 The user's design (2026-12-08): one generic meta-tool framework, plus project-specific meta-tools.
 

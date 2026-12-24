@@ -18,13 +18,13 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 **First and Second Level Systems and Their Agents**
 
 - information\_architecture\_\_AA (Drive only) · information\_architecture\_manager
-  - [documentation\_\_AA](./documentation__hld.md) · documentation\_manager
+  - [documentation\_\_AA](../src/nn/PIA/prose_info/documentation__AA.md) · documentation\_manager
   - [prose\_review\_\_AA](./prose-review__runbook.md) · prose\_review\_manager
-  - [glossaries\_\_AA](./glossary__hld.md) · information\_architecture\_manager
+  - [glossaries\_\_AA](../src/nn/PIA/glossaries/glossaries__AA.md) · information\_architecture\_manager
   - [directory\_structure\_\_AA](./directory-structure.md) · information\_architecture\_manager
 - agent\_systems\_\_AA (Drive only) · agent\_systems\_manager
   - [coordination\_\_AA](../src/nn/agent_systems/coordination/coordination__AA.md) · agent\_systems\_manager
-  - [agent\_instructions\_\_AA](./agent-instructions.md) · agent\_systems\_manager
+  - [agent\_instructions\_\_AA](../src/nn/agent_systems/agent_instructions/agent_instructions__AA.md) · agent\_systems\_manager
 - code\_to\_design\_\_AA (Drive only) · code\_to\_design\_manager
 - design\_to\_main\_\_AA (Drive only) · design\_to\_main\_manager
   - [code\_review\_\_AA](../src/nn/design_to_main/code_review/code_review__AA.md) · code\_review\_manager
@@ -36,7 +36,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 - operations\_\_AA (Drive only) · operations\_manager
   - [setup\_\_AA](../src/nn/operations/setup/setup__AA.md) · setup\_manager
   - [maintenance\_\_AA](./maintenance__hld.md) · maintenance\_manager
-  - [efficiency\_\_AA](./token-and-context-efficiency__hld.md) · efficiency\_manager
+  - [efficiency\_\_AA](../src/nn/operations/efficiency/efficiency__AA.md) · efficiency\_manager
 - identity\_and\_security\_\_AA (Drive only) · identity\_and\_security\_manager
 - user\_experience\_\_AA (Drive only) · user\_experience\_manager
 - marketing\_\_AA (Drive only) · marketing\_manager
@@ -44,7 +44,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 **Foundational Documents**
 
 - [NN\_principles](./goals.md)
-- [NN\_glossary](./glossary.md)
+- [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md)
 - [naming\_rules](./naming-rules.md)
 - [AGENTS](../AGENTS.md)
 - user\_tasks\_\_list (Drive only)

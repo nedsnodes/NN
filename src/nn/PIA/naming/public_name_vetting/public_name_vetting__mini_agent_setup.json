@@ -4,7 +4,7 @@
   "files": [
     "AGENTS.md",
     "docs/naming-rules.md",
-    "docs/glossary.md",
+    "src/nn/PIA/glossaries/docs/NN_glossary.md",
     "src/nn/PIA/naming/public_name_vetting/public_name_vetting__prompt.md"
   ],
   "tools": ["Read", "Grep", "Glob"],

@@ -1,10 +1,10 @@
-Index: [NN\_\_AA](./README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
+Index: [NN\_\_AA](../../../../../docs/README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
 
-Related: [naming\_rules](./naming-rules.md) · [glossaries\_\_AA](./glossary__hld.md) · [tools\_\_list](./tools-list.md) · [skills\_\_list](./skills-list.md)
+Related: [naming\_rules](../../../../../docs/naming-rules.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../../../docs/tools-list.md) · [skills\_\_list](../../../../../docs/skills-list.md)
 
 ---
 
-This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_rules](./naming-rules.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
+This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_rules](../../../../../docs/naming-rules.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
 Each term has one row, listing every way it is written. Read the Shared section and your own system's section, and look up other words when you meet them.
 

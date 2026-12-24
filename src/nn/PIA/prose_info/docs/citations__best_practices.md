@@ -1,6 +1,6 @@
-Index: [NN\_\_AA](./README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_\_AA](../../../../../docs/README.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN\_glossary](./glossary.md) · [tags\_\_glossary](../src/nn/PIA/naming/docs/tags__glossary.md) · [naming\_rules](./naming-rules.md)
+Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_rules](../../../../../docs/naming-rules.md)
 
 ---
 
@@ -15,10 +15,10 @@ Write the citation-type, then the item's title or name, and make it a clickable 
 | **Citation-type** | **Write it as** | **Example** |
 | --- | --- | --- |
 | commit | commit + short hash + subject line | commit b2caf54 "Tighten Git and GitHub multi-agent anti-collision rules in AGENTS.md" |
-| definition | the term, linked to its glossary | NN-costly in [NN\_glossary](./glossary.md) |
+| definition | the term, linked to its glossary | NN-costly in [NN\_glossary](../../glossaries/docs/NN_glossary.md) |
 | file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | docs/naming-rules.md › 4. A name is good, plain English: "starts with its verb" |
 | GHI | GHI + linked title | GHI \<linked issue title\> |
-| Google Doc | linked doc title › section heading | [NN Goals](./goals.md) › NN\_principles |
+| Google Doc | linked doc title › section heading | [NN Goals](../../../../../docs/goals.md) › NN\_principles |
 | PR | PR + linked title | PR \<linked PR title\> |
 | session | agent handle + session ID + turn, until session-snapshots exist | #open-question |
 | skill | the skill name with its leading slash | /cold-read |
