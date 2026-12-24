@@ -1,12 +1,14 @@
-Parent: information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
+Parent: prose\_information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
 
 Related: [gdocs\_tools\_\_runbook](./google-docs__runbook.md) · [glossaries\_\_AA](./glossary__hld.md) · [prose\_review\_\_AA](./prose-review__runbook.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [tags\_\_glossary](./tags__glossary.md) · [citations\_\_best\_practices](./citations.md) [NN Drives, Directories and File Names](./directory-structure.md)
 
 ---
 
+NN's documentation system: what it is, how it works and why
+
 ## 1. Summary
 
-This is documentation\_\_AA, the page that tells you all about NN's documentation system: how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
+This page covers how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](./google-docs__runbook.md); rules for glossaries live in [glossaries\_\_AA](./glossary__hld.md).
 
 When info changes, update every doc it affects, in the same PR, to minimize duplication and potential drift.
 
@@ -44,10 +46,10 @@ Aspirational content is welcome, but it should be marked #aspirational.
 
 ## 4. Page Titles and File Names
 
-- The Drive file name is the page title. Do not repeat it as a heading at the top of the page.
+- Do not repeat the Drive file name at the top of the page. The page's first line is a title in normal words (section 5).
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](./README.md).
-- Export naming rule: the title plus .md. A title follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: today's titles still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](./root-cause.md) exports to root\_cause.md).
+- Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: some Drive file names still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](./root-cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
 - Suggestions on Git export: the copy of a doc in Git (docs/\*.md) includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.information\_architecture.documentation.docs\_export) lists the suggestions it included in docs/export-manifest.json, and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
@@ -62,12 +64,12 @@ The owner is a named agent from [NN Agents Roster](./named-agents-roster.md). Th
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
 
-The first sentence of the page's content, below the header block, says in plain words what the page is. Agents tend to ignore a doc's title, and an exported page doesn't show it. Name the page, then say what its subtype (the ending of its name, such as \_\_AA) means for this page's subject. Take the meaning from [NN\_glossary](./glossary.md); don't just repeat the ending. For example:
+The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Agents tend to ignore a doc's file name, and the text of an exported page doesn't show it. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as \_\_AA) means. Take the meaning from [NN\_glossary](./glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
 
-- An \_\_AA page: "This is information\_architecture\_\_AA, the page that tells you all about Prose Information Architecture: what it is, what it's for and why."
-- A \_\_runbook page: "This is code\_review\_\_runbook, the steps for reviewing a code PR, and when to use them."
+- An \_\_AA page: "Prose Information Architecture (PIA): what it is, what it's for and why"
+- A \_\_runbook page: "How to park a named agent: the steps"
 
-Give every new page this sentence, and add it to an existing page the next time you edit that page. Keep it off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need it, because everything below their horizontal line becomes part of the file an agent loads.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads.
 
 ## 6. Document Statuses. See [NN\_glossary](./glossary.md)
 
