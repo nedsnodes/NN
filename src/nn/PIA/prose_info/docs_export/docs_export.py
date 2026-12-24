@@ -7,7 +7,7 @@ or machine-specific paths live in Git.
 Modes:
   - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
     rewrite links to exported docs as relative ``.md`` paths, turn links to Drive-only docs into plain text, write
-    the manifest (``docs_export__manifest.json``, beside this file), diff it against the previous committed manifest (reporting added and
+    the manifest (``docs_export_manifest.json``, beside this file), diff it against the previous committed manifest (reporting added and
     removed suggestion IDs so any rejected suggestion is explicitly caught and reverted), and run the gate.
   - ``--verify-gate``: run the export gate against the working tree (offline checks plus optional
     ``--check-drive-suggestions`` against live Drive). The manifest lists every export except AGENTS.md, wherever it is.
@@ -33,10 +33,10 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
-MANIFEST_REL_PATH = Path("src/nn/PIA/prose_info/docs_export/docs_export__manifest.json")
+MANIFEST_REL_PATH = Path("src/nn/PIA/prose_info/docs_export/docs_export_manifest.json")
 # The gate looks here, and in the repo's root, for exports missing from the manifest.
 EXPORT_SEARCH_DIRS = ("docs", "src/nn")
-# Markdown under src/nn that isn't a docs export: plain_text_masters_export writes the first two kinds.
+# Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
 NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md")
 _TOOL_NAME = "docs_export"
 _SUBPROCESS_TIMEOUT_S = 120.0
@@ -441,9 +441,9 @@ def find_exports_on_disk(repo_root: Path) -> set[str]:
             subfolders[:] = [name for name in subfolders if not name.startswith(".")]  # .venv and caches hold other projects' Markdown
             relative = Path(folder).relative_to(repo_root)
             for name in names:
-                if not name.endswith(".md") or name.endswith(NON_EXPORT_SUFFIXES) or (name == "README.md" and "docs" not in relative.parts):
-                    continue
-                found.add((relative / name).as_posix())
+                other = search_dir == "src/nn" and (name.endswith(NON_EXPORT_SUFFIXES) or (name == "README.md" and "docs" not in relative.parts))
+                if name.endswith(".md") and not other:
+                    found.add((relative / name).as_posix())
     return found
 
 

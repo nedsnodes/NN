@@ -15,6 +15,7 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     fingerprint_expert,
     has_compact_boundary,
     hold_refresh_lock,
+    list_changed_corpus_files,
     list_corpus_files,
     price_new_model_calls,
     read_state,
@@ -224,7 +225,7 @@ def test_refresh_builds_the_first_warm_session(paths, capsys):
         "docs/tool-writing__runbook.md",
     ]
     prompt = run.prompts[0]
-    assert "===== FILE: docs/tool-writing__runbook.md =====" in prompt and "docs_export__manifest" not in prompt and "unlisted" not in prompt
+    assert "===== FILE: docs/tool-writing__runbook.md =====" in prompt and "docs_export_manifest" not in prompt and "unlisted" not in prompt
     assert run.calls[0][run.calls[0].index("--tools") + 1] == "" and "--json-schema" in run.calls[0]
     assert output["cost_usd"] == pytest.approx(0.8001, abs=1e-3)
 
@@ -267,6 +268,13 @@ def test_refresh_only_moves_the_commit_when_just_the_manifest_changed(paths, cap
     target = commit_corpus(paths.repo, {MANIFEST: json.dumps({**listed, "version": 2})}, "only the manifest")
     assert refresh(paths, run) == 0
     assert last_json(capsys)["changed_files"] == [] and read_state(paths)["corpus_commit"] == target and len(run.calls) == 1
+
+
+def test_ask_reports_a_doc_deleted_by_a_refresh_that_finished_meanwhile(paths):
+    first = git(paths.repo, "rev-parse", "HEAD").strip()
+    target = commit_corpus(paths.repo, {"docs/glossary.md": None}, "delete")
+    paths.corpus.mkdir(parents=True)  # the other refresh's snapshot no longer holds the deleted doc
+    assert list_changed_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, first, target, subprocess.run) == [("D", "docs/glossary.md")]
 
 
 def test_refresh_follows_a_moved_doc(paths, capsys):

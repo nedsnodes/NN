@@ -265,20 +265,13 @@ def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfi
         raise DocumentationExpertError(f"{config.corpus_manifest} at {commit[:12]} isn't a docs export manifest: {error!r}") from error
 
 
-def list_snapshot_files(paths: DocumentationExpertPaths) -> list[str]:
-    return sorted(path.relative_to(paths.corpus).as_posix() for path in paths.corpus.rglob("*") if path.is_file()) if paths.corpus.is_dir() else []
-
-
 def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str, run: Runner) -> str:
     return run_git(paths, ["show", f"{commit}:{path}"], run)
 
 
 def list_changed_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, old: str, new: str, run: Runner) -> list[tuple[str, str]]:
-    """(status letter, path) for each corpus file that differs between two commits; a moved doc comes back as a delete and an add.
-
-    The files at the old commit are those in the snapshot, which holds exactly what the warm session read.
-    """
-    before, after = set(list_snapshot_files(paths)), set(list_corpus_files(paths, config, new, run))
+    """(status letter, path) for each corpus file that differs between two commits; a moved doc comes back as a delete and an add."""
+    before, after = set(list_corpus_files(paths, config, old, run)), set(list_corpus_files(paths, config, new, run))
     kept = sorted(before & after)
     edited = run_git(paths, ["diff", "--name-only", "--no-renames", old, new, "--", *kept], run).splitlines() if kept else []
     statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(edited, "M")}

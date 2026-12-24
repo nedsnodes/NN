@@ -58,7 +58,6 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     hold_refresh_lock,
     list_changed_corpus_files,
     list_corpus_files,
-    list_snapshot_files,
     price_new_model_calls,
     read_file_at_commit,
     read_state,
@@ -191,7 +190,7 @@ def diff_refresh_expert(
     if transcript.is_file() and has_compact_boundary(transcript):  # checked before the snapshot and state change
         output["why"] = "Claude Code compacted the diff refresh's fork, so it holds only a summary of the corpus"
         return None
-    snapshot = {path: (paths.corpus / path).read_text(encoding="utf-8") for path in list_snapshot_files(paths)}
+    snapshot = {path: (paths.corpus / path).read_text(encoding="utf-8") for path in _list_snapshot(paths)}
     for path in deleted:
         snapshot.pop(path, None)
     snapshot.update(changed)
@@ -203,6 +202,10 @@ def diff_refresh_expert(
         "corpus_files": len(snapshot),
         "cost_usd": price_new_model_calls(transcript, source),
     }
+
+
+def _list_snapshot(paths: DocumentationExpertPaths) -> list[str]:
+    return sorted(str(path.relative_to(paths.corpus)) for path in paths.corpus.rglob("*") if path.is_file()) if paths.corpus.is_dir() else []
 
 
 def delete_old_transcripts(paths: DocumentationExpertPaths, keep_session_id: str, now: float) -> int:

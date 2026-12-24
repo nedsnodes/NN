@@ -555,12 +555,13 @@ def test_gate_checks_exports_anywhere_in_the_tree_and_skips_other_markdown(tmp_p
     assert gate["errors"] == [] and gate["files_checked"] == 3 and gate["relative_links_checked"] == 3
 
     # Exports the manifest lacks are reported and still checked; a listed export that is gone is reported.
-    for rel in ("loose.md", "src/nn/tools/tools__list.md", "src/nn/tools/docs/README.md"):
+    unlisted = ("loose.md", "docs/x__prompt.md", "src/nn/tools/tools__list.md", "src/nn/tools/docs/README.md")
+    for rel in unlisted:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("[Gone](./gone.md)\n", encoding="utf-8")
     (tmp_path / "src/nn/PIA/naming/docs/tags__glossary.md").unlink()
     errors = verify_export_gate(repo_root=tmp_path)["errors"]
-    for rel in ("loose.md", "src/nn/tools/tools__list.md", "src/nn/tools/docs/README.md"):
+    for rel in unlisted:
         assert f"DOC MISSING FROM MANIFEST: {rel}" in errors and f"BROKEN RELATIVE LINK in {rel}: ./gone.md" in errors
     assert "MANIFEST ORPHAN ENTRY (file missing on disk): src/nn/PIA/naming/docs/tags__glossary.md" in errors
     assert "BROKEN RELATIVE LINK in src/nn/PIA/naming/naming__AA.md: ./docs/tags__glossary.md" in errors
