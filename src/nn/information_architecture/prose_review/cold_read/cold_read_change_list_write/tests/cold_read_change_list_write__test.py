@@ -387,13 +387,17 @@ def test_a_google_docs_header_is_what_stands_above_its_first_rule(tmp_path, caps
     assert code == 0 and result["header"] == "Parent: NN__AA · Owner: x · Status: #raw\nBuilds: the tool.\nRelated: r"
 
 
-def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them():
-    text = "Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit]\n\nBody.\n"
-    about = _about(text, "t")
-    assert about.header == "Owner: x · Status: #raw · #suggest" and list(about.tag_meanings) == ["#raw", "#suggest"]
-    target = ColdReadTarget(text=text, doc="D", title="t", revision_id="r", before_rule="Owner: x · [-SUGGESTED_DEL:#raw][+SUGGESTED_INS:#live]\n")
-    about = describe_cold_read_target(target, read_glossary_meanings())
-    assert list(about.tag_meanings) == ["#raw"] and "[+SUGGESTED_INS:#edit]" in build_cold_read_brief("defect-hunt", target, about)
+def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them(tmp_path, capsys):
+    head = (
+        "[+SUGGESTED_INS:Parent: [New__AA](https://x.y/n) · ]Index: [+SUGGESTED_LINK:[Home](https://x.y/h)] · Owner: x · "
+        "Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
+    )
+    payload = {"text": f"{head}Body.\n", "title": "a__HLD", "header_before_first_hr": head}
+    jr = _job_runner({"fast-clarify": _answered([])})
+    _cli(tmp_path, ["--doc", "D"], job_runner=jr, runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    result = json.loads(capsys.readouterr().out)
+    assert result["header"] == "Index: Home · Owner: x · Status: #raw · #suggest" and result["undefined"] == []
+    assert "- #suggest:" in jr.calls[0] and "- #edit:" not in jr.calls[0] and "[+SUGGESTED_INS:#edit #nonsuch]" in jr.calls[0]
 
 
 def test_title_with_a_google_doc_is_a_usage_error(tmp_path):

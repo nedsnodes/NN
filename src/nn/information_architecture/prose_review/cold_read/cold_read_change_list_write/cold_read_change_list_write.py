@@ -60,6 +60,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -91,8 +92,6 @@ HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Stat
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
-SUGGESTED_DELETION = re.compile(r"\[-SUGGESTED_DEL:([^\]]*)\]")
-SUGGESTED_INSERTION = re.compile(r"\[\+SUGGESTED_INS:[^\]]*\]")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
@@ -111,7 +110,8 @@ class ColdReadTarget:
     doc: str | None
     title: str
     revision_id: str | None
-    before_rule: str | None = None  # nn-gdocs drops a doc's horizontal rules from its text, so it gives this part apart
+    gdocs_text: str | None = None  # a Google Doc's text as nn-gdocs gave it, with links and suggestion markers whole
+    before_rule: str | None = None  # the part of gdocs_text above the first horizontal rule, which the text leaves out
 
 
 @dataclass(frozen=True)
@@ -137,9 +137,9 @@ def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str
     return meanings
 
 
-def accepted_text(text: str) -> str:
-    """nn-gdocs text as it stands until its pending suggestions are accepted: without insertions, with what deletions would remove."""
-    return SUGGESTED_DELETION.sub(r"\1", SUGGESTED_INSERTION.sub("", text))
+def accepted_visible_text(text: str) -> str:
+    """The visible text as it stands until its pending suggestions are accepted."""
+    return visible_text_from_gdocs_read(strip_inline_suggestions_to_base(text)[0])
 
 
 def find_header(text: str, before_rule: str | None = None) -> str | None:
@@ -167,7 +167,8 @@ def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) 
     found = SUBTYPE.search(target.title)
     # Titles join a kind to a name with __, so try the last part only: cold_read__fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
-    header = find_header(accepted_text(target.text), None if target.before_rule is None else accepted_text(target.before_rule))
+    raw = target.text if target.gdocs_text is None else target.gdocs_text
+    header = find_header(accepted_visible_text(raw), None if target.before_rule is None else accepted_visible_text(target.before_rule))
     tags = list(dict.fromkeys(TAG.findall(LINK_TARGET.sub("]", header or ""))))
     return ColdReadAbout(
         title=target.title,
@@ -282,7 +283,8 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         doc=args.doc,
         title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
-        before_rule=visible_text_from_gdocs_read(data.get("header_before_first_hr") or "") or None,
+        gdocs_text=data["text"],
+        before_rule=data.get("header_before_first_hr") or None,
     )
 
 
