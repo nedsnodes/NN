@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.named_agents import check_named_agents_remote_control
 from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, WakeResult, decide, wake_named_agent
 from nn.agent_systems.named_agents.named_agent_wake_requests import open_wake_requests_folder, read_wake_requests, refuse_wake_request
@@ -31,7 +32,7 @@ class Machine:
         self.now = 1000.0
         self.on_sleep = lambda: None
 
-    def start_session(self, name: str, **fields: str) -> None:
+    def start_session(self, name: str, **fields: str | None) -> None:
         listener = socket.socket(socket.AF_UNIX)
         path = self.sockets / f"{len(self.listeners)}.sock"
         listener.bind(str(path))
@@ -166,9 +167,32 @@ def test_a_session_that_ended_or_whose_record_is_unreadable_cannot_receive(machi
 def test_over_remote_control_it_waits_for_the_session_to_join(machine):
     open_wake_requests_folder(machine.paths.requests)
     machine.start_session("agent_a")
-    machine.on_sleep = lambda: machine.start_session("agent_a", bridgeSessionId="session_1")
-    (machine.paths.sessions / "1.json").unlink()
+    record = machine.paths.sessions / "1.json"
+
+    def join():
+        if machine.now >= 1005:
+            record.write_text(json.dumps({**json.loads(record.read_text()), "bridgeSessionId": "session_1"}))
+
+    machine.on_sleep = join
     assert machine.wake(over_remote_control=True) is None
+    assert machine.now == 1005
+
+
+def test_a_running_agent_that_never_joins_remote_control_is_said_to_be_off_it(machine, monkeypatch):
+    monkeypatch.setattr(hook, "CHECK_EVERY_S", 10)  # the test's session accepts no connection, so each check fills its queue
+    open_wake_requests_folder(machine.paths.requests)
+    machine.start_session("agent_a", bridgeSessionId=None)
+    reason = machine.wake(over_remote_control=True)
+    assert "agent_a is running on ned-box but isn't on Remote Control" in reason
+    assert f"Run on ned-box: {check_named_agents_remote_control.COMMAND}\n" in reason
+    assert "under not_connected, do what its reasons say" in reason and "under connected, send again once." in reason
+    assert "If the check fails, or that send is refused too, tell agent_systems_manager." in reason
+    assert machine.now >= 1000 + hook.WAKE_DEADLINE_S
+
+
+def test_a_parked_agent_that_never_starts_is_not_said_to_be_off_remote_control(machine):
+    open_wake_requests_folder(machine.paths.requests)
+    assert "couldn't receive a message within 180 s" in machine.wake(over_remote_control=True)
 
 
 @pytest.mark.parametrize("to", ["main", "agy", "some subagent", "bridge:session_01", "uds:/tmp/cc-socks/1.sock", "agent_a [xyz]", "", None])
