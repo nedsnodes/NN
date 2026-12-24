@@ -1,1 +1,1 @@
-If the entries below need nothing from you, no message has arrived and your handoff doc lists no work to do, put the last entry's header in your handoff doc as the last scratchpad entry handled, set Status: parked and park.
+If the entries below need nothing from you, no message has arrived, and neither your handoff doc nor your previous session's dialog, if you were given one, leaves work to do, put the last entry's header in your handoff doc as the last scratchpad entry handled, set Status: parked and park.
