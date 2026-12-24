@@ -53,7 +53,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril WORD \~/NN/docs \~/NN/AGENTS.md) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/docs \~/NN/src/nn) and go on.
 
 ## 5. The Answer
 
