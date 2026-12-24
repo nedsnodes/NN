@@ -385,7 +385,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.change_list_file, r)}" for r in readers]
         planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
-        return {**base, "output_state": "clean", "dry_run": True, "changed": False, "planned_actions": planned, "pack_sha256": pack.sha256}
+        return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     def run_reader(reader: str) -> dict:
         with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:

@@ -246,10 +246,11 @@ def test_unwritable_change_list_is_an_error(tmp_path, capsys):
 def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
     code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "defect-hunt", "--dry-run"])
     result = json.loads(capsys.readouterr().out)
-    assert code == 0 and result["dry_run"] is True and not out.exists()
+    assert code == 0 and result["dry_run"] is True and result["changed"] is True and not out.exists()
     assert result["planned_actions"][0].startswith("run the defect-hunt reader")
     assert any("cl__defect-hunt__report.md" in a for a in result["planned_actions"])
-    assert not (tmp_path / "cl__defect-hunt__report.md").exists()
+    assert any("cl__defect-hunt__brief.md" in a for a in result["planned_actions"])
+    assert not list(tmp_path.glob("cl__*"))
 
 
 def test_unexpected_exception_is_an_error(tmp_path):
