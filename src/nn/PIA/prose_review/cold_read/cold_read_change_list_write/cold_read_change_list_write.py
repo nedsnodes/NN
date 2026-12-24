@@ -13,7 +13,7 @@ change-list-apply; findings whose spans overlap are merged into one comment, and
 from the text or occurs more than once are listed under unplaced instead.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
-in the title means, its header line, and what each tag in that line means, both from docs/glossary.md. A file's title
+in the title means, its header line, and what each tag in that line means, both from GLOSSARY_FILE. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
 By default each reader gets the Minimal-Context pack (the setup's files: AGENTS.md, NN Glossary, NN Naming Rules).
@@ -80,7 +80,7 @@ COLD_READ_ZERO_CONTEXT_READERS = {
 }
 COLD_READ_ZERO_CONTEXT_PACK_FILE = COLD_READ_DIR / "cold_read__zero_context_pack__prompt.md"
 COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
-GLOSSARY_FILE = REPO_ROOT / "docs" / "glossary.md"
+GLOSSARY_FILE = REPO_ROOT / "src/nn/PIA/glossaries/docs/NN_glossary.md"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*\[(\"])")

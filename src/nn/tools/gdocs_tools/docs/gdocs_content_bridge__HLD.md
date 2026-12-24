@@ -1,6 +1,6 @@
 Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/google-docs-content-bridge\_\_hld.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [gdocs\_tools\_\_runbook](./gdocs_tools__runbook.md) · [efficiency\_\_hld](../../../../../docs/token-and-context-efficiency__hld.md) · [documentation\_\_aa](../../../../../docs/documentation__hld.md)
+Related: [gdocs\_tools\_\_runbook](./gdocs_tools__runbook.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · [documentation\_\_aa](../../../PIA/prose_info/documentation__AA.md)
 
 ---
 

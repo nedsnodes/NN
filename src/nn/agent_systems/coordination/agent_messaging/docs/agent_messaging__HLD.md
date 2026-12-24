@@ -1,6 +1,6 @@
 Parent: [coordination\_\_AA](../../coordination__AA.md) (this doc exports to docs/agent-messaging\_\_hld.md) · Owner: coordination\_manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-22 · #last-full-review: pending
 
-Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../../../../docs/named-agent-lifecycle__hld.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../../../docs/tools-list.md)
+Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../../../docs/tools-list.md)
 
 \---
 

@@ -1,4 +1,4 @@
-Index: [documentation\_\_aa](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
 Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md)
 
@@ -6,7 +6,7 @@ Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_a
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](./documentation__hld.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 

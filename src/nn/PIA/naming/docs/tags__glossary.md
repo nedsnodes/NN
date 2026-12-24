@@ -2,4 +2,4 @@ Index: [NN\_\_AA](../../../../../docs/README.md) (this doc exports to docs/tags\
 
 ---
 
-NN's tags and states are now defined in [NN\_glossary](../../../../../docs/glossary.md). This page is kept only until nothing links to it.
+NN's tags and states are now defined in [NN\_glossary](../../glossaries/docs/NN_glossary.md). This page is kept only until nothing links to it.

@@ -1,6 +1,6 @@
 Index: [NN\_home](../../../docs/README.md) · (this doc exports to docs/test-systems\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) · [named\_agent\_lifecycle\_\_hld](../../../docs/named-agent-lifecycle__hld.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../../../docs/tool-writing__runbook.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
+Related: [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) · [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_hld](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_aa](../benchmark_systems/benchmark_systems__AA.md) · [tool\_writing\_\_runbook](../../../docs/tool-writing__runbook.md) · [setup\_\_aa](../operations/setup/setup__AA.md)
 
 ---
 
@@ -74,7 +74,7 @@ Target (#aspirational): a driver script runs the same trial with no agent in the
 | Hand off | "handing\_off"; the old session ends and a new hello appears within 120 s |
 | Cleanup | session NAME and NAME-park are gone at the end and stay gone (the final park step checks this; the driver writes the state doc itself, so checking it proves nothing) |
 
-The pass limits come from the tools' own constants (20 s helper delay, 60 s kill wait, 30 s command timeout) plus the start budget of about 2 minutes in [named\_agent\_lifecycle\_\_hld](../../../docs/named-agent-lifecycle__hld.md), not from a single measured run. The driver records every timing, so trends show up before a limit is hit.
+The pass limits come from the tools' own constants (20 s helper delay, 60 s kill wait, 30 s command timeout) plus the start budget of about 2 minutes in [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md), not from a single measured run. The driver records every timing, so trends show up before a limit is hit.
 
 ### 4.3 Outputs and Failure Reports
 
@@ -112,7 +112,7 @@ At the recommended trigger (§6), about 2 runs a week from merges that touch src
 
 ## 5. Canary Tests (#live)
 
-What: the NN-canary-test files (`*__canary_test.py`, defined in [NN\_glossary](../../../docs/glossary.md)). They check that the outside programs and APIs NN relies on still behave as NN's code expects. Plain uv run pytest skips them; the rules for writing and running them are in [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) §1–2. Live on ned-box (NN PR 59): canary\_tests\_run (src/nn/canaries/canary\_tests\_run/) runs the files in its CANARY\_TEST\_FILES daily from nn-canary-tests.timer (07:00, Persistent=true). A validation raises CanaryFailed (fail) or CanaryNoAnswer (no\_answer); pytest exits 2–5 are error. Results go to \~/.local/state/nn-tests/canaries.jsonl. All four canaries below are live (NN PRs 59–61). Two differ from the table: the claude CLI flag check appends a flag that doesn't exist and expects claude's parser to reject it first, because claude --help omits flags NN uses; the mini-agent isolation probe reads a planted sentinel file (\~/.config/nn-tests/canary-sentinel.txt) with a control file in its cwd. The Google Docs canary writes only to "NN Test — Canary Doc" (canary\_doc\_id in the test config).
+What: the NN-canary-test files (`*__canary_test.py`, defined in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). They check that the outside programs and APIs NN relies on still behave as NN's code expects. Plain uv run pytest skips them; the rules for writing and running them are in [python\_tooling\_\_hld](../../../docs/python-tooling-and-pre-tool-hooks.md) §1–2. Live on ned-box (NN PR 59): canary\_tests\_run (src/nn/canaries/canary\_tests\_run/) runs the files in its CANARY\_TEST\_FILES daily from nn-canary-tests.timer (07:00, Persistent=true). A validation raises CanaryFailed (fail) or CanaryNoAnswer (no\_answer); pytest exits 2–5 are error. Results go to \~/.local/state/nn-tests/canaries.jsonl. All four canaries below are live (NN PRs 59–61). Two differ from the table: the claude CLI flag check appends a flag that doesn't exist and expects claude's parser to reject it first, because claude --help omits flags NN uses; the mini-agent isolation probe reads a planted sentinel file (\~/.config/nn-tests/canary-sentinel.txt) with a control file in its cwd. The Google Docs canary writes only to "NN Test — Canary Doc" (canary\_doc\_id in the test config).
 
 First canaries to write:
 
@@ -155,7 +155,7 @@ Only what needs macOS:
 - named\_agent\_start's Mac path (the Mac's tmux, claude and paths), used for Mac-only agents such as mac-manager. Checked by hand when the launcher changes, by starting a -trial agent on the Mac.
 - Anything that needs a browser or a desktop app (browser work follows [browser\_use\_\_runbook](../tools/browser_use/docs/browser_use__runbook.md)).
 
-Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. This replaces the older line in [named\_agent\_lifecycle\_\_hld](../../../docs/named-agent-lifecycle__hld.md) that places test agents on the Mac.
+Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. This replaces the older line in [named\_agent\_lifecycle\_\_hld](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) that places test agents on the Mac.
 
 ## 8. Building It
 
@@ -167,7 +167,7 @@ Everything else (unit tests, live suites, canaries) runs in CI or on ned-box. Th
 
 ## 9. Open Questions for the user
 
-1. Name for the second system. "Live test" isn't in [NN\_glossary](../../../docs/glossary.md). Recommendation: "NN-live-test", meaning a test that drives NN's own tools end to end against real programs, as distinct from an NN-canary-test, which checks an outside program by itself.
+1. Name for the second system. "Live test" isn't in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md). Recommendation: "NN-live-test", meaning a test that drives NN's own tools end to end against real programs, as distinct from an NN-canary-test, which checks an outside program by itself.
 2. How often to run the lifecycle suite. Recommendation: on relevant merges plus weekly, with -trial sessions on Haiku: about $0.05/day (about $0.50/day on today's model). Daily would be about $0.15/day on Haiku ($1.20/day on today's model) and would catch an outside change (such as a claude update) within a day instead of a week; the daily claude canary already covers most of that for $0.01/day.
 3. Who hears about failures. Recommendation: nn-leader only, by scratchpad entry; nn-leader adds a User Tasks item when only you can act. You never get raw test alerts.
 4. Whether trial sessions may appear in your claude.ai Remote Control list. Recommendation: yes; they are short-lived and named -trial. Hiding them would need a launcher option for no session name, which isn't worth it now.

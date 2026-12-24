@@ -1,6 +1,6 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../docs/README.md) (this doc exports to docs/token-and-context-efficiency\_\_hld.md) · Owner: efficiency-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [cold\_read\_\_hld](./warm-start-cold-readers.md) · [agent\_instructions\_\_aa](./agent-instructions.md) · [NN Goals](./goals.md) · [tools\_\_list](./tools-list.md)
+Related: [cold\_read\_\_hld](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_aa](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN Goals](../../../../docs/goals.md) · [tools\_\_list](../../../../docs/tools-list.md)
 
 ---
 

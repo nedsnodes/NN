@@ -12,7 +12,7 @@
       ]
     },
     "agent-instructions": {
-      "source": "docs/agent-instructions.md",
+      "source": "src/nn/agent_systems/agent_instructions/agent_instructions__AA.md",
       "seeds": [
         {"id": "AI1", "class": "contradiction", "find": "- Opening briefs to another agent get a fast cold-read", "replace": "- Opening briefs to another agent get a full cross-family cold-read", "key": "Section 3 says opening briefs get a full cross-family cold-read; the One-off prompt row says opening briefs get a fast cold-read."},
         {"id": "AI2", "class": "ambiguous-referent", "find": "Archive the task file when the task is done.", "replace": "Archive the task file when the task is done. When it grows past a page, move it into the other one and link it from there.", "key": "\"it\" and \"the other one\" have no clear referent: move what (task file? task?) into which other file (skill? AGENTS.md? a second task file?)."},
