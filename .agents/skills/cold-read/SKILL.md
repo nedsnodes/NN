@@ -1,6 +1,6 @@
 ---
 name: cold-read
-description: Cold-read an NN doc (a Google Doc or a local file) with fresh reader mini-agents and turn their findings into a change list, triaged and then applied in bulk. Use as soon as you finish writing a doc, or a rewrite that changes more than 30 words; before you ask the user to read or review a doc whose current draft hasn't had the cold read it needs (fast, or full for a core or multi-doc spec); when someone asks for a cold read or prose review; and before sending an opening brief to another agent.
+description: Cold-read an NN doc (a Google Doc or a local file) with fresh reader mini-agents and turn their findings into a change list, triaged and then applied in bulk. Use as soon as you finish writing a doc, or a rewrite that changes more than 30 words; before you ask the user to read or review a doc whose current draft hasn't had the cold read it needs (fast or full, as NN_glossary says for its subtype); when someone asks for a cold read or prose review; and before sending an opening brief to another agent.
 ---
 
 # Cold-Read a Doc
