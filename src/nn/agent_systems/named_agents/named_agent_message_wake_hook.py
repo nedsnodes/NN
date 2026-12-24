@@ -14,6 +14,10 @@ agents, the hook makes sure that NAME can receive:
      NAME, or writes a reply file saying why it can't. The hook waits for either, then withdraws the request.
   3. If the daemon refuses, isn't running, or NAME can't receive within WAKE_DEADLINE_S, the hook denies the send and
      says why. It must decide before the settings' timeout, because Claude Code lets a send go when its hook times out.
+The send then goes to that session's socket (`to` becomes "uds:" and its path), not to its name. Claude Code lists a
+session that has just started twice, once more over Remote Control, and refuses its name as ambiguous; and a [ref] is
+out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in bypassPermissions mode gets this, because auto mode can deny a call
+that a hook changed.
 Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched.
 
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
@@ -55,6 +59,14 @@ SCRIPT_ON_NED_BOX = "NN/src/nn/agent_systems/named_agents/named_agent_message_wa
 NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass(frozen=True)
+class WakeResult:
+    """Either the session that can receive, or why none can."""
+
+    session: dict | None = None
+    refusal: str | None = None
 
 
 def wake_requests_folder(resume_daemon_state_file: Path) -> Path:
@@ -107,11 +119,12 @@ def find_live_session(name: str, sessions: Path) -> dict | None:
     return None
 
 
-def can_receive(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> bool:
+def find_receiving_session(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> dict | None:
+    """The session in which name can receive a message now, or None."""
     if is_parking(name, run):  # first: a park that ends after this check takes its old session with it
-        return False
+        return None
     session = find_live_session(name, sessions)
-    return session is not None and (not over_remote_control or bool(session.get("bridgeSessionId")))
+    return session if session and (not over_remote_control or session.get("bridgeSessionId")) else None
 
 
 def is_parking(name: str, run: Runner) -> bool:
@@ -142,13 +155,14 @@ def wake_named_agent(
     run: Runner = subprocess.run,
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
-) -> str | None:
-    """Return None once name can receive a message, or why it can't, with what the sender should do."""
-    if can_receive(name, paths.sessions, run, over_remote_control=over_remote_control):
-        return None
+) -> WakeResult:
+    """Return the session once name can receive a message, or why it can't, with what the sender should do."""
+    session = find_receiving_session(name, paths.sessions, run, over_remote_control=over_remote_control)
+    if session:
+        return WakeResult(session)
     if not is_daemon_running(paths.requests):
-        return (
-            f"{name} isn't running, or is parking, and named_agent_resume_daemon, which would start it, isn't running on ned-box. "
+        return WakeResult(
+            refusal=f"{name} isn't running, or is parking, and named_agent_resume_daemon, which would start it, isn't running on ned-box. "
             "Tell nn-leader. To see why, run on ned-box: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user status nn-named-agent-resume-daemon. "
             "Send again once it runs."
         )
@@ -159,18 +173,21 @@ def wake_named_agent(
     try:
         while clock() < deadline:
             sleep(CHECK_EVERY_S)
-            if can_receive(name, paths.sessions, run, over_remote_control=over_remote_control):
-                return None
+            session = find_receiving_session(name, paths.sessions, run, over_remote_control=over_remote_control)
+            if session:
+                return WakeResult(session)
             reason = read_reply(reply)
             if reason is not None:
-                return reason
+                return WakeResult(refusal=reason)
     finally:
         request.unlink(missing_ok=True)
         reply.unlink(missing_ok=True)
     if is_parking(name, run):
-        return f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
-    return (
-        f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
+        return WakeResult(
+            refusal=f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
+        )
+    return WakeResult(
+        refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
         f"Send again once; if that fails too, tell agent_systems_manager, and look at it with: tmux capture-pane -p -t ={name}:"
     )
 
@@ -204,8 +221,11 @@ def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | 
         return None
 
 
-def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform, sender: str | None = None) -> str | None:
-    """Return why the send must be denied, or None to let it go. Without a sender, it is named after the session's folder."""
+def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform, sender: str | None = None) -> dict | None:
+    """Return the hook's decision (deny the send, or change its address), or None to let it go as it is.
+
+    Without a sender, it is named after the session's folder.
+    """
     tool_input = event.get("tool_input") or {}
     name = read_recipient_name(tool_input.get("to"))
     if name is None or not tool_input.get("message"):  # with no message it only subscribes to NAME's next idle notice
@@ -214,15 +234,26 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
     if platform == "darwin":
         config = read_config(paths.config)
         destination = config.get("ned_box_ssh_destination")
-        if name in ("main", *config.get("mac_agents", [])):
+        if name in ("main", *config.get("mac_agents", [])) or not destination:
             return None
-        return ask_ned_box(name, sender, destination, run) if destination else None
+        refusal = ask_ned_box(name, sender, destination, run)
+        return build_denial(refusal) if refusal else None
     if not is_named_agent(name, paths.config):
         return None
     try:
-        return wake_named_agent(name, sender, paths, run=run)
+        result = wake_named_agent(name, sender, paths, run=run)
     except Exception as error:  # noqa: BLE001 - denied, because a send to a parking agent would be lost with no error
-        return describe_failure(name, error)
+        return build_denial(describe_failure(name, error))
+    if result.session is None:
+        return build_denial(result.refusal)
+    if event.get("permission_mode") != "bypassPermissions":
+        return None
+    # With no permissionDecision, so the usual permission rules still apply.
+    return {"updatedInput": {**tool_input, "to": f"uds:{result.session['messagingSocketPath']}"}}
+
+
+def build_denial(reason: str) -> dict:
+    return {"permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
 
 
 def describe_failure(name: str, error: Exception) -> str:
@@ -234,7 +265,7 @@ def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_c
         print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
         return 0
     try:
-        reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
+        reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control).refusal
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = describe_failure(name, error)
         print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
@@ -258,10 +289,9 @@ def main(arguments: list[str]) -> int:
     paths = WakePaths(config=args.config, requests=args.requests_folder)
     if args.wake:
         return print_wake_result(args.wake, args.sender or "unknown", paths, over_remote_control=args.over_remote_control)
-    reason = decide(json.load(sys.stdin), paths, sender=args.sender)
-    if reason is not None:
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Message not sent. {reason}"}
-        print(json.dumps({"hookSpecificOutput": decision}))
+    decision = decide(json.load(sys.stdin), paths, sender=args.sender)
+    if decision:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **decision}}))
     return 0
 
 
