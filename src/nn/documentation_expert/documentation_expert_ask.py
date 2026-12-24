@@ -2,7 +2,7 @@
 
 import sys
 
-from nn.information_architecture.documentation.documentation_expert.documentation_expert_ask import main
+from nn.PIA.prose_info.documentation_expert.documentation_expert_ask import main
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

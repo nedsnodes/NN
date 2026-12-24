@@ -1,6 +1,6 @@
 # Failed-Calls Digest Prompt
 
-NN runs several named agents (Claude Code sessions such as nn-leader, tools_manager, documentation_manager, efficiency_manager, maintenance_manager) on two machines, ned-box (Linux) and a Mac. They call tools: Bash, file tools, and NN's own CLIs and MCP tools (nn-gdocs for Google Docs and the scratchpad, `uv run python -m nn.SYSTEM.TOOL` for NN tools, gh, git).
+NN runs several named agents (Claude Code sessions such as nn-leader, tools_manager, prose_info_manager, efficiency_manager, maintenance_manager) on two machines, ned-box (Linux) and a Mac. They call tools: Bash, file tools, and NN's own CLIs and MCP tools (nn-gdocs for Google Docs and the scratchpad, `uv run python -m nn.SYSTEM.TOOL` for NN tools, gh, git).
 
 Your brief lists one day's failed tool calls, grouped by signature. A signature is `COMMAND | KIND | STABLE ERROR TEXT`, computed by code. Each group has a count, the agents, and up to 3 examples with the call's input and the error's head and tail.
 
