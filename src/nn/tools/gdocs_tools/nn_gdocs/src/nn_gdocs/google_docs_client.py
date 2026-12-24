@@ -1073,17 +1073,20 @@ def _table_contains_nested_table(table: dict[str, Any]) -> bool:
     return False
 
 
+# The text width of upright US Letter paper: 8.5 inches less two 1-inch margins, at 72 points an inch.
+DEFAULT_MAX_TABLE_WIDTH_PT = 612.0 - 2 * 72.0
+
+
 def _resolve_paged_width_pt(doc_tab: dict[str, Any]) -> float:
-    """Compute printable page width minus margins (fallback: Letter 612 - 72 - 72 = 468 PT)."""
+    """Compute printable page width minus margins (fallback: DEFAULT_MAX_TABLE_WIDTH_PT)."""
     style = doc_tab.get("documentStyle") if isinstance(doc_tab.get("documentStyle"), dict) else {}
     page_w = float((style.get("pageSize") or {}).get("width", {}).get("magnitude", 612.0))
     margin_l = float((style.get("marginLeft") or {}).get("magnitude", 72.0))
     margin_r = float((style.get("marginRight") or {}).get("magnitude", 72.0))
     usable = page_w - margin_l - margin_r
-    return round(usable, 1) if usable >= 150.0 else 468.0
+    return round(usable, 1) if usable >= 150.0 else DEFAULT_MAX_TABLE_WIDTH_PT
 
 
-DEFAULT_MAX_TABLE_WIDTH_PT = 700.0
 DEFAULT_MIN_COL_PT = 40.0
 _WIDTH_TOLERANCE_PT = 0.15
 

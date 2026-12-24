@@ -1594,7 +1594,7 @@ def test_plan_table_column_widths_unifies_same_header_tables_and_warns_without_d
     assert tables[0]["widths_pt"] == tables[1]["widths_pt"]
     doc_w, sum_w = tables[0]["widths_pt"]
     assert doc_w < sum_w
-    assert doc_w + sum_w <= 700.0
+    assert doc_w + sum_w <= 468.0
 
     # T3 (['Key', 'Value']) stays tight and independent, not stretched to the maximum.
     assert sum(tables[2]["widths_pt"]) < 200.0
@@ -1703,15 +1703,15 @@ def test_no_pageless_on_a_pageless_doc_keeps_the_pageless_maximum() -> None:
             {
                 "tabProperties": {"tabId": "t.0", "title": "Main"},
                 "documentTab": {
-                    "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}, "pageSize": {"width": {"magnitude": 612, "unit": "PT"}}},
+                    "documentStyle": {"documentFormat": {"documentMode": "PAGELESS"}, "pageSize": {"width": {"magnitude": 842, "unit": "PT"}}},
                     "body": {"content": [_make_table_element(10, [["Status", "Notes"], ["warn", "word " * 200]])]},
                 },
             }
         ],
     }
     plan = plan_table_column_widths(raw_doc, max_width_pt=None, pageless=False)
-    assert plan["max_width_pt"] == 700.0
-    assert 468.0 < sum(plan["tables"][0]["widths_pt"]) <= 700.0
+    assert plan["max_width_pt"] == 468.0
+    assert sum(plan["tables"][0]["widths_pt"]) <= 468.0
 
 
 def test_table_text_is_measured_in_the_docs_normal_text_font() -> None:

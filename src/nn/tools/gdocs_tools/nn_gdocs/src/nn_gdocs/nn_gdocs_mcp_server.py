@@ -602,7 +602,7 @@ def gdocs_format_tables(
 ) -> dict[str, Any]:
     """Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.
 
-    No table is wider than ``max_width_pt`` (700 PT by default, or printable page width when
+    No table is wider than ``max_width_pt`` (468 PT by default, or printable page width when
     ``pageless=False``), and one that needs less stays narrower. Tables with the same header row
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
