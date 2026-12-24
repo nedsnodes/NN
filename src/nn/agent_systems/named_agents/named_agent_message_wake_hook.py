@@ -16,13 +16,14 @@ agents, the hook makes sure that NAME can receive:
      says why. It must decide before the settings' timeout, because Claude Code lets a send go when its hook times out.
 The send then goes to that session's socket (`to` becomes "uds:" and its path), not to its name. Claude Code lists a
 session that has just started twice, once more over Remote Control, and refuses its name as ambiguous; and a [ref] is
-out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in bypassPermissions mode gets this, because auto mode can deny a call
-that a hook changed.
+out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in
+bypassPermissions mode gets this, because auto mode can deny a call that a hook changed.
 Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched.
 
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
-there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If ssh fails, the
-send goes ahead, and SendMessage says itself whether NAME can be reached.
+there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If NAME runs but
+hasn't joined by the deadline, the refusal says so. If ssh fails, the send goes ahead, and SendMessage says itself
+whether NAME can be reached.
 
 --wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1) or
 "error" (exit 2), with reasons. The hook always exits 0.
@@ -56,6 +57,8 @@ REPLY_SUFFIX = ".reply.json"
 DAEMON_PID_FILE_NAME = "daemon.pid"
 PARK_SESSION_SUFFIX = "-park"
 SCRIPT_ON_NED_BOX = "NN/src/nn/agent_systems/named_agents/named_agent_message_wake_hook.py"  # from the home folder, where ssh starts
+# Spelled out, because this file is stdlib only; a test compares it with the tool's own COMMAND.
+CHECK_REMOTE_CONTROL_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control"
 NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -185,6 +188,13 @@ def wake_named_agent(
     if is_parking(name, run):
         return WakeResult(
             refusal=f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
+        )
+    session = find_live_session(name, paths.sessions) if over_remote_control else None
+    if session and not session.get("bridgeSessionId"):
+        return WakeResult(
+            refusal=f"{name} is running on ned-box but isn't on Remote Control, which is how a message from the Mac reaches it. "
+            f"Run on ned-box: {CHECK_REMOTE_CONTROL_COMMAND}. If it lists {name} under not_connected, do what its reasons say: "
+            f"agents on ned-box can still message {name}. If it doesn't, send again."
         )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
