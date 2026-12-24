@@ -234,7 +234,7 @@ def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *,
     """Return whether find is at the same place when pending insertions are left out, as a direct edit reads the doc."""
     try:
         live = find_text_range(raw, find, occurrence=occurrence, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True)
-    except TargetNotFoundError:
+    except ValueError:  # not there, or split by a pending insertion
         return False
     return (live.start_index, live.end_index) == (target.start_index, target.end_index)
 
