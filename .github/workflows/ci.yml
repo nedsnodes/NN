@@ -14,4 +14,4 @@ jobs:
       - run: uv run pytest
       - run: uv run --frozen pytest
         working-directory: src/nn/tools/gdocs_tools/nn_gdocs
-      - run: uv run python -m nn.information_architecture.documentation.docs_export --verify-gate
+      - run: uv run python -m nn.PIA.prose_info.docs_export --verify-gate
