@@ -62,13 +62,13 @@ def _cli(tmp_path, argv, *, job_runner=None, runner=None):
 
 
 def _gdocs(payload, check=None):
-    """A fake nn-gdocs that answers read with payload, and cold_read_check with check (default: never read, same revision)."""
+    """A fake nn-gdocs that answers read with payload, and check_cold_read with check (default: never read, same revision)."""
     commands = []
     check = check or {"output_state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
 
     def run(cmd, **kw):
         commands.append(cmd)
-        found = check if "cold_read_check" in cmd else payload
+        found = check if "check_cold_read" in cmd else payload
         return found if isinstance(found, subprocess.CompletedProcess) else subprocess.CompletedProcess(cmd, 0, json.dumps(found), "")
 
     run.commands = commands
@@ -483,7 +483,7 @@ def snapshots(tmp_path):
     return tmp_path / "snapshots"
 
 
-def test_a_finished_read_saves_the_snapshot_that_cold_read_check_compares_with(tmp_path, capsys, snapshots, monkeypatch):
+def test_a_finished_read_saves_the_snapshot_that_check_cold_read_compares_with(tmp_path, capsys, snapshots, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"}
     runner = _gdocs(READ, subprocess.CompletedProcess([], 1, json.dumps(check), ""))  # exit 1: never read
@@ -529,7 +529,7 @@ def test_a_machine_without_the_snapshots_folder_saves_none_and_says_so(tmp_path,
         ({"output_state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
         ({"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
         ({"output_state": "error", "reasons": ["Drive is down"]}, "(error: Drive is down)"),
-        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold_read_check DOC9 --with_text exited 2: Drive is down"),
+        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "check_cold_read DOC9 --with_text exited 2: Drive is down"),
     ],
 )
 def test_a_snapshot_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, snapshots, check, why):

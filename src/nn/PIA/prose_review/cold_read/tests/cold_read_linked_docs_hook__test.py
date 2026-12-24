@@ -23,13 +23,13 @@ def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, sess
 
 
 class Gdocs:
-    """A fake nn-gdocs: each doc's cold_read_check result, or an exception to raise."""
+    """A fake nn-gdocs: each doc's check_cold_read result, or an exception to raise."""
 
     def __init__(self, **docs):
         self.docs, self.asked = docs, []
 
     def __call__(self, cmd, **kwargs):
-        assert cmd[1:4] == ["--account", "claude", "cold_read_check"]
+        assert cmd[1:4] == ["--account", "claude", "check_cold_read"]
         self.asked.append(" ".join(cmd[4:]))
         result = self.docs[cmd[4]]
         if isinstance(result, Exception):
@@ -89,7 +89,7 @@ def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
     )
     links = " ".join(f"[x](https://docs.google.com/document/u/0/d/{d}/edit)" for d in ("DOC1", "DOC2", "DOC3", "DOC4", "DOC1"))
     reason = stop(tmp_path, gdocs, links)
-    assert '"naming__AA" (DOC1: never cold-read), "Two" (DOC2: more than 30 words changed since its last cold read)' in reason
+    assert '"naming__AA" (DOC1: no cold read on record), "Two" (DOC2: more than 30 words changed since its last cold read)' in reason
     assert "Three" not in reason and "Four" not in reason
     assert "isn't ready" in reason and "/cold-read" in reason and "still editing" in reason
     assert sorted(gdocs.asked) == ["DOC1", "DOC2", "DOC3", "DOC4"]

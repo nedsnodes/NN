@@ -6,9 +6,9 @@ Usage (from .claude/settings.json; stdin is the hook's JSON input):
 When an agent finishes a reply, it:
   1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a roster name (so
      mini-agents, forks and test folders stay silent);
-  2. asks `nn-gdocs cold_read_check` about each doc the reply links to, in parallel. That command compares the doc
+  2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. That command compares the doc
      with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
-  3. blocks the reply if any doc was never cold-read, or changed too much since. The reason tells the agent to
+  3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
@@ -18,7 +18,7 @@ through. If the agent said the doc isn't ready, the next reply that links it is 
 
 One cold read covers the fixes made from it. Each snapshot in ~/.local/state/nn-agents/cold_reads/ names the session that
 ran the read. At that session's next stop the hook replaces the snapshot's text with the doc's text as it is then, and
-sets fixes_included. From then on cold_read_check counts only the changes made after the fixes, for every agent.
+sets fixes_included. From then on check_cold_read counts only the changes made after the fixes, for every agent.
 
 It is stdlib only and runs by path, so each worktree's settings and code match. It fails open: any error, or a doc
 nn-gdocs can't check, is logged in ~/.local/state/nn-agents/cold_read_linked_docs_hook/errors.log and the reply goes
@@ -55,10 +55,10 @@ def log_problem(state_folder: Path, problem: str) -> None:
 
 
 def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[str, ...] = ()) -> dict:
-    """cold_read_check's result for one doc; output_state "error", with why, if it gave none."""
+    """check_cold_read's result for one doc; output_state "error", with why, if it gave none."""
     try:
         proc = runner(
-            [str(nn_gdocs_bin), "--account", "claude", "cold_read_check", doc_id, *options],
+            [str(nn_gdocs_bin), "--account", "claude", "check_cold_read", doc_id, *options],
             capture_output=True,
             text=True,
             timeout=CHECK_TIMEOUT_S,
@@ -90,7 +90,7 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
-    since = "never cold-read" if result["output_state"] == "never" else "more than 30 words changed since its last cold read"
+    since = "no cold read on record" if result["output_state"] == "never" else "more than 30 words changed since its last cold read"
     return f'"{result.get("title") or doc_id}" ({doc_id}: {since})'
 
 
