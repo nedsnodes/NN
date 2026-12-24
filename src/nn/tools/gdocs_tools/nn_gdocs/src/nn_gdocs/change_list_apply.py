@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 
+from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     ChangeMode,
@@ -149,9 +150,16 @@ def plan_doc_changes(
     tab_id: str | None = None,
     tab_id_only: bool = False,
     dry_run: bool = False,
+    header_only: bool = False,
 ) -> ChangesPlan:
-    """Locate every change against one read of the doc and build one index-safe batchUpdate request list."""
+    """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
+
+    header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
+    header is refused, checked against this same read.
+    """
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
+    if header_only:
+        mode_reason = HEADER_DIRECT_REASON
     is_edit = write_mode == "EDIT"
     doc_tab, resolved_tab = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
@@ -260,6 +268,9 @@ def plan_doc_changes(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
             continue
+        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, [loc])):
+            plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
+            continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
         clash = next((o for o in plan.located if _overlaps(span, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
@@ -296,11 +307,19 @@ def plan_doc_changes(
         )
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
+    if header_only and text_changes and not _may_edit_directly(body, text_changes):
+        reason = "together, these header changes would alter the doc's #suggest tag or its header lines, which only the user does"
+        refused = {i for o in text_changes for i in o.indices}
+        plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in refused else r for r in plan.results]
+        plan.located = [o for o in plan.located if o.text_pos is None]
+        text_changes = []
     if is_edit and text_changes:
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
             if any(_overlaps((stamp_range.start_index, stamp_range.end_index), (o.start, o.end)) for o in text_changes):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_overlap", "stamped": False}), []
+            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes):
+                stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_header_only", "stamped": False}), []
             else:
                 m = _HEADER_LAST_EDIT_RE.search(full_text)
                 value_pos = m.start("value") if m else None
@@ -317,6 +336,13 @@ def plan_doc_changes(
         plan.requests.extend(loc.requests)
     plan.requests.extend(replies)
     return plan
+
+
+def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
+    # A list item's "- " is no longer in new_text, so look for the bullet request itself.
+    if any("createParagraphBullets" in r for o in located for r in o.requests):
+        return False
+    return may_edit_header_directly(body, [(o.start, o.end, o.new_text) for o in located])
 
 
 def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], bool]:
@@ -419,26 +445,37 @@ def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
     return text, where
 
 
-def apply_doc_changes(
+def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list[str]]:
+    """Return the output_state for these per-change results, and why any were refused."""
+    refused = [r for r in results if r["status"] not in ("applied", "would_apply", "unverified")]
+    if not refused and not any(r["status"] == "unverified" for r in results):
+        state = "applied"
+    else:
+        state = "refused" if len(refused) == len(results) else "partly_applied"
+    reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
+    if refused:
+        reasons.append("Fix the refused changes and send only those in the next call; the others are already applied." if written else "Nothing was written.")
+    return state, reasons
+
+
+def _apply_in_one_mode(
     client: GoogleDocsClient,
-    doc_id_or_url: str,
+    doc_id: str,
     changes: list[dict[str, Any]],
     *,
-    mode: ChangeMode = "auto",
-    tab_id: str | None = None,
-    dry_run: bool = False,
-    index_map: list[int] | None = None,
+    raw: dict[str, Any] | None,
+    mode: ChangeMode,
+    header_only: bool,
+    tab_id: str | None,
+    tab_id_only: bool,
+    dry_run: bool,
+    index_map: list[int],
 ) -> dict[str, Any]:
-    """Read, plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify.
-
-    index_map[i] is change i's position in the caller's own list, so every result and message uses the caller's numbering.
-    """
-    if not isinstance(changes, list) or not changes:
-        raise ValueError("changes must be a non-empty list of change objects.")
-    doc_id, effective_tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
+    """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
     for attempt in (1, 2):
-        raw = client.get_raw_doc(doc_id, include_comments=False)
-        plan = plan_doc_changes(raw, changes, mode=mode, tab_id=effective_tab, tab_id_only=tab_id_only, dry_run=dry_run)
+        if raw is None or attempt == 2:
+            raw = client.get_raw_doc(doc_id, include_comments=False)
+        plan = plan_doc_changes(raw, changes, mode=mode, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run, header_only=header_only)
         if dry_run or not plan.requests:
             break
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
@@ -475,7 +512,7 @@ def apply_doc_changes(
     if written:
         try:
             after = client.get_raw_doc(doc_id, include_comments=False)
-            after_text = _visible_text(after, effective_tab, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
+            after_text = _visible_text(after, tab_id, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
         except Exception as exc:  # noqa: BLE001 - the write already landed, so the caller must hear that, not only this error
             reread_failed = True
             new_revision = write_result.revision_id
@@ -489,7 +526,7 @@ def apply_doc_changes(
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
         local = res["index"]
-        res["index"] = index_map[local] if index_map else local
+        res["index"] = index_map[local]
         if res["status"] != "would_apply":
             continue
         res["status"] = "would_apply" if dry_run else "applied"
@@ -513,17 +550,7 @@ def apply_doc_changes(
     if written and not whole_doc_matches and not warnings:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    refused = [r for r in plan.results if r["status"] not in ("applied", "would_apply", "unverified")]
-    done = [r for r in plan.results if r["status"] in ("applied", "would_apply")]
-    if not refused and not any(r["status"] == "unverified" for r in plan.results):
-        state = "applied"
-    elif done or any(r["status"] == "unverified" for r in plan.results):
-        state = "partly_applied"
-    else:
-        state = "refused"
-    reasons = [f"change {r['index']} ({r['op']}): {r['status']}: {r['reason']}" for r in refused]
-    if refused:
-        reasons.append("Fix the refused changes and send only those in the next call; the others are already applied." if written else "Nothing was written.")
+    state, reasons = _outcome(plan.results, written=written)
     return {
         "output_state": state,
         "changed": written or (dry_run and bool(plan.requests)),
@@ -538,6 +565,95 @@ def apply_doc_changes(
         "changes": plan.results,
         "reasons": reasons,
         "warnings": warnings,
+    }
+
+
+def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:
+    """Return which changes to make directly on a #suggest doc: those to its header alone, found at the same place in either mode."""
+    direct = []
+    for i, change in enumerate(changes):
+        if change.get("op") not in ("replace", "insert_after"):
+            continue
+        as_edit = plan_doc_changes(raw, [change], mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True)
+        spot = [(o.start, o.end) for o in as_edit.located if o.indices]
+        if spot:
+            as_suggestion = plan_doc_changes(raw, [change], mode="suggest", tab_id=tab_id, tab_id_only=tab_id_only)
+            if spot == [(o.start, o.end) for o in as_suggestion.located]:
+                direct.append(i)
+    return direct
+
+
+def apply_doc_changes(
+    client: GoogleDocsClient,
+    doc_id_or_url: str,
+    changes: list[dict[str, Any]],
+    *,
+    mode: ChangeMode = "auto",
+    tab_id: str | None = None,
+    dry_run: bool = False,
+    index_map: list[int] | None = None,
+) -> dict[str, Any]:
+    """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
+
+    Google takes one write mode per write. The suggestions go first: they sit below or beside the header, and a pending one
+    can't change what a header edit finds. index_map[i] is change i's position in the caller's own list, so every result and
+    message uses the caller's numbering.
+    """
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("changes must be a non-empty list of change objects.")
+    doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
+    index_map = index_map or list(range(len(changes)))
+    raw = client.get_raw_doc(doc_id, include_comments=False)
+
+    def run(picked: list[int], *, header_only: bool, first: bool) -> dict[str, Any]:
+        return _apply_in_one_mode(
+            client,
+            doc_id,
+            [changes[i] for i in picked],
+            raw=raw if first else None,
+            mode="edit" if header_only else mode,
+            header_only=header_only,
+            tab_id=tab,
+            tab_id_only=tab_id_only,
+            dry_run=dry_run,
+            index_map=[index_map[i] for i in picked],
+        )
+
+    everything = list(range(len(changes)))
+    direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
+    if not direct:
+        return run(everything, header_only=False, first=True)
+    rest = [i for i in everything if i not in direct]
+    if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
+        return run(everything, header_only=True, first=True)
+
+    suggested = run(rest, header_only=False, first=True)
+    try:
+        edited = run(direct, header_only=True, first=False)
+    except Exception as exc:
+        if not suggested["changed"]:
+            raise
+        status = "unverified" if isinstance(exc, WriteUnconfirmedError) else "not_written"
+        why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
+        failed = [{"index": index_map[i], "op": changes[i]["op"], "status": status, "reason": why} for i in direct]
+        edited = {"changed": False, "changes": failed, "warnings": [f"The header edits failed after the suggestions were written: {why}"], "last_edit": None}
+    for part, write_mode in ((suggested, "SUGGEST"), (edited, "EDIT")):
+        for res in part["changes"]:
+            res["write_mode"] = write_mode
+    results = sorted([*suggested["changes"], *edited["changes"]], key=lambda r: r["index"])
+    changed = suggested["changed"] or edited["changed"]
+    state, reasons = _outcome(results, written=changed and not dry_run)
+    return {
+        **suggested,
+        "output_state": state,
+        "changed": changed,
+        "write_mode": "MIXED",
+        "mode_reason": "the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits",
+        "revision_id": edited.get("revision_id", suggested["revision_id"]),
+        "last_edit": edited["last_edit"],
+        "changes": results,
+        "reasons": reasons,
+        "warnings": [*suggested["warnings"], *edited["warnings"]],
     }
 
 

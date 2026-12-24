@@ -182,7 +182,7 @@ nn-gdocs -a agy comment <DOC_ID> --quote "exact phrase in doc" --text "Should we
 nn-gdocs -a agy reply <DOC_ID> --comment-id <COMMENT_ID> --text "Looks good!" --resolve
 nn-gdocs -a agy reply <DOC_ID> --suggestion-id <SUGGESTION_ID> --text "Accepting this wording."
 
-# Edit + clickable link (edit-replace, edit-insert and edit-append make a Suggested Edit on a #suggest doc unless --mode edit; edit-link always edits directly):
+# Edit + clickable link (edit-replace, edit-insert and edit-append make a Suggested Edit on a #suggest doc, unless only its header changes or --mode edit is passed; edit-link always edits directly):
 nn-gdocs -a agy edit-replace <DOC_ID> --find "TBD" --replace "[NN Naming Rules](https://docs.google.com/document/d/.../edit)"
 nn-gdocs -a agy edit-link <DOC_ID> --text "NN Naming Rules" --url "https://docs.google.com/document/d/.../edit"
 
@@ -208,9 +208,9 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 
 > **Inline link syntax & link preservation:** `suggest-replace`, `edit-replace`, `suggest-insert`, `edit-insert`, and `edit-append` (CLI & MCP) automatically convert inline `[Title](https://...)` Markdown links into native clickable Google Docs hyperlinks (including inside Suggested Edits). Replacing a uniformly linked span preserves its existing hyperlink by default (`preserve_link=True` in MCP); pass `preserve_link=False` or an inline `[Title](url)` when changing the link target.
 
-> **Edit commands follow the doc's tag:** `edit-replace`, `edit-insert` and `edit-append` (MCP `gdocs_edit_replace`, `gdocs_edit_insert`, `gdocs_edit_append`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, and the result's `write_mode` and `mode_reason` say so. `--mode edit` (MCP `mode="edit"`) forces a direct edit, for one the user approved.
+> **Edit commands follow the doc's tag:** `edit-replace`, `edit-insert` and `edit-append` (MCP `gdocs_edit_replace`, `gdocs_edit_insert`, `gdocs_edit_append`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, unless the change lies wholly inside one header line (Parent, Index, Owner, Exports To, Status or Related) and leaves the #edit or #suggest tag alone; then the edit is direct. The result's `write_mode` and `mode_reason` say which. `change-list-apply` follows the same rule for each change, and `accept-suggestion` accepts an agent's suggestion on a #suggest doc only when all of it is such a header change. `--mode edit` (MCP `mode="edit"`) forces a direct edit, for one the user approved.
 
-> **Automatic `#last-edit` stamping & `--dry-run`:** Every direct-edit write (`edit-replace`, `edit-insert`, `edit-append` without `--suggest` on a doc that isn't #suggest or with `--mode edit`, `edit-replace-all`, `edit-link`, and `format-tables` when changes are applied — both CLI and MCP) atomically updates an existing header `#last-edit: YYYY-MM-DD` (or `pending`) to today's local date in the same `batchUpdate`, and never adds `#last-edit` where it is missing. Suggestion and comment writes leave `#last-edit` untouched. Pass `--dry-run` (CLI) or `dry_run=True` (MCP) to preview the write and its `last_edit` stamp status without modifying the doc.
+> **Automatic `#last-edit` stamping & `--dry-run`:** Every direct-edit write (`edit-replace`, `edit-insert`, `edit-append` without `--suggest` on a doc that isn't #suggest or with `--mode edit`, `edit-replace-all`, `edit-link`, and `format-tables` when changes are applied — both CLI and MCP) atomically updates an existing header `#last-edit: YYYY-MM-DD` (or `pending`) to today's local date in the same `batchUpdate`, and never adds `#last-edit` where it is missing. Suggestion and comment writes leave `#last-edit` untouched, and so does a write that changes only the header. `accept-suggestion` stamps it when the accepted text is outside the header. Pass `--dry-run` (CLI) or `dry_run=True` (MCP) to preview the write and its `last_edit` stamp status without modifying the doc.
 
 ### Watching a Coordination Doc
 

@@ -662,3 +662,71 @@ def test_table_cell_set_keeps_a_leading_dash_literal() -> None:
     assert plan.results[0]["status"] == "would_apply"
     assert any(r.get("insertText", {}).get("text") == "- x" for r in plan.requests)
     assert not any("createParagraphBullets" in r for r in plan.requests)
+
+
+HEADER_OWNED = "Parent: x · Owner: old · #suggest\n"
+
+
+def test_a_suggest_docs_header_changes_go_direct_and_the_rest_stay_suggestions() -> None:
+    before = _doc(HEADER_OWNED, HR, "Alpha beta.\n")
+    suggested = _doc(HEADER_OWNED, HR, [("Alpha ", {}), ("beta", {"suggestedDeletionIds": ["s1"]}), ("B", {"suggestedInsertionIds": ["s1"]}), (".\n", {})])
+    after = _doc("Parent: x · Owner: new · #suggest\n", HR, "Alpha B.\n", revision="rev3")
+    client = _FakeClient([before, suggested, suggested, after])
+    changes = [{"op": "replace", "find": "Owner: old", "text": "Owner: new"}, {"op": "replace", "find": "beta", "text": "B"}]
+    out = apply_doc_changes(client, "doc1", changes)  # type: ignore[arg-type]
+    assert [w["writeControl"]["writeMode"] for w in client.writes] == ["SUGGEST", "EDIT"]
+    assert out["output_state"] == "applied" and out["write_mode"] == "MIXED" and out["revision_id"] == "rev3"
+    assert [(r["index"], r["status"], r["write_mode"]) for r in out["changes"]] == [(0, "applied", "EDIT"), (1, "applied", "SUGGEST")]
+
+
+def test_header_changes_alone_or_with_replies_take_one_direct_write() -> None:
+    client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n"), _doc("Parent: x · Owner: new · #suggest\n", HR, "Alpha.\n")])
+    changes = [{"op": "replace", "find": "old", "text": "new"}, {"op": "reply", "comment_id": "c1", "text": "Done"}]
+    out = apply_doc_changes(client, "doc1", changes)  # type: ignore[arg-type]
+    assert out["output_state"] == "applied" and out["write_mode"] == "EDIT" and len(client.writes) == 1
+    assert "wholly inside the header" in out["mode_reason"]
+
+
+def test_an_explicit_suggest_mode_still_suggests_header_changes() -> None:
+    client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n")])
+    out = apply_doc_changes(client, "doc1", [{"op": "replace", "find": "old", "text": "new"}], mode="suggest", dry_run=True)  # type: ignore[arg-type]
+    assert out["write_mode"] == "SUGGEST"
+
+
+def test_header_edits_that_fail_after_the_suggestions_landed_are_reported_not_raised() -> None:
+    before = _doc(HEADER_OWNED, HR, "Alpha beta.\n")
+    after = _doc(HEADER_OWNED, HR, "Alpha B.\n")
+
+    class _SecondWriteConflicts(_FakeClient):
+        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+            self.conflicts = 1 if self.writes else 0
+            return super().batch_update(doc_id, payload, map_revision_conflict=map_revision_conflict)
+
+    changes = [{"op": "replace", "find": "old", "text": "new"}, {"op": "replace", "find": "beta", "text": "B"}]
+    out = apply_doc_changes(_SecondWriteConflicts([before, after, after, after]), "doc1", changes)  # type: ignore[arg-type]
+    assert out["output_state"] == "partly_applied" and out["changed"] is True
+    assert [r["status"] for r in out["changes"]] == ["not_written", "applied"]
+    assert "header edits failed after the suggestions were written" in out["warnings"][0]
+
+
+def test_a_header_edit_is_refused_when_a_re_read_finds_it_in_the_text() -> None:
+    moved = _doc("Parent: x · #suggest\n", HR, "Owner: old\n")
+    client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n"), moved], conflicts=1)
+    out = apply_doc_changes(client, "doc1", [{"op": "replace", "find": "Owner: old", "text": "Owner: new"}])  # type: ignore[arg-type]
+    assert out["output_state"] == "refused" and out["changes"][0]["status"] == "not_in_header" and len(client.writes) == 1
+
+
+def test_header_edits_that_only_together_change_the_tag_are_refused() -> None:
+    raw = _doc("Parent: x · #sXgYest · #suggest\n", HR, "Alpha.\n")
+    changes = [{"op": "replace", "find": "X", "text": "u"}, {"op": "replace", "find": "Y", "text": "g"}]
+    plan = plan_doc_changes(raw, changes, mode="edit", header_only=True)
+    assert [r["status"] for r in plan.results] == ["refused", "refused"] and not plan.requests
+
+
+def test_a_header_only_change_leaves_the_date_and_a_text_change_sets_it() -> None:
+    raw = _doc("Owner: old · #edit · #last-edit: 2026-01-01\n", HR, "Alpha.\n")
+    header = {"op": "replace", "find": "old", "text": "new"}
+    plan = plan_doc_changes(raw, [header])
+    assert plan.last_edit is not None and plan.last_edit.action == "skipped_header_only" and len(plan.requests) == 2
+    plan = plan_doc_changes(raw, [header, {"op": "replace", "find": "Alpha", "text": "A"}])
+    assert plan.last_edit is not None and plan.last_edit.action == "stamp"
