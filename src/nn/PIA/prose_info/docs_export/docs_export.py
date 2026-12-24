@@ -5,12 +5,12 @@ JSON config file (default ``~/.config/nedsnodes/docs-export.json``) so no Drive 
 or machine-specific paths live in Git.
 
 Modes:
-  - ``--export``: export every configured ``docs/*.md`` doc via ``nn-gdocs export --pending-suggestions apply``,
+  - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
     rewrite links to exported docs as relative ``.md`` paths, turn links to Drive-only docs into plain text, write
-    ``docs/export-manifest.json``, diff it against the previous committed manifest (reporting added and
+    the manifest (``docs_export_manifest.json``, beside this file), diff it against the previous committed manifest (reporting added and
     removed suggestion IDs so any rejected suggestion is explicitly caught and reverted), and run the gate.
   - ``--verify-gate``: run the export gate against the working tree (offline checks plus optional
-    ``--check-drive-suggestions`` against live Drive).
+    ``--check-drive-suggestions`` against live Drive). The manifest lists every export except AGENTS.md, wherever it is.
 
 Run via:
     uv run python -m nn.PIA.prose_info.docs_export --export --repo-root .
@@ -33,7 +33,11 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
-MANIFEST_REL_PATH = Path("docs/export-manifest.json")
+MANIFEST_REL_PATH = Path("src/nn/PIA/prose_info/docs_export/docs_export_manifest.json")
+# The gate looks here, and in the repo's root, for exports missing from the manifest.
+EXPORT_SEARCH_DIRS = ("docs", "src/nn")
+# Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
+NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md")
 _TOOL_NAME = "docs_export"
 _SUBPROCESS_TIMEOUT_S = 120.0
 
@@ -270,7 +274,7 @@ def rewrite_links(
 
 
 def load_manifest(path: Path) -> dict[str, list[str]]:
-    """Read ``docs/export-manifest.json`` into ``{repo_rel_path: sorted_suggestion_ids}``."""
+    """Read the manifest into ``{repo_rel_path: sorted_suggestion_ids}``."""
     if not path.exists():
         return {}
     try:
@@ -297,7 +301,7 @@ def build_manifest_payload(
     *,
     accepted_only_files: frozenset[str],
 ) -> dict[str, Any]:
-    """Build the deterministic JSON structure written to ``docs/export-manifest.json``."""
+    """Build the deterministic JSON structure written to the manifest."""
     return {
         "version": 1,
         "pending_suggestions_mode": {
@@ -339,7 +343,7 @@ def export_docs(
     config: ExportConfig,
     runner: GdocsRunner,
 ) -> dict[str, Any]:
-    """Export configured ``docs/*.md`` files via ``nn-gdocs`` and write ``docs/export-manifest.json``."""
+    """Export every configured doc via ``nn-gdocs`` and write the manifest."""
     manifest_path = repo_root / MANIFEST_REL_PATH
     previous_manifest = load_manifest(manifest_path)
 
@@ -429,6 +433,20 @@ def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str
     return errors
 
 
+def find_exports_on_disk(repo_root: Path) -> set[str]:
+    """Every Markdown file that looks like a docs export, as a repo-relative path. AGENTS.md and the root README.md aren't in the manifest."""
+    found = {path.name for path in repo_root.glob("*.md")} - {"AGENTS.md", "README.md"}
+    for search_dir in EXPORT_SEARCH_DIRS:
+        for folder, subfolders, names in os.walk(repo_root / search_dir):
+            subfolders[:] = [name for name in subfolders if not name.startswith(".")]  # .venv and caches hold other projects' Markdown
+            relative = Path(folder).relative_to(repo_root)
+            for name in names:
+                other = search_dir == "src/nn" and (name.endswith(NON_EXPORT_SUFFIXES) or (name == "README.md" and "docs" not in relative.parts))
+                if name.endswith(".md") and not other:
+                    found.add((relative / name).as_posix())
+    return found
+
+
 def verify_export_gate(
     *,
     repo_root: Path,
@@ -437,15 +455,23 @@ def verify_export_gate(
     check_drive_suggestions: bool = False,
 ) -> dict[str, Any]:
     """Verify exported Markdown files + manifest against privacy, link, formatting, and suggestion rules."""
-    docs_dir = repo_root / "docs"
-    files: list[Path] = []
+    errors: list[str] = []
+    manifest_path = repo_root / MANIFEST_REL_PATH
+    manifest_files: set[str] | None = None
+    if not manifest_path.exists():
+        errors.append(f"MISSING MANIFEST: {MANIFEST_REL_PATH}")
+    else:
+        try:
+            manifest_files = set(load_manifest(manifest_path))
+        except DocsExportError as exc:
+            errors.append(f"INVALID MANIFEST {MANIFEST_REL_PATH}: {exc}")
+
+    # Check a file that is in the manifest or only looks like an export, so one missing from the manifest is still checked.
+    on_disk = find_exports_on_disk(repo_root) | {rel for rel in manifest_files or () if (repo_root / rel).is_file()}
+    files = [repo_root / rel for rel in sorted(on_disk)]
     agents_md = repo_root / "AGENTS.md"
     if agents_md.exists():
-        files.append(agents_md)
-    if docs_dir.exists():
-        files.extend(sorted(docs_dir.glob("*.md")))
-
-    errors: list[str] = []
+        files.insert(0, agents_md)
     link_count = 0
     forbidden = tuple(needle.casefold() for needle in config.forbidden_substrings) if config is not None else ()
 
@@ -477,24 +503,14 @@ def verify_export_gate(
             if not resolved.exists():
                 errors.append(f"BROKEN RELATIVE LINK in {rel}: {t}")
 
-    # Verify durable export manifest integrity (exists, valid JSON, no Drive URLs/IDs, matches docs/*.md).
-    manifest_path = repo_root / MANIFEST_REL_PATH
-    if not manifest_path.exists():
-        errors.append(f"MISSING MANIFEST: {MANIFEST_REL_PATH}")
-    else:
+    # The manifest itself holds no Drive URLs or private text, and lists exactly the exports on disk.
+    if manifest_path.exists():
         manifest_text = manifest_path.read_text(encoding="utf-8")
         errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
-        try:
-            manifest_files = load_manifest(manifest_path)
-        except DocsExportError as exc:
-            errors.append(f"INVALID MANIFEST {MANIFEST_REL_PATH}: {exc}")
-        else:
-            on_disk_docs = {p.relative_to(repo_root).as_posix() for p in sorted(docs_dir.glob("*.md"))} if docs_dir.exists() else set()
-            for rel in sorted(set(manifest_files) - on_disk_docs):
-                errors.append(f"MANIFEST ORPHAN ENTRY (file missing on disk): {rel}")
-            for rel in sorted(on_disk_docs - set(manifest_files)):
-                errors.append(f"DOC MISSING FROM MANIFEST: {rel}")
+    if manifest_files is not None:
+        errors.extend(f"MANIFEST ORPHAN ENTRY (file missing on disk): {rel}" for rel in sorted(manifest_files - on_disk))
+        errors.extend(f"DOC MISSING FROM MANIFEST: {rel}" for rel in sorted(on_disk - manifest_files))
 
     checked_suggestions = 0
     if check_drive_suggestions:
@@ -551,14 +567,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_TOOL_NAME,
         description=(
-            "Export NN Google Docs to Markdown with a committed docs/export-manifest.json and verify the export gate. "
+            "Export NN Google Docs to Markdown with a committed manifest and verify the export gate. "
             "Exit 0 when clean, 1 when the export gate fails, 2 on config/CLI/runtime errors."
         ),
     )
     parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="Path to NN repository root (default: cwd).")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help=f"Local private export config JSON (default: {DEFAULT_CONFIG_PATH}).")
     parser.add_argument("--nn-gdocs-bin", help="Explicit path to nn-gdocs executable (default: NN_GDOCS_BIN or local venv).")
-    parser.add_argument("--export", action="store_true", help="Run full Drive -> docs/*.md export + manifest update + gate check.")
+    parser.add_argument("--export", action="store_true", help="Run full Drive -> Markdown export + manifest update + gate check.")
     parser.add_argument("--verify-gate", action="store_true", help="Run the export verification gate on the repository.")
     parser.add_argument(
         "--check-drive-suggestions",

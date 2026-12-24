@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) · Owner: maintenance-manager · Status: #live · #edit · #last-edit: 2026-12-21
 
-Related: [NN Agents Roster](./named-agents-roster.md) · [test\_systems\_\_hld](./test-systems__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md)
+Related: [NN Agents Roster](./named-agents-roster.md) · [test\_systems\_\_hld](../src/nn/test_systems/test_systems__AA.md) · [efficiency\_\_hld](../src/nn/operations/efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_hld](../src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 

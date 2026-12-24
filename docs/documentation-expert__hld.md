@@ -1,12 +1,12 @@
-Index: [documentation\_\_aa](./documentation__hld.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](./experiments__hld.md)
+Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md)
 
 ---
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](./documentation__hld.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
@@ -16,7 +16,7 @@ Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, docum
 
 | **Component** | **What it is** |
 | --- | --- |
-| Corpus | The files the expert reads: AGENTS.md, README.md and docs/\*.md on origin/main, without docs/export-manifest.json |
+| Corpus | The files the expert reads: AGENTS.md, README.md and every exported doc on origin/main (the docs that docs\_export's manifest lists) |
 | Corpus snapshot | A copy of the corpus at one commit, in the expert's home folder on ned-box (\~/.local/state/nn-agents/documentation-expert/), so every citation can be checked against the exact text the expert read |
 | Warm session | A Claude Code session whose first turn holds the whole corpus. It is never asked a question itself; every question runs in a fork of it |
 | documentation\_expert\_ask | The NN tool an agent runs with one question. It forks the warm session, checks the answer, and prints one JSON result |
@@ -53,7 +53,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril WORD \~/NN/docs \~/NN/AGENTS.md) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/docs \~/NN/src/nn) and go on.
 
 ## 5. The Answer
 
@@ -132,7 +132,7 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 The user plans "similar systems experts" for other systems (#aspirational: none is built yet). Each is the same machinery with three inputs:
 
-1. A corpus: a list of globs on origin/main, for example src/nn/gdocs/\*\* and its HLD for a gdocs expert.
+1. A corpus: files at the repo's root, and a manifest such as docs\_export's that lists the rest, all on origin/main.
 2. A system prompt naming the system and its boundaries.
 3. An answer schema, which can be the one above.
 

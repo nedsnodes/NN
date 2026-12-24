@@ -55,7 +55,7 @@ The tool picks the tier from the policy file on main; the strictest matching tie
 
 - The author's family comes from an account-to-family map on main (a gate file), never from the branch name. Every account that authored or pushed a commit, or opened the PR, is an author; an unmapped one fails closed, with no review posted. When authors span families, no author family reviews in Light or Standard, and a PR with authors in two families goes to Full.
 - Full tier by path: the policy lists the gate files (§7) and the token, secret and history-rewriting code by path. Full tier by content: added lines that match the policy's patterns (token variables, git push --force, history rewrites, recursive deletes) raise a Standard PR to Full.
-- Light tier: the tool counts changed lines itself. A PR of at most 30 changed lines is Light only if the panel, asked first, says it adds no new branch of logic; otherwise the tool promotes it to Standard in the same run. A docs-only export PR is one whose every file is under docs/ and whose every commit was made by the docs export.
+- Light tier: the tool counts changed lines itself. A PR of at most 30 changed lines is Light only if the panel, asked first, says it adds no new branch of logic; otherwise the tool promotes it to Standard in the same run. A docs-only export PR is one whose every file is docs\_export's manifest or a doc it lists, and whose every commit was made by the docs export.
 - Privacy pass: personal emails, home-directory paths, private Drive IDs and secrets in added lines. Any hit is a blocking finding. Every reviewer does it; in an export PR it is the whole review.
 
 | **Tier** | **Which PRs** | **Panel** | **Re-review of a fix** |

@@ -72,9 +72,16 @@ def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
     assert code == 0 and len(fake.suite_runs) == 1 and "src/nn/test_systems/live_test_timer_run/a.py" in out["suites"][SUITE]["reason"]
 
 
+def test_a_changed_prompt_in_a_watched_folder_runs(paths, capsys) -> None:
+    _state(paths)
+    fake = FakeGitAndSuite(changed="src/nn/agent_systems/named_agents/x__prompt.md\n")
+    code, out = _run(paths, fake, capsys)
+    assert code == 0 and len(fake.suite_runs) == 1 and "x__prompt.md" in out["suites"][SUITE]["reason"]
+
+
 def test_a_new_sha_touching_nothing_watched_doesnt_run_and_keeps_the_diff_base(paths, capsys) -> None:
     _state(paths)
-    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/PIA/prose_info/y.py\n")
+    fake = FakeGitAndSuite(changed="src/nn/agent_systems/named_agents/docs/x.md\nsrc/nn/PIA/prose_info/y.py\n")
     code, out = _run(paths, fake, capsys)
     assert code == 0 and out["output_state"] == "not_due" and not fake.suite_runs
     assert json.loads(paths.state.read_text(encoding="utf-8"))[SUITE]["last_attempted_sha"] == "a" * 40

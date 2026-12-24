@@ -5,7 +5,8 @@ Usage (the timer runs it every 15 minutes; run it by hand the same way):
 
 A suite is due when either holds (NN Test Systems__hld §6):
   - origin/main's newest SHA hasn't been attempted, and the commits since the last attempted SHA change a path
-    the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the live-test files in src/nn/test_systems/);
+    the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the live-test files in src/nn/test_systems/).
+    Exported docs don't count: of the Markdown files there, only prompts change what an agent does;
   - the suite's last run started 7 or more days ago (catches outside changes, such as a claude update).
 A SHA is attempted once, whatever its outcome, so a broken merge can't repeat a paid run every 15 minutes; the
 weekly run or a run by hand tries again. The suite itself records results and alerts nn-leader; this job only
@@ -116,8 +117,9 @@ def find_live_test_due_reason(suite: LiveTestSuite, record: dict, main_sha: str,
     attempted = record.get("last_attempted_sha")
     if attempted == main_sha:
         return ""
-    changed = git(paths, run, "diff", "--name-only", f"{attempted}..{main_sha}").splitlines()
-    touched = sorted({path for path in changed if path.startswith(suite.watched_paths)})
+    changed = git(paths, run, "diff", "--name-only", "--no-renames", f"{attempted}..{main_sha}").splitlines()
+    code = [path for path in changed if not path.endswith(".md") or path.endswith("__prompt.md")]
+    touched = sorted({path for path in code if path.startswith(suite.watched_paths)})
     return f"main changed {', '.join(touched[:5])}" if touched else ""
 
 
