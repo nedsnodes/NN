@@ -13,10 +13,27 @@ from nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_
     LIVE_TEST_SENDER,
     Clock,
     LiveTestPaths,
+    is_finished_model_turn,
     main,
 )
 
 NAME = "nn-lifecycle-trial"
+
+
+def _assistant_line(model: str, stop_reason: str) -> str:
+    return json.dumps({"type": "assistant", "message": {"model": model, "stop_reason": stop_reason}}) + "\n"
+
+
+FINISHED_TURN = _assistant_line("claude-haiku-5-5", "end_turn")
+TOOL_CALL = _assistant_line("claude-haiku-5-5", "tool_use")
+SYNTHETIC = _assistant_line("<synthetic>", "stop_sequence")  # Claude Code's own note, written as it resumes a session
+API_ERROR = json.dumps(
+    {
+        "type": "assistant",
+        "isApiErrorMessage": True,
+        "message": {"model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "rate limited"}]},
+    }
+)
 
 
 class FakeLifecycle:
@@ -38,6 +55,9 @@ class FakeLifecycle:
         self.crashed = False
         self.faults = faults
         self.presets_needed = faults.get("presets_needed", False)
+        self.paths: LiveTestPaths | None = None  # set by _run
+        self.session_id = ""
+        self.typed = ""
 
     # --- clock ---
     def now(self) -> float:
@@ -60,32 +80,50 @@ class FakeLifecycle:
         self.entries.append((header, sender, recipients, body))
         return header
 
-    def start(self) -> None:
+    def write_transcript(self, text: str) -> None:
+        folder = self.paths.claude_projects_folder / "trial"
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"{self.session_id}.jsonl").open("a", encoding="utf-8") as transcript:
+            transcript.write(text)
+
+    def start(self, *, resumed: bool = False) -> None:
         self.next_pid += 1
         self.sessions[NAME] = self.next_pid
         self.starts = getattr(self, "starts", 0) + 1
-        if not self.faults.get("no_hello") and not (self.faults.get("no_hello_after_restart") and self.starts > 2):
-            if self.faults.get("instant_hello"):  # posted before the driver's next poll can see the new pane
-                self._on_hello()
-            else:
-                self.at(10, "hello")
+        if not resumed:
+            self.session_id = f"session-{self.starts}"
+        self.write_transcript(SYNTHETIC if resumed else '{"type": "user"}\n')
+        record = self.paths.session_record(NAME)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"session_id": self.session_id}), encoding="utf-8")
+        self.write_transcript(TOOL_CALL)
+        if self.starts == self.faults.get("api_error_at_start"):
+            self.write_transcript(API_ERROR + "\n")
+            return
+        if self.starts in self.faults.get("no_turn_at_starts", ()):
+            return
+        if self.faults.get("instant_turn"):  # finished before the driver's next poll can see the new pane
+            self._on_turn()
+        else:
+            self.at(10, "turn")
 
     def _on_restart(self) -> None:
         self.start()
 
-    def _on_hello(self) -> None:
+    def _on_turn(self) -> None:
         if NAME in self.sessions:
-            self.add_entry(NAME, ["nn-leader"], "hello")
+            self.write_transcript(FINISHED_TURN)
 
     def _on_agent_parks(self, hand_off: bool, cursor_after: int) -> None:
         if NAME in self.sessions:
             if self.faults.get("old_session_replies"):
-                self.add_entry(NAME, ["nn-leader"], "parking now")
+                self.write_transcript(FINISHED_TURN)
             self.sessions[f"{NAME}-park"] = 1
             self.at(20, "helper_kills", hand_off=hand_off, cursor_after=cursor_after)
 
     def _on_helper_kills(self, hand_off: bool, cursor_after: int) -> None:
         self.sessions.pop(NAME, None)
+        self.paths.session_record(NAME).unlink()
         self.parks = getattr(self, "parks", 0) + 1
         if not (self.faults.get("final_helper_lingers") and self.parks == 4):
             self.sessions.pop(f"{NAME}-park", None)
@@ -117,6 +155,22 @@ class FakeLifecycle:
                 return ok() if target in self.sessions else fail()
             if cmd[1] == "list-panes":
                 return ok(f"{self.sessions[target]} claude\n") if target in self.sessions else fail("no session")
+            if cmd[1] == "send-keys":
+                assert target == f"{NAME}:" and NAME in self.sessions
+                if cmd[-2] == "-l":
+                    self.typed += cmd[-1]
+                elif cmd[-1] == "Enter":
+                    status = "active" if self.typed.startswith("Hand off") else "parked"
+                    cursor = self.entries[-1][0]
+                    assert f"Status: {status} · Last scratchpad entry handled: {cursor}" in self.state_text, "the handoff doc must be ready first"
+                    if self.faults.get("api_error_on_request"):
+                        self.write_transcript(FINISHED_TURN + API_ERROR + "\n")  # an earlier turn must not hide the error
+                        return ok()
+                    self.requests = [*getattr(self, "requests", []), self.typed]
+                    if not self.faults.get("agent_ignores_requests"):
+                        self.at(15, "agent_parks", hand_off=self.typed.startswith("Hand off"), cursor_after=len(self.entries))
+                    self.typed = ""
+                return ok()
             if cmd[1] == "kill-session":
                 self.sessions.pop(target, None)
                 return ok()
@@ -136,13 +190,13 @@ class FakeLifecycle:
                     return ok(json.dumps({"output_state": "started", "presets_needed": self.presets_needed}))
                 resumed = self.crashed and "--fresh" not in args and not self.faults.get("crash_not_resumed")
                 self.crashed = False
-                self.start()
+                self.start(resumed=resumed)
                 return ok(
                     json.dumps(
                         {
                             "output_state": "started",
                             "resumed": resumed,
-                            "session_id": "other" if self.faults.get("crash_resumes_another_session") and resumed else "first",
+                            "session_id": "other" if self.faults.get("crash_resumes_another_session") and resumed else self.session_id,
                         }
                     )
                 )
@@ -177,8 +231,6 @@ class FakeLifecycle:
         if sub == "entry-post":
             sender, to, body = cmd[cmd.index("--from") + 1], cmd[cmd.index("--to") + 1], cmd[-1]
             header = self.add_entry(sender, to.split(","), body)
-            if body.startswith(("Park now", "Hand off now")) and not self.faults.get("agent_ignores_requests"):
-                self.at(15, "agent_parks", hand_off=body.startswith("Hand off"), cursor_after=len(self.entries))
             return ok(json.dumps({"header": header}))
         raise AssertionError(f"unexpected nn-gdocs call {cmd}")
 
@@ -192,6 +244,7 @@ def paths(tmp_path: Path) -> LiveTestPaths:
         park_log_folder=tmp_path / "agents-state",
         alert_config=tmp_path / "nn-agents.json",
         instructions_folder=tmp_path / "instructions",
+        claude_projects_folder=tmp_path / "projects",
         nn_gdocs=tmp_path / "nn-gdocs",
     )
     (p.checkout / ".git").mkdir(parents=True)
@@ -207,6 +260,7 @@ def paths(tmp_path: Path) -> LiveTestPaths:
 
 
 def _run(paths, world, capsys, *args) -> tuple[int, dict]:
+    world.paths = paths
     config = str(paths.checkout.parent / "test.json")
     code = main(["--config", config, *args], paths=paths, run=world, clock=Clock(now=world.now, sleep=world.sleep))
     return code, json.loads(capsys.readouterr().out)
@@ -217,7 +271,7 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     code, out = _run(paths, world, capsys)
     assert code == 0 and out["output_state"] == "pass", out
     assert out["sha"] == "abc123def456"
-    for key in ("start_hello_s", "late_entry_restart_s", "late_entry_hello_s", "park_session_ended_s", "resume_hello_s", "hand_off_hello_s"):
+    for key in ("start_first_turn_s", "crash_first_turn_s", "late_entry_restart_s", "late_entry_first_turn_s", "resume_first_turn_s", "hand_off_first_turn_s"):
         assert key in out["timings"]
     line = json.loads(paths.results().read_text(encoding="utf-8").splitlines()[-1])
     assert line["output_state"] == "pass" and paths.last_run_stamp().is_file()
@@ -230,7 +284,7 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     _run(paths, world, capsys)
     uv_runs = [c for c in world.calls if c[:2] == ["uv", "run"]]
     assert uv_runs and all(c[c.index("--project") + 1] == str(paths.checkout) for c in uv_runs)
-    requests = [body for _, sender, _, body in world.entries if sender == LIVE_TEST_SENDER and body.startswith(("Park", "Hand off"))]
+    requests = world.requests
     assert len(requests) == 4 and all(f"--config {paths.checkout.parent / 'test.json'}" in b for b in requests)
     assert any("--hand-off" in b for b in requests)
     daemon = next(c for c in uv_runs if c[c.index("-m") + 1].endswith("resume_daemon"))
@@ -250,7 +304,6 @@ def test_late_entry_has_its_own_sender_and_the_cursor_is_the_request(paths, caps
 @pytest.mark.parametrize(
     ("fault", "step", "needle"),
     [
-        ("no_hello", "start", "a hello from nn-lifecycle-trial"),
         ("agent_ignores_requests", "late_entry", "park helper session"),
         ("late_entry_ignored", "late_entry", "a new nn-lifecycle-trial session after the late entry"),
         ("restarts_after_clean_park", "park", "started again after a clean park"),
@@ -269,6 +322,59 @@ def test_each_broken_step_fails_names_the_step_and_alerts_agent_systems_manager(
     assert NAME not in world.sessions and f"{NAME}-park" not in world.sessions, "teardown must kill every trial session"
 
 
+@pytest.mark.parametrize(
+    ("start", "step", "needle"),
+    [
+        (1, "start", "a finished first turn from nn-lifecycle-trial"),
+        (2, "crash", "a finished turn from the resumed"),  # the first session's finished turn and the synthetic line don't count
+        (3, "late_entry", "a finished first turn from the restarted"),
+        (4, "resume", "after the resume daemon's wake"),
+        (5, "hand_off", "after the hand-off"),
+    ],
+)
+def test_a_start_whose_model_never_finishes_a_turn_fails_its_step(paths, capsys, start, step, needle) -> None:
+    # The old session finishes a turn as it parks, which must not count for the new one.
+    code, out = _run(paths, FakeLifecycle(no_turn_at_starts=(start,), old_session_replies=True), capsys)
+    assert code == 1 and out["failed_step"] == step and needle in out["reasons"][0], out
+
+
+@pytest.mark.parametrize(
+    ("fault", "step"),
+    [
+        ({"api_error_at_start": 1}, "start"),
+        ({"api_error_at_start": 2}, "crash"),
+        ({"api_error_at_start": 4}, "resume"),
+        ({"api_error_on_request": True}, "late_entry"),
+    ],
+)
+def test_a_failed_model_call_is_no_answer_not_a_regression(paths, capsys, fault, step) -> None:
+    world = FakeLifecycle(**fault)
+    code, out = _run(paths, world, capsys)
+    assert code == 2 and out["output_state"] == "no_answer" and out["failed_step"] == step and "rate limited" in out["reasons"][0], out
+    assert "not a code regression" in world.alerts[0] and NAME not in world.sessions
+
+
+@pytest.mark.parametrize(
+    ("line", "finished"),
+    [
+        (FINISHED_TURN, True),
+        (TOOL_CALL, False),
+        (SYNTHETIC, False),
+        (_assistant_line("<synthetic>", "end_turn"), False),
+        ('{"type": "user", "message": {"content": "hi"}}', False),
+        (FINISHED_TURN[:40], False),  # half written
+    ],
+)
+def test_only_a_turn_the_model_finished_counts(line, finished) -> None:
+    assert is_finished_model_turn(line.encode()) is finished
+
+
+def test_a_request_that_cannot_be_typed_fails_the_step(paths, capsys) -> None:
+    world = FakeLifecycle(override=_when(lambda c: c[:2] == ["tmux", "send-keys"], _answer(1, err="no pane")))
+    code, out = _run(paths, world, capsys)
+    assert code == 1 and out["failed_step"] == "late_entry" and "couldn't type" in out["reasons"][0] and "no pane" in out["reasons"][0]
+
+
 def test_drive_down_is_no_answer_not_a_regression(paths, capsys) -> None:
     world = FakeLifecycle(drive_down=True)
     code, out = _run(paths, world, capsys)
@@ -282,7 +388,7 @@ def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypa
     original = world.nn_gdocs
 
     def flaky(cmd, ok, fail):
-        if cmd[3] == "read" and cmd[4] == "TEST-SCRATCH" and world.t > 0:
+        if cmd[3] == "entry-post":
             return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
         return original(cmd, ok, fail)
 
@@ -292,8 +398,8 @@ def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypa
 
 
 def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys, monkeypatch) -> None:
-    monkeypatch.setattr("nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_HELLO_TIMEOUT_S", 10**6)
-    world = FakeLifecycle(no_hello=True)
+    monkeypatch.setattr("nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_FIRST_TURN_TIMEOUT_S", 10**6)
+    world = FakeLifecycle(no_turn_at_starts=(1,))
     _, out = _run(paths, world, capsys)
     assert "1800s limit ran out" in out["reasons"][0] and 30 * 60 <= world.t < 30 * 60 + 10
     assert NAME not in world.sessions
@@ -374,20 +480,15 @@ def test_unexpected_crash_is_an_error_json_and_is_still_recorded(paths, capsys) 
     assert any("couldn't record" in w for w in out["warnings"]), "the alert post also crashed, and that is reported"
 
 
-def test_instructions_naming_the_shared_scratchpad_are_refused(paths, capsys) -> None:
-    paths.instructions(NAME).write_text("Scratchpads: TEST-SCRATCH and REAL-SCRATCH.", encoding="utf-8")
+@pytest.mark.parametrize("text", ["Scratchpads: TEST-SCRATCH and REAL-SCRATCH.", "You have no scratchpad."])
+def test_instructions_must_name_only_the_test_scratchpad(paths, capsys, text) -> None:
+    paths.instructions(NAME).write_text(text, encoding="utf-8")
     out = _input_error(paths, capsys)
-    assert "never the shared one REAL-SCRATCH" in out["reasons"][0]
+    assert "must name the test scratchpad TEST-SCRATCH and never the shared one REAL-SCRATCH" in out["reasons"][0]
 
 
-def test_a_reply_from_the_old_session_is_not_taken_for_the_new_sessions_hello(paths, capsys) -> None:
-    world = FakeLifecycle(old_session_replies=True, no_hello_after_restart=True)
-    code, out = _run(paths, world, capsys)
-    assert code == 1 and out["failed_step"] == "late_entry" and "a hello from the restarted" in out["reasons"][0]
-
-
-def test_a_hello_posted_before_the_new_pane_is_seen_still_counts(paths, capsys) -> None:
-    world = FakeLifecycle(restart_delay_s=12, instant_hello=True, old_session_replies=True)
+def test_a_turn_finished_before_the_new_pane_is_seen_still_counts(paths, capsys) -> None:
+    world = FakeLifecycle(restart_delay_s=12, instant_turn=True, old_session_replies=True)
     code, out = _run(paths, world, capsys)
     assert code == 0 and out["output_state"] == "pass"
 
@@ -418,7 +519,7 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
     """Round trip: the command the agent copies out of the entry must parse in named_agent_park, with nothing stray."""
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    requests = [body for _, sender, _, body in world.entries if sender == LIVE_TEST_SENDER and body.startswith(("Park", "Hand off"))]
+    requests = world.requests
     assert len(requests) == 4
     for body in requests:
         assert body.endswith("`")
@@ -516,7 +617,7 @@ def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
             return subprocess.CompletedProcess(cmd, 1, "", "")
         return None
 
-    world = FakeLifecycle(override=unkillable, no_hello=True)
+    world = FakeLifecycle(override=unkillable, no_turn_at_starts=(1,))
     world.faults["armed"] = True
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail" and any("couldn't kill tmux sessions ['nn-lifecycle-trial']" in w for w in out["warnings"])
@@ -530,7 +631,7 @@ def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
     ],
 )
 def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, capsys, post, needle) -> None:
-    world = FakeLifecycle(no_hello=True, override=_when(lambda c: "nn.agent_systems.named_agents.send_named_agent_message" in c, post))
+    world = FakeLifecycle(no_turn_at_starts=(1,), override=_when(lambda c: "nn.agent_systems.named_agents.send_named_agent_message" in c, post))
     _, out = _run(paths, world, capsys)
     assert out["output_state"] == "fail"
     assert any("couldn't send the alert to agent_systems_manager" in w and needle in w and "alerts" in w for w in out["warnings"]), out["warnings"]
