@@ -50,7 +50,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
 )
-from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths, measure_cell
+from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
@@ -1075,6 +1075,8 @@ def _table_contains_nested_table(table: dict[str, Any]) -> bool:
 
 # The text width of upright US Letter paper: 8.5 inches less two 1-inch margins, at 72 points an inch.
 DEFAULT_MAX_TABLE_WIDTH_PT = 612.0 - 2 * 72.0
+# The same paper sideways (11 inches wide): the most a Pageless table may take when it would otherwise split words.
+WIDE_MAX_TABLE_WIDTH_PT = 792.0 - 2 * 72.0
 
 
 def _resolve_paged_width_pt(doc_tab: dict[str, Any]) -> float:
@@ -1101,14 +1103,16 @@ def plan_table_column_widths(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    max_width_pt: float | None = DEFAULT_MAX_TABLE_WIDTH_PT,
+    max_width_pt: float | None = None,
     min_col_pt: float = DEFAULT_MIN_COL_PT,
     pageless: bool = True,
 ) -> dict[str, Any]:
     """Plan, for every top-level table in a tab, the column widths that need the fewest lines (table_column_widths_fit).
 
-    No table is wider than ``max_width_pt``. Tables sharing the same column count and normalized
-    header row receive identical widths computed across all rows in the group. Empty columns, jagged rows, and
+    No table is wider than ``max_width_pt``. Without it, a Pageless table gets at most DEFAULT_MAX_TABLE_WIDTH_PT,
+    or up to WIDE_MAX_TABLE_WIDTH_PT if it would otherwise split words, and a paged one the page width minus margins.
+    Tables sharing the same column count and normalized header row receive identical widths computed across all
+    rows in the group. Empty columns, jagged rows, and
     nested tables produce ``warnings`` (nested tables are skipped; nothing is deleted).
     Unchanged column widths (within 0.15 PT) are omitted from ``requests``.
     """
@@ -1119,7 +1123,12 @@ def plan_table_column_widths(
     doc_tab, resolved_tab = select_tab(raw_doc, tab_id=tab_id, id_only=tab_id_only)
     current_mode = ((doc_tab.get("documentStyle") or {}).get("documentFormat") or {}).get("documentMode")
     effective_pageless = pageless or current_mode == "PAGELESS"
-    effective_max_pt = max_width_pt if max_width_pt is not None else (DEFAULT_MAX_TABLE_WIDTH_PT if effective_pageless else _resolve_paged_width_pt(doc_tab))
+    if max_width_pt is not None:
+        effective_max_pt = wide_max_pt = max_width_pt
+    elif effective_pageless:
+        effective_max_pt, wide_max_pt = DEFAULT_MAX_TABLE_WIDTH_PT, WIDE_MAX_TABLE_WIDTH_PT
+    else:
+        effective_max_pt = wide_max_pt = _resolve_paged_width_pt(doc_tab)
     warnings: list[str] = []
     parsed_tables: list[dict[str, Any]] = []
     groups: dict[tuple[int, tuple[str, ...]], list[list[CellText]]] = {}
@@ -1182,17 +1191,16 @@ def plan_table_column_widths(
             }
         )
 
-    group_widths = {key: fit_column_widths(cell_rows, key[0], max_total_pt=effective_max_pt, min_col_pt=min_col_pt) for key, cell_rows in groups.items()}
+    def fit(cell_rows: list[list[CellText]], ncols: int) -> list[float]:
+        return fit_column_widths_with_fewest_splits(cell_rows, ncols, max_total_pt=effective_max_pt, wide_max_total_pt=wide_max_pt, min_col_pt=min_col_pt)
+
+    group_widths = {key: fit(cell_rows, key[0]) for key, cell_rows in groups.items()}
 
     requests: list[dict[str, Any]] = []
     table_summaries: list[dict[str, Any]] = []
     for item in parsed_tables:
         gkey = item["group_key"]
-        widths_pt = (
-            group_widths[gkey]
-            if gkey is not None
-            else fit_column_widths(item["cell_rows"], item["ncols"], max_total_pt=effective_max_pt, min_col_pt=min_col_pt)
-        )
+        widths_pt = group_widths[gkey] if gkey is not None else fit(item["cell_rows"], item["ncols"])
         start_loc: dict[str, Any] = {"index": item["start_index"]}
         if resolved_tab:
             start_loc["tabId"] = resolved_tab
@@ -1232,6 +1240,7 @@ def plan_table_column_widths(
     return {
         "tab_id": resolved_tab,
         "max_width_pt": effective_max_pt,
+        "wide_max_width_pt": wide_max_pt,
         "tables": table_summaries,
         "warnings": warnings,
         "requests": requests,
@@ -1243,7 +1252,7 @@ def build_pageless_and_table_width_requests(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    max_width_pt: float = DEFAULT_MAX_TABLE_WIDTH_PT,
+    max_width_pt: float | None = None,
     min_col_pt: float = DEFAULT_MIN_COL_PT,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload enabling Pageless mode and best-fit table columns."""
@@ -2041,7 +2050,7 @@ class GoogleDocsClient:
         markdown: str | None = None,
         pageless: bool = True,
     ) -> dict[str, Any]:
-        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with wide tables)."""
+        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with tables fitted to the fewest lines)."""
         metadata: dict[str, Any] = {
             "name": title,
             "mimeType": "application/vnd.google-apps.document",
@@ -2889,8 +2898,9 @@ class GoogleDocsClient:
     ) -> dict[str, Any]:
         """Resize the columns of all top-level tables in one tab (default: first tab) so they need the fewest lines.
 
-        No table is wider than ``max_width_pt`` (default DEFAULT_MAX_TABLE_WIDTH_PT, or page width minus
-        margins when ``pageless=False``), and one that needs less stays narrower. Tables sharing the same
+        No table is wider than ``max_width_pt``, and one that needs less stays narrower. The default is
+        DEFAULT_MAX_TABLE_WIDTH_PT, or up to WIDE_MAX_TABLE_WIDTH_PT for a table that would otherwise split words;
+        on a paged doc with ``pageless=False`` it is the page width minus margins. Tables sharing the same
         header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
         Skips writing when Pageless mode and all column widths already match.
@@ -2965,6 +2975,7 @@ class GoogleDocsClient:
             "tab_id": plan["tab_id"],
             "pageless": pageless,
             "max_width_pt": plan["max_width_pt"],
+            "wide_max_width_pt": plan["wide_max_width_pt"],
             "dry_run": dry_run,
             "changed": changed,
             "tables_formatted": len(plan["tables"]),

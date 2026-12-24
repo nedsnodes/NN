@@ -21,6 +21,8 @@ from typing import Any
 MAX_WORD_SHARE = 1 / 3
 # What one line break inside a word costs, in lines of height.
 SPLIT_COST_LINES = 2
+# How much wider each try is when a table may pass its usual maximum to split fewer words.
+_WIDER_TRY_STEP_PT = 20
 # Room for rounding between these letter widths and the ones Docs draws with.
 _COLUMN_SLACK_PT = 2
 _DEFAULT_CELL_PADDING_PT = 5.0
@@ -294,6 +296,30 @@ def fit_column_widths(rows: list[list[CellText]], ncols: int, *, max_total_pt: f
         widths = _narrow(table, widths, floors)
         results.append((score, sum(widths), widths))
     return [float(width) for width in min(results)[2]]
+
+
+def _count_word_breaks(rows: list[list[CellText]], widths: list[float]) -> int:
+    return sum(cell.count_lines(width - _COLUMN_SLACK_PT)[1] for row in rows for cell, width in zip(row, widths, strict=False))
+
+
+def fit_column_widths_with_fewest_splits(
+    rows: list[list[CellText]], ncols: int, *, max_total_pt: float, wide_max_total_pt: float, min_col_pt: float
+) -> list[float]:
+    """Fit within max_total_pt; if that splits words, use the narrowest maximum up to wide_max_total_pt that splits fewest.
+
+    Only split words make a table wider, never fewer lines, so a table of plain prose stays within max_total_pt.
+    A split that fit_column_widths chose to save lines, in a word wider than MAX_WORD_SHARE, counts too.
+    """
+    best = fit_column_widths(rows, ncols, max_total_pt=max_total_pt, min_col_pt=min_col_pt)
+    fewest = _count_word_breaks(rows, best)
+    total = max_total_pt
+    while fewest and total < wide_max_total_pt:
+        total = min(total + _WIDER_TRY_STEP_PT, wide_max_total_pt)
+        widths = fit_column_widths(rows, ncols, max_total_pt=total, min_col_pt=min_col_pt)
+        breaks = _count_word_breaks(rows, widths)
+        if breaks < fewest:
+            best, fewest = widths, breaks
+    return best
 
 
 if __name__ == "__main__":
