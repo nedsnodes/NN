@@ -157,12 +157,11 @@ def may_accept_in_header(body: list[dict[str, Any]], suggestion_ids: list[str]) 
         kept = []
         for run in _header_runs(line):
             inserted, deleted = set(run.get("suggestedInsertionIds") or ()), set(run.get("suggestedDeletionIds") or ())
+            if (inserted | deleted) & accepted and "\n" in run.get("content", ""):
+                return False  # it would split a header line in two or join one to the next
             if inserted <= accepted and not deleted & accepted:
                 kept.append(str(run.get("content", "")))
-        text = "".join(kept)
-        if not text.endswith("\n"):
-            return False  # accepting would delete the line's own break and join it to the next line
-        new_texts[i] = text[:-1]
+        new_texts[i] = "".join(kept).rstrip("\n")
     return bool(new_texts) and _keeps_header(body, lines, new_texts)
 
 

@@ -152,11 +152,12 @@ def plan_doc_changes(
     tab_id_only: bool = False,
     dry_run: bool = False,
     header_only: bool = False,
+    index_map: list[int] | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
 
     header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
-    header is refused, checked against this same read.
+    header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     """
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -275,7 +276,8 @@ def plan_doc_changes(
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
         clash = next((o for o in plan.located if _overlaps(span, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
-            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {clash.indices[0]} in this batch; merge the two into one change"))
+            other = index_map[clash.indices[0]] if index_map else clash.indices[0]
+            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply"})
@@ -468,7 +470,7 @@ def _apply_in_one_mode(
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=False)
-        plan = plan_doc_changes(raw, changes, mode=mode, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run, header_only=header_only)
+        plan = plan_doc_changes(raw, changes, mode=mode, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run, header_only=header_only, index_map=index_map)
         if dry_run or not plan.requests:
             break
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
@@ -566,18 +568,23 @@ def _apply_in_one_mode(
 
 
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:
-    """Return which changes to make directly on a #suggest doc: those to its header alone, found at the same place in either mode."""
-    direct = []
+    """Return which changes to make directly on a #suggest doc: those to its header alone, found at the same place in either mode.
+
+    Comments on the header go with them, so one that overlaps a header edit is refused as in any other list.
+    """
+    body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+    direct, comments = [], []
     for i, change in enumerate(changes):
-        if change.get("op") not in ("replace", "insert_after"):
+        if change.get("op") not in ("replace", "insert_after", "comment"):
             continue
         as_edit = plan_doc_changes(raw, [change], mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True)
         spot = [(o.start, o.end) for o in as_edit.located if o.indices]
-        if spot:
-            as_suggestion = plan_doc_changes(raw, [change], mode="suggest", tab_id=tab_id, tab_id_only=tab_id_only)
-            if spot == [(o.start, o.end) for o in as_suggestion.located]:
-                direct.append(i)
-    return direct
+        if not spot or not is_header_only(body, *spot[0], ""):
+            continue
+        as_suggestion = plan_doc_changes(raw, [change], mode="suggest", tab_id=tab_id, tab_id_only=tab_id_only)
+        if spot == [(o.start, o.end) for o in as_suggestion.located]:
+            (comments if change["op"] == "comment" else direct).append(i)
+    return sorted(direct + comments) if direct else []
 
 
 def apply_doc_changes(
@@ -608,7 +615,7 @@ def apply_doc_changes(
             client,
             doc_id,
             [changes[i] for i in picked],
-            raw=raw if first else None,
+            raw=raw if first or dry_run else None,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,

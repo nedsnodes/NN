@@ -687,6 +687,18 @@ def test_header_changes_alone_or_with_replies_take_one_direct_write() -> None:
     assert "wholly inside the header" in out["mode_reason"]
 
 
+def test_a_comment_on_header_text_that_another_change_replaces_is_refused() -> None:
+    client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n")])
+    changes = [
+        {"op": "replace", "find": "Alpha", "text": "A"},
+        {"op": "replace", "find": "Owner: old", "text": "Owner: new"},
+        {"op": "comment", "find": "old", "text": "why?"},
+    ]
+    out = apply_doc_changes(client, "doc1", changes, dry_run=True)  # type: ignore[arg-type]
+    assert [r["status"] for r in out["changes"]] == ["would_apply", "would_apply", "overlaps_other_change"]
+    assert "overlaps change 1 in" in out["changes"][2]["reason"]
+
+
 def test_an_explicit_suggest_mode_still_suggests_header_changes() -> None:
     client = _FakeClient([_doc(HEADER_OWNED, HR, "Alpha.\n")])
     out = apply_doc_changes(client, "doc1", [{"op": "replace", "find": "old", "text": "new"}], mode="suggest", dry_run=True)  # type: ignore[arg-type]
