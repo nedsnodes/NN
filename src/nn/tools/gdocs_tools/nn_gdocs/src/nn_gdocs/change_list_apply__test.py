@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
 
@@ -779,3 +780,12 @@ def test_a_header_only_change_leaves_the_date_and_a_text_change_sets_it() -> Non
     assert plan.last_edit is not None and plan.last_edit.action == "skipped_header_only" and len(plan.requests) == 2
     plan = plan_doc_changes(raw, [header, {"op": "replace", "find": "Alpha", "text": "A"}])
     assert plan.last_edit is not None and plan.last_edit.action == "stamp"
+
+
+def test_the_cold_read_line_judges_the_closing_read(cold_read_records: Path) -> None:
+    cold_read_records.mkdir()
+    (cold_read_records / "doc1.json").write_text('{"read_at": "2026-12-24T12:00:00-08:00", "text": "Alpha."}', encoding="utf-8")
+    added = " word" * 31
+    client = _FakeClient([_doc(HEADER_EDIT, HR, "Alpha.\n"), _doc(HEADER_EDIT, HR, f"Alpha.{added}\n")])
+    out = apply_doc_changes(client, "doc1", [{"op": "insert_after", "find": "Alpha.", "text": added}])  # type: ignore[arg-type]
+    assert out["cold_read"].startswith("Changed since its last cold read.")

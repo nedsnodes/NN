@@ -3427,6 +3427,20 @@ def test_auto_suggests_a_header_change_when_a_pending_insertion_shifts_the_match
     assert client.replace_text(raw_text_doc, find="NN__AA", replace="x", write_mode="AUTO", dry_run=True).write_mode == "EDIT"
 
 
+def test_auto_still_suggests_when_an_earlier_match_is_split_by_a_pending_insertion() -> None:
+    raw = _suggest_doc()
+    body = raw["tabs"][0]["documentTab"]["body"]["content"][1]["paragraph"]["elements"]
+    first = body[0]["startIndex"]
+    texts = [("the ", {}), ("new ", {"suggestedInsertionIds": ["suggest.body"]}), ("doc, and the doc.\n", {})]
+    body[:] = []
+    for text, extra in texts:
+        body.append({"startIndex": first, "endIndex": first + len(text), "textRun": {"content": text, **extra}})
+        first += len(text)
+    raw["tabs"][0]["documentTab"]["body"]["content"][1]["endIndex"] = first
+    client = _recording_client(raw, [])
+    assert client.replace_text("DOC12345678901234567", find="the doc", replace="it", write_mode="AUTO", dry_run=True).write_mode == "SUGGEST"
+
+
 def test_accepting_text_in_another_tab_leaves_the_first_tabs_date() -> None:
     raw = _suggest_doc(body_id="suggest.first")
     raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][-1]["textRun"]["content"] = "#draftxx · #last-edit: 2026-12-01\n"
@@ -3454,3 +3468,49 @@ def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> No
     for (res, mode), payload in zip(cases, sent, strict=True):
         assert res.write_mode == mode == payload["writeControl"]["writeMode"]
     assert cases[0][0].mode_reason is not None and "wholly inside the header" in cases[0][0].mode_reason
+
+
+def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, cold_read_records: Path) -> None:
+    from nn_gdocs import google_docs_client
+    from nn_gdocs.change_list_apply import apply_doc_changes
+    from nn_gdocs.doc_read_trim import trim_doc_read
+    from nn_gdocs.google_docs_client import add_threads_awaiting_agent
+
+    doc = "DOC12345678901234567"
+    client = _recording_client({**_build_header_doc("Owner: a · #edit\n"), "documentId": doc, "suggestions": [_thread("suggest.a", "Agent Beta")]}, [])
+    change = [{"op": "replace", "find": "alpha", "text": "beta"}]
+    assert "cold_read" not in client.read_doc(doc) and "cold_read" not in apply_doc_changes(client, doc, change)
+    assert client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO").cold_read is None
+
+    cold_read_records.mkdir()
+    read = client.read_doc(doc)
+    assert read["cold_read"].startswith("No cold read on record.")
+    monkeypatch.setattr(google_docs_client, "agent_account_matcher", lambda: google_docs_client.IgnoredAccounts())
+    keys = list(add_threads_awaiting_agent(read))
+    assert keys.index("cold_read") < keys.index("text")
+    assert trim_doc_read(read, tail_chars=5)["cold_read"] == read["cold_read"]
+    assert apply_doc_changes(client, doc, change)["cold_read"] == read["cold_read"]
+    for res in (
+        client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO"),
+        client.insert_after(doc, after="alpha", text="x", write_mode="AUTO"),
+        client.append_text(doc, text="x", write_mode="AUTO"),
+        client.link_text(doc, text="alpha", url="https://example.com"),
+        client.accept_suggestions(doc, suggestion_ids=["suggest.a"], is_agent=lambda _a: True),
+    ):
+        assert res.cold_read == read["cold_read"]
+
+
+@pytest.mark.parametrize(("folder", "state"), [("FOLDER_NN_12345", "never"), ("FOLDER_OTHER_12", "exempt"), (None, "unknown")])
+def test_cold_read_check_looks_up_the_docs_folder(cold_read_records: Path, folder: str | None, state: str) -> None:
+    cold_read_records.mkdir()
+    doc = "DOC12345678901234567"
+    raw = {**_build_header_doc("Owner: a · #edit\n"), "documentId": doc}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/drive/" not in str(request.url):
+            return httpx.Response(200, json=raw)
+        return httpx.Response(200, json={"parents": ["FOLDER_NN_12345"] if str(request.url).split("?")[0].endswith(doc) else []})
+
+    got = _make_mock_client(handler).cold_read_check(doc, folder_id_or_url=folder, with_text=True)
+    assert got["output_state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
+    assert got["text"].strip() == "Body line alpha"

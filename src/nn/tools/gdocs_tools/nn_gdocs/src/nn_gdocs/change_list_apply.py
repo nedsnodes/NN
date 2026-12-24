@@ -28,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
@@ -512,6 +513,7 @@ def _apply_in_one_mode(
     expected, where = _predict_text(plan)
     after_text = expected
     reread_failed = False
+    latest = raw
     if written:
         try:
             after = client.get_raw_doc(doc_id, include_comments=False)
@@ -525,6 +527,7 @@ def _apply_in_one_mode(
             )
         else:
             new_revision = after.get("revisionId") or new_revision
+            latest = after
     whole_doc_matches = after_text == expected
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
@@ -554,6 +557,7 @@ def _apply_in_one_mode(
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
     state, reasons = _outcome(plan.results, written=written)
+    line = cold_read_line(latest)
     return {
         "output_state": state,
         "changed": written or (dry_run and bool(plan.requests)),
@@ -568,6 +572,7 @@ def _apply_in_one_mode(
         "changes": plan.results,
         "reasons": reasons,
         "warnings": warnings,
+        **({"cold_read": line} if line else {}),
     }
 
 
@@ -663,8 +668,10 @@ def apply_doc_changes(
     state, reasons = _outcome(results, written=changed and not dry_run)
     if failure:
         state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
+    latest = suggested if failure else edited
     return {
-        **suggested,
+        **{k: v for k, v in suggested.items() if k != "cold_read"},
+        **({"cold_read": latest["cold_read"]} if latest.get("cold_read") else {}),
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",

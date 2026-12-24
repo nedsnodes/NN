@@ -20,6 +20,7 @@ import httpx
 from pydantic import BaseModel
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
+from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
@@ -249,6 +250,7 @@ class WriteResult(BaseModel):
     comment_update_state: str | None = None
     replies: list[dict[str, Any]] = []
     last_edit: LastEditStamp | None = None
+    cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
 
 
@@ -2067,7 +2069,29 @@ class GoogleDocsClient:
         out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
+        if line := cold_read_line(raw):
+            out["cold_read"] = line
         return out
+
+    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
+        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt."""
+        doc_id = extract_doc_id(doc_id_or_url)
+        raw = self.get_raw_doc(doc_id, include_comments=True)
+
+        def in_nn_folder() -> bool | None:
+            if not folder_id_or_url:
+                return None
+            fields = {"fields": "parents", "supportsAllDrives": "true"}
+            meta = self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(cold-read check)", params=fields)
+            return self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder_id_or_url))
+
+        result = {
+            **check_cold_read(raw, in_nn_folder=in_nn_folder),
+            "doc_id": doc_id,
+            "title": raw.get("title"),
+            "revision_id": raw.get("revisionId"),
+        }
+        return {**result, "text": cold_read_text(raw)} if with_text else result
 
     def create_doc(
         self,
@@ -2265,7 +2289,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def insert_after(
         self,
@@ -2336,7 +2360,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def _build_append_payload(
         self,
@@ -2450,7 +2474,7 @@ class GoogleDocsClient:
                     tab_id_only=tab_id_only,
                     dry_run=False,
                 )
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def _verify_sole_editor(self, doc_id: str, *, action: str = "replace_all") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
@@ -2781,7 +2805,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
             )
         result = self.batch_update(doc_id, payload, map_revision_conflict=True)
-        return result.model_copy(update={"last_edit": stamp_info})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def accept_suggestions(
         self,
@@ -2848,7 +2872,7 @@ class GoogleDocsClient:
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
         result = self.batch_update(doc_id, payload, map_revision_conflict=True)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
         """Reject a pending suggestion via Google Docs API v1 ``rejectSuggestion``."""
@@ -2908,7 +2932,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def comment(
         self,
@@ -3096,7 +3120,7 @@ def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:
     added: dict[str, Any] = {"threads_awaiting_agent": threads_awaiting_agent(result, is_agent)}
     if warning:
         added["threads_awaiting_agent_warning"] = warning
-    before_text = {k: result[k] for k in ("output_state", "document_id", "title", "revision_id", "tab_id", "tabs", "url") if k in result}
+    before_text = {k: result[k] for k in ("output_state", "document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read") if k in result}
     return {**before_text, **added, **{k: v for k, v in result.items() if k not in before_text}}
 
 
