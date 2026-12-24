@@ -1,8 +1,9 @@
-"""Tests for cold-read-check: the text it compares, the word count, each state, and the line reads and edits show."""
+"""Tests for cold_read_check: the text it compares, the word count, each state, and the line reads and edits show."""
 
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 from typing import Any
 
@@ -63,10 +64,31 @@ def test_text_covers_every_tab() -> None:
         ("a b c d", "a", 3),
         ("one\ntwo\nthree", "one\ntwo two\nthree four", 2),
         ("", "a b", 2),
+        ("a b", "", 2),
+        ("", "", 0),
+        ("a b\n\nc d\n\n", "a b c d\n\n", 0),  # two paragraphs joined
+        ("1 2 3 4 5", "5 a b c d", 5),  # a word reused elsewhere saves nothing
     ],
 )
 def test_count_words_changed(old: str, new: str, expected: int) -> None:
     assert count_words_changed(old, new) == expected
+
+
+def test_count_words_changed_is_the_edit_distance_and_stops_past_the_limit() -> None:
+    def full_table(a: list[str], b: list[str]) -> int:
+        row = list(range(len(b) + 1))
+        for i, x in enumerate(a, 1):
+            before, row = row, [i]
+            for j, y in enumerate(b, 1):
+                row.append(min(before[j] + 1, row[-1] + 1, before[j - 1] + (x != y)))
+        return row[-1]
+
+    rng = random.Random(7)
+    for _ in range(400):
+        a, b = ([rng.choice("abcd") for _ in range(rng.randrange(12))] for _ in range(2))
+        expected = full_table(a, b)
+        assert count_words_changed(" ".join(a), " ".join(b)) == expected
+        assert count_words_changed(" ".join(a), " ".join(b), limit=3) == min(expected, 4)
 
 
 def test_states_and_line(tmp_path: Path) -> None:
@@ -117,6 +139,12 @@ def test_exempt_docs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, title: str
     assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == "exempt"
 
 
+def test_a_suggested_tag_exempts_nothing_until_it_is_accepted(tmp_path: Path) -> None:
+    for run, state in ((("#dynamic", {"suggestedInsertionIds": ["s"]}), "never"), (("#dynamic", {"suggestedDeletionIds": ["s"]}), "exempt")):
+        raw = _doc([("Owner: a · #edit · ", {}), run, ("\n", {})], "Text\n")
+        assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == state
+
+
 @pytest.mark.parametrize("title", ["x__handoff", "x__prompt", "x__instructions", "candidate", "x__candidate__AA"])
 def test_docs_that_need_a_cold_read(tmp_path: Path, title: str) -> None:
     raw = _doc(HEADER, "The #dynamic tag in the text exempts nothing.\n", title=title)
@@ -128,7 +156,7 @@ def test_no_records_folder_is_unknown_never_never(tmp_path: Path) -> None:
     assert got["output_state"] == "unknown" and got["line"] is None
 
 
-@pytest.mark.parametrize("content", ["not json", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
+@pytest.mark.parametrize("content", ["not json", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}', '{"read_at": null, "text": "a"}'])
 def test_an_unusable_record_is_unknown(tmp_path: Path, content: str) -> None:
     (tmp_path / "DOC1.json").write_text(content, encoding="utf-8")
     got = check_cold_read(_doc(HEADER, "Text\n"), in_nn_folder=lambda: True, records=tmp_path)

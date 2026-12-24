@@ -1049,5 +1049,5 @@ def test_cold_read_check_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pyt
 
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FOLDER_1")
     monkeypatch.setattr(cli, "GoogleDocsClient", _Client)
-    assert cli.run_nn_gdocs_cli(["cold-read-check", "DOC_1", "--with-text"]) == code
+    assert cli.run_nn_gdocs_cli(["cold_read_check", "DOC_1", "--with_text"]) == code
     assert json.loads(capsys.readouterr().out)["output_state"] == state

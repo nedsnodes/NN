@@ -461,20 +461,20 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Widest allowed table in points (default: {WIDE_MAX_TABLE_WIDTH_PT:g}, the most format-tables gives a Pageless table).",
     )
 
-    # cold-read-check
+    # cold_read_check
     crc = sub.add_parser(
-        "cold-read-check",
+        "cold_read_check",
         help="Say whether a doc has changed since its last cold read.",
         description=(
             f"Compare a doc with the record of its last cold read, kept on ned-box in {RECORDS_FOLDER}. Prints output_state: current, "
             f"changed (more than {MAX_WORDS_CHANGED} words, counting pending suggestions but not the header), never, exempt (a kind of doc that "
             "needs no cold read, or one outside the NN folder) or unknown (reasons says why; a machine with no records folder always gives this). "
-            "words_changed and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "
+            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}) and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "
             "Exit 0 if current or exempt, 1 if changed or never (or the doc isn't found), 2 if unknown or on error."
         ),
     )
     crc.add_argument("doc", help="Document ID or URL.")
-    crc.add_argument("--with-text", action="store_true", help="Add text: what a cold read covers, with suggestions applied and the header left out.")
+    crc.add_argument("--with_text", action="store_true", help="Add text: what a cold read covers, with suggestions applied and the header left out.")
 
     # read
     rd = sub.add_parser(
@@ -1123,7 +1123,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
             _print_json(_with_output_state(result))
-        elif args.command == "cold-read-check":
+        elif args.command == "cold_read_check":
             checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
             _print_json(checked)
             return {"current": 0, "exempt": 0, "unknown": 2}.get(checked["output_state"], 1)

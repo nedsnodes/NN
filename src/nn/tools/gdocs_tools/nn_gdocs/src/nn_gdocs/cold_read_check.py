@@ -1,6 +1,6 @@
 """Say whether a doc has changed since its last cold read, from the record NN's cold-read tool writes on ned-box.
 
-This is the one place that counts the changed words and lists the exempt docs. The cold-read-check command, the line that
+This is the one place that counts the changed words and lists the exempt docs. The cold_read_check command, the line that
 reads and edits show, and NN's Stop hook (through the command) all use it, so they can't disagree.
 
 A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text as
@@ -14,7 +14,6 @@ import json
 import re
 import sys
 from collections.abc import Callable
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -47,21 +46,32 @@ def cold_read_text(raw: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def count_words_changed(old: str, new: str) -> int:
-    """Count the words added, removed or replaced; replacing 5 words with 5 others counts as 5.
+def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -> int:
+    """Count the words added, removed or replaced, up to limit + 1, which means "more than limit".
 
-    Lines are matched first and words only inside the lines that differ, which keeps a long doc fast.
+    Replacing 5 words with 5 others counts as 5, and line breaks count for nothing. This is the word edit distance: for each
+    count of changes it keeps, per diagonal (words into old minus words into new), how far into old that many can reach.
+    Its cost grows with the limit rather than with the square of the doc's length.
     """
+    a, b = old.split(), new.split()
 
-    def changed_blocks(a: list[str], b: list[str]) -> list[tuple[list[str], list[str]]]:
-        ops = SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
-        return [(a[i1:i2], b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
+    def slide(i: int, diagonal: int) -> int:
+        while i < len(a) and i - diagonal < len(b) and a[i] == b[i - diagonal]:
+            i += 1
+        return i
 
-    total = 0
-    for old_lines, new_lines in changed_blocks(old.splitlines(), new.splitlines()):
-        for old_words, new_words in changed_blocks(" ".join(old_lines).split(), " ".join(new_lines).split()):
-            total += max(len(old_words), len(new_words))
-    return total
+    reach = {0: slide(0, 0)}
+    for changes in range(limit + 1):
+        if reach.get(len(a) - len(b)) == len(a):
+            return changes
+        further: dict[int, int] = {}
+        for diagonal in range(-changes - 1, changes + 2):
+            starts = [reach[d] + step for d, step in ((diagonal, 1), (diagonal - 1, 1), (diagonal + 1, 0)) if d in reach]
+            i = min(max(starts, default=-1), len(a), len(b) + diagonal)
+            if i >= max(0, diagonal):
+                further[diagonal] = slide(i, diagonal)
+        reach = further
+    return limit + 1
 
 
 def _scratchpad_id() -> str | None:
@@ -75,7 +85,10 @@ def _scratchpad_id() -> str | None:
 def _is_exempt(raw: dict[str, Any]) -> bool:
     if raw.get("documentId") == _scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
-    header = "".join(_build_char_index_map_with_links([el])[0] for el in header_lines(_tab_bodies(raw)[0]))
+    # Accepted text only: a suggested tag doesn't count until the user accepts it.
+    header = "".join(
+        _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0] for el in header_lines(_tab_bodies(raw)[0])
+    )
     return bool(_EXEMPT_TAG_RE.search(header))
 
 
@@ -83,7 +96,8 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     """Compare a documents.get result with the doc's record; return output_state, words_changed, read_at, line and reasons.
 
     output_state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
-    called only when the answer would be "changed" or "never"; None means it can't tell. line is the sentence to show an
+    called only when the answer would be "changed" or "never"; None means it can't tell. words_changed stops at
+    MAX_WORDS_CHANGED + 1. line is the sentence to show an
     agent, or None.
     """
     records = records or RECORDS_FOLDER
@@ -97,13 +111,17 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
         return answer("unknown", reason=f"this machine keeps no cold-read records ({records} doesn't exist)")
     path = records / f"{raw['documentId']}.json"
     words = read_at = None
-    if path.exists():
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            read_at, old = record["read_at"], record["text"]
-            words = count_words_changed(old, cold_read_text(raw))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            return answer("unknown", reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc})")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        read_at, old = record["read_at"], record["text"]
+        if not read_at or not isinstance(read_at, str) or not isinstance(old, str):
+            raise ValueError("read_at and text must be strings")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return answer("unknown", reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc})")
+    else:
+        words = count_words_changed(old, cold_read_text(raw))
         if words <= MAX_WORDS_CHANGED:
             return answer("current", words=words, read_at=read_at)
     inside = in_nn_folder()
@@ -129,5 +147,5 @@ def cold_read_line(raw: dict[str, Any]) -> str | None:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs cold-read-check --help\n")
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs cold_read_check --help\n")
     sys.exit(2)
