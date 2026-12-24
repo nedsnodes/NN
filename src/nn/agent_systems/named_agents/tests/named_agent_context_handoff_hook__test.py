@@ -51,6 +51,7 @@ def test_past_threshold_reminds_once_per_session(home):
     assert reminder["hookEventName"] == "UserPromptSubmit"
     assert "36% of the 1M window, past the 33%" in reminder["additionalContext"]
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
+    assert "small edits" in reminder["additionalContext"] and "open items on your own task list" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
 

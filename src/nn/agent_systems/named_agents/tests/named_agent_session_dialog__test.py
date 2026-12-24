@@ -140,6 +140,7 @@ def test_the_prompt_names_a_private_file_that_replaces_the_last_one(tmp_path):
     dialog_file.write_text("older")
     prompt = write_previous_dialog_and_build_prompt(transcript, dialog_file)
     assert str(dialog_file) in prompt and str(transcript) in prompt and "where the doc misstates what was said, go by the dialog" in prompt
+    assert "Before you start work, read" in prompt and "You don't have to compare it" in prompt
     written = dialog_file.read_text(encoding="utf-8")
     assert "Keep the name." in written and "older" not in written and "1 transcript lines could not be read" in written
     assert dialog_file.stat().st_mode & 0o777 == 0o600
