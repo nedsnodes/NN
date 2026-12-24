@@ -164,7 +164,7 @@ class FakeLifecycle:
                     cursor = self.entries[-1][0]
                     assert f"Status: {status} · Last scratchpad entry handled: {cursor}" in self.state_text, "the handoff doc must be ready first"
                     if self.faults.get("api_error_on_request"):
-                        self.write_transcript(API_ERROR + "\n")
+                        self.write_transcript(FINISHED_TURN + API_ERROR + "\n")  # an earlier turn must not hide the error
                         return ok()
                     self.requests = [*getattr(self, "requests", []), self.typed]
                     if not self.faults.get("agent_ignores_requests"):
@@ -251,7 +251,7 @@ def paths(tmp_path: Path) -> LiveTestPaths:
     (p.worktree(NAME) / ".claude").mkdir(parents=True)
     (p.worktree(NAME) / ".claude" / "settings.local.json").write_text('{"model": "haiku"}', encoding="utf-8")
     p.instructions_folder.mkdir()
-    p.instructions(NAME).write_text("You are a trial agent.", encoding="utf-8")
+    p.instructions(NAME).write_text("Your scratchpad is TEST-SCRATCH.", encoding="utf-8")
     p.alert_config.write_text(json.dumps({"folder_id": "REAL-FOLDER", "scratchpad_id": "REAL-SCRATCH"}), encoding="utf-8")
     (tmp_path / "test.json").write_text(
         json.dumps({"folder_id": "TEST-FOLDER", "scratchpad_id": "TEST-SCRATCH", "agents": {NAME: {"github_account": "mac-claude"}}}), encoding="utf-8"
@@ -480,10 +480,11 @@ def test_unexpected_crash_is_an_error_json_and_is_still_recorded(paths, capsys) 
     assert any("couldn't record" in w for w in out["warnings"]), "the alert post also crashed, and that is reported"
 
 
-def test_instructions_naming_the_shared_scratchpad_are_refused(paths, capsys) -> None:
-    paths.instructions(NAME).write_text("Your scratchpad is REAL-SCRATCH.", encoding="utf-8")
+@pytest.mark.parametrize("text", ["Scratchpads: TEST-SCRATCH and REAL-SCRATCH.", "You have no scratchpad."])
+def test_instructions_must_name_only_the_test_scratchpad(paths, capsys, text) -> None:
+    paths.instructions(NAME).write_text(text, encoding="utf-8")
     out = _input_error(paths, capsys)
-    assert "must never name the shared scratchpad REAL-SCRATCH" in out["reasons"][0]
+    assert "must name the test scratchpad TEST-SCRATCH and never the shared one REAL-SCRATCH" in out["reasons"][0]
 
 
 def test_a_turn_finished_before_the_new_pane_is_seen_still_counts(paths, capsys) -> None:

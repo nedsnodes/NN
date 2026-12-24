@@ -235,7 +235,8 @@ class LiveTestRun:
             return False
         with transcript.open("rb") as lines:
             lines.seek(after_byte)
-            return any(is_finished_model_turn(line) for line in lines)
+            finished = [is_finished_model_turn(line) for line in lines]  # every line, so an API error after a finished turn still raises
+        return any(finished)
 
     def has_new_session_finished_turn(self) -> bool:
         """Whether a session other than session_id has started and finished a turn; if so, it becomes session_id."""
@@ -344,9 +345,10 @@ def run_live_test_preflight(live: LiveTestRun, *, dry_run: bool) -> list[str]:
         instructions = paths.instructions(settings.name).read_text(encoding="utf-8")
     except OSError as error:
         raise LiveTestInputError(f"can't read the trial instructions {paths.instructions(settings.name)} ({error})") from error
-    if alert_scratchpad in instructions:
+    if live.scratchpad_id not in instructions or alert_scratchpad in instructions:
         raise LiveTestInputError(
-            f"{paths.instructions(settings.name)} must never name the shared scratchpad {alert_scratchpad}, or the trial agent may post there"
+            f"{paths.instructions(settings.name)} must name the test scratchpad {live.scratchpad_id} and never the shared one "
+            f"{alert_scratchpad}: its start prompt mentions a scratchpad, and it must not use the shared one"
         )
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
