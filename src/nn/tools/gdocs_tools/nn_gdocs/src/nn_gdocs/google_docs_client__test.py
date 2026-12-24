@@ -3439,7 +3439,7 @@ def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(cold_rea
 
     cold_read_records.mkdir()
     read = client.read_doc(doc)
-    assert read["cold_read"].startswith("Never cold-read.")
+    assert read["cold_read"].startswith("No cold read on record.")
     keys = list(add_threads_awaiting_agent(read))
     assert keys.index("cold_read") < keys.index("text")
     assert trim_doc_read(read, tail_chars=5)["cold_read"] == read["cold_read"]

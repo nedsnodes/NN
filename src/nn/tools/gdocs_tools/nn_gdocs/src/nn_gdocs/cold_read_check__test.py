@@ -95,7 +95,7 @@ def test_states_and_line(tmp_path: Path) -> None:
     raw = _doc(HEADER, _words(100))
     inside = lambda: True
     never = check_cold_read(raw, in_nn_folder=inside, records=tmp_path)
-    assert never["output_state"] == "never" and never["line"].startswith("Never cold-read. When you've finished editing")
+    assert never["output_state"] == "never" and never["line"].startswith("No cold read on record. When you've finished editing")
 
     _record(tmp_path, _words(100))
     assert check_cold_read(raw, in_nn_folder=inside, records=tmp_path) == {
@@ -165,7 +165,7 @@ def test_an_unusable_record_is_unknown(tmp_path: Path, content: str) -> None:
 
 def test_the_line_needs_an_nn_header_and_never_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(crc, "RECORDS_FOLDER", tmp_path)
-    assert (cold_read_line(_doc(HEADER, "Text\n")) or "").startswith("Never cold-read.")
+    assert (cold_read_line(_doc(HEADER, "Text\n")) or "").startswith("No cold read on record.")
     assert cold_read_line(_doc("Text\n")) is None
     assert cold_read_line({"documentId": "D", "tabs": [{}]}) is None
     assert "couldn't check the doc's cold read" in capsys.readouterr().err

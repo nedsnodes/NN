@@ -28,7 +28,7 @@ AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 # documentation__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
 _EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable)(?![\w-])")
-_WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once."
+_WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 
 def _tab_bodies(raw: dict[str, Any]) -> list[list[dict[str, Any]]]:
@@ -77,7 +77,7 @@ def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -
 def _scratchpad_id() -> str | None:
     try:
         scratchpad_id: str | None = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8")).get("scratchpad_id")
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
         return None  # a machine without NN's agents
     return scratchpad_id
 
@@ -129,7 +129,7 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
         why = "it can't tell whether the doc is in the NN folder (is NN_GDOCS_DEFAULT_FOLDER set?)" if inside is None else "the doc is outside the NN folder"
         return answer("unknown" if inside is None else "exempt", words=words, read_at=read_at, reason=why)
     if words is None:
-        return answer("never", line=f"Never cold-read. {_WHEN}")
+        return answer("never", line=f"No cold read on record. {_WHEN}")
     return answer("changed", words=words, read_at=read_at, line=f"Changed since its last cold read. {_WHEN}")
 
 
