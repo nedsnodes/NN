@@ -295,11 +295,14 @@ def gdocs_change_list_apply(
     {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
-    mode "auto" uses Suggested Edits when the doc's header line carries #suggest, else direct edits.
+    mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
+    unless it touches the #edit or #suggest tag, and the rest are Suggested Edits. A list with both kinds takes two
+    writes, and the result has write_mode "MIXED" plus a write_mode on each change.
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
     A change list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
-    output_state: applied, partly_applied or refused (dry_run reports what a real run would).
+    output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
+    written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet (table cells keep it literal).
@@ -319,11 +322,12 @@ def gdocs_edit_replace(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Replace live text directly and stamp the header ``#last-edit`` date when present.
+    """Replace live text directly and stamp the header ``#last-edit`` date when present, unless only the header changes.
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
-    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. Pass ``mode="edit"`` only
-    for a direct edit the user approved on a #suggest doc.
+    Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
+    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
+    user approved on a #suggest doc.
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
@@ -352,11 +356,12 @@ def gdocs_edit_insert(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Insert live text directly after ``after`` (stamps header ``#last-edit`` when present).
+    """Insert live text directly after ``after`` (stamps header ``#last-edit`` when present, unless only the header changes).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
-    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. Pass ``mode="edit"`` only
-    for a direct edit the user approved on a #suggest doc.
+    Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
+    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
+    user approved on a #suggest doc.
     """
     with _client() as client:
         return client.insert_after(
@@ -423,7 +428,7 @@ def gdocs_edit_link(
     tab_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present)."""
+    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present, unless only the header changes)."""
     with _client() as client:
         return client.link_text(
             doc_id_or_url,
@@ -524,8 +529,9 @@ def gdocs_accept_suggestion(
 ) -> dict[str, Any]:
     """Accept agents' pending suggestions via Google Docs API v1 ``acceptSuggestion``, all or none.
 
-    Refused on a #suggest doc (only the user accepts there) and when any suggestion isn't pending or wasn't
-    made by an agent account (the accounts human-edits-watch ignores). dry_run runs every check without accepting.
+    Refused when any suggestion isn't pending or wasn't made by an agent account (the accounts human-edits-watch
+    ignores). On a #suggest doc, also refused when any reaches outside the header or changes the #edit or #suggest
+    tag, since only the user accepts those. dry_run runs every check without accepting.
     """
     with _client() as client:
         return client.accept_suggestions(doc_id_or_url, suggestion_ids=suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=dry_run).model_dump()

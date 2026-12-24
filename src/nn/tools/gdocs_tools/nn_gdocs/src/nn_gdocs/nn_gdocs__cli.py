@@ -81,6 +81,13 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
     return {"output_state": state, **data}
 
 
+EDIT_MODE_HELP = (
+    "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
+    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; only for a direct edit "
+    "the user approved on a #suggest doc."
+)
+
+
 def _edit_write_mode(mode: str) -> str:
     """Map an edit command's --mode to the client's write mode: auto follows the doc's tag, edit forces EDIT."""
     return "AUTO" if mode == "auto" else "EDIT"
@@ -728,7 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     # suggest-replace / edit-replace
     for name, mode_desc in [
         ("suggest-replace", "Submit a native Suggested Edit replacing text."),
-        ("edit-replace", "Replace live text directly (a Suggested Edit on a #suggest doc unless --mode edit)."),
+        ("edit-replace", "Replace live text directly (on a #suggest doc, a Suggested Edit unless only its header changes or --mode edit is passed)."),
     ]:
         rp = sub.add_parser(
             name,
@@ -745,7 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--mode",
                 choices=("auto", "edit"),
                 default="auto",
-                help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+                help=EDIT_MODE_HELP,
             )
         rp.add_argument(
             "--no-preserve-link",
@@ -761,7 +768,10 @@ def build_parser() -> argparse.ArgumentParser:
     # suggest-insert / edit-insert
     for name, mode_desc in [
         ("suggest-insert", "Submit a native Suggested Insertion after anchor text."),
-        ("edit-insert", "Insert text after anchor text directly (a Suggested Edit on a #suggest doc unless --mode edit)."),
+        (
+            "edit-insert",
+            "Insert text after anchor text directly (on a #suggest doc, a Suggested Edit unless only its header changes or --mode edit is passed).",
+        ),
     ]:
         ins = sub.add_parser(
             name,
@@ -778,7 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--mode",
                 choices=("auto", "edit"),
                 default="auto",
-                help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+                help=EDIT_MODE_HELP,
             )
         ins.add_argument(
             "--dry-run",
@@ -850,7 +860,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
-            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc). Exit 0 if every change was applied (or would be, with --dry-run), '
+            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
@@ -865,7 +875,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit", "suggest"),
         default="auto",
-        help="auto (default): Suggested Edits if the doc's header line carries #suggest, else direct edits.",
+        help=(
+            "auto (default): direct edits, except on a doc whose header carries #suggest: there, a change wholly inside one header line "
+            "is direct, unless it touches the #edit or #suggest tag, and every other change is a Suggested Edit. A list with both kinds "
+            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change.'
+        ),
     )
     ca.add_argument("--tab", help="Optional tab ID or title.")
     ca.add_argument(
@@ -1004,8 +1018,9 @@ def build_parser() -> argparse.ArgumentParser:
         "accept-suggestion",
         help="Accept agents' pending suggestions via Google Docs API acceptSuggestion.",
         description=(
-            "Accept one or more pending suggestions, all or none, pinned to one read. Refused (exit 1) on a #suggest doc, "
-            "where only the user accepts, and when any suggestion isn't pending or wasn't made by an agent account. "
+            "Accept one or more pending suggestions, all or none, pinned to one read. Refused (exit 1) when any suggestion isn't "
+            "pending or wasn't made by an agent account, and, on a #suggest doc, when any reaches outside the header or changes the "
+            "#edit or #suggest tag, since only the user accepts those. "
             "Agent accounts are the ones human-edits-watch ignores: ~/.config/nedsnodes/human-edits-watch.json "
             "(ignore_display_names, ignore_user_ids, ...) if present, else every locally configured nn-gdocs account."
         ),

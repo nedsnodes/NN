@@ -416,7 +416,9 @@ def test_each_readers_brief_is_kept_for_another_companys_model(tmp_path, capsys)
     brief_file = tmp_path / "cl__fast-clarify__brief.md"
     assert code == 0 and json.loads(capsys.readouterr().out)["readers"][0]["brief_file"] == str(brief_file)
     kept = brief_file.read_text(encoding="utf-8")
-    assert kept.endswith("\n\n" + jr.calls[0]) and "===== FILE: AGENTS.md =====" in kept and "===== FILE: docs/glossary.md =====" in kept
+    assert (
+        kept.endswith("\n\n" + jr.calls[0]) and "===== FILE: AGENTS.md =====" in kept and "===== FILE: src/nn/PIA/glossaries/docs/NN_glossary.md =====" in kept
+    )
 
 
 def test_brief_write_failure_is_an_error(tmp_path, capsys):

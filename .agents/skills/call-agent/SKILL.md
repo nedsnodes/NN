@@ -5,7 +5,7 @@ description: Message or call another NN agent or AI, or wait for one. Use before
 
 # Message or Call Another Agent
 
-Background and the reasons behind these rules: agent_messaging__HLD (docs/agent-messaging__hld.md) for messages, and coordination__AA (docs/working-with-other-agents__hld.md) for the rest. NN terms: NN_glossary.
+Background and the reasons behind these rules: agent_messaging__HLD (src/nn/agent_systems/coordination/agent_messaging/docs/agent_messaging__HLD.md) for messages, and coordination__AA (src/nn/agent_systems/coordination/coordination__AA.md) for the rest. NN terms: NN_glossary.
 
 In the commands below, ACCOUNT is your Google Docs agent account by model family (claude, agy or codex), and NAME is your own named-agent handle (such as tools_manager), or ACCOUNT if you aren't a named agent.
 

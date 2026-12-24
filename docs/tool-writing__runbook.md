@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](./tools-list.md) · [NN\_glossary](./glossary.md) · [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md) · [naming\_rules](./naming-rules.md) · code\_review\_\_runbook
+Related: [tools\_\_list](./tools-list.md) · [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_hld](./python-tooling-and-pre-tool-hooks.md) · [naming\_rules](./naming-rules.md) · code\_review\_\_runbook
 
 ---
 
@@ -8,7 +8,7 @@ Scope: how to write an NN tool, a program that an agent, another program or a pe
 
 ## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools, CPC steps and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. In a CPC or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool and CPC in [NN\_glossary](./glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
+Write plain code unless a step needs judgment. A plain tool is code only. A meta-tool runs a sequence of steps (plain code, other tools, CPC steps and mini-agents) in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the caller must help with. In a CPC or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (see meta-tool and CPC in [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a tool; deciding whether a comment thread was really answered would be a meta-tool.
 
 ## 2. One Entry Point
 
@@ -34,7 +34,7 @@ Every entry point catches any Exception nothing else caught (Exception, not Base
 
 ## 4. Messages to Agents
 
-An error, a refusal or a warning is usually the agent's only account of what happened (a tool-message-to-agent in [NN\_glossary](./glossary.md)). Write it so that a mini-agent who never saw the code does the right thing next:
+An error, a refusal or a warning is usually the agent's only account of what happened (a tool-message-to-agent in [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md)). Write it so that a mini-agent who never saw the code does the right thing next:
 
 1. What happened: name the command, file, branch, PR or value involved.
 2. Why it matters: the rule, or the cause of the error, so the agent can handle a case the message did not foresee.
@@ -59,7 +59,7 @@ Every tool that changes anything outside itself (a doc, a repo, a file another p
 
 ## 6. Guards and Secrets
 
-Add a check, retry or fallback only when the 2-condition guard rule in [NN\_glossary](./glossary.md) says to: only when (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #paranoia. Never hide a missing or corrupt input behind a silent default.
+Add a check, retry or fallback only when the 2-condition guard rule in [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) says to: only when (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #paranoia. Never hide a missing or corrupt input behind a silent default.
 
 Never put a secret on a command line, in an argument list another process can see, in a shell or tmux environment shared with other programs, or in output or logs. Read a token from its file in the process that uses it. To hand it to a child process, put it in that child's own environment (for example GH\_TOKEN in the env argument of subprocess.run or os.execvpe), never in argv or a shared shell or tmux environment. Keep personal email addresses, local paths and private document IDs out of the repo.
 
