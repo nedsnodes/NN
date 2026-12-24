@@ -652,8 +652,10 @@ def apply_doc_changes(
     state, reasons = _outcome(results, written=changed and not dry_run)
     if failure:
         state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
+    latest = suggested if failure else edited
     return {
-        **suggested,
+        **{k: v for k, v in suggested.items() if k != "cold_read"},
+        **({"cold_read": latest["cold_read"]} if latest.get("cold_read") else {}),
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",
@@ -663,7 +665,6 @@ def apply_doc_changes(
         "changes": results,
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],
-        **({"cold_read": edited["cold_read"]} if edited.get("cold_read") else {}),
     }
 
 

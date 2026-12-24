@@ -23,10 +23,12 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _flatten_t
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 30
-SCRATCHPAD_ID = "1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8"
-# The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc.
+# Holds scratchpad_id. NN's repo is public, so no private doc's ID goes in the code.
+AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+# The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc:
+# documentation__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:dynamic|self[-_]readable)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once."
 
 
@@ -62,24 +64,32 @@ def count_words_changed(old: str, new: str) -> int:
     return total
 
 
+def _scratchpad_id() -> str | None:
+    try:
+        scratchpad_id: str | None = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8")).get("scratchpad_id")
+    except (OSError, ValueError, AttributeError):
+        return None  # a machine without NN's agents
+    return scratchpad_id
+
+
 def _is_exempt(raw: dict[str, Any]) -> bool:
-    if raw.get("documentId") == SCRATCHPAD_ID or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
+    if raw.get("documentId") == _scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     header = "".join(_build_char_index_map_with_links([el])[0] for el in header_lines(_tab_bodies(raw)[0]))
     return bool(_EXEMPT_TAG_RE.search(header))
 
 
 def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:
-    """Compare a documents.get result with the doc's record; return state, words_changed, read_at, line and reason.
+    """Compare a documents.get result with the doc's record; return output_state, words_changed, read_at, line and reasons.
 
-    state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
+    output_state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
     called only when the answer would be "changed" or "never"; None means it can't tell. line is the sentence to show an
     agent, or None.
     """
     records = records or RECORDS_FOLDER
 
     def answer(state: str, *, words: int | None = None, read_at: str | None = None, line: str | None = None, reason: str | None = None) -> dict[str, Any]:
-        return {"state": state, "words_changed": words, "read_at": read_at, "line": line, "reason": reason}
+        return {"output_state": state, "words_changed": words, "read_at": read_at, "line": line, "reasons": [reason] if reason else []}
 
     if _is_exempt(raw):
         return answer("exempt", reason="this kind of doc needs no cold read")

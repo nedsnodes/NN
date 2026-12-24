@@ -2077,11 +2077,10 @@ class GoogleDocsClient:
             return self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder_id_or_url))
 
         result = {
-            "output_state": "ok",
+            **check_cold_read(raw, in_nn_folder=in_nn_folder),
             "doc_id": doc_id,
             "title": raw.get("title"),
             "revision_id": raw.get("revisionId"),
-            **check_cold_read(raw, in_nn_folder=in_nn_folder),
         }
         return {**result, "text": cold_read_text(raw)} if with_text else result
 
@@ -2795,7 +2794,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
             )
         result = self.batch_update(doc_id, payload, map_revision_conflict=True)
-        return result.model_copy(update={"last_edit": stamp_info})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def accept_suggestions(
         self,
@@ -2862,7 +2861,7 @@ class GoogleDocsClient:
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
         result = self.batch_update(doc_id, payload, map_revision_conflict=True)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
         """Reject a pending suggestion via Google Docs API v1 ``rejectSuggestion``."""

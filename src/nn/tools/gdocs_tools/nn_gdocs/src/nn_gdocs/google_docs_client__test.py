@@ -3422,7 +3422,7 @@ def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(cold_rea
     from nn_gdocs.google_docs_client import add_threads_awaiting_agent
 
     doc = "DOC12345678901234567"
-    client = _recording_client({**_build_header_doc("Owner: a · #edit\n"), "documentId": doc}, [])
+    client = _recording_client({**_build_header_doc("Owner: a · #edit\n"), "documentId": doc, "suggestions": [_thread("suggest.a", "Agent Beta")]}, [])
     change = [{"op": "replace", "find": "alpha", "text": "beta"}]
     assert "cold_read" not in client.read_doc(doc) and "cold_read" not in apply_doc_changes(client, doc, change)
     assert client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO").cold_read is None
@@ -3439,6 +3439,7 @@ def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(cold_rea
         client.insert_after(doc, after="alpha", text="x", write_mode="AUTO"),
         client.append_text(doc, text="x", write_mode="AUTO"),
         client.link_text(doc, text="alpha", url="https://example.com"),
+        client.accept_suggestions(doc, suggestion_ids=["suggest.a"], is_agent=lambda _a: True),
     ):
         assert res.cold_read == read["cold_read"]
 
@@ -3455,5 +3456,5 @@ def test_cold_read_check_looks_up_the_docs_folder(cold_read_records: Path, folde
         return httpx.Response(200, json={"parents": ["FOLDER_NN_12345"] if str(request.url).split("?")[0].endswith(doc) else []})
 
     got = _make_mock_client(handler).cold_read_check(doc, folder_id_or_url=folder, with_text=True)
-    assert got["state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
+    assert got["output_state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
     assert got["text"].strip() == "Body line alpha"

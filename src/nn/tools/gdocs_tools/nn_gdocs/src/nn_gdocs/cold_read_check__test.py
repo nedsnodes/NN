@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from nn_gdocs import cold_read_check as crc
-from nn_gdocs.cold_read_check import SCRATCHPAD_ID, check_cold_read, cold_read_line, cold_read_text, count_words_changed
+from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text, count_words_changed
 
 HEADER = "Parent: NN__AA · Owner: a · #edit\n"
 Run = tuple[str, dict[str, Any]]
@@ -73,28 +73,28 @@ def test_states_and_line(tmp_path: Path) -> None:
     raw = _doc(HEADER, _words(100))
     inside = lambda: True
     never = check_cold_read(raw, in_nn_folder=inside, records=tmp_path)
-    assert never["state"] == "never" and never["line"].startswith("Never cold-read. When you've finished editing")
+    assert never["output_state"] == "never" and never["line"].startswith("Never cold-read. When you've finished editing")
 
     _record(tmp_path, _words(100))
     assert check_cold_read(raw, in_nn_folder=inside, records=tmp_path) == {
-        "state": "current",
+        "output_state": "current",
         "words_changed": 0,
         "read_at": "2026-12-24T12:00:00-08:00",
         "line": None,
-        "reason": None,
+        "reasons": [],
     }
     for changed, state in ((30, "current"), (31, "changed")):
         _record(tmp_path, _words(changed, "x") + " ".join(f"w{i}" for i in range(changed, 100)) + "\n")
         got = check_cold_read(raw, in_nn_folder=inside, records=tmp_path)
-        assert (got["state"], got["words_changed"], got["read_at"]) == (state, changed, "2026-12-24T12:00:00-08:00")
+        assert (got["output_state"], got["words_changed"], got["read_at"]) == (state, changed, "2026-12-24T12:00:00-08:00")
     assert got["line"].startswith("Changed since its last cold read.")
 
 
 def test_outside_the_folder_is_exempt_and_an_unknown_folder_is_unknown(tmp_path: Path) -> None:
     raw = _doc(HEADER, "Text\n")
-    assert check_cold_read(raw, in_nn_folder=lambda: False, records=tmp_path)["state"] == "exempt"
+    assert check_cold_read(raw, in_nn_folder=lambda: False, records=tmp_path)["output_state"] == "exempt"
     unknown = check_cold_read(raw, in_nn_folder=lambda: None, records=tmp_path)
-    assert unknown["state"] == "unknown" and unknown["line"] is None and "NN_GDOCS_DEFAULT_FOLDER" in unknown["reason"]
+    assert unknown["output_state"] == "unknown" and unknown["line"] is None and "NN_GDOCS_DEFAULT_FOLDER" in unknown["reasons"][0]
 
 
 @pytest.mark.parametrize(
@@ -105,35 +105,39 @@ def test_outside_the_folder_is_exempt_and_an_unknown_folder_is_unknown(tmp_path:
         ("x", "Owner: a · #dynamic\n", "DOC1"),
         ("x", "Owner: a · #self_readable\n", "DOC1"),
         ("x", "Owner: a · #self-readable\n", "DOC1"),
-        ("NN scratchpad", "Text\n", SCRATCHPAD_ID),
+        ("x", "Owner: a · Status: #placeholder\n", "DOC1"),
+        ("NN scratchpad", "Text\n", "PAD_ID"),
     ],
 )
-def test_exempt_docs(tmp_path: Path, title: str, header: str, doc_id: str) -> None:
+def test_exempt_docs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, title: str, header: str, doc_id: str) -> None:
+    config = tmp_path / "nn-agents.json"
+    config.write_text('{"scratchpad_id": "PAD_ID"}', encoding="utf-8")
+    monkeypatch.setattr(crc, "AGENTS_CONFIG", config)
     raw = _doc(header, "Text\n", title=title, doc_id=doc_id)
-    assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["state"] == "exempt"
+    assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == "exempt"
 
 
 @pytest.mark.parametrize("title", ["x__handoff", "x__prompt", "x__instructions", "candidate", "x__candidate__AA"])
 def test_docs_that_need_a_cold_read(tmp_path: Path, title: str) -> None:
     raw = _doc(HEADER, "The #dynamic tag in the text exempts nothing.\n", title=title)
-    assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["state"] == "never"
+    assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == "never"
 
 
 def test_no_records_folder_is_unknown_never_never(tmp_path: Path) -> None:
     got = check_cold_read(_doc(HEADER, "Text\n"), in_nn_folder=lambda: True, records=tmp_path / "missing")
-    assert got["state"] == "unknown" and got["line"] is None
+    assert got["output_state"] == "unknown" and got["line"] is None
 
 
 @pytest.mark.parametrize("content", ["not json", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
 def test_an_unusable_record_is_unknown(tmp_path: Path, content: str) -> None:
     (tmp_path / "DOC1.json").write_text(content, encoding="utf-8")
     got = check_cold_read(_doc(HEADER, "Text\n"), in_nn_folder=lambda: True, records=tmp_path)
-    assert got["state"] == "unknown" and "can't be used" in got["reason"]
+    assert got["output_state"] == "unknown" and "can't be used" in got["reasons"][0]
 
 
 def test_the_line_needs_an_nn_header_and_never_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(crc, "RECORDS_FOLDER", tmp_path)
     assert (cold_read_line(_doc(HEADER, "Text\n")) or "").startswith("Never cold-read.")
     assert cold_read_line(_doc("Text\n")) is None
-    assert cold_read_line({"tabs": [{}]}) is None
+    assert cold_read_line({"documentId": "D", "tabs": [{}]}) is None
     assert "couldn't check the doc's cold read" in capsys.readouterr().err

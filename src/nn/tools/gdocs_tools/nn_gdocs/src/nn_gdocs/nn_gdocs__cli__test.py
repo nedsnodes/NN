@@ -1033,3 +1033,21 @@ def test_accept_suggestion_refusal_exits_1_with_refused_json(tmp_path: Path, mon
     assert json.loads(captured.out) == {"output_state": "refused", "reasons": ["Refusing: suggest.human was made by Human Reviewer, not an agent account."]}
     assert captured.err.startswith("nn-gdocs: Refusing")
     assert mcp_server._agent_facing(mcp_server.gdocs_accept_suggestion)("DOC_1", ["suggest.human"])["output_state"] == "refused"
+
+
+@pytest.mark.parametrize(("state", "code"), [("current", 0), ("exempt", 0), ("changed", 1), ("never", 1), ("unknown", 2)])
+def test_cold_read_check_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, code: int) -> None:
+    class _Client:
+        def __init__(self, **_kw: Any) -> None: ...
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_exc: object) -> None: ...
+        def cold_read_check(self, doc: str, *, folder_id_or_url: str | None, with_text: bool) -> dict[str, Any]:
+            assert (doc, folder_id_or_url, with_text) == ("DOC_1", "FOLDER_1", True)
+            return {"output_state": state, "reasons": []}
+
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FOLDER_1")
+    monkeypatch.setattr(cli, "GoogleDocsClient", _Client)
+    assert cli.run_nn_gdocs_cli(["cold-read-check", "DOC_1", "--with-text"]) == code
+    assert json.loads(capsys.readouterr().out)["output_state"] == state
