@@ -184,7 +184,9 @@ def test_a_running_agent_that_never_joins_remote_control_is_said_to_be_off_it(ma
     machine.start_session("agent_a", bridgeSessionId=None)
     reason = machine.wake(over_remote_control=True)
     assert "agent_a is running on ned-box but isn't on Remote Control" in reason
-    assert f"Run on ned-box: {check_named_agents_remote_control.COMMAND}. " in reason
+    assert f"Run on ned-box: {check_named_agents_remote_control.COMMAND}\n" in reason
+    assert "under not_connected, do what its reasons say" in reason and "under connected, send again once." in reason
+    assert "If the check fails, or that send is refused too, tell agent_systems_manager." in reason
     assert machine.now >= 1000 + hook.WAKE_DEADLINE_S
 
 

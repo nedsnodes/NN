@@ -193,8 +193,10 @@ def wake_named_agent(
     if session and not session.get("bridgeSessionId"):
         return WakeResult(
             refusal=f"{name} is running on ned-box but isn't on Remote Control, which is how a message from the Mac reaches it. "
-            f"Run on ned-box: {CHECK_REMOTE_CONTROL_COMMAND}. If it lists {name} under not_connected, do what its reasons say: "
-            f"agents on ned-box can still message {name}. If it doesn't, send again."
+            f"Run on ned-box: {CHECK_REMOTE_CONTROL_COMMAND}\n"
+            f"If it lists {name} under not_connected, do what its reasons say: agents on ned-box can still message {name}.\n"
+            f"If it lists {name} under connected, send again once.\n"
+            "If the check fails, or that send is refused too, tell agent_systems_manager."
         )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
