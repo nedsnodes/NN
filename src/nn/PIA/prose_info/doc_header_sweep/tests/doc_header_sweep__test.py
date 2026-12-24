@@ -362,6 +362,8 @@ def test_unknown_field_is_a_usage_error(drive):
         ("Parent: x · #edit\nOwner: y\n\nBody\n\nOwner: quoted\n", "Body\nOwner: quoted"),
         ("# Title\n\nParent: x\n\nBody\n", "# Title\nBody"),
         ("Body only\n", "Body only"),
+        ("x\n" * 8 + "Parent: x\nBody\n", "x\n" * 8 + "Body"),
+        ("x\n" * 9 + "Parent: x\n", "x\n" * 9 + "Parent: x"),
     ],
 )
 def test_text_below_the_header(markdown, text):

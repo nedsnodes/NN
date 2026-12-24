@@ -340,6 +340,19 @@ def test_resolve_nn_gdocs_bin_and_subprocess_runner_error_paths(monkeypatch: pyt
     with pytest.raises(DocsExportError, match="exited 2"):
         runner(["read", "DOC_1"])
 
+    # A refusal says why only at the end of its JSON, far past the 400 characters an error keeps
+    refusal = json.dumps({"output_state": "refused", "mode_reason": "x" * 500, "reasons": ["change 0: overlaps_pending_suggestion", "Nothing was written."]})
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=1, stdout=refusal, stderr=""))
+    with pytest.raises(DocsExportError, match="exited 1 .*: change 0: overlaps_pending_suggestion; Nothing was written."):
+        runner(["change-list-apply", "DOC_1"])
+
+    # Output that isn't such JSON is passed on as it is
+    for output in ("plain words", "[1]", '{"reasons": null}'):
+        monkeypatch.setattr(mod.subprocess, "run", lambda *_a, _out=output, **_kw: subprocess.CompletedProcess(args=[], returncode=1, stdout=_out, stderr=""))
+        with pytest.raises(DocsExportError) as raised:
+            runner(["read", "DOC_1"])
+        assert str(raised.value).endswith(output)
+
     # Invalid JSON -> DocsExportError
     monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout="{bad", stderr=""))
     with pytest.raises(DocsExportError, match="invalid JSON"):

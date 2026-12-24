@@ -204,7 +204,7 @@ def split_doc_header(markdown: str) -> tuple[str, str]:
     for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
         if line.strip() == "---":
             return "\n".join(lines[:index]), "\n".join(lines[index + 1 :])
-    start = next((index for index, line in enumerate(lines[:_MAX_LINES_BEFORE_RULE]) if HEADER_LINE_RE.match(line)), None)
+    start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]) if HEADER_LINE_RE.match(line)), None)
     if start is None:
         return "", "\n".join(lines)
     end = next((index for index in range(start, len(lines)) if not HEADER_LINE_RE.match(lines[index])), len(lines))

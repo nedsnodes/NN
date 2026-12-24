@@ -4,6 +4,8 @@
   - last_edit: when the text below the header differs from the last run's, the date moves forward to the day Drive says the doc
     was last modified. It catches what nn-gdocs can't see: the user's own edits, and suggestions the user accepts. Header edits,
     comments and pending suggestions don't count. The date never moves back, and a header with no such tag is left alone.
+    Drive gives only the last modified time, so the date can be late when a header edit or comment follows the text edit on a
+    later day before the date is written, and a day early when Drive lists an edit made just before the run only after it.
 
 The state file keeps, per doc, Drive's modified time, a hash of the accepted text below the header, and the Owner. So a run reads
 only the docs modified since the last one, and a doc seen for the first time is only recorded. A doc whose date could not be
@@ -20,7 +22,9 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +46,7 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     read_doc_tree,
     split_doc_header,
 )
+from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
 
 WRITABLE_FIELDS = ("owner", "last_edit")
 # A mistake in this tool must not reach every doc in one run. The docs left over wait for the next run.
@@ -108,24 +113,31 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
     return DocPlan(doc, record, changes)
 
 
-def write_header_changes(run: GdocsRunner, plan: DocPlan, *, dry_run: bool) -> str:
-    """Write one doc's changes. Returns "" when they landed (or would), else why they didn't."""
+@contextmanager
+def write_change_list(plan: DocPlan) -> Iterator[list[str]]:
+    """The nn-gdocs command that makes this doc's changes, whose change list lives in a temporary file."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "changes.json"
         # The header comes before any text that repeats its words, so the first match is the header's.
         changes = [{"op": "replace", "find": change.find, "text": change.text, "occurrence": 1} for change in plan.changes]
         path.write_text(json.dumps(changes), encoding="utf-8")
-        command = ["change-list-apply", plan.doc.doc_id, "--changes", str(path)]
+        yield ["change-list-apply", plan.doc.doc_id, "--changes", str(path)]
+
+
+def find_refusal(run: GdocsRunner, command: list[str]) -> str:
+    """Why these changes can't be made as direct header edits, or "" when they can. Writes nothing."""
+    try:
         planned = run([*command, "--dry-run"])
-        if planned["write_mode"] != "EDIT":
-            return "nn-gdocs would only suggest it: a pending suggestion touches that part of the header, or nn-gdocs doesn't recognise the header"
-        if not all(HEADER_LINE_RE.match(change["paragraph"]) for change in planned["changes"]):
-            return "the words to replace were first found outside a header line"
-        if dry_run:
-            return ""
-        done = run(command)
-        if done["write_mode"] != "EDIT" or done["output_state"] != "applied":
-            return f"nn-gdocs reported {done['output_state']}, write_mode {done['write_mode']}: {'; '.join([*done['reasons'], *done['warnings']])}"
+    except DocsExportError as error:
+        if not str(error).startswith("nn-gdocs exited 1 "):  # its code for a change it refuses
+            raise
+        return " ".join(str(error).split())
+    if planned["write_mode"] != "EDIT":
+        return "nn-gdocs would only suggest it: a pending suggestion touches that part of the header, or nn-gdocs doesn't recognise the header"
+    if not all(HEADER_LINE_RE.match(change["paragraph"]) for change in planned["changes"]):
+        return "the words to replace were first found outside a header line"
+    if planned["last_edit"] and planned["last_edit"]["action"] == "would_stamp":
+        return "nn-gdocs doesn't recognise the header, so it would count this as a text edit and set the date to today"
     return ""
 
 
@@ -147,16 +159,28 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
     plans = [plan for plan in planned if isinstance(plan, DocPlan)]
 
     records = {doc_id: record for doc_id, record in old_records.items() if doc_id in tree.docs}
-    written, refused, left_over = [], [], []
+    written, refused, left_over, attempts = [], [], [], 0
     for plan in plans:
-        landed = True
+        landed = not plan.changes
         if plan.changes:
             row = {"doc": plan.doc.name, "doc_id": plan.doc.doc_id, "changes": [f"{change.find} -> {change.text}" for change in plan.changes]}
-            if len(written) == MAX_DOCS_WRITTEN:
-                left_over.append(row)
-                landed = False
-            else:
-                landed = _write_one(run, plan, row, written, refused, errors, dry_run=dry_run)
+            try:
+                with write_change_list(plan) as command:
+                    if attempts == MAX_DOCS_WRITTEN:
+                        left_over.append(row)
+                    elif why := find_refusal(run, command):
+                        refused.append({**row, "why": why})
+                    else:
+                        attempts += 1
+                        if not dry_run:
+                            run(command)
+                        written.append(row)
+                        landed = True
+            except Exception as error:  # noqa: BLE001 - one doc's failed write must not stop the others; it is listed and the run exits 2
+                errors.append(
+                    f"Not confirmed as written: {plan.doc.name} ({plan.doc.doc_id}): {' '.join(str(error).split())}. "
+                    "The next run reads the header again and writes only what is still wrong."
+                )
         if landed or not any(change.field == "last_edit" for change in plan.changes):
             # Drive's list shows a write's new modified time only later, so until then this record must already hold the new Owner.
             new_owners = [change.text for change in plan.changes if landed and change.field == "owner"]
@@ -176,27 +200,6 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "left_over": left_over,
         "reasons": errors,
     }
-
-
-def _write_one(
-    run: GdocsRunner, plan: DocPlan, row: dict[str, Any], written: list[dict[str, Any]], refused: list[dict[str, Any]], errors: list[str], *, dry_run: bool
-) -> bool:
-    try:
-        why = write_header_changes(run, plan, dry_run=dry_run)
-    except Exception as error:  # noqa: BLE001 - one doc's failed write must not stop the others; it is listed and the run exits 2
-        if str(error).startswith("nn-gdocs exited 1 "):  # its code for a change it refused
-            refused.append({**row, "why": " ".join(str(error).split())})
-            return False
-        errors.append(
-            f"Not confirmed as written: {plan.doc.name} ({plan.doc.doc_id}): {' '.join(str(error).split())}. "
-            "The next run reads the header again and writes only what is still wrong."
-        )
-        return False
-    if why:
-        refused.append({**row, "why": why})
-        return False
-    written.append(row)
-    return True
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ class FakeDrive:
         self.write_modes: dict[str, str] = {}
         self.paragraphs: dict[str, str] = {}
         self.failures: dict[tuple[str, str], str] = {}  # (command, doc) -> error
-        self.done_state = "applied"
+        self.date_action = "skipped_header_only"
         self.list_lags = False  # Drive's list shows a write's modified time only minutes later
         self.calls: list[tuple[str, str]] = []
 
@@ -58,8 +58,9 @@ class FakeDrive:
             results.append({"paragraph": self.paragraphs.get(name, self.texts[name].splitlines()[0])})
         return {
             "write_mode": self.write_modes.get(name, "EDIT"),
-            "output_state": "applied" if dry else self.done_state,
+            "output_state": "applied",
             "changes": results,
+            "last_edit": {"action": self.date_action},
             "reasons": [],
             "warnings": [],
         }
@@ -178,7 +179,7 @@ def test_dry_run_writes_neither_docs_nor_state(drive, apply):
     assert drive.count("change-list-apply") == 0 and not apply.state.exists()
 
 
-@pytest.mark.parametrize("cause", ["mode", "paragraph", "exit 1"])
+@pytest.mark.parametrize("cause", ["mode", "paragraph", "stamp", "exit 1"])
 def test_refused_write_is_listed_and_tried_again(drive, apply, cause):
     apply(*BOTH)
     drive.edit("a__HLD", page(text="New."))
@@ -186,6 +187,8 @@ def test_refused_write_is_listed_and_tried_again(drive, apply, cause):
         drive.write_modes["a__HLD"] = "SUGGEST"
     elif cause == "paragraph":
         drive.paragraphs["a__HLD"] = "A quoted #last-edit: 2026-12-20"
+    elif cause == "stamp":
+        drive.date_action = "would_stamp"
     else:
         drive.failures["dry-run", "a__HLD"] = "nn-gdocs exited 1 for x: not_found"
     code, output = apply(*BOTH)
@@ -193,14 +196,18 @@ def test_refused_write_is_listed_and_tried_again(drive, apply, cause):
     assert output["refused"][0]["doc"] == "a__HLD" and output["refused"][0]["why"] and drive.count("change-list-apply") == 0
     for changed in (drive.write_modes, drive.paragraphs, drive.failures):
         changed.clear()
+    drive.date_action = "skipped_header_only"
     assert apply(*BOTH)[1]["changed"] is True and drive.texts["a__HLD"] == page(date="2026-12-24", text="New.")
 
 
-def test_unconfirmed_write_is_refused(drive, apply):
-    drive.edit("a__HLD", page("tools-manager"))
-    drive.done_state = "partly_applied"
+def test_unconfirmed_write_is_an_error_and_counts_toward_the_limit(drive, apply, monkeypatch):
+    monkeypatch.setattr(doc_header_write, "MAX_DOCS_WRITTEN", 1)
+    for name in ("a__HLD", "tools__AA"):
+        drive.edit(name, page("tools-manager"))
+    drive.failures["change-list-apply", "a__HLD"] = "nn-gdocs exited 1 for x: unverified"  # it may have landed
     code, output = apply(*BOTH)
-    assert code == 1 and "partly_applied" in output["refused"][0]["why"]
+    assert (code, output["refused"], [row["doc"] for row in output["left_over"]]) == (2, [], ["tools__AA"])
+    assert "Not confirmed as written: a__HLD" in output["reasons"][0]
 
 
 @pytest.mark.parametrize("command", ["export", "change-list-apply"])
