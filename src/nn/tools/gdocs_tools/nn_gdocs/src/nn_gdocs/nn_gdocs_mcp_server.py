@@ -215,7 +215,7 @@ def gdocs_create(
     folder_id_or_url: str | None = None,
     pageless: bool = True,
 ) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder (Pageless + wide tables by default)."""
+    """Create a new Google Doc in the shared folder (Pageless + tables fitted to the fewest lines by default)."""
     with _client() as client:
         return client.create_doc(
             title,
@@ -602,8 +602,9 @@ def gdocs_format_tables(
 ) -> dict[str, Any]:
     """Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.
 
-    No table is wider than ``max_width_pt`` (468 PT by default, or printable page width when
-    ``pageless=False``), and one that needs less stays narrower. Tables with the same header row
+    No table is wider than ``max_width_pt``, and one that needs less stays narrower. The default is 468 PT, or up
+    to 648 PT for a table that would otherwise split words; on a paged doc with ``pageless=False`` it is the
+    printable page width. Tables with the same header row
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
     pin the revision before applying.

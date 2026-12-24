@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths, measure_cell
+from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths, fit_column_widths_with_fewest_splits, measure_cell
 
 ARIAL_11 = {"weightedFontFamily": {"fontFamily": "Arial"}, "fontSize": {"magnitude": 11, "unit": "PT"}}
 
@@ -128,6 +128,34 @@ def test_a_column_keeps_its_names_whole_when_that_takes_width_from_several_colum
     assert sum(widths) <= 468
     assert sum(cell.count_lines(width - 2)[1] for row in rows for cell, width in zip(row, widths, strict=True)) == 2
     assert _height(rows, widths) == 13
+
+
+def _fit_wide(rows: list[list[CellText]]) -> list[float]:
+    return fit_column_widths_with_fewest_splits(rows, len(rows[0]), max_total_pt=468, wide_max_total_pt=648, min_col_pt=40)
+
+
+def _breaks(rows: list[list[CellText]], widths: list[float]) -> int:
+    return sum(cell.count_lines(width - 2)[1] for row in rows for cell, width in zip(row, widths, strict=True))
+
+
+def test_a_table_that_splits_no_word_never_passes_the_usual_maximum() -> None:
+    rows = _rows(["Key", "Notes"], ["mode", "Several words of explanation that go on for a while. " * 20])
+    assert _fit_wide(rows) == _fit(rows, 468.0)
+
+
+def test_a_table_that_would_split_words_gets_only_the_width_that_keeps_them_whole() -> None:
+    rows = _rows(["Name", "State", "Owner"], ["a" * 30, "b" * 30, "c" * 30])
+    assert _breaks(rows, _fit(rows, 468.0)) > 0
+    widths = _fit_wide(rows)
+    assert _breaks(rows, widths) == 0
+    assert 468 < sum(widths) < 620
+
+
+def test_a_word_too_long_for_the_wide_maximum_does_not_widen_a_table_for_nothing() -> None:
+    rows = _rows(["Name", "State", "Notes"], ["a" * 36, "a" * 36, "b" * 300])
+    widths = _fit_wide(rows)
+    assert sum(widths) <= 648
+    assert _breaks(rows, widths) <= _breaks(rows, _fit(rows, 648.0))
 
 
 def test_the_minimum_column_width_wins_over_the_maximum_total() -> None:

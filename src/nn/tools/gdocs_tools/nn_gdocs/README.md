@@ -65,7 +65,7 @@ Then restart each agent's nn-gdocs MCP server (or the agent session) and confirm
 
 ### Headless Linux Server Setup (No Browser Needed)
 OAuth token JSON files are OS-independent. On a headless Linux server:
-1. Create a local Linux virtualenv using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
+1. From `~/NN/src/nn/tools/gdocs_tools/nn_gdocs` (in `~/NN` itself, `uv sync` would install `nn` in place of `nn-gdocs`), create a local Linux virtualenv using `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/nn-gdocs-venv" uv sync`.
 2. Either:
    - **One-time copy from desktop:** Copy `~/.config/nn-gdocs/` to the server and enforce `chmod 700 ~/.config/nn-gdocs ~/.config/nn-gdocs/tokens` and `chmod 600 ~/.config/nn-gdocs/client_secret.json ~/.config/nn-gdocs/tokens/*.json`.
    - **Shared config store:** Place `client_secret.json` and `tokens/` in a private, non-git directory (`0700` dirs / `0600` files) accessible to both machines, and set `NN_GDOCS_CONFIG_DIR` in your shell **and** in each agent's MCP `env` block below. Token refreshes write atomically with per-account locking.
@@ -193,7 +193,7 @@ nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 # Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode):
 nn-gdocs -a agy create --title "My Doc" --from-md draft.md
 
-# Resize all tables in the first tab (or --tab TAB) to the column widths that need the fewest lines, at most 468 PT in all (US Letter less 1-inch margins) (skips unchanged widths):
+# Resize all tables in the first tab (or --tab TAB) to the column widths that need the fewest lines, at most 468 PT in all (US Letter less 1-inch margins), or up to 648 PT (the same paper sideways) for a table that would otherwise split words (skips unchanged widths):
 nn-gdocs -a agy format-tables <DOC_ID> --dry-run
 nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 

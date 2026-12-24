@@ -1695,6 +1695,26 @@ def test_plan_table_widths_nested_table_multiline_bullets_cjk_and_paged() -> Non
     assert all(sum(table["widths_pt"]) <= 468.0 for table in paged["tables"])
 
 
+def test_only_the_pageless_default_widens_tables_that_would_split_words() -> None:
+    names = ["a" * 36, "b" * 36, "word " * 100]
+    tables = [
+        _make_table_element(10, [["Name", "State", "Notes"], names]),
+        _make_table_element(900, [["Name", "State", "Notes"], ["x", "y", "z"]]),
+        _make_table_element(1900, [["Key", "Notes"], ["warn", "word " * 200]]),
+    ]
+    raw_doc = {"tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": {"body": {"content": tables}}}]}
+
+    def totals(**kwargs: Any) -> list[float]:
+        return [sum(table["widths_pt"]) for table in plan_table_column_widths(raw_doc, **kwargs)["tables"]]
+
+    wide, same_header, prose = totals()
+    assert 468.0 < wide <= 648.0
+    assert same_header == wide
+    assert prose <= 468.0
+    assert max(totals(max_width_pt=468.0)) <= 468.0
+    assert max(totals(pageless=False)) <= 468.0
+
+
 def test_no_pageless_on_a_pageless_doc_keeps_the_pageless_maximum() -> None:
     raw_doc = {
         "documentId": "DOC_PAGELESS",

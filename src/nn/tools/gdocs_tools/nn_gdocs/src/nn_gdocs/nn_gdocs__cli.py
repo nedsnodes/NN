@@ -38,6 +38,7 @@ from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
+    WIDE_MAX_TABLE_WIDTH_PT,
     GoogleDocsClient,
     add_threads_awaiting_agent,
     agent_account_matcher,
@@ -448,8 +449,8 @@ def build_parser() -> argparse.ArgumentParser:
     twc.add_argument(
         "--max-width",
         type=float,
-        default=DEFAULT_MAX_TABLE_WIDTH_PT,
-        help=f"Widest allowed table in points (default: {DEFAULT_MAX_TABLE_WIDTH_PT:g}, format-tables' Pageless width).",
+        default=WIDE_MAX_TABLE_WIDTH_PT,
+        help=f"Widest allowed table in points (default: {WIDE_MAX_TABLE_WIDTH_PT:g}, the most format-tables gives a Pageless table).",
     )
 
     # read
@@ -721,7 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
     cr.add_argument(
         "--no-pageless",
         action="store_true",
-        help="Keep default Google Docs Pages mode instead of enabling Pageless + wide tables.",
+        help="Keep default Google Docs Pages mode instead of enabling Pageless + tables fitted to the fewest lines.",
     )
 
     # suggest-replace / edit-replace
@@ -898,7 +899,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-width",
         type=float,
         default=None,
-        help=f"Widest allowed table in points; a table that needs less stays narrower (default: {DEFAULT_MAX_TABLE_WIDTH_PT:g} for Pageless, or page width minus margins with --no-pageless).",
+        help=f"Widest allowed table in points; a table that needs less stays narrower (default: {DEFAULT_MAX_TABLE_WIDTH_PT:g} for Pageless, or up to {WIDE_MAX_TABLE_WIDTH_PT:g} for a table that would otherwise split words; page width minus margins with --no-pageless).",
     )
     ft.add_argument(
         "--min-col",
