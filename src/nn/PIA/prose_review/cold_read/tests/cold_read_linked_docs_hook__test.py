@@ -16,10 +16,10 @@ STATE = Path(".local/state/nn-agents/cold_read_linked_docs_hook")
 READ_AT = "2026-12-24T19:00:00+00:00"
 
 
-def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
+def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1", had_findings: bool = True) -> None:
     folder = home / ".local/state/nn-agents/cold_reads"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x"}))
+    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x", "had_findings": had_findings}))
 
 
 class Gdocs:
@@ -107,7 +107,14 @@ def test_the_snapshot_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path
     save_snapshot(tmp_path)
     gdocs = Gdocs(DOC1=CHANGED)
     assert stop(tmp_path, gdocs, "Fixed.", active=active) is None
-    assert saved_snapshot(tmp_path) == {"doc_id": "DOC1", "read_at": READ_AT, "session_id": "s1", "text": "Text after the fixes.", "fixes_included": True}
+    assert saved_snapshot(tmp_path) == {
+        "doc_id": "DOC1",
+        "read_at": READ_AT,
+        "session_id": "s1",
+        "text": "Text after the fixes.",
+        "had_findings": True,
+        "fixes_included": True,
+    }
     assert stop(tmp_path, gdocs, "Something else.") is None
     assert gdocs.asked == ["DOC1 --with_text"]
     assert [f.name for f in (tmp_path / ".local/state/nn-agents/cold_reads").iterdir()] == ["DOC1.json"]
@@ -118,6 +125,27 @@ def test_the_snapshot_moves_on_before_the_linked_doc_is_compared(tmp_path):
     gdocs = Gdocs(DOC1=CHANGED)
     stop(tmp_path, gdocs)
     assert gdocs.asked == ["DOC1 --with_text", "DOC1"]
+
+
+def test_a_stop_before_the_fixes_leaves_room_for_them(tmp_path):
+    save_snapshot(tmp_path)
+    unchanged = Gdocs(DOC1={"output_state": "current", "words_changed": 0, "read_at": READ_AT, "text": "x"})
+    assert stop(tmp_path, unchanged, "Waiting for codex to read it.") is None
+    assert "fixes_included" not in saved_snapshot(tmp_path)
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.") is None
+    assert saved_snapshot(tmp_path)["text"] == "Text after the fixes."
+
+
+def test_a_read_with_no_findings_leaves_no_room_for_fixes(tmp_path):
+    save_snapshot(tmp_path, had_findings=False)
+    stop(tmp_path, Gdocs(DOC1={"output_state": "current", "words_changed": 0, "read_at": READ_AT, "text": "x"}), "It read clean.")
+    assert saved_snapshot(tmp_path)["fixes_included"] is True
+
+
+def test_an_updated_snapshot_stays_private(tmp_path):
+    save_snapshot(tmp_path)
+    stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.")
+    assert (tmp_path / ".local/state/nn-agents/cold_reads/DOC1.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_another_sessions_changes_never_move_the_snapshot_on(tmp_path):

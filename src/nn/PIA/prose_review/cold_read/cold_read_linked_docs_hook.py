@@ -17,8 +17,9 @@ It blocks a reply once: while Claude Code is continuing because of a Stop hook (
 through. If the agent said the doc isn't ready, the next reply that links it is checked again.
 
 One cold read covers the fixes made from it. Each snapshot in ~/.local/state/nn-agents/cold_reads/ names the session that
-ran the read. At that session's next stop the hook replaces the snapshot's text with the doc's text as it is then, and
-sets fixes_included. From then on check_cold_read counts only the changes made after the fixes, for every agent.
+ran the read. When that session stops after changing the doc, or after a read with no findings, the hook replaces the
+snapshot's text with the doc's text as it is then, and sets fixes_included. From then on check_cold_read counts only the
+changes made after the fixes, for every agent. A read run outside a named agent's Claude session has no fixes included.
 
 It is stdlib only and runs by path, so each worktree's settings and code match. It fails open: any error, or a doc
 nn-gdocs can't check, is logged in ~/.local/state/nn-agents/cold_read_linked_docs_hook/errors.log and the reply goes
@@ -30,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -84,9 +86,12 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
         result = check(snapshot["doc_id"], ("--with_text",))
         if result["output_state"] not in ("current", "changed") or not isinstance(result.get("text"), str):
             continue  # check has logged why; the next stop tries again
-        new_file = snapshot_file.with_name(f".{snapshot_file.name}.{os.getpid()}")
-        new_file.write_text(json.dumps({**snapshot, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(new_file, snapshot_file)
+        if snapshot["had_findings"] and result["text"] == snapshot["text"]:
+            continue  # the fixes are still to come, for example while another company's model reads the doc
+        # A temporary file is private (0600), as the tool made the snapshot.
+        with tempfile.NamedTemporaryFile("w", dir=snapshots_folder, prefix=f".{snapshot_file.name}.", delete=False, encoding="utf-8") as new_file:
+            new_file.write(json.dumps({**snapshot, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
+        os.replace(new_file.name, snapshot_file)
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:

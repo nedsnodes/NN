@@ -494,6 +494,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "readers": readers,
             "model": setup.model,
             "context": base["context"],
+            "had_findings": bool(changes or unplaced),
         }
         try:
             _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
