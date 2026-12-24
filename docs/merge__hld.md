@@ -200,7 +200,7 @@ Agents keep passwordless sudo, so even the separate user guards against accident
 
 \| Gate script \| None; CI runs ruff check and pytest \| Read-only script (format check, lint, tests) run locally and called by CI \| merge-manager \|
 
-\| CI calls the gate script \| ci.yml runs ruff check and pytest; adding the docs export gate (docs\_export --verify-gate) waits on a push with workflow scope, which no agent token has. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script; nn-gdocs gets the same workflow \| The user \|
+\| CI calls the gate script \| ci.yml runs ruff check, NN's pytest, nn\_gdocs's own pytest (in src/nn/tools/gdocs\_tools/nn\_gdocs, with that project's environment; added by NN PR 223) and the docs export gate (nn.PIA.prose\_info.docs\_export --verify-gate). An agent changes ci.yml only through pull\_request\_workflow\_push. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script; nn-gdocs gets the same workflow \| The user \|
 
 \| Rulesets on main \| Two, on NN and nn-gdocs: nn-main-merge-restriction (nn-merge is its bypass actor) and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
 

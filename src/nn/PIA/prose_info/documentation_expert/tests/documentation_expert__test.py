@@ -15,11 +15,13 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     fingerprint_expert,
     has_compact_boundary,
     hold_refresh_lock,
+    list_corpus_files,
     price_new_model_calls,
     read_state,
     verify_citation,
 )
 
+MANIFEST = DOCUMENTATION_EXPERT_CONFIG.corpus_manifest
 RUNBOOK = "# NN Tool Writing\n\nOwner: tools_manager\n\n## 3. Output and Exit Codes\n\nNo tool uses a code above 2.\n"
 GLOSSARY = "# NN Glossary\n\n## Terms\n\nA \\_\\_hld is a design page.\n"
 
@@ -29,6 +31,7 @@ def git(repo: Path, *arguments: str) -> str:
 
 
 def commit_corpus(repo: Path, files: dict[str, str | None], message: str) -> str:
+    """Commit files (None deletes one) and the manifest, which lists every .md file outside src/ except the root's."""
     for path, text in files.items():
         if text is None:
             git(repo, "rm", "-q", path)
@@ -36,6 +39,11 @@ def commit_corpus(repo: Path, files: dict[str, str | None], message: str) -> str
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text)
         git(repo, "add", path)
+    if MANIFEST not in files:
+        docs = [path for path in git(repo, "ls-files", "*.md").splitlines() if "/" in path and not path.startswith("src/")]
+        (repo / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
+        (repo / MANIFEST).write_text(json.dumps({"files": {path: {} for path in docs}}))
+        git(repo, "add", MANIFEST)
     git(repo, "commit", "-qm", message)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     return git(repo, "rev-parse", "HEAD").strip()
@@ -55,9 +63,8 @@ def paths(tmp_path):
             "README.md": "# NN\n",
             "docs/tool-writing__runbook.md": RUNBOOK,
             "docs/glossary.md": GLOSSARY,
-            "docs/export-manifest.json": "{}",
-            "docs/sub/nested.md": "# nested\n",
             "src/code.py": "x = 1\n",
+            "src/unlisted.md": "# unlisted\n",
         },
         "first",
     )
@@ -140,12 +147,17 @@ def last_json(capsys) -> dict:
 # --- shared ---
 
 
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [("AGENTS.md", True), ("docs/glossary.md", True), ("docs/export-manifest.json", False), ("docs/sub/nested.md", False), ("src/AGENTS.md", False)],
-)
-def test_is_corpus_file(path, expected):
-    assert DOCUMENTATION_EXPERT_CONFIG.is_corpus_file(path) is expected
+def test_list_corpus_files_reads_the_manifest_at_the_commit(paths):
+    commit = commit_corpus(paths.repo, {"docs/sub/nested.md": "# nested\n"}, "nested")
+    names = ["AGENTS.md", "README.md", "docs/glossary.md", "docs/sub/nested.md", "docs/tool-writing__runbook.md"]
+    assert list_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, commit, subprocess.run) == names
+
+
+@pytest.mark.parametrize("manifest", ["{not json", "[]", "{}", '{"files": null}'])
+def test_refresh_reports_a_broken_manifest(paths, capsys, manifest):
+    commit_corpus(paths.repo, {MANIFEST: manifest}, "broken")
+    assert refresh(paths, FakeClaude(paths)) == 2
+    assert "isn't a docs export manifest" in last_json(capsys)["reasons"][0]
 
 
 def test_verify_citation(tmp_path):
@@ -212,7 +224,7 @@ def test_refresh_builds_the_first_warm_session(paths, capsys):
         "docs/tool-writing__runbook.md",
     ]
     prompt = run.prompts[0]
-    assert "===== FILE: docs/tool-writing__runbook.md =====" in prompt and "export-manifest" not in prompt and "nested" not in prompt
+    assert "===== FILE: docs/tool-writing__runbook.md =====" in prompt and "docs_export_manifest" not in prompt and "unlisted" not in prompt
     assert run.calls[0][run.calls[0].index("--tools") + 1] == "" and "--json-schema" in run.calls[0]
     assert output["cost_usd"] == pytest.approx(0.8001, abs=1e-3)
 
@@ -229,7 +241,7 @@ def test_refresh_feeds_changed_and_deleted_files_to_a_fork(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
     new_runbook = RUNBOOK.replace("above 2", "above 2, ever")
-    target = commit_corpus(paths.repo, {"docs/tool-writing__runbook.md": new_runbook, "docs/glossary.md": None, "docs/export-manifest.json": "[]"}, "second")
+    target = commit_corpus(paths.repo, {"docs/tool-writing__runbook.md": new_runbook, "docs/glossary.md": None}, "second")
     capsys.readouterr()
     assert refresh(paths, run) == 0
     output = last_json(capsys)
@@ -243,18 +255,28 @@ def test_refresh_feeds_changed_and_deleted_files_to_a_fork(paths, capsys):
     assert output["cost_usd"] == pytest.approx(0.021, abs=1e-3)
 
 
-def test_refresh_only_moves_the_commit_when_just_an_excluded_file_changed(paths, capsys):
+def test_refresh_only_moves_the_commit_when_just_the_manifest_changed(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
     first = read_state(paths)["corpus_commit"]
-    commit_corpus(paths.repo, {"docs/export-manifest.json": "[2]"}, "only the manifest")
+    commit_corpus(paths.repo, {"src/code.py": "x = 2\n"}, "outside the corpus")
     capsys.readouterr()
     assert refresh(paths, run) == 0
     assert last_json(capsys)["output_state"] == "current" and read_state(paths)["corpus_commit"] == first
-    # git's pathspec * crosses folders, so this commit counts as touching docs/*.md, but no corpus file changed
-    target = commit_corpus(paths.repo, {"docs/sub/nested.md": "# nested 2\n"}, "nested")
+    listed = json.loads((paths.repo / MANIFEST).read_text())
+    target = commit_corpus(paths.repo, {MANIFEST: json.dumps({**listed, "version": 2})}, "only the manifest")
     assert refresh(paths, run) == 0
     assert last_json(capsys)["changed_files"] == [] and read_state(paths)["corpus_commit"] == target and len(run.calls) == 1
+
+
+def test_refresh_follows_a_moved_doc(paths, capsys):
+    run = FakeClaude(paths)
+    refresh(paths, run)
+    commit_corpus(paths.repo, {"docs/glossary.md": None, "system/docs/NN_glossary.md": GLOSSARY}, "move")
+    capsys.readouterr()
+    assert refresh(paths, run) == 0
+    assert last_json(capsys)["changed_files"] == ["D docs/glossary.md", "A system/docs/NN_glossary.md"]
+    assert not (paths.corpus / "docs/glossary.md").exists() and (paths.corpus / "system/docs/NN_glossary.md").read_text() == GLOSSARY
 
 
 def test_refresh_rebuilds_when_the_model_changes(paths, capsys):

@@ -17,9 +17,10 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment
+from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
 from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -86,23 +87,16 @@ class SystemExpertConfig:
     """One system expert: its name, the files on origin/main it reads, its brief and its answer schema."""
 
     name: str
-    corpus_pathspecs: tuple[str, ...]
-    corpus_excluded: tuple[str, ...]
+    corpus_root_files: tuple[str, ...]  # read as well as every file the manifest lists
+    corpus_manifest: str  # docs_export's manifest: the list of exported docs
     system_prompt_file: Path
     answer_schema: dict
-
-    def is_corpus_file(self, path: str) -> bool:
-        """True for a repo path a pathspec names exactly, its * matching within one folder level only."""
-        if path in self.corpus_excluded:
-            return False
-        parts = PurePosixPath(path).parts
-        return any(len(parts) == len(PurePosixPath(spec).parts) and PurePosixPath(path).match(spec) for spec in self.corpus_pathspecs)
 
 
 DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
-    corpus_pathspecs=("AGENTS.md", "README.md", "docs/*.md"),
-    corpus_excluded=("docs/export-manifest.json",),
+    corpus_root_files=("AGENTS.md", "README.md"),
+    corpus_manifest=MANIFEST_REL_PATH.as_posix(),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     answer_schema=DOCUMENTATION_EXPERT_ANSWER_SCHEMA,
 )
@@ -257,19 +251,18 @@ def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runn
 
 def find_latest_corpus_commit(paths: DocumentationExpertPaths, config: SystemExpertConfig, run: Runner) -> str:
     """The newest commit on the local origin/main ref that touched the corpus (no fetch; refresh fetches)."""
-    commit = run_git(paths, ["log", "-1", "--format=%H", "origin/main", "--", *config.corpus_pathspecs], run).strip()
-    if not commit:
-        raise DocumentationExpertError(f"no commit on origin/main in {paths.repo} touches {' '.join(config.corpus_pathspecs)}")
-    return commit
+    # The manifest counts too: a commit that only deletes a doc changes no file the manifest still lists.
+    files = [*list_corpus_files(paths, config, "origin/main", run), config.corpus_manifest]
+    return run_git(paths, ["log", "-1", "--format=%H", "origin/main", "--", *files], run).strip()
 
 
 def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, commit: str, run: Runner) -> list[str]:
-    # ls-tree takes paths, not globs, so list the whole tree and filter it here.
-    names = run_git(paths, ["ls-tree", "-r", "--name-only", commit], run).splitlines()
-    files = sorted(name for name in names if config.is_corpus_file(name))
-    if not files:
-        raise DocumentationExpertError(f"commit {commit} holds no corpus files ({' '.join(config.corpus_pathspecs)})")
-    return files
+    """The root files and every doc the manifest lists at commit."""
+    try:
+        exported = json.loads(read_file_at_commit(paths, commit, config.corpus_manifest, run))["files"]
+        return sorted({*config.corpus_root_files, *exported})
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise DocumentationExpertError(f"{config.corpus_manifest} at {commit[:12]} isn't a docs export manifest: {error!r}") from error
 
 
 def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str, run: Runner) -> str:
@@ -277,13 +270,12 @@ def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str,
 
 
 def list_changed_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, old: str, new: str, run: Runner) -> list[tuple[str, str]]:
-    """(status letter, path) for each corpus file that differs between two commits; renames come back as a delete and an add."""
-    changes = []
-    for line in run_git(paths, ["diff", "--name-status", "--no-renames", old, new, "--", *config.corpus_pathspecs], run).splitlines():
-        status, _, path = line.partition("\t")
-        if path and config.is_corpus_file(path):
-            changes.append((status[:1], path))
-    return changes
+    """(status letter, path) for each corpus file that differs between two commits; a moved doc comes back as a delete and an add."""
+    before, after = set(list_corpus_files(paths, config, old, run)), set(list_corpus_files(paths, config, new, run))
+    kept = sorted(before & after)
+    edited = run_git(paths, ["diff", "--name-only", "--no-renames", old, new, "--", *kept], run).splitlines() if kept else []
+    statuses = {**dict.fromkeys(before - after, "D"), **dict.fromkeys(after - before, "A"), **dict.fromkeys(edited, "M")}
+    return [(statuses[path], path) for path in sorted(statuses)]
 
 
 def format_corpus_file(path: str, text: str, note: str = "") -> str:

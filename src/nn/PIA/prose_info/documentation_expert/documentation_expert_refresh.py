@@ -7,7 +7,7 @@ Usage (on ned-box, from any folder):
 Steps (design: NN Documentation Expert__hld, section 6):
   1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
   2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
-     (AGENTS.md, README.md, docs/*.md);
+     (AGENTS.md, README.md and every doc in docs_export's manifest);
   3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt or
      schema changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus), or
      the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the
@@ -160,7 +160,7 @@ def diff_refresh_expert(
     """The new state, or None when Claude Code compacted the fork and the expert must be rebuilt (output["why"] says so)."""
     changed, deleted = plan.changed, plan.deleted
     new_state = {**state, "corpus_commit": target, "refreshed_at": datetime.now(UTC).isoformat(timespec="seconds"), "cost_usd": 0.0}
-    if not changed and not deleted:  # the commit touched only files outside the corpus, such as a file in a docs subfolder
+    if not changed and not deleted:  # the commit changed only the manifest
         return new_state
     source = paths.transcript(state["warm_session_id"])
     if not source.is_file():

@@ -5,7 +5,7 @@ Usage (on ned-box; from the Mac, through ssh ned-box):
         [--timeout SECONDS] [--no-refresh] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
-The expert is a warm Claude session that has read AGENTS.md, README.md and every docs/*.md on origin/main. Each ask
+The expert is a warm Claude session that has read AGENTS.md, README.md and every exported doc on origin/main. Each ask
 runs in a discarded fork of it (design: NN Documentation Expert__hld), so asks never wait for each other. The tool
 checks every citation against the expert's copy of the corpus, notes the docs changed since that copy, and starts a
 refresh in the background when there are any.
@@ -57,7 +57,9 @@ DOCUMENTATION_EXPERT_ASK_TOOL_NAME = "documentation_expert_ask"
 DOCUMENTATION_EXPERT_ASK_EXIT_CODES = {"answered": 0, "not_in_docs": 1, "docs_conflict": 1}
 DEFAULT_ASK_TIMEOUT_S = 180
 OUTPUT_STATE_BY_KIND = {"answered": "answered", "not-in-docs": "not_in_docs", "docs-conflict": "docs_conflict"}
-SEARCH_YOURSELF = "Search the docs yourself instead (grep -ril WORD ~/NN/docs ~/NN/AGENTS.md) and carry on; a failed ask never blocks your work."
+SEARCH_YOURSELF = (
+    "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/docs ~/NN/src/nn) and carry on; a failed ask never blocks your work."
+)
 
 Spawner = Callable[[list[str], Path], None]
 

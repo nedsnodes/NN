@@ -16,7 +16,7 @@ Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, docum
 
 | **Component** | **What it is** |
 | --- | --- |
-| Corpus | The files the expert reads: AGENTS.md, README.md and docs/\*.md on origin/main, without docs/export-manifest.json |
+| Corpus | The files the expert reads: AGENTS.md, README.md and every exported doc on origin/main (the docs that docs\_export's manifest lists) |
 | Corpus snapshot | A copy of the corpus at one commit, in the expert's home folder on ned-box (\~/.local/state/nn-agents/documentation-expert/), so every citation can be checked against the exact text the expert read |
 | Warm session | A Claude Code session whose first turn holds the whole corpus. It is never asked a question itself; every question runs in a fork of it |
 | documentation\_expert\_ask | The NN tool an agent runs with one question. It forks the warm session, checks the answer, and prints one JSON result |
@@ -53,7 +53,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril WORD \~/NN/docs \~/NN/AGENTS.md) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/docs \~/NN/src/nn) and go on.
 
 ## 5. The Answer
 
@@ -132,7 +132,7 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 The user plans "similar systems experts" for other systems (#aspirational: none is built yet). Each is the same machinery with three inputs:
 
-1. A corpus: a list of globs on origin/main, for example src/nn/gdocs/\*\* and its HLD for a gdocs expert.
+1. A corpus: files at the repo's root, and a manifest such as docs\_export's that lists the rest, all on origin/main.
 2. A system prompt naming the system and its boundaries.
 3. An answer schema, which can be the one above.
 
