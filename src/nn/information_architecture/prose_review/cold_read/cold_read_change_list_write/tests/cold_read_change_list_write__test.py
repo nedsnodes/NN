@@ -10,16 +10,24 @@ from nn.information_architecture.prose_review.cold_read.cold_read_change_list_wr
     ColdReadChangeListWriteError,
     ColdReadTarget,
     add_sentence_ids,
+    build_about_document,
     build_change_list,
     build_cold_read_brief,
     build_cold_read_zero_context_pack,
     clean_anchor,
+    describe_cold_read_target,
+    find_header,
     locate_anchor,
+    read_glossary_meanings,
     run_cold_read_change_list_write_cli,
     visible_text_from_gdocs_read,
 )
 
 DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
+
+
+ABOUT = describe_cold_read_target(ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None), {})
+HEADER = "Parent: NN\\_\\_AA · Owner: x · Status: #aspirational · #last-edit: 2026-12-24 · #nonsuch"
 
 
 def _answered(findings):
@@ -101,8 +109,8 @@ def test_build_change_list_orders_merges_overlaps_and_lists_unplaced():
 
 def test_brief_has_sentence_ids_only_for_fast_clarify():
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target)
-    defect = build_cold_read_brief("defect-hunt", target)
+    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target, ABOUT)
+    defect = build_cold_read_brief("defect-hunt", target, ABOUT)
     assert "[s1]" not in defect and "Alpha beta gamma." in defect and '"findings"' in defect
 
 
@@ -232,16 +240,17 @@ def test_unwritable_change_list_is_an_error(tmp_path, capsys):
         nn_gdocs_bin=Path("/bin/nn-gdocs"),
         pack_dir=tmp_path,
     )
-    assert code == 2 and "could not write the change list" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert code == 2 and any("could not write the change list" in reason for reason in json.loads(capsys.readouterr().out)["reasons"])
 
 
 def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
     code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "defect-hunt", "--dry-run"])
     result = json.loads(capsys.readouterr().out)
-    assert code == 0 and result["dry_run"] is True and not out.exists()
+    assert code == 0 and result["dry_run"] is True and result["changed"] is True and not out.exists()
     assert result["planned_actions"][0].startswith("run the defect-hunt reader")
     assert any("cl__defect-hunt__report.md" in a for a in result["planned_actions"])
-    assert not (tmp_path / "cl__defect-hunt__report.md").exists()
+    assert any("cl__defect-hunt__brief.md" in a for a in result["planned_actions"])
+    assert not list(tmp_path.glob("cl__*"))
 
 
 def test_unexpected_exception_is_an_error(tmp_path):
@@ -260,7 +269,7 @@ def test_bad_model_is_a_usage_error(tmp_path):
 @pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
 def test_zero_context_brief_names_no_standing_context(reader):
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    brief = build_cold_read_brief(reader, target, zero_context=True)
+    brief = build_cold_read_brief(reader, target, ABOUT, zero_context=True)
     for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN_glossary", "NN Naming Rules", "naming_rules"):
         assert word not in brief
     assert "no standing context" in brief or "no repo, no glossary" in brief
@@ -275,7 +284,7 @@ def test_an_unusable_zero_context_prompt_is_an_error_naming_it(tmp_path, monkeyp
     monkeypatch.setitem(cold_read_change_list_write.COLD_READ_ZERO_CONTEXT_READERS, "defect-hunt", path)
     target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
     with pytest.raises(ColdReadChangeListWriteError, match="x__zero_context__prompt.md"):
-        build_cold_read_brief("defect-hunt", target, zero_context=True)
+        build_cold_read_brief("defect-hunt", target, ABOUT, zero_context=True)
 
 
 def test_an_unusable_zero_context_pack_file_is_an_error_naming_it(tmp_path, monkeypatch):
@@ -311,3 +320,145 @@ def test_default_run_sends_the_minimal_context_pack(tmp_path, capsys):
     assert code == 0
     assert "===== FILE: AGENTS.md =====" in packs[0]
     assert json.loads(capsys.readouterr().out)["context"] == "minimal"
+
+
+def _about(text, title, meanings=None):
+    return describe_cold_read_target(
+        ColdReadTarget(text=text, doc=None, title=title, revision_id=None), read_glossary_meanings() if meanings is None else meanings
+    )
+
+
+def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the_glossary():
+    about = _about(f"{HEADER}\n\n---\nBody with #live in it.\n", "information_architecture__AA")
+    meanings = read_glossary_meanings()
+    assert about.subtype == "__AA" and about.subtype_meaning == meanings["__aa"]
+    assert about.tag_meanings == {"#aspirational": meanings["#aspirational"], "#last-edit": meanings["#last_edit"], "#nonsuch": None}
+    shown = build_about_document(about)
+    assert shown.startswith("===== ABOUT THE DOCUMENT =====\n") and shown.endswith("\n===== END ABOUT THE DOCUMENT =====")
+    assert f"\nKind: __AA: {meanings['__aa']}\n" in shown
+    assert "Title: information_architecture__AA\n" in shown and "Header line: Parent: NN__AA · Owner: x" in shown
+    assert f"- #aspirational: {meanings['#aspirational']}\n" in shown and "- #nonsuch: the glossary doesn't define it" in shown
+
+
+@pytest.mark.parametrize(
+    ("title", "subtype"),
+    [
+        ("a__HLD", "__HLD"),
+        ("cold_read__fast_clarify__prompt", "__prompt"),
+        ("dic__best-practices", "__best_practices"),
+        ("glossary", None),
+        ("x__odd", "__odd"),
+    ],
+)
+def test_subtype_is_the_last_ending_of_the_title(title, subtype):
+    about = _about("Body.\n", title)
+    assert about.subtype == subtype
+    assert (about.subtype_meaning is None) == (subtype in (None, "__odd", "__design_v2"))
+
+
+@pytest.mark.parametrize(
+    ("text", "header"),
+    [
+        ("Just prose.\nMore.\n", None),
+        ("Owner: a word in the text, with no header.\n", None),
+        ("Related: a · b\n\nProse.\n", None),
+        ("Index: h · #suggest\n\nProse.\n", "Index: h · #suggest"),
+        ("# NN\n\n**Index:** NN Home (#aspirational)\n\nProse.\n", "**Index:** NN Home (#aspirational)"),
+        ("Index: h · Owner: x\nChildren: c\nRelated: r\n\nStatus of #live things\n", "Index: h · Owner: x\nChildren: c\nRelated: r"),
+        ("Related: [a](#live)\n\nProse.\n", None),
+        ("Parent: p · Owner: x · #edit\n\n- Last updated: today · Status: parked\n", "Parent: p · Owner: x · #edit"),
+        ("Parent: p · Owner: x\nRelated: r\n\nProse.\nStatus: a · b\n", "Parent: p · Owner: x\nRelated: r"),
+        ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nStatus: #raw · body\n", "Index: h · #suggest\nOwner: x · Status: #live"),
+        ("Parent: p · Owner: x\n\nBuilds: b\n\nRunbooks: none\n\nRelated: r\n\n---\nBody\n", "Parent: p · Owner: x\nBuilds: b\nRunbooks: none\nRelated: r"),
+        ("1\n2\n3\n4\n5\nOwner: too late · #live\n", None),
+        ("Owner: x · #live\n" + "Prose.\n" * 12 + "---\nMore.\n", "Owner: x · #live"),
+        ("---\nname: a-skill\n---\nBody\n", None),
+    ],
+)
+def test_find_header(text, header):
+    assert find_header(text) == header
+
+
+def test_a_google_docs_header_is_what_stands_above_its_first_rule(tmp_path, capsys):
+    head = "Parent: [NN__AA](https://x.y/z#live) · Owner: x · Status: #raw\n\nBuilds: the tool.\n\nRelated: r\n\n\n"
+    payload = {"text": f"{head}Status: #aspirational · a line of the body\n", "title": "a__HLD", "header_before_first_hr": head}
+    code, _ = _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["header"] == "Parent: NN__AA · Owner: x · Status: #raw\nBuilds: the tool.\nRelated: r"
+
+
+def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them(tmp_path, capsys):
+    head = (
+        "[+SUGGESTED_INS:Parent: [New__AA](https://x.y/n) · ]Index: [+SUGGESTED_LINK:[Home](https://x.y/h)] · Owner: x · "
+        "Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
+    )
+    payload = {"text": f"{head}Body.\n", "title": "a__HLD", "header_before_first_hr": head}
+    jr = _job_runner({"fast-clarify": _answered([])})
+    _cli(tmp_path, ["--doc", "D"], job_runner=jr, runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    result = json.loads(capsys.readouterr().out)
+    assert result["header"] == "Index: Home · Owner: x · Status: #raw · #suggest" and result["undefined"] == []
+    assert "- #suggest:" in jr.calls[0] and "- #edit:" not in jr.calls[0] and "[+SUGGESTED_INS:#edit #nonsuch]" in jr.calls[0]
+
+
+def test_title_with_a_google_doc_is_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        _cli(tmp_path, ["--doc", "D", "--title", "x__AA"])
+    assert exc.value.code == 2
+
+
+def test_a_tag_inside_a_links_target_is_not_the_docs_tag():
+    assert list(_about("Owner: x · Status: #raw\nRelated: [details](#live)\n", "t").tag_meanings) == ["#raw"]
+
+
+def test_each_readers_brief_is_kept_for_another_companys_model(tmp_path, capsys):
+    jr = _job_runner({"fast-clarify": _answered([])})
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    brief_file = tmp_path / "cl__fast-clarify__brief.md"
+    assert code == 0 and json.loads(capsys.readouterr().out)["readers"][0]["brief_file"] == str(brief_file)
+    kept = brief_file.read_text(encoding="utf-8")
+    assert kept.endswith("\n\n" + jr.calls[0]) and "===== FILE: AGENTS.md =====" in kept and "===== FILE: docs/glossary.md =====" in kept
+
+
+def test_brief_write_failure_is_an_error(tmp_path, capsys):
+    (tmp_path / "cl__fast-clarify__brief.md").mkdir()
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": _answered([])}))
+    assert code == 2 and "could not write the fast-clarify reader's brief" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+def test_about_document_without_a_header_or_subtype_says_so():
+    shown = build_about_document(_about("Body.\n", "t"))
+    assert "Kind: its title names no subtype" in shown and "Header line: it has none" in shown and "- it has no tags" in shown
+
+
+@pytest.mark.parametrize("zero_context", [False, True])
+@pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
+def test_every_brief_puts_the_metadata_before_the_document(reader, zero_context):
+    target = ColdReadTarget(text=f"{HEADER}\n\nBody.\n", doc=None, title="x__AA", revision_id=None)
+    brief = build_cold_read_brief(reader, target, describe_cold_read_target(target, read_glossary_meanings()), zero_context=zero_context)
+    assert brief.index("Title: x__AA") < brief.index("- #aspirational:") < brief.index("===== TARGET DOCUMENT: x__AA")
+
+
+def test_a_files_title_is_its_name_unless_title_is_given_and_the_output_reports_the_metadata(tmp_path, capsys):
+    f = tmp_path / "some-page__hld.md"
+    f.write_text(f"{HEADER}\n\nBody.\n", encoding="utf-8")
+    assert _cli(tmp_path, ["--file", str(f), "--dry-run"])[0] == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["title"], result["subtype"], result["undefined"]) == ("some-page__hld", "__hld", ["#nonsuch"])
+    assert result["header"].startswith("Parent: NN__AA")
+    assert _cli(tmp_path, ["--file", str(f), "--title", "real__AA", "--dry-run"])[0] == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "real__AA"
+
+
+@pytest.mark.parametrize("content", [None, b"no table here\n", b"\xff\xfe"])
+def test_an_unusable_glossary_is_an_error_naming_it(tmp_path, content):
+    path = tmp_path / "glossary.md"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(ColdReadChangeListWriteError, match="glossary.md"):
+        read_glossary_meanings(path)
+
+
+def test_an_unusable_about_document_prompt_is_an_error_naming_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ABOUT_DOCUMENT_FILE", tmp_path / "gone__prompt.md")
+    with pytest.raises(ColdReadChangeListWriteError, match="gone__prompt.md"):
+        build_about_document(ABOUT)

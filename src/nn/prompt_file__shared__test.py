@@ -28,6 +28,7 @@ REAL_PROMPT_FILES = {
     expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
     cold_read.COLD_READ_ZERO_CONTEXT_PACK_FILE: {},
+    cold_read.COLD_READ_ABOUT_DOCUMENT_FILE: {"title": "x__AA", "kind": "__AA: top page", "header": "Owner: x", "tags": "- it has no tags"},
     pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH: {},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
