@@ -823,7 +823,14 @@ def build_parser() -> argparse.ArgumentParser:
     ra.add_argument("doc", help="Document ID or URL.")
     ra_src = ra.add_mutually_exclusive_group(required=True)
     ra_src.add_argument("--text", help="Full replacement text.")
-    ra_src.add_argument("--from-md", type=Path, help="Read replacement Markdown from a local file.")
+    ra_src.add_argument(
+        "--from-md",
+        type=Path,
+        help=(
+            "Read replacement Markdown from a local file. Headings, top-level '- ' bullets and inline links are formatted; "
+            "tables and code fences go in as plain text, pipes and backticks included."
+        ),
+    )
     ra.add_argument(
         "--expected-revision-id",
         required=True,

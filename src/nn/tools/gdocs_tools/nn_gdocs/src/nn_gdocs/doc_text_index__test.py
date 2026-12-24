@@ -1539,3 +1539,39 @@ def test_find_fallback_ignores_bulleted_table_cells_and_headings() -> None:
     with pytest.raises(ValueError, match="not found"):
         find_text_range(raw, "- foo")
     assert (find_text_range(raw, "foo").start_index, find_text_range(raw, "Title").start_index) == (10, 1)
+
+
+def _code_block_doc() -> dict[str, Any]:
+    # The layout Google makes: the edge character is a run of its own before the first code line, and alone in the
+    # paragraph after the block. "Intro\n" 1..7, edge 7, "run --a\n" 8..16, edge 16, "\n" 17, "After\n" 18..24
+    def paragraph(start: int, *runs: str) -> dict[str, Any]:
+        elements, at = [], start
+        for run in runs:
+            elements.append({"startIndex": at, "endIndex": at + len(run), "textRun": {"content": run}})
+            at += len(run)
+        return {"startIndex": start, "endIndex": at, "paragraph": {"elements": elements}}
+
+    return {"body": {"content": [paragraph(1, "Intro\n"), paragraph(7, "\ue907", "run --a\n"), paragraph(16, "\ue907", "\n"), paragraph(18, "After\n")]}}
+
+
+def test_read_leaves_out_code_block_edges_and_its_lines_are_found_at_their_own_index() -> None:
+    doc = _code_block_doc()
+    text = render_document_markdown(doc)["text"]
+    assert text == "Intro\nrun --a\n\nAfter"
+    found = {line: find_text_range(doc, line) for line in text.split("\n") if line}
+    assert {line: (r.start_index, r.end_index) for line, r in found.items()} == {"Intro": (1, 6), "run --a": (8, 15), "After": (18, 23)}
+
+
+@pytest.mark.parametrize("needle", ["Intro\nrun", "--a\n\nAfter"])
+def test_match_across_a_code_block_edge_is_refused_so_the_edge_is_never_deleted(needle: str) -> None:
+    with pytest.raises(ValueError, match="hidden character at a code block's edge.*Use text from one side"):
+        find_text_range(_code_block_doc(), needle)
+
+
+def test_code_block_edge_inside_a_run_keeps_the_indices_after_it() -> None:
+    run = "ab\ue907cd\n"
+    doc = {"body": {"content": [{"startIndex": 1, "endIndex": 7, "paragraph": {"elements": [{"startIndex": 1, "endIndex": 7, "textRun": {"content": run}}]}}]}}
+    assert render_document_markdown(doc)["text"] == "abcd"
+    assert (find_text_range(doc, "ab").end_index, find_text_range(doc, "cd").start_index) == (3, 4)
+    with pytest.raises(ValueError, match="contiguous"):
+        find_text_range(doc, "bc")

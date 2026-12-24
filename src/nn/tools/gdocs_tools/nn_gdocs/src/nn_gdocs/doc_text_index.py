@@ -16,6 +16,10 @@ from typing import Any, Literal
 
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
+# Google Docs marks both edges of a code block with this private-use character. Reads leave it out, because a command
+# copied with it fails, and the text index skips it but keeps every other character's own Google index.
+CODE_BLOCK_EDGE = "\ue907"
+
 
 @dataclass(frozen=True)
 class TextRange:
@@ -246,6 +250,9 @@ def _build_char_index_map_with_links(
         for ch in text:
             width = utf16_len(ch)
             end_pos = cursor + width
+            if ch == CODE_BLOCK_EDGE:
+                cursor = end_pos
+                continue
             chars.append(ch)
             starts.append(cursor)
             ends.append(end_pos)
@@ -335,8 +342,9 @@ def find_text_range(
     if not _is_contiguous_span(found_pos, needle_len, starts, ends, containers):
         raise ValueError(
             f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous "
-            "span (it crosses a pending deletion, inline object, or table-cell boundary) and was "
-            "rejected to avoid modifying unselected content."
+            "span (it crosses a pending deletion, inline object, table-cell boundary, or the hidden "
+            "character at a code block's edge) and was rejected to avoid modifying unselected content. "
+            "Use text from one side of it."
         )
 
     last_char_idx = found_pos + needle_len - 1
@@ -522,7 +530,9 @@ def _render_paragraph_runs(
         tr = pe.get("textRun")
         if not tr:
             continue
-        txt = tr.get("content", "")
+        txt = tr.get("content", "").replace(CODE_BLOCK_EDGE, "")
+        if not txt:
+            continue
         ins_ids = tr.get("suggestedInsertionIds") or []
         del_ids = tr.get("suggestedDeletionIds") or inherited_deletion_ids or []
         link_url = tr.get("textStyle", {}).get("link", {}).get("url")
