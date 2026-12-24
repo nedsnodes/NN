@@ -91,7 +91,7 @@ def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
     reason = stop(tmp_path, gdocs, links)
     assert '"naming__AA" (DOC1: no cold read on record), "Two" (DOC2: more than 30 words changed since its last cold read)' in reason
     assert "Three" not in reason and "Four" not in reason
-    assert "isn't ready" in reason and "/cold-read" in reason and "still editing" in reason
+    assert "isn't ready" in reason and "/cold-read" in reason and "still editing" in reason and "only for reference" in reason
     assert sorted(gdocs.asked) == ["DOC1", "DOC2", "DOC3", "DOC4"]
 
 
@@ -202,3 +202,48 @@ def test_the_hook_credits_fixes_to_a_read_the_real_tool_saved(tmp_path, monkeypa
     assert saved_snapshot(tmp_path)["text"] == "Text as read."
     assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.") is None
     assert saved_snapshot(tmp_path)["text"] == "Text after the fixes." and saved_snapshot(tmp_path)["fixes_included"] is True
+
+
+def logged_blocks(home: Path) -> list[dict]:
+    return [json.loads(line) for line in (home / STATE / "blocks.jsonl").read_text().splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("answer", "ending"),
+    [
+        ("naming__AA is linked only for reference; no need to read it.", "reference_only"),
+        ("It isn't ready to read yet.", "not_ready"),
+        ("It isn’t yet ready.\u2028More.", "not_ready"),
+        ("One isn't ready yet. The other is linked only for reference.", "mixed"),
+        ("It is ready to read, and I already updated the preferences.", "other"),
+        (None, "other"),
+    ],
+)
+def test_each_block_and_its_ending_are_logged_and_the_doc_stays_due(tmp_path, answer, ending):
+    gdocs = Gdocs(DOC1={"output_state": "never"})
+    assert stop(tmp_path, gdocs)
+    assert stop(tmp_path, gdocs, answer, active=True) is None
+    assert stop(tmp_path, gdocs, "A later stop of the same turn.", active=True) is None
+    block, end = logged_blocks(tmp_path)
+    assert (block["event"], block["agent"], block["docs"]) == ("block", "trial_manager", {"DOC1": "never"})
+    assert (end["event"], end["agent"], end["docs"], end["answer"]) == ("ending", "trial_manager", {"DOC1": ending}, answer or "")
+    assert stop(tmp_path, gdocs) and len(logged_blocks(tmp_path)) == 3
+
+
+def test_the_block_log_is_private(tmp_path):
+    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}))
+    assert (tmp_path / STATE / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_cold_read_after_the_block_is_logged_per_doc(tmp_path):
+    gdocs = Gdocs(DOC1={"output_state": "never"}, DOC2=CHANGED)
+    save_snapshot(tmp_path, "DOC2")  # read long before the block
+    assert stop(tmp_path, gdocs, f"{LINK} https://docs.google.com/document/d/DOC2/edit")
+    save_snapshot(tmp_path, "DOC1", read_at=hook.utc_now())
+    assert stop(tmp_path, gdocs, "DOC1 is cold-read. DOC2 is only for reference.", active=True) is None
+    assert logged_blocks(tmp_path)[1]["docs"] == {"DOC1": "cold_read", "DOC2": "reference_only"}
+
+
+def test_another_stop_hooks_continuation_logs_nothing(tmp_path):
+    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}), active=True) is None
+    assert not (tmp_path / STATE).exists()
