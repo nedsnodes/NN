@@ -55,18 +55,18 @@ def log_problem(state_folder: Path, problem: str) -> None:
 
 
 def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner) -> dict:
-    """cold-read-check's result for one doc; state "error", with why, if it gave none."""
+    """cold-read-check's result for one doc; output_state "error", with why, if it gave none."""
     try:
         proc = runner(
             [str(nn_gdocs_bin), "--account", "claude", "cold-read-check", doc_id], capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, check=False
         )
         result = json.loads(proc.stdout)
-        if isinstance(result, dict) and isinstance(result.get("state"), str):
+        if isinstance(result, dict) and isinstance(result.get("output_state"), str):
             return result
-        why = f"no state in its output: {proc.stdout[:300]}"
+        why = f"no output_state in its output: {proc.stdout[:300]}"
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         why = repr(error)
-    return {"state": "error", "why": why}
+    return {"output_state": "error", "reasons": [why]}
 
 
 def read_json_or_none(path: Path) -> dict | None:
@@ -81,15 +81,15 @@ def reads_with_unsaved_fixes(session_id: str, records_folder: Path, fixes_folder
 
 
 def is_due(doc_id: str, result: dict, fixes_folder: Path) -> bool:
-    if result["state"] != "changed":
-        return result["state"] == "never"
+    if result["output_state"] != "changed":
+        return result["output_state"] == "never"
     fixes = read_json_or_none(fixes_folder / f"{doc_id}.json")
     covered = fixes["words_changed"] if fixes and fixes["read_at"] == result["read_at"] else 0
     return result["words_changed"] > covered + WORDS_CHANGED_LIMIT
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
-    since = "never cold-read" if result["state"] == "never" else f"{result['words_changed']} words changed since its last cold read"
+    since = "never cold-read" if result["output_state"] == "never" else f"{result['words_changed']} words changed since its last cold read"
     return f'"{result.get("title") or doc_id}" ({doc_id}: {since})'
 
 
@@ -108,10 +108,12 @@ def block_reason_or_none(
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
         checks = dict(zip(doc_ids, pool.map(lambda doc_id: check_doc(doc_id, nn_gdocs_bin, runner), doc_ids), strict=True))
     for doc_id, result in checks.items():
-        if result["state"] in ("error", "unknown"):
-            log_problem(state_folder, f"let {doc_id} through unchecked ({project_dir.name}): {result.get('why') or result['state']}")
+        if result["output_state"] in ("error", "unknown", "not_found"):
+            log_problem(
+                state_folder, f"let {doc_id} through unchecked ({project_dir.name}): {result['output_state']}: {'; '.join(result.get('reasons') or [])}"
+            )
     for doc_id in just_read:
-        if checks[doc_id]["state"] in ("current", "changed"):  # otherwise it is counted at the next stop
+        if checks[doc_id]["output_state"] in ("current", "changed"):  # otherwise it is counted at the next stop
             fixes_folder.mkdir(parents=True, exist_ok=True)
             fixes = {"read_at": checks[doc_id]["read_at"], "words_changed": checks[doc_id]["words_changed"]}
             (fixes_folder / f"{doc_id}.json").write_text(json.dumps(fixes), encoding="utf-8")

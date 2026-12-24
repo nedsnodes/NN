@@ -37,7 +37,7 @@ class Gdocs:
 
 
 def changed(words: int, read_at: str = READ_AT) -> Gdocs:
-    return Gdocs(DOC1={"state": "changed", "words_changed": words, "read_at": read_at})
+    return Gdocs(DOC1={"output_state": "changed", "words_changed": words, "read_at": read_at})
 
 
 def stop(home: Path, gdocs: Gdocs, message: str = LINK, *, active: bool = False, project: str = "NN-worktrees/trial_manager") -> str | None:
@@ -63,7 +63,7 @@ def test_name_pattern_matches_named_agent_create():
 
 @pytest.mark.parametrize("project", ["NN", "NN-worktrees/some-branch", "elsewhere/trial_manager"])
 def test_silent_outside_a_named_agents_worktree(tmp_path, project):
-    gdocs = Gdocs(DOC1={"state": "never"})
+    gdocs = Gdocs(DOC1={"output_state": "never"})
     assert stop(tmp_path, gdocs, project=project) is None and gdocs.asked == []
 
 
@@ -76,10 +76,10 @@ def test_a_reply_without_doc_links_checks_nothing(tmp_path):
 
 def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
     gdocs = Gdocs(
-        DOC1={"state": "never", "title": "naming__AA"},
-        DOC2={"state": "changed", "title": "Two", "words_changed": 31, "read_at": READ_AT},
-        DOC3={"state": "current", "title": "Three", "words_changed": 3, "read_at": READ_AT},
-        DOC4={"state": "exempt", "title": "Four"},
+        DOC1={"output_state": "never", "title": "naming__AA"},
+        DOC2={"output_state": "changed", "title": "Two", "words_changed": 31, "read_at": READ_AT},
+        DOC3={"output_state": "current", "title": "Three", "words_changed": 3, "read_at": READ_AT},
+        DOC4={"output_state": "exempt", "title": "Four"},
     )
     links = " ".join(f"[x](https://docs.google.com/document/u/0/d/{d}/edit)" for d in ("DOC1", "DOC2", "DOC3", "DOC4", "DOC1"))
     reason = stop(tmp_path, gdocs, links)
@@ -90,14 +90,14 @@ def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
 
 
 def test_not_ready_goes_through_once_and_is_checked_again_next_time(tmp_path):
-    gdocs = Gdocs(DOC1={"state": "never"})
+    gdocs = Gdocs(DOC1={"output_state": "never"})
     assert stop(tmp_path, gdocs)
     assert stop(tmp_path, gdocs, active=True) is None
     assert stop(tmp_path, gdocs)
 
 
 def test_a_read_that_a_block_called_for_covers_its_fixes(tmp_path):
-    assert stop(tmp_path, Gdocs(DOC1={"state": "never"}))
+    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}))
     record_read(tmp_path)
     assert stop(tmp_path, changed(50), active=True) is None
     assert stop(tmp_path, changed(80)) is None
@@ -132,7 +132,17 @@ def test_fixes_that_cant_be_counted_are_counted_at_the_next_stop(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "result", [{"state": "unknown"}, "not json", '{"output_state": "error"}', "", OSError("no nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 20)]
+    "result",
+    [
+        {"output_state": "unknown", "reasons": ["w"]},
+        {"output_state": "not_found"},
+        "not json",
+        '{"output_state": "error"}',
+        "{}",
+        "",
+        OSError("no nn-gdocs"),
+        subprocess.TimeoutExpired("nn-gdocs", 20),
+    ],
 )
 def test_a_doc_that_cant_be_checked_goes_through_and_is_logged(tmp_path, result):
     assert stop(tmp_path, Gdocs(DOC1=result)) is None
@@ -141,12 +151,12 @@ def test_a_doc_that_cant_be_checked_goes_through_and_is_logged(tmp_path, result)
 
 def test_one_unreadable_doc_doesnt_hide_another_that_is_due(tmp_path):
     message = f"{LINK} https://docs.google.com/document/d/DOC2/edit"
-    assert "DOC2" in stop(tmp_path, Gdocs(DOC1=OSError("x"), DOC2={"state": "never"}), message)
+    assert "DOC2" in stop(tmp_path, Gdocs(DOC1=OSError("x"), DOC2={"output_state": "never"}), message)
 
 
 def test_a_broken_hook_lets_the_reply_through(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "REASON_FILE", tmp_path / "missing.md")
-    assert stop(tmp_path, Gdocs(DOC1={"state": "never"})) is None
+    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"})) is None
     assert "FileNotFoundError" in errors(tmp_path)
     stdout = io.StringIO()
     assert hook.main(io.StringIO("not json"), stdout, {}, tmp_path) == 0 and stdout.getvalue() == ""

@@ -275,7 +275,8 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
         data = json.loads(proc.stdout)
     except json.JSONDecodeError:
         data = None
-    if proc.returncode == 2 or not isinstance(data, dict) or not isinstance(data.get(needs), str):
+    if not isinstance(data, dict) or not isinstance(data.get(needs), str):
+        # cold-read-check exits 1 or 2 when a doc is due or has no record yet, so only the output tells whether it worked.
         tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
         raise ColdReadChangeListWriteError(
             f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok"
@@ -286,11 +287,13 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
 def read_cold_read_record(args: argparse.Namespace, target: ColdReadTarget, *, runner: Runner, nn_gdocs_bin: Path) -> dict | None:
     """The record's fields about the doc, taken from the revision the readers get, or None if the doc is exempt."""
     read_at = datetime.now(UTC).isoformat(timespec="seconds")
-    data = _run_nn_gdocs(["cold-read-check", args.doc, "--with-text"], "state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    if data["state"] == "exempt":
+    data = _run_nn_gdocs(["cold-read-check", args.doc, "--with-text"], "output_state", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    if data["output_state"] == "exempt":
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
-        raise ColdReadChangeListWriteError(f"nn-gdocs cold-read-check {args.doc} --with-text gave no doc_id or text; report it to tools_manager")
+        raise ColdReadChangeListWriteError(
+            f"nn-gdocs cold-read-check {args.doc} --with-text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); run the tool again once; if it fails the same way, report it to tools_manager"
+        )
     if data.get("revision_id") != target.revision_id:
         raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")
     return {"doc_id": data["doc_id"], "title": target.title, "read_at": read_at, "revision_id": target.revision_id, "text": data["text"]}

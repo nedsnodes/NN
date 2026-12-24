@@ -64,7 +64,7 @@ def _cli(tmp_path, argv, *, job_runner=None, runner=None):
 def _gdocs(payload, check=None):
     """A fake nn-gdocs that answers read with payload, and cold-read-check with check (default: never read, same revision)."""
     commands = []
-    check = check or {"state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
+    check = check or {"output_state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
 
     def run(cmd, **kw):
         commands.append(cmd)
@@ -485,7 +485,8 @@ def records(tmp_path):
 
 def test_a_finished_read_saves_the_record_that_cold_read_check_compares_with(tmp_path, capsys, records, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    runner = _gdocs(READ, {"state": "changed", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"})
+    check = {"output_state": "unknown", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"}
+    runner = _gdocs(READ, subprocess.CompletedProcess([], 2, json.dumps(check), ""))  # as for a doc with no record yet
     jr = _job_runner({"fast-clarify": _answered([{"anchor": "Body", "problem": "p"}]), "defect-hunt": _answered([])})
     argv = ["--doc", "https://docs.google.com/document/d/DOC9/edit", "--reader", "fast-clarify", "--reader", "defect-hunt", "--model", "claude-sonnet-5-6"]
     code, _ = _cli(tmp_path, argv, job_runner=jr, runner=runner)
@@ -509,7 +510,7 @@ def test_no_record_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_
     failed = _job_runner({"fast-clarify": _answered([]), "defect-hunt": {"output_state": "error", "reasons": ["timed out"]}})
     assert _cli(tmp_path, ["--doc", "DOC9", "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=failed, runner=_gdocs(READ))[0] == 2
     clean = _job_runner({"fast-clarify": _answered([])})
-    assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"state": "exempt"}))[0] == 0
+    assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"output_state": "exempt"}))[0] == 0
     dry = _gdocs(READ)
     assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=dry)[0] == 0 and len(dry.commands) == 1
     assert list(records.iterdir()) == []
@@ -526,8 +527,9 @@ def test_a_machine_without_the_records_folder_saves_none_and_says_so(tmp_path, c
 @pytest.mark.parametrize(
     ("check", "why"),
     [
-        ({"state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
-        ({"state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
+        ({"output_state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
+        ({"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
+        ({"output_state": "error", "reasons": ["Drive is down"]}, "(error: Drive is down)"),
         (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "cold-read-check DOC9 --with-text exited 2: Drive is down"),
     ],
 )
