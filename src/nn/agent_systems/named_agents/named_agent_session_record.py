@@ -29,6 +29,7 @@ class SessionPlan:
     session_id: str
     is_resume: bool = False
     crashed_transcript: Path | None = None  # new session only: the resumed session that soon died again
+    previous_transcript: Path | None = None  # new session only: the session that handed off to it
 
     def claude_arguments(self) -> list[str]:
         if not self.is_resume:
@@ -39,7 +40,13 @@ class SessionPlan:
     def launch_arguments(self) -> list[str]:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
         arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
-        return arguments + (["--crashed-transcript", str(self.crashed_transcript)] if self.crashed_transcript else [])
+        arguments += ["--crashed-transcript", str(self.crashed_transcript)] if self.crashed_transcript else []
+        return arguments + (["--previous_transcript", str(self.previous_transcript)] if self.previous_transcript else [])
+
+
+def find_session_transcript(session_id: str, claude_projects_folder: Path) -> Path | None:
+    """The session's transcript. agent_session_fork leaves copies in other project folders; the session's own is the one written last."""
+    return max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
@@ -54,8 +61,7 @@ def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = Fa
         recorded = json.loads(record.read_text(encoding="utf-8"))
         session_id = str(uuid.UUID(recorded["session_id"]))
         resumed_at = float(recorded.get("resumed_at") or 0)
-        # agent_session_fork leaves copies in other project folders; the session's own transcript is the one written last.
-        transcript = max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
+        transcript = find_session_transcript(session_id, claude_projects_folder)
         if transcript is None:  # it died before its first turn, and claude --resume would exit at once
             return new_session
         last_write = transcript.stat().st_mtime

@@ -560,3 +560,37 @@ def test_the_helper_deletes_the_session_record_before_it_ends_the_session(paths,
     assert code == 0
     assert not any("--resume" in call for call in world.calls)  # a hand-off starts a new session
     assert record.exists() is hand_off
+
+
+@pytest.mark.parametrize("source", ["running session", "session record", "neither"])
+def test_a_hand_off_passes_the_ended_sessions_transcript_to_the_new_one(paths, monkeypatch, source) -> None:
+    ended = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+    if source != "neither":
+        paths.state_folder.mkdir()
+        recorded = "00000000-0000-4000-8000-000000000000" if source == "running session" else ended  # a /clear changes the running session's ID
+        paths.session_record("trial").write_text(json.dumps({"session_id": recorded, "resumed_at": None}))
+    if source == "running session":
+        monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", lambda name, folder: {"sessionId": ended})
+    transcript = paths.claude_projects_folder / "p" / f"{ended}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}")
+    world = FakeWorld()
+    code, lines = _helper(paths, world, hand_off=True)
+    start = next(call for call in world.calls if call[:2] == ["tmux", "new-session"])
+    assert code == 0
+    if source == "neither":
+        assert "--previous_transcript" not in start and any("can't check trial's handoff doc" in line for line in lines)
+    else:
+        assert start[-2:] == ["--previous_transcript", str(transcript)]
+
+
+def test_a_restart_after_a_park_passes_no_transcript(paths) -> None:
+    ended = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+    paths.state_folder.mkdir()
+    paths.session_record("trial").write_text(json.dumps({"session_id": ended, "resumed_at": None}))
+    transcript = paths.claude_projects_folder / "p" / f"{ended}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}")
+    world = FakeWorld(scratchpad=SCRATCHPAD)
+    code, _ = _helper(paths, world, hand_off=False)
+    assert code == 0 and "--previous_transcript" not in next(call for call in world.calls if call[:2] == ["tmux", "new-session"])

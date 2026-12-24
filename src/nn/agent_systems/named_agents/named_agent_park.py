@@ -18,7 +18,8 @@ Then it starts a helper tmux session, NAME-park, which outlives the agent: it wa
 agent's turn to end, and up to 30 minutes longer while the session is still busy (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park), deletes NAME's session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
-  - with --hand-off, runs named_agent_start NAME GITHUB_ACCOUNT;
+  - with --hand-off, starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the
+    new session checks the handoff doc against what was said (named_agent_session_dialog.py);
   - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
@@ -42,6 +43,7 @@ import json
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +64,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # no
     handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
+from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -265,6 +268,7 @@ def run_named_agent_park_helper(
         )
     if waited_s:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
+    previous_transcript = find_ending_session_transcript(name, paths, log) if hand_off else None
     paths.session_record(name).unlink(missing_ok=True)  # before the kill: if this helper dies between them, the next start is fresh
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
@@ -294,7 +298,7 @@ def run_named_agent_park_helper(
         return 0
     sleep(5)
     try:
-        started = start_named_agent(name, account, paths, run=run)
+        started = start_named_agent(name, account, paths, run=run, previous_transcript=previous_transcript)
     except NamedAgentAlreadyRunningError:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else) before the {restart_reason} restart; nothing to do")
         return 0
@@ -304,6 +308,24 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
+
+
+def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: Callable[[str], None]) -> Path | None:
+    """The transcript of NAME's running session, or None with a log line: a hand-off goes on without it.
+
+    Claude Code's own record comes first, because a /clear gives the session an ID that named_agent_start never recorded.
+    """
+    try:
+        live = find_live_session(name, paths.sessions_folder)
+        session_id = live.get("sessionId") if live else None
+        session_id = session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"]
+        transcript = find_session_transcript(str(uuid.UUID(str(session_id))), paths.claude_projects_folder)
+        problem = f"session {session_id} has no transcript"
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        transcript, problem = None, f"{type(error).__name__}: {error}"
+    if transcript is None:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't check {name}'s handoff doc against the old dialog: {problem}")
+    return transcript
 
 
 def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:

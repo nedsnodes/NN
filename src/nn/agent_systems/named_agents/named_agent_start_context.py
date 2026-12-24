@@ -15,6 +15,9 @@ kept under NAMED_AGENT_START_CONTEXT_MAX_BYTES of UTF-8, well inside Linux's 128
 Mac's limit on all arguments plus the environment. Entries that don't fit are named by header for the agent to read.
 The launcher only reads: the agent still sets Status: active itself.
 
+After a hand-off the prompt also tells the agent to check the handoff doc against its previous session's dialog
+(named_agent_session_dialog.py).
+
 A resumed session (named_agent_session_record.py) already has its identities and handoff doc in its conversation, so its
 prompt holds only what happened and the scratchpad entries.
 """
@@ -174,6 +177,7 @@ def build_named_agent_start_context_prompt(
     opening: str,
     provenance: str,
     crashed_transcript: Path | None = None,
+    previous_dialog_prompt: str | None = None,
 ) -> str:
     """The first prompt: the opening line, the preloaded reads, then the provenance line last."""
     head = [
@@ -181,6 +185,7 @@ def build_named_agent_start_context_prompt(
         "",
         *([read_prompt_file(NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE, transcript=crashed_transcript), ""] if crashed_transcript else []),
         read_prompt_file(NAMED_AGENT_START_CONTEXT_PRELOADED_FILE, snapshot=snapshot),
+        *(["", previous_dialog_prompt] if previous_dialog_prompt else []),
         *(["", read_prompt_file(NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE)] if entries and name not in NAMED_AGENT_NEVER_PARKS else []),
         "",
         "## Identities",
@@ -233,6 +238,7 @@ def build_named_agent_start_context(
     now: Callable[[], datetime] = lambda: datetime.now(PACIFIC),
     is_resume: bool = False,
     crashed_transcript: Path | None = None,
+    previous_dialog_prompt: str | None = None,
 ) -> str:
     """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
     snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
@@ -274,6 +280,7 @@ def build_named_agent_start_context(
         opening=opening,
         provenance=provenance,
         crashed_transcript=crashed_transcript,
+        previous_dialog_prompt=previous_dialog_prompt,
     )
 
 

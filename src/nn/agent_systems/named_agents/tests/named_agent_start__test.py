@@ -731,10 +731,12 @@ def test_dry_run_plans_a_resume_and_writes_no_record(paths, capsys):
     [
         (["--resume", CRASHED_ID], f"--resume={CRASHED_ID}", "named_agent_start restarted it"),
         (["--session-id", CRASHED_ID, "--crashed-transcript", "/t/old.jsonl"], f"--session-id={CRASHED_ID}", "/t/old.jsonl"),
+        (["--session-id", CRASHED_ID, "--previous_transcript", "gone.jsonl"], f"--session-id={CRASHED_ID}", "Search its transcript, gone.jsonl"),
         (["--session-id", CRASHED_ID], f"--session-id={CRASHED_ID}", "Start up as nn-trial."),
     ],
 )
-def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypatch, arguments, flag, in_prompt):
+def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypatch, tmp_path, arguments, flag, in_prompt):
+    monkeypatch.chdir(tmp_path)
     calls = []
     real = exec_named_agent_claude
     monkeypatch.setattr(
@@ -747,3 +749,18 @@ def test_inside_tmux_passes_the_session_and_its_prompt_to_claude(paths, monkeypa
     assert flag in command and in_prompt in command[-1]
     assert ("--system-prompt-snapshot=off" in command) is ("--resume" in arguments)
     assert ("## Your handoff doc" in command[-1]) is ("--resume" not in arguments)
+
+
+@pytest.mark.parametrize("preload_fails", [False, True])
+def test_after_a_hand_off_the_first_prompt_points_to_the_previous_dialog(paths, monkeypatch, tmp_path, preload_fails):
+    transcript = tmp_path / "old.jsonl"
+    transcript.write_text(json.dumps({"type": "user", "message": {"content": "Keep the name."}, "origin": {"kind": "human"}}))
+    if preload_fails:
+        monkeypatch.setattr(named_agent_start, "build_named_agent_start_context_or_none", lambda *args, **options: None)
+    calls = []
+    session = SessionPlan(CRASHED_ID, previous_transcript=transcript)
+    exec_named_agent_claude("nn-trial", "mac-claude", paths, environment={}, execvpe=lambda *call: calls.append(call), run=RecordingRun(), session=session)
+    prompt = calls[0][1][-1]
+    dialog_file = paths.previous_dialog("nn-trial")
+    assert prompt.startswith("Start up as nn-trial.") and prompt.count(str(dialog_file)) == 1
+    assert "Keep the name." in dialog_file.read_text() and "Keep the name." not in prompt
