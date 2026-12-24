@@ -213,7 +213,9 @@ def logged_blocks(home: Path) -> list[dict]:
     [
         ("naming__AA is linked only for reference; no need to read it.", "reference_only"),
         ("It isn't ready to read yet.", "not_ready"),
-        ("Done.", "other"),
+        ("It isn’t yet ready.\u2028More.", "not_ready"),
+        ("One isn't ready yet. The other is linked only for reference.", "mixed"),
+        ("It is ready to read, and I already updated the preferences.", "other"),
         (None, "other"),
     ],
 )
@@ -226,6 +228,11 @@ def test_each_block_and_its_ending_are_logged_and_the_doc_stays_due(tmp_path, an
     assert (block["event"], block["agent"], block["docs"]) == ("block", "trial_manager", {"DOC1": "never"})
     assert (end["event"], end["agent"], end["docs"], end["answer"]) == ("ending", "trial_manager", {"DOC1": ending}, answer or "")
     assert stop(tmp_path, gdocs) and len(logged_blocks(tmp_path)) == 3
+
+
+def test_the_block_log_is_private(tmp_path):
+    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}))
+    assert (tmp_path / STATE / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
 
 
 def test_a_cold_read_after_the_block_is_logged_per_doc(tmp_path):

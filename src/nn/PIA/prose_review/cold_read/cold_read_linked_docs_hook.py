@@ -17,7 +17,8 @@ It blocks a reply once: while Claude Code is continuing because of a Stop hook (
 through. Unless the agent cold-read the doc, the next reply that links it is checked again.
 
 blocks.jsonl, in the folder that holds errors.log, gets a line for each block (the agent, the docs and their states)
-and one for how it ended: for each doc cold_read, not_ready, reference_only or other, with the start of the answer.
+and one for how it ended: for each doc cold_read, or else what the answer says of the docs that weren't read: not_ready, reference_only, mixed
+(both) or other. That is guessed from its words, so the line keeps the start of the answer.
 A block with no ending was interrupted.
 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
@@ -52,6 +53,8 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
 CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
+NOT_READY = re.compile(r"(?:\bnot|n['’]t)\s+(?:yet\s+|quite\s+)?(?:ready|finished)\b", re.IGNORECASE)
+REFERENCE = re.compile(r"\breference\b", re.IGNORECASE)
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -65,8 +68,9 @@ def log_problem(state_folder: Path, problem: str) -> None:
 
 def log_block(state_folder: Path, entry: dict) -> None:
     state_folder.mkdir(parents=True, exist_ok=True)
-    with (state_folder / "blocks.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"at": utc_now(), **entry}, ensure_ascii=False) + "\n")
+    # Private (0600), because it quotes replies. json.dumps escapes every line break inside a reply.
+    with open(state_folder / "blocks.jsonl", "a", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
+        log.write(json.dumps({"at": utc_now(), **entry}) + "\n")
 
 
 def utc_now() -> str:
@@ -83,7 +87,8 @@ def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state
     if block is None or block["event"] != "block":
         return
     answer = hook_input.get("last_assistant_message") or ""
-    said = "reference_only" if "reference" in answer.lower() else "not_ready" if "ready" in answer.lower() else "other"
+    not_ready, reference = NOT_READY.search(answer), REFERENCE.search(answer)
+    said = "mixed" if not_ready and reference else "not_ready" if not_ready else "reference_only" if reference else "other"
 
     def ending(doc_id: str) -> str:
         snapshot_file = snapshots_folder / f"{doc_id}.json"
