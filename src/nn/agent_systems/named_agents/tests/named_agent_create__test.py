@@ -16,7 +16,7 @@ class FakeWorld:
 
     def __init__(self, paths, *, files=None, gh_login="mac-claude", create_fails_for=None, session_running=False, uv_fails=False):
         self.paths = paths
-        self.files = dict(files or {"ROSTER": ("NN Agents Roster", ROSTER), "SCRATCH": ("NN AGY-Claude Scratchpad", SCRATCHPAD)})
+        self.files = dict(files or {"ROSTER": ("agents_roster", ROSTER), "SCRATCH": ("NN AGY-Claude Scratchpad", SCRATCHPAD)})
         self.gh_login = gh_login
         self.create_fails_for = create_fails_for
         self.session_running = session_running
@@ -88,7 +88,7 @@ def paths(tmp_path):
     )
     paths.github_token_folder.mkdir()
     paths.github_token("mac-claude").write_text("github_pat_secret\n")
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH"}))
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": "ROSTER"}))
     (tmp_path / "instructions.md").write_text(INSTRUCTIONS)
     return paths
 
@@ -348,11 +348,26 @@ def test_create_without_a_document_id_says_to_check_the_folder(paths, capsys):
     assert code == 2 and "printed no document_id" in output["reasons"][0] and "check the folder" in output["reasons"][0]
 
 
-def test_missing_roster_doc_is_an_error_before_any_write(paths, capsys):
+def test_roster_is_found_by_id_whatever_its_title(paths, capsys):
     world = FakeWorld(paths)
-    del world.files["ROSTER"]
+    world.files["ROSTER"] = ("Renamed Roster", ROSTER)
+    code, _ = run_main(capsys, paths, world)
+    assert code == 0
+
+
+@pytest.mark.parametrize("roster_id", [None, "", " ", 7])
+def test_missing_or_bad_roster_id_is_an_error_before_any_write(paths, capsys, roster_id):
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": roster_id}))
+    world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world)
-    assert code == 2 and "no doc titled 'NN Agents Roster'" in output["reasons"][0]
+    assert code == 2 and "lacks 'agents_roster_id'" in output["reasons"][0]
+    assert world.writes() == []
+
+
+def test_unreadable_roster_doc_is_an_error_before_any_write(paths, capsys):
+    world = PatchedWorld(paths, lambda c: answer(c, 1, "", "document not found") if c[3:5] == ["read", "ROSTER"] else None)
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and "document not found" in output["reasons"][0]
     assert world.writes() == []
 
 

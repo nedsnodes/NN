@@ -10,12 +10,12 @@ skipping each one already done, so a run that stopped partway can simply be run
 again:
   1. vets NAME: SYSTEM_manager, SYSTEM_expert or SYSTEM_tester, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
      optionally followed by _N, or an older AREA-leader, AREA-manager, AREA-expert or AREA-tester name,
-     optionally followed by -N (NN Agents Roster); with --trial, any plain word containing
+     optionally followed by -N (agents_roster); with --trial, any plain word containing
      "trial", for throwaway test agents;
   2. checks identities: the account's token signs in as GITHUB_ACCOUNT, and the
      Docs account can list the NN Drive folder (IDs from
      ~/.config/nn-agents/nn-agents.json);
-  3. checks NAME has a row in NN Agents Roster (skipped with --trial). The Roster
+  3. checks NAME has a row in agents_roster (doc ID from the same file; skipped with --trial). The Roster
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
   5. creates "NN NAME__handoff" (Status: parked, cursor at the newest
@@ -83,7 +83,7 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
-NAMED_AGENTS_ROSTER_TITLE = "NN Agents Roster"
+AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
 # Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
 TRIAL_DOC_TITLE_PREFIX = "NN Test — "
@@ -96,7 +96,7 @@ GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
-HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: NN Agents Roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
+HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: agents_roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last-edit: {date}
 
 Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry addressed to {name} · Last scratchpad entry handled: {cursor}
 
@@ -124,7 +124,7 @@ class NamedAgentCreateError(Exception):
 
 
 class NamedAgentNotInRosterError(Exception):
-    """NAME has no row in NN Agents Roster, so nothing was created on purpose."""
+    """NAME has no row in agents_roster, so nothing was created on purpose."""
 
 
 @dataclass
@@ -149,7 +149,7 @@ def check_named_agent_name(name: str, *, trial: bool) -> None:
     elif not NAMED_AGENT_NAME_PATTERN.fullmatch(name):
         raise ValueError(
             f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert or SYSTEM_tester in lowercase, where SYSTEM is the name of the system's __AA page "
-            "(tools_manager for tools__AA), optionally followed by _N (NN Agents Roster). For a throwaway test agent, pass --trial."
+            "(tools_manager for tools__AA), optionally followed by _N (agents_roster). For a throwaway test agent, pass --trial."
         )
 
 
@@ -293,12 +293,12 @@ def create_named_agent(
             )
 
     if not trial:
-        roster_id = find_doc_id_by_title(files, NAMED_AGENTS_ROSTER_TITLE, folder_id)
-        if roster_id is None:
-            raise NamedAgentCreateError(f"no doc titled {NAMED_AGENTS_ROSTER_TITLE!r} in folder {folder_id}, so the roster row can't be checked")
-        if not roster_has_row(nn_gdocs(paths, docs_account, ["read", roster_id], run).get("text", ""), name):
+        roster_id = config.get(AGENTS_ROSTER_CONFIG_KEY)
+        if not isinstance(roster_id, str) or not roster_id.strip():
+            raise NamedAgentCreateError(f"{paths.config} lacks {AGENTS_ROSTER_CONFIG_KEY!r}, the doc ID of agents_roster, so the roster row can't be checked")
+        if not roster_has_row(nn_gdocs(paths, docs_account, ["read", roster_id.strip()], run).get("text", ""), name):
             raise NamedAgentNotInRosterError(
-                f"{name} has no row in NN Agents Roster, so nothing was created. The Roster takes Suggested Edits: suggest the row "
+                f"{name} has no row in agents_roster, so nothing was created. The Roster takes Suggested Edits: suggest the row "
                 f"(| {name} | AREA OF RESPONSIBILITY |), get it accepted, then run this again."
             )
 
@@ -373,7 +373,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
         prog=NAMED_AGENT_CREATE_COMMAND,
         allow_abbrev=False,
         description=(
-            "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in NN Agents Roster, "
+            "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in agents_roster, "
             "2 if it could not finish. Creates a named NN agent end to end: worktree, handoff doc, instructions doc "
             "and export, then named_agent_start. Steps already done are skipped, so rerun it after a failure."
         ),
