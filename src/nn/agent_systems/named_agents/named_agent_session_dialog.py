@@ -1,4 +1,4 @@
-"""The dialog of a named agent's previous session, for its next session to check the handoff doc against.
+"""The dialog of a named agent's previous session, for its next session to read before it starts work.
 
 At a hand-off, named_agent_park passes the ended session's transcript to named_agent_start, which writes the dialog to
 ~/.local/state/nn-agents/NAME_previous_dialog.md and puts the previous_dialog prompt file into the new session's first
@@ -172,7 +172,7 @@ def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
 
 
 def write_previous_dialog_and_build_prompt(transcript: Path, dialog_file: Path) -> str:
-    """Write transcript's dialog to dialog_file and return the prompt text that tells the new session to check its handoff doc against it.
+    """Write transcript's dialog to dialog_file and return the prompt text that tells the new session to read it.
 
     It never raises: after any failure the text says what failed and names the transcript, because a hand-off must always start the new session.
     """
@@ -190,7 +190,7 @@ def write_previous_dialog_and_build_prompt(transcript: Path, dialog_file: Path) 
         print(f"named_agent_start: previous dialog not written: {type(error).__name__}: {error}", file=sys.stderr)
         return (
             f"This session follows a hand-off, but your previous session's dialog could not be prepared ({type(error).__name__}: {error}). "
-            f"Search its transcript, {transcript}, for what the user said, and correct your handoff doc where it leaves out or changes any of it."
+            f"Search its transcript, {transcript}, for what the user said, and go by that where your handoff doc misstates it, fixing or deleting that line of the doc."
         )
 
 

@@ -18,8 +18,8 @@ reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
-After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to check its
-handoff doc against that file (named_agent_session_dialog.py).
+After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to read
+that file before it starts work (named_agent_session_dialog.py).
 
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
