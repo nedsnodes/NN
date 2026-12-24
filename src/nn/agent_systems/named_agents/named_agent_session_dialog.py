@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from nn.shared.prompt_file__shared import read_prompt_file
+from nn.common.prompt_file__shared import read_prompt_file
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__previous_dialog__prompt.md")
