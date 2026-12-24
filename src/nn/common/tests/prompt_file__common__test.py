@@ -4,7 +4,7 @@ import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start import mini_agent_start
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
-from nn.common.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
 from nn.PIA.prose_info.documentation_expert import documentation_expert_shared as expert

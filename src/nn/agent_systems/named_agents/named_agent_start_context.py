@@ -43,7 +43,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
-from nn.common.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
 NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES = 24_000

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.common.claude_api_price__shared import price_turn
+from nn.common.claude_api_price__common import price_turn
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,

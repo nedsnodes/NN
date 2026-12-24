@@ -45,5 +45,5 @@ def price_turn(model: str | None, usage: dict[str, Any]) -> float:
 if __name__ == "__main__":
     import sys
 
-    sys.stderr.write("claude_api_price__shared: a library module; import price_turn from it\n")
+    sys.stderr.write("claude_api_price__common: a library module; import price_turn from it\n")
     sys.exit(2)

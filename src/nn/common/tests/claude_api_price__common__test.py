@@ -1,6 +1,6 @@
 import pytest
 
-from nn.common.claude_api_price__shared import price_turn
+from nn.common.claude_api_price__common import price_turn
 
 
 def test_price_turn_opus_with_1h_cache_write():

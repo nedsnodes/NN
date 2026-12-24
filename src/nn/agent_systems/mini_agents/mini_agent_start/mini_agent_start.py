@@ -53,7 +53,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
-from nn.common.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 
 MINI_AGENT_START_TOOL_NAME = "mini_agent_start"
 MINI_AGENT_START_MODULE = "nn.agent_systems.mini_agents.mini_agent_start"

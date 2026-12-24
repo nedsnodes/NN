@@ -41,7 +41,7 @@ from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     is_named_agent,
 )
 from nn.agent_systems.named_agents.named_agent_start import build_argparse_type, check_named_agent_start_argument
-from nn.common.prompt_file__shared import read_prompt_file
+from nn.common.prompt_file__common import read_prompt_file
 
 TOOL_NAME = "send_named_agent_message"
 COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}"

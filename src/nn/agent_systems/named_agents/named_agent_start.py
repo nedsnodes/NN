@@ -73,7 +73,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
     write_named_agent_worktree_git_author,
 )
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
-from nn.common.prompt_file__shared import PromptFileError, read_prompt_file
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 
 NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
