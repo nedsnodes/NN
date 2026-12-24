@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, address_live_session, decide, wake_named_agent
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, WakeResult, decide, wake_named_agent
 from nn.agent_systems.named_agents.named_agent_wake_requests import open_wake_requests_folder, read_wake_requests, refuse_wake_request
 
 SETTINGS = Path(__file__).parents[5] / ".claude" / "settings.json"
@@ -49,7 +49,7 @@ class Machine:
         self.on_sleep()
 
     def wake(self, name: str = "agent_a", **options) -> str | None:
-        return wake_named_agent(name, "sender_b", self.paths, run=self.run, clock=lambda: self.now, sleep=self.sleep, **options)
+        return wake_named_agent(name, "sender_b", self.paths, run=self.run, clock=lambda: self.now, sleep=self.sleep, **options).refusal
 
     def requests(self):
         return read_wake_requests(self.paths.requests, self.now)
@@ -67,6 +67,15 @@ def machine(tmp_path):
 def event(to, message="hi", permission_mode=None, **fields):
     tool_input = {"to": to, "message": message, **fields}
     return {"tool_name": "SendMessage", "tool_input": tool_input, "cwd": "/home/u/NN-worktrees/sender_b", "permission_mode": permission_mode}
+
+
+def denial(*arguments, **options) -> str | None:
+    """Why decide denies the send, or None if it lets it go."""
+    decision = decide(*arguments, **options)
+    if not decision or "updatedInput" in decision:
+        return None
+    assert decision["permissionDecision"] == "deny"
+    return decision["permissionDecisionReason"].removeprefix("Message not sent. ")
 
 
 def test_a_running_agent_gets_its_message_at_once_with_no_request(machine):
@@ -172,13 +181,13 @@ def test_other_recipients_go_ahead_untouched(machine, to):
 
 @pytest.mark.parametrize("to", ["agent_a", "agent_a [0ffba2]"])
 def test_a_named_agent_is_woken_by_name_or_by_name_and_ref(machine, to):
-    assert "agent_a isn't running" in decide(event(to), machine.paths, machine.run, platform="linux")
+    assert "agent_a isn't running" in denial(event(to), machine.paths, machine.run, platform="linux")
 
 
 @pytest.mark.parametrize(("options", "sender"), [({}, "sender_b"), ({"sender": "a_timer"}, "a_timer")])
 def test_the_request_names_the_sender_given_or_the_sessions_folder(machine, monkeypatch, options, sender):
     asked = []
-    monkeypatch.setattr(hook, "wake_named_agent", lambda name, sender, *a, **k: asked.append(sender))
+    monkeypatch.setattr(hook, "wake_named_agent", lambda name, sender, *a, **k: asked.append(sender) or WakeResult({}))
     assert decide(event("agent_a"), machine.paths, machine.run, platform="linux", **options) is None
     assert asked == [sender]
 
@@ -193,7 +202,7 @@ def test_an_unexpected_failure_denies_and_says_why(machine):
     def no_tmux(command, **options):
         raise FileNotFoundError("tmux")
 
-    assert "FileNotFoundError: tmux" in decide(event("agent_a"), machine.paths, no_tmux, platform="linux")
+    assert "FileNotFoundError: tmux" in denial(event("agent_a"), machine.paths, no_tmux, platform="linux")
 
 
 def test_a_machine_without_a_config_does_nothing(tmp_path):
@@ -217,7 +226,7 @@ def test_the_mac_asks_ned_box(machine, stdout, expected):
         commands.append(command)
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
-    assert decide(event("agent_a"), machine.paths, ssh, platform="darwin") == expected
+    assert denial(event("agent_a"), machine.paths, ssh, platform="darwin") == expected
     assert commands[0][0] == "ssh" and commands[0][-2] == "user@box"
     assert commands[0][-1].endswith("--wake agent_a --sender sender_b --over-remote-control")
 
@@ -239,45 +248,35 @@ def test_the_mac_lets_the_send_go_when_ssh_fails_or_is_not_set_up(machine):
 @pytest.mark.parametrize("to", ["agent_a", "agent_a [0ffba2]"])
 def test_the_send_goes_to_the_live_sessions_socket_with_every_other_field_kept(machine, to):
     machine.start_session("agent_a", bridgeSessionId="session_1")
+    socket_path = json.loads((machine.paths.sessions / "1.json").read_text())["messagingSocketPath"]
     sent = event(to, permission_mode="bypassPermissions", summary="s", notify_when_idle=True)
-    record = json.loads((machine.paths.sessions / "1.json").read_text())
-    expected = {"to": f"uds:{record['messagingSocketPath']}", "message": "hi", "summary": "s", "notify_when_idle": True}
-    assert address_live_session(sent, machine.paths, platform="linux") == expected
-    assert sent["tool_input"]["to"] == to
+    expected = {"to": f"uds:{socket_path}", "message": "hi", "summary": "s", "notify_when_idle": True}
+    assert decide(sent, machine.paths, machine.run, platform="linux") == {"updatedInput": expected}
 
 
-@pytest.mark.parametrize(
-    ("to", "options", "platform"),
-    [
-        ("agent_a", {"permission_mode": "auto"}, "linux"),
-        ("agent_a", {"permission_mode": None}, "linux"),
-        ("agent_a", {}, "darwin"),
-        ("agent_a", {"message": ""}, "linux"),
-        ("some_session", {}, "linux"),  # live, but not a named agent
-        ("uds:/tmp/cc-socks/1.sock", {}, "linux"),
-        (None, {}, "linux"),
-    ],
-)
-def test_other_sends_keep_their_address(machine, to, options, platform):
+def test_the_address_is_the_checked_sessions_even_if_its_record_is_then_being_rewritten(machine, monkeypatch):
     machine.start_session("agent_a")
+    find_live_session = hook.find_live_session
+
+    def find_then_rewrite(name, sessions):
+        session = find_live_session(name, sessions)
+        (sessions / "1.json").write_text('{"name": ')
+        return session
+
+    monkeypatch.setattr(hook, "find_live_session", find_then_rewrite)
+    decision = decide(event("agent_a", permission_mode="bypassPermissions"), machine.paths, machine.run, platform="linux")
+    assert decision["updatedInput"]["to"].startswith("uds:/")
+
+
+@pytest.mark.parametrize("permission_mode", ["auto", None])
+def test_a_sender_in_another_permission_mode_keeps_the_name(machine, permission_mode):
+    machine.start_session("agent_a")
+    assert decide(event("agent_a", permission_mode=permission_mode), machine.paths, machine.run, platform="linux") is None
+
+
+def test_a_live_session_that_is_not_a_named_agent_keeps_its_name(machine):
     machine.start_session("some_session")
-    assert address_live_session(event(to, **{"permission_mode": "bypassPermissions", **options}), machine.paths, platform=platform) is None
-
-
-def test_a_session_that_ended_after_the_check_leaves_the_name(machine):
-    assert address_live_session(event("agent_a", permission_mode="bypassPermissions"), machine.paths, platform="linux") is None
-
-
-@pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac the script would run ssh")
-def test_the_script_prints_the_new_address_with_no_permission_decision(machine):
-    machine.start_session("agent_a")
-    sessions = machine.paths.config.parent / ".claude" / "sessions"  # where run_script's HOME puts them
-    sessions.parent.mkdir()
-    machine.paths.sessions.rename(sessions)
-    done = run_script(machine, stdin=json.dumps(event("agent_a", permission_mode="bypassPermissions")))
-    output = json.loads(done.stdout)["hookSpecificOutput"]
-    assert set(output) == {"hookEventName", "updatedInput"}
-    assert output["updatedInput"]["to"].startswith("uds:/")
+    assert decide(event("some_session", permission_mode="bypassPermissions"), machine.paths, machine.run, platform="linux") is None
 
 
 def run_script(machine, *arguments, stdin=""):
