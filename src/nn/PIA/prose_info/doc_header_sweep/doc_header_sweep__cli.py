@@ -35,7 +35,7 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         description="List every NN Google Doc header field that differs from what the doc's place in the tree says. Changes nothing without --apply. "
         "Exit 0 if no header differs, 1 if some do, 2 if it could not tell. "
         f"With --apply, write the fields given by --field ({' or '.join(WRITABLE_FIELDS)}) where the right value is certain, in at most {MAX_DOCS_WRITTEN} "
-        "docs per run. Then exit 0 if every write landed or none was needed (docs over the limit are listed in left_over), 1 if some were refused, "
+        "docs per run. Then exit 0 if every write landed or none was needed (docs over the limit are listed in left_over, and docs whose edit time is unknown in waiting), 1 if some were refused, "
         "2 if it could not finish.",
         allow_abbrev=False,
     )
