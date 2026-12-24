@@ -1,0 +1,123 @@
+"""Say whether a doc has changed since its last cold read, from the record NN's cold-read tool writes on ned-box.
+
+This is the one place that counts the changed words and lists the exempt docs. The cold-read-check command, the line that
+reads and edits show, and NN's Stop hook (through the command) all use it, so they can't disagree.
+
+A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text as
+read, in the form cold_read_text returns. Only the latest read is kept. A machine without that folder keeps no
+records, so there the answer is "unknown", never "never".
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import Callable
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any
+
+from nn_gdocs.doc_header_edit import header_lines
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _flatten_tabs
+
+RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
+MAX_WORDS_CHANGED = 30
+SCRATCHPAD_ID = "1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8"
+# The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc.
+_EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:dynamic|self[-_]readable)(?![\w-])")
+_WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once."
+
+
+def _tab_bodies(raw: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    tabs = [t["documentTab"] for t in _flatten_tabs(raw.get("tabs") or [])] or [raw]
+    return [tab.get("body", {}).get("content", []) for tab in tabs]
+
+
+def cold_read_text(raw: dict[str, Any]) -> str:
+    """The text a cold read covers: every tab as it would read with all suggestions accepted, without the header or a title above it."""
+    parts = []
+    for body in _tab_bodies(raw):
+        header = header_lines(body)
+        first = next(i for i, el in enumerate(body) if el is header[-1]) + 1 if header else 0
+        parts.append(_build_char_index_map_with_links(body[first:])[0])
+    return "\n".join(parts)
+
+
+def count_words_changed(old: str, new: str) -> int:
+    """Count the words added, removed or replaced; replacing 5 words with 5 others counts as 5.
+
+    Lines are matched first and words only inside the lines that differ, which keeps a long doc fast.
+    """
+
+    def changed_blocks(a: list[str], b: list[str]) -> list[tuple[list[str], list[str]]]:
+        ops = SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        return [(a[i1:i2], b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
+
+    total = 0
+    for old_lines, new_lines in changed_blocks(old.splitlines(), new.splitlines()):
+        for old_words, new_words in changed_blocks(" ".join(old_lines).split(), " ".join(new_lines).split()):
+            total += max(len(old_words), len(new_words))
+    return total
+
+
+def _is_exempt(raw: dict[str, Any]) -> bool:
+    if raw.get("documentId") == SCRATCHPAD_ID or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
+        return True
+    header = "".join(_build_char_index_map_with_links([el])[0] for el in header_lines(_tab_bodies(raw)[0]))
+    return bool(_EXEMPT_TAG_RE.search(header))
+
+
+def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:
+    """Compare a documents.get result with the doc's record; return state, words_changed, read_at, line and reason.
+
+    state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
+    called only when the answer would be "changed" or "never"; None means it can't tell. line is the sentence to show an
+    agent, or None.
+    """
+    records = records or RECORDS_FOLDER
+
+    def answer(state: str, *, words: int | None = None, read_at: str | None = None, line: str | None = None, reason: str | None = None) -> dict[str, Any]:
+        return {"state": state, "words_changed": words, "read_at": read_at, "line": line, "reason": reason}
+
+    if _is_exempt(raw):
+        return answer("exempt", reason="this kind of doc needs no cold read")
+    if not records.is_dir():
+        return answer("unknown", reason=f"this machine keeps no cold-read records ({records} doesn't exist)")
+    path = records / f"{raw['documentId']}.json"
+    words = read_at = None
+    if path.exists():
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            read_at, old = record["read_at"], record["text"]
+            words = count_words_changed(old, cold_read_text(raw))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            return answer("unknown", reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc})")
+        if words <= MAX_WORDS_CHANGED:
+            return answer("current", words=words, read_at=read_at)
+    inside = in_nn_folder()
+    if not inside:
+        why = "it can't tell whether the doc is in the NN folder (is NN_GDOCS_DEFAULT_FOLDER set?)" if inside is None else "the doc is outside the NN folder"
+        return answer("unknown" if inside is None else "exempt", words=words, read_at=read_at, reason=why)
+    if words is None:
+        return answer("never", line=f"Never cold-read. {_WHEN}")
+    return answer("changed", words=words, read_at=read_at, line=f"Changed since its last cold read. {_WHEN}")
+
+
+def cold_read_line(raw: dict[str, Any]) -> str | None:
+    """The line a read or an edit shows, or None. It never fails the call it is added to.
+
+    To add no Drive calls to every read, a doc counts as NN's here if it has an NN header.
+    """
+    try:
+        line: str | None = check_cold_read(raw, in_nn_folder=lambda: bool(header_lines(_tab_bodies(raw)[0])))["line"]
+    except Exception as exc:  # noqa: BLE001 - this is only a reminder
+        sys.stderr.write(f"nn-gdocs: warning: couldn't check the doc's cold read: {type(exc).__name__}: {' '.join(str(exc).split())}\n")
+        return None
+    return line
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs cold-read-check --help\n")
+    sys.exit(2)

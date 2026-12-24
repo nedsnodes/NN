@@ -3402,3 +3402,46 @@ def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> No
     for (res, mode), payload in zip(cases, sent, strict=True):
         assert res.write_mode == mode == payload["writeControl"]["writeMode"]
     assert cases[0][0].mode_reason is not None and "wholly inside the header" in cases[0][0].mode_reason
+
+
+def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(cold_read_records: Path) -> None:
+    from nn_gdocs.change_list_apply import apply_doc_changes
+    from nn_gdocs.doc_read_trim import trim_doc_read
+    from nn_gdocs.google_docs_client import add_threads_awaiting_agent
+
+    doc = "DOC12345678901234567"
+    client = _recording_client({**_build_header_doc("Owner: a · #edit\n"), "documentId": doc}, [])
+    change = [{"op": "replace", "find": "alpha", "text": "beta"}]
+    assert "cold_read" not in client.read_doc(doc) and "cold_read" not in apply_doc_changes(client, doc, change)
+    assert client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO").cold_read is None
+
+    cold_read_records.mkdir()
+    read = client.read_doc(doc)
+    assert read["cold_read"].startswith("Never cold-read.")
+    keys = list(add_threads_awaiting_agent(read))
+    assert keys.index("cold_read") < keys.index("text")
+    assert trim_doc_read(read, tail_chars=5)["cold_read"] == read["cold_read"]
+    assert apply_doc_changes(client, doc, change)["cold_read"] == read["cold_read"]
+    for res in (
+        client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO"),
+        client.insert_after(doc, after="alpha", text="x", write_mode="AUTO"),
+        client.append_text(doc, text="x", write_mode="AUTO"),
+        client.link_text(doc, text="alpha", url="https://example.com"),
+    ):
+        assert res.cold_read == read["cold_read"]
+
+
+@pytest.mark.parametrize(("folder", "state"), [("FOLDER_NN_12345", "never"), ("FOLDER_OTHER_12", "exempt"), (None, "unknown")])
+def test_cold_read_check_looks_up_the_docs_folder(cold_read_records: Path, folder: str | None, state: str) -> None:
+    cold_read_records.mkdir()
+    doc = "DOC12345678901234567"
+    raw = {**_build_header_doc("Owner: a · #edit\n"), "documentId": doc}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/drive/" not in str(request.url):
+            return httpx.Response(200, json=raw)
+        return httpx.Response(200, json={"parents": ["FOLDER_NN_12345"] if str(request.url).split("?")[0].endswith(doc) else []})
+
+    got = _make_mock_client(handler).cold_read_check(doc, folder_id_or_url=folder, with_text=True)
+    assert got["state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
+    assert got["text"].strip() == "Body line alpha"
