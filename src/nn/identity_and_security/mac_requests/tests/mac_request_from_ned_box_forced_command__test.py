@@ -9,19 +9,23 @@ from pathlib import Path
 
 import pytest
 
-from nn.mac_requests import mac_request_from_ned_box_forced_command as forced_command
+from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
 PROGRAM_PATH = Path(forced_command.__file__)
+# The forwarder the Mac's ~/.ssh/authorized_keys names.
+OLD_PROGRAM_PATH = PROGRAM_PATH.parents[2] / "mac_requests" / PROGRAM_PATH.name
 LOG_UNDER_HOME = Path(".claude") / "mac-window-opened-for-ned-box.log"
 WAKE_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
 
 
-def _run(home: Path, request: str | None, python: str = sys.executable) -> tuple[subprocess.CompletedProcess, str, dict[str, str]]:
+def _run(
+    home: Path, request: str | None, python: str = sys.executable, program: Path = PROGRAM_PATH
+) -> tuple[subprocess.CompletedProcess, str, dict[str, str]]:
     """Run the program as sshd would; return (result, request log text, {agent: wake file text})."""
     environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home)}
     if request is not None:
         environment["SSH_ORIGINAL_COMMAND"] = request
-    result = subprocess.run([python, "-I", str(PROGRAM_PATH)], check=False, capture_output=True, text=True, env=environment)
+    result = subprocess.run([python, "-I", str(program)], check=False, capture_output=True, text=True, env=environment)
     log_path = home / LOG_UNDER_HOME
     wake_directory = home / WAKE_UNDER_HOME
     woken = {path.name: path.read_text() for path in wake_directory.iterdir()} if wake_directory.is_dir() else {}
@@ -66,6 +70,14 @@ def test_anything_but_an_exact_wake_is_refused_logged_and_writes_nothing(tmp_pat
     assert (result.returncode, woken) == (forced_command.EXIT_REFUSED, {})
     assert "nothing was done, because" in result.stderr
     assert " refused " in log
+
+
+def test_the_old_path_answers_as_the_new_one_does(tmp_path: Path) -> None:
+    woke, log, woken = _run(tmp_path, "wake agy", program=OLD_PROGRAM_PATH)
+    assert (woke.returncode, list(woken)) == (forced_command.EXIT_WOKEN, ["agy"]), woke.stderr
+    assert woke.stdout.splitlines()[-1] == f"{forced_command.WAKE_ACK} agy" and " accepted 'wake agy'" in log
+    refused, log, _ = _run(tmp_path, "wake codex", program=OLD_PROGRAM_PATH)
+    assert refused.returncode == forced_command.EXIT_REFUSED and " refused 'wake codex'" in log
 
 
 def test_a_wake_file_that_cannot_be_written_has_its_own_exit_status_and_is_logged(tmp_path: Path) -> None:
@@ -132,10 +144,11 @@ def test_a_failed_wake_write_leaves_the_old_wake_file_whole_and_no_temp_file(
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv is needed to fetch a Python 3.9")
-def test_it_runs_under_the_macs_python_3_9(tmp_path: Path) -> None:
+@pytest.mark.parametrize("program", [PROGRAM_PATH, OLD_PROGRAM_PATH], ids=["new path", "old path"])
+def test_it_runs_under_the_macs_python_3_9(tmp_path: Path, program: Path) -> None:
     python39 = subprocess.run(["uv", "python", "find", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
     if not python39:
         pytest.skip("no Python 3.9 installed (uv python install 3.9)")
-    result, _, woken = _run(tmp_path, "wake agy", python=python39)
+    result, _, woken = _run(tmp_path, "wake agy", python=python39, program=program)
     assert result.returncode == 0, result.stderr
     assert list(woken) == ["agy"]

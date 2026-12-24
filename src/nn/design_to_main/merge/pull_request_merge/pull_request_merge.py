@@ -68,6 +68,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__shared.py",
+    # The Mac's ssh forced command. The Mac runs it through the forwarder in src/nn/mac_requests/, below.
+    "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
     # The old paths: forwarders that the installed launcher, agent instructions and the gh shims still name, and files a
     # branch from before the move may change, which git's rename detection would apply to the moved files.
