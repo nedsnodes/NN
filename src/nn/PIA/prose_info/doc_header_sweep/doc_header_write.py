@@ -6,6 +6,9 @@
     comments and pending suggestions don't count. The date never moves back, and a header with no such tag is left alone.
     Drive gives only the last modified time, so the date can be late when a header edit or comment follows the text edit on a
     later day before the date is written, and a day early when Drive lists an edit made just before the run only after it.
+    The tag may hold a time instead, in UTC to the minute (2026-12-24T15:36Z). Drive's time is too rough to replace one, so when
+    the text changed and Drive's time is later, the doc is listed in waiting and keeps its old record: the change stays on file
+    until this tool can tell the edit's time. The same goes for a value this tool can't read.
 
 The state file keeps, per doc, Drive's modified time, a hash of the accepted text below the header, and the Owner. So a run reads
 only the docs modified since the last one. A doc's date can move only from its second run on, when there is an older hash to
@@ -27,7 +30,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -53,7 +56,9 @@ WRITABLE_FIELDS = ("owner", "last_edit")
 # A mistake in this tool must not reach every doc in one run. The docs left over wait for the next run.
 MAX_DOCS_WRITTEN = 20
 PACIFIC = ZoneInfo("America/Los_Angeles")
-_LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<date>\d{4}-\d{2}-\d{2}|pending)(?![\w-])")
+_LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<value>[^\s·|]*)")
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_UTC_MINUTE_FORMAT = "%Y-%m-%dT%H:%MZ"
 _RECORD_KEYS = {"modified_time", "text_sha256", "owner_text"}
 
 
@@ -69,6 +74,7 @@ class DocPlan:
     doc: Doc
     record: dict[str, str]
     changes: list[HeaderChange] = field(default_factory=list)
+    waiting: str = ""  # why the text changed but the date can't be written yet
 
 
 def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
@@ -90,9 +96,24 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
     return records
 
 
+def compare_last_edit(value: str, modified_time: str) -> tuple[str, str]:
+    """For a doc whose text changed: the date to write, or "", and why the doc must wait, or ""."""
+    modified = datetime.fromisoformat(modified_time)
+    if value == "pending" or _DAY_RE.fullmatch(value):  # a plain date is a Pacific day
+        day = modified.astimezone(PACIFIC).date().isoformat()
+        return (day if value == "pending" or value < day else ""), ""
+    try:
+        stamped = datetime.strptime(value, _UTC_MINUTE_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return "", f"can't read the date {value!r}: it must be pending, YYYY-MM-DD, or a UTC time such as 2026-12-24T15:36Z"
+    if modified.replace(second=0, microsecond=0) <= stamped:
+        return "", ""
+    return "", f"its text changed, and Drive's time, {modified_time}, is later than {value} but may be a header edit's or a comment's"
+
+
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...]) -> DocPlan:
     """What to write in one doc, reading it only if Drive says it was modified since its record."""
-    changes = []
+    changes, waiting = [], ""
     if old and old["modified_time"] == doc.modified_time != "":
         record = old
     else:
@@ -105,15 +126,15 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
         }
         last_edit = _LAST_EDIT_RE.search(header_text)
         if "last_edit" in fields and last_edit and old and old["text_sha256"] != record["text_sha256"]:
-            day = datetime.fromisoformat(doc.modified_time).astimezone(PACIFIC).date().isoformat()
-            if last_edit["date"] == "pending" or last_edit["date"] < day:
+            day, waiting = compare_last_edit(last_edit["value"], doc.modified_time)
+            if day:
                 changes.append(HeaderChange("last_edit", last_edit[0], last_edit["tag"] + day))
     owner = OWNER_RE.search(record["owner_text"])
     if "owner" in fields and owner:
         found = compare_owner(doc, DocHeader(owner=owner[1]), tree)
         if found and found["kind"] == "fix":
             changes.append(HeaderChange("owner", owner[0], owner[0].removesuffix(owner[1]) + found["should_be"]))
-    return DocPlan(doc, record, changes)
+    return DocPlan(doc, record, changes, waiting)
 
 
 @contextmanager
@@ -185,7 +206,7 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
                     "The next run reads the header again and writes only what is still wrong."
                 )
         # Without last_edit, a new record would hide a text change from the next run that does look for one.
-        if "last_edit" in fields and (landed or not any(change.field == "last_edit" for change in plan.changes)):
+        if "last_edit" in fields and not plan.waiting and (landed or not any(change.field == "last_edit" for change in plan.changes)):
             records[plan.doc.doc_id] = plan.record
         if any(change.field == "owner" for change in plan.changes) and plan.doc.doc_id in records:
             # Drive's list shows a write's new modified time only later, so forget the time: the next run then reads the Owner again.
@@ -205,6 +226,7 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "written": written,
         "refused": refused,
         "left_over": left_over,
+        "waiting": [{"doc": plan.doc.name, "doc_id": plan.doc.doc_id, "why": plan.waiting} for plan in plans if plan.waiting],
         "reasons": errors,
     }
 
