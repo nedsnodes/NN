@@ -269,13 +269,11 @@ def plan_doc_changes(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
             continue
-        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, loc)):
+        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, [loc])):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
-        # Header edits are each checked alone, so two that touch could join up into something neither check saw, such as "x#suggest".
-        reach = (span[0] - 1, span[1] + 1) if header_only and loc.text_pos is not None else span
-        clash = next((o for o in plan.located if _overlaps(reach, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
+        clash = next((o for o in plan.located if _overlaps(span, (o.start, o.end)) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
@@ -311,6 +309,12 @@ def plan_doc_changes(
         )
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
+    if header_only and text_changes and not _may_edit_directly(body, text_changes):
+        reason = "together, the header changes in this list would alter the doc's #suggest tag or its header lines, which only the user does"
+        dropped = {i for o in text_changes for i in o.indices}
+        plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
+        plan.located = [o for o in plan.located if o.text_pos is None]
+        text_changes = []
     if is_edit and text_changes:
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
@@ -336,9 +340,11 @@ def plan_doc_changes(
     return plan
 
 
-def _may_edit_directly(body: list[dict[str, Any]], loc: _Located) -> bool:
+def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
     # A list item's "- " is no longer in new_text, so look for the bullet request itself.
-    return not any("createParagraphBullets" in r for r in loc.requests) and may_edit_header_directly(body, loc.start, loc.end, loc.new_text)
+    if any("createParagraphBullets" in r for o in located for r in o.requests):
+        return False
+    return may_edit_header_directly(body, [(o.start, o.end, o.new_text) for o in located])
 
 
 def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], bool]:
@@ -629,7 +635,7 @@ def apply_doc_changes(
     if any(changes[i].get("op") not in ("reply", "comment") for i in rest):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
-    if not direct:
+    if all(changes[i]["op"] == "comment" for i in direct):
         return run(everything, header_only=False, first=True)
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
         return run(everything, header_only=True, first=True)

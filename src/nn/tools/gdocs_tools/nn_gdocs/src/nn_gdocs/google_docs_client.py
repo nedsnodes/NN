@@ -226,7 +226,7 @@ def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> lis
 def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, at_start: bool, tab_id: str | None, tab_id_only: bool) -> bool:
     """Return whether writing text over [start, end) is a header change an agent may make directly on a #suggest doc."""
     plain, _links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start)
-    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), start, end, plain)
+    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
 
 
 def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int, tab_id: str | None, tab_id_only: bool) -> bool:

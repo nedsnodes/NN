@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+from bisect import bisect_left
 from typing import Any
 
 from nn_gdocs.doc_text_index import _HEADER_LINE_START_RE, _HEADER_TAG_RE, _MAX_HEADER_PARAGRAPHS, _build_char_index_map_with_links, resolve_write_mode
@@ -20,6 +21,8 @@ HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is who
 _FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
+
+HeaderEdit = tuple[int, int, str]  # start index, end index (the same for an insert), new text
 
 
 def _accepted_chars(element: dict[str, Any]) -> tuple[str, list[int], list[int]]:
@@ -103,16 +106,28 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     return resolve_write_mode({"body": {"content": after}}, "auto", None, False)[0] == "SUGGEST"
 
 
-def may_edit_header_directly(body: list[dict[str, Any]], start: int, end: int, new_text: str) -> bool:
-    """Return whether writing new_text over [start, end) (an insert when they are equal) may be done directly on a #suggest doc."""
+def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]) -> bool:
+    """Return whether these edits, which don't overlap, may all be made directly on a #suggest doc.
+
+    They are judged together, since two harmless edits of one line can join up and break its #suggest tag.
+    """
     lines = header_lines(body)
-    i = _header_line_at(lines, start, end)
-    if i is None or _touches_pending(lines[i], start, end):
-        return False
-    text, starts, ends = _accepted_chars(lines[i])
-    before = "".join(c for c, e in zip(text, ends, strict=True) if e <= start)
-    after = "".join(c for c, s in zip(text, starts, strict=True) if s >= end)
-    return _keeps_header(body, lines, {i: before + new_text + after.rstrip("\n")})
+    by_line: dict[int, list[HeaderEdit]] = {}
+    for start, end, new_text in edits:
+        i = _header_line_at(lines, start, end)
+        if i is None or _touches_pending(lines[i], start, end):
+            return False
+        by_line.setdefault(i, []).append((start, end, new_text))
+    new_texts: dict[int, str] = {}
+    for i, line_edits in by_line.items():
+        text, starts, _ends = _accepted_chars(lines[i])
+        parts, at = [], 0
+        for start, end, new_text in sorted(line_edits):
+            first, after = bisect_left(starts, start), bisect_left(starts, end)
+            parts += [text[at:first], new_text]
+            at = after
+        new_texts[i] = "".join(parts) + text[at:].rstrip("\n")
+    return bool(new_texts) and _keeps_header(body, lines, new_texts)
 
 
 def _mentions(node: Any, suggestion_id: str) -> bool:

@@ -743,11 +743,26 @@ def test_a_header_edit_that_counts_matches_stays_a_suggestion_beside_other_sugge
     assert [r["write_mode"] for r in out["changes"]] == ["EDIT", "SUGGEST"]
 
 
-def test_header_edits_that_touch_are_refused_so_they_cannot_join_up_and_break_the_tag() -> None:
-    raw = _doc("Owner: a · #suggest\n", HR, "Alpha.\n")
-    changes = [{"op": "replace", "find": "Owner: a ·", "text": "Owner: a"}, {"op": "replace", "find": " #suggest", "text": "#suggest"}]
+@pytest.mark.parametrize(
+    "changes",
+    [
+        [{"op": "replace", "find": "a ·", "text": "a"}, {"op": "replace", "find": " #suggest", "text": "#suggest"}],
+        [{"op": "replace", "find": "Parent: x · ", "text": ""}, {"op": "insert_after", "find": "Owner", "text": " agent"}],
+    ],
+)
+def test_header_edits_that_together_break_the_header_are_refused(changes: list[dict[str, Any]]) -> None:
+    raw = _doc("Parent: x · Owner: a · #suggest\n", "Alpha.\n")
+    for change in changes:
+        assert plan_doc_changes(raw, [change], mode="edit", header_only=True).results[0]["status"] == "would_apply"
     plan = plan_doc_changes(raw, changes, mode="edit", header_only=True)
-    assert [r["status"] for r in plan.results] == ["would_apply", "overlaps_other_change"]
+    assert [r["status"] for r in plan.results] == ["refused", "refused"] and not plan.requests
+
+
+def test_a_comment_beside_a_header_edit_is_no_overlap() -> None:
+    raw = _doc("Parent: x · Owner: old · #suggest\n", HR, "Alpha.\n")
+    changes = [{"op": "comment", "find": "Owner: old", "text": "ok?"}, {"op": "insert_after", "find": "old", "text": " · Status: #raw"}]
+    out = apply_doc_changes(_FakeClient([raw]), "doc1", changes, dry_run=True)  # type: ignore[arg-type]
+    assert [r["status"] for r in out["changes"]] == ["would_apply", "would_apply"] and out["write_mode"] == "EDIT"
 
 
 def test_a_header_edit_is_refused_when_a_re_read_finds_it_in_the_text() -> None:
