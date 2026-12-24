@@ -290,11 +290,14 @@ def test_park_helper_suffix_is_refused(paths, capsys, name, extra):
     assert code == 2 and "-park" in output["reasons"][0] and world.commands == []
 
 
-def test_config_flag_points_at_another_drive_folder(paths, capsys, tmp_path):
+def test_config_flag_points_at_another_drive_folder_and_roster(paths, capsys, tmp_path):
     test_config = tmp_path / "nn-agents__test.json"
-    test_config.write_text(json.dumps({"folder_id": "TESTFOLDER", "scratchpad_id": "SCRATCH"}))
+    test_config.write_text(json.dumps({"folder_id": "TESTFOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": "TESTROSTER"}))
     world = FakeWorld(paths)
-    run_main(capsys, paths, world, "--dry-run", "--config", str(test_config))
+    world.files["TESTROSTER"] = ("test roster", ROSTER)
+    code, _ = run_main(capsys, paths, world, "--dry-run", "--config", str(test_config))
+    assert code == 0
+    assert any(c[3:5] == ["read", "TESTROSTER"] for c in world.commands if len(c) > 4)
     assert any(c[3:5] == ["list-folder", "TESTFOLDER"] for c in world.commands if len(c) > 4)
 
 
