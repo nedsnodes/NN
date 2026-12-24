@@ -688,7 +688,8 @@ def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | No
     return None
 
 
-_HEADER_LAST_EDIT_RE = re.compile(r"(?:^|[\n·|])[ \t]*#last-edit:[ \t]*(?P<value>\d{4}-\d{2}-\d{2}|pending)(?![A-Za-z0-9_-])")
+# naming__AA spells the tag #last_edit; headers not yet respelled have #last-edit.
+_HEADER_LAST_EDIT_RE = re.compile(r"(?:^|[\n·|])[ \t]*(?P<tag>#last[-_]edit:)[ \t]*(?P<value>\d{4}-\d{2}-\d{2}|pending)(?![A-Za-z0-9_-])")
 _MAX_HEADER_PARAGRAPHS = 5
 
 
@@ -833,7 +834,7 @@ def find_header_last_edit_range(
     tab_id: str | None = None,
     tab_id_only: bool = False,
 ) -> tuple[TextRange, str] | None:
-    """Locate the ``#last-edit: <YYYY-MM-DD|pending>`` value span in the tab's header block.
+    """Locate the ``#last_edit: <YYYY-MM-DD|pending>`` (or ``#last-edit:``) value span in the tab's header block.
 
     Returns ``(value_text_range, current_value)`` when a live, contiguous header
     ``#last-edit`` metadata field is present in the header (the block before the
@@ -855,7 +856,7 @@ def find_header_last_edit_range(
         for pe in el["paragraph"].get("elements", [])
         if isinstance(pe.get("textRun"), dict)
     )
-    if "#last-edit:" not in raw_header:
+    if "#last-edit:" not in raw_header and "#last_edit:" not in raw_header:
         return None
 
     true_body_end = _segment_end_of(body_content)
@@ -866,7 +867,7 @@ def find_header_last_edit_range(
     )
 
     for match in _HEADER_LAST_EDIT_RE.finditer(text):
-        tag_start = text.index("#last-edit:", match.start())
+        tag_start = match.start("tag")
         full_len = match.end() - tag_start
         val_start = match.start("value")
         val_end = match.end("value")
