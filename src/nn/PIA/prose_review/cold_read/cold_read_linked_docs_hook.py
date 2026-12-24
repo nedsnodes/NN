@@ -16,10 +16,12 @@ A streamed reply has reached the user by then, so the block adds a corrected rep
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
 through. If the agent said the doc isn't ready, the next reply that links it is checked again.
 
-One cold read covers the fixes made from it. Each snapshot in ~/.local/state/nn-agents/cold_reads/ names the session that
-ran the read. When that session stops after changing the doc, or after a read with no findings, the hook replaces the
-snapshot's text with the doc's text as it is then, and sets fixes_included. From then on check_cold_read counts only the
-changes made after the fixes, for every agent. A read run outside a named agent's Claude session has no fixes included.
+One cold read covers the fixes made from it before the agent next stops. Each snapshot in
+~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
+the hook replaces the snapshot's text with the doc's text as it is then, and sets fixes_included. From then on
+check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
+read run outside a named agent's Claude session has no fixes included. That is on purpose: an extra read costs a few
+cents, and a longer allowance would let an unread rewrite through as a fix.
 
 It is stdlib only and runs by path, so each worktree's settings and code match. It fails open: any error, or a doc
 nn-gdocs can't check, is logged in ~/.local/state/nn-agents/cold_read_linked_docs_hook/errors.log and the reply goes
@@ -86,8 +88,6 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
         result = check(snapshot["doc_id"], ("--with_text",))
         if result["output_state"] not in ("current", "changed") or not isinstance(result.get("text"), str):
             continue  # check has logged why; the next stop tries again
-        if snapshot["had_findings"] and result["text"] == snapshot["text"]:
-            continue  # the fixes are still to come, for example while another company's model reads the doc
         # A temporary file is private (0600), as the tool made the snapshot.
         with tempfile.NamedTemporaryFile("w", dir=snapshots_folder, prefix=f".{snapshot_file.name}.", delete=False, encoding="utf-8") as new_file:
             new_file.write(json.dumps({**snapshot, "text": result["text"], "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")

@@ -500,7 +500,6 @@ def test_a_finished_read_saves_the_snapshot_that_check_cold_read_compares_with(t
         "revision_id": "REV",
         "text": "Body new.\n",
         "session_id": "s1",
-        "had_findings": True,
         "readers": ["fast-clarify", "defect-hunt"],
         "model": "claude-sonnet-5-6",
         "context": "minimal",

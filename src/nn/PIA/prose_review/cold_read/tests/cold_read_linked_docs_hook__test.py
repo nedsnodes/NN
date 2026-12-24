@@ -16,10 +16,10 @@ STATE = Path(".local/state/nn-agents/cold_read_linked_docs_hook")
 READ_AT = "2026-12-24T19:00:00+00:00"
 
 
-def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1", had_findings: bool = True) -> None:
+def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
     folder = home / ".local/state/nn-agents/cold_reads"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x", "had_findings": had_findings}))
+    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x"}))
 
 
 class Gdocs:
@@ -112,7 +112,6 @@ def test_the_snapshot_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path
         "read_at": READ_AT,
         "session_id": "s1",
         "text": "Text after the fixes.",
-        "had_findings": True,
         "fixes_included": True,
     }
     assert stop(tmp_path, gdocs, "Something else.") is None
@@ -120,26 +119,21 @@ def test_the_snapshot_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path
     assert [f.name for f in (tmp_path / ".local/state/nn-agents/cold_reads").iterdir()] == ["DOC1.json"]
 
 
-def test_the_snapshot_moves_on_before_the_linked_doc_is_compared(tmp_path):
+def test_a_linked_doc_is_compared_with_the_text_after_the_fixes(tmp_path):
     save_snapshot(tmp_path)
-    gdocs = Gdocs(DOC1=CHANGED)
-    stop(tmp_path, gdocs)
-    assert gdocs.asked == ["DOC1 --with_text", "DOC1"]
+
+    def nn_gdocs(cmd, **kwargs):  # compares with the saved snapshot, as the real command does
+        state = "current" if saved_snapshot(tmp_path)["text"] == "Text after the fixes." else "changed"
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": state, "text": "Text after the fixes."}), "")
+
+    assert stop(tmp_path, nn_gdocs) is None
 
 
-def test_a_stop_before_the_fixes_leaves_room_for_them(tmp_path):
+def test_changes_after_the_first_stop_are_never_taken_for_fixes(tmp_path):
     save_snapshot(tmp_path)
     unchanged = Gdocs(DOC1={"output_state": "current", "words_changed": 0, "read_at": READ_AT, "text": "x"})
-    assert stop(tmp_path, unchanged, "Waiting for codex to read it.") is None
-    assert "fixes_included" not in saved_snapshot(tmp_path)
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.") is None
-    assert saved_snapshot(tmp_path)["text"] == "Text after the fixes."
-
-
-def test_a_read_with_no_findings_leaves_no_room_for_fixes(tmp_path):
-    save_snapshot(tmp_path, had_findings=False)
-    stop(tmp_path, Gdocs(DOC1={"output_state": "current", "words_changed": 0, "read_at": READ_AT, "text": "x"}), "It read clean.")
-    assert saved_snapshot(tmp_path)["fixes_included"] is True
+    assert stop(tmp_path, unchanged, "The findings were all minor.") is None
+    assert stop(tmp_path, Gdocs(DOC1=CHANGED)) and saved_snapshot(tmp_path)["text"] == "x"
 
 
 def test_an_updated_snapshot_stays_private(tmp_path):
