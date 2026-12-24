@@ -329,7 +329,7 @@ def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--zero-context",
         action="store_true",
-        help="give readers only the doc's text, with no AGENTS.md, glossary or naming rules (for foundational and newcomer docs)",
+        help="give readers only the doc's text and metadata, with no AGENTS.md, glossary or naming rules (for foundational and newcomer docs)",
     )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, for --doc (default: claude)")
     p.add_argument("--model", help="override the setup's model")
