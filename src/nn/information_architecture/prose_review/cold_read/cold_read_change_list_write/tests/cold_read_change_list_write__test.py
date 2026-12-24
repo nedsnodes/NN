@@ -334,6 +334,7 @@ def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the
     assert about.tag_meanings == {"#aspirational": meanings["#aspirational"], "#last-edit": meanings["#last_edit"], "#nonsuch": None}
     shown = build_about_document(about)
     assert shown.startswith("===== ABOUT THE DOCUMENT =====\n") and shown.endswith("\n===== END ABOUT THE DOCUMENT =====")
+    assert f"\nKind: __AA: {meanings['__aa']}\n" in shown
     assert "Title: information_architecture__AA\n" in shown and "Header line: Parent: NN__AA · Owner: x" in shown
     assert f"- #aspirational: {meanings['#aspirational']}\n" in shown and "- #nonsuch: the glossary doesn't define it" in shown
 
@@ -361,6 +362,9 @@ def test_subtype_is_the_last_ending_of_the_title(title, subtype):
         ("Owner: a word in the text, with no header.\n", None),
         ("Related: a · b\n\nProse.\n", None),
         ("Index: h · #suggest\n\nProse.\n", "Index: h · #suggest"),
+        ("# NN\n\n**Index:** NN Home (#aspirational)\n\nProse.\n", "**Index:** NN Home (#aspirational)"),
+        ("Index: h · Owner: x\nChildren: c\nRelated: r\n\nStatus of #live things\n", "Index: h · Owner: x\nChildren: c\nRelated: r"),
+        ("Related: [a](#live)\n\nProse.\n", None),
         ("Parent: p · Owner: x\nRelated: r\n\nProse.\nStatus: a · b\n", "Parent: p · Owner: x\nRelated: r"),
         ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nStatus: #raw · body\n", "Index: h · #suggest\nOwner: x · Status: #live"),
         ("Parent: p · Owner: x\n\nBuilds: b\n\nRunbooks: none\n\nRelated: r\n\n---\nBody\n", "Parent: p · Owner: x\nBuilds: b\nRunbooks: none\nRelated: r"),
@@ -390,7 +394,8 @@ def test_each_readers_brief_is_kept_for_another_companys_model(tmp_path, capsys)
     code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
     brief_file = tmp_path / "cl__fast-clarify__brief.md"
     assert code == 0 and json.loads(capsys.readouterr().out)["readers"][0]["brief_file"] == str(brief_file)
-    assert brief_file.read_text(encoding="utf-8") == jr.calls[0]
+    kept = brief_file.read_text(encoding="utf-8")
+    assert kept.endswith("\n\n" + jr.calls[0]) and "===== FILE: AGENTS.md =====" in kept and "===== FILE: docs/glossary.md =====" in kept
 
 
 def test_brief_write_failure_is_an_error(tmp_path, capsys):

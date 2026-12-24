@@ -12,7 +12,7 @@ cold-read setup (src/nn/information_architecture/prose_review/cold_read/), run i
 change-list-apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
 from the text or occurs more than once are listed under unplaced instead.
 
-Every brief opens the document with its metadata (cold_read__about_document__prompt.md): its title, what the subtype
+Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
 in the title means, its header line, and what each tag in that line means, both from docs/glossary.md. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
@@ -25,8 +25,8 @@ Each reader's whole report is also written next to the change list, as OUT-STEM_
 text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
 sentence, so the author can check what the reader understood, even when the doc read clean.
 
-Each reader's brief is written there too, as OUT-STEM__READER__brief.md. A full cold read gives that file to another
-company's model, so that every reader gets the same text and metadata.
+Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
+A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
@@ -78,7 +78,7 @@ COLD_READ_ZERO_CONTEXT_READERS = {
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
 }
 COLD_READ_ZERO_CONTEXT_PACK_FILE = COLD_READ_DIR / "cold_read__zero_context_pack__prompt.md"
-COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read__about_document__prompt.md"
+COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
 GLOSSARY_FILE = REPO_ROOT / "docs" / "glossary.md"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
@@ -87,7 +87,7 @@ INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\./|mailto:)[^)\s]*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
-HEADER_LINE = re.compile(r"^\W*(Index|Parent|Owner|Status|Related|this doc exports to)\b| · .*\b(Owner|Status):")
+HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related):|this doc exports to\b)| · .*\b(?:Owner|Status):")
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
@@ -151,7 +151,8 @@ def find_header(text: str, before_rule: str | None = None) -> str | None:
         rest = itertools.dropwhile(lambda line: not HEADER_LINE.search(line), lines[:HEADER_SEARCH_LINES])
         header = list(itertools.takewhile(HEADER_LINE.search, rest))
     joined = "\n".join(header)
-    return joined if " · " in joined and (re.search(r"\b(Owner|Status):", joined) or TAG.search(joined)) else None
+    names_owner_or_status = " · " in joined and re.search(r"\b(Owner|Status):", joined)
+    return joined if names_owner_or_status or TAG.search(LINK_TARGET.sub("]", joined)) else None
 
 
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
@@ -274,7 +275,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         doc=args.doc,
         title=args.title or str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
-        before_rule=visible_text_from_gdocs_read(data.get("header_before_first_hr") or ""),
+        before_rule=visible_text_from_gdocs_read(data.get("header_before_first_hr") or "") or None,
     )
 
 
@@ -285,7 +286,7 @@ def cold_read_report_file(change_list_file: Path, reader: str) -> Path:
 
 
 def cold_read_brief_file(change_list_file: Path, reader: str) -> Path:
-    """Where a reader's brief goes: next to the change list, so another company's model can be given the same one."""
+    """Where a reader's context pack and brief go: next to the change list, so another company's model can be given both."""
     resolved = change_list_file.resolve()
     return resolved.with_name(f"{resolved.stem}__{reader}__brief.md")
 
@@ -404,7 +405,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         }
         brief_file = cold_read_brief_file(args.change_list_file, reader)
         try:
-            _write_mini_agent_file_atomically(brief_file, briefs[reader])
+            _write_mini_agent_file_atomically(brief_file, f"{pack.text.rstrip()}\n\n{briefs[reader]}")
         except OSError as exc:
             reasons.append(f"could not write the {reader} reader's brief to {brief_file}: {exc}; pick a writable --change-list-file and run again")
         else:
