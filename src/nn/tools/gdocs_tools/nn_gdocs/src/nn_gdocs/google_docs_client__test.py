@@ -3251,7 +3251,7 @@ def test_accept_suggestions_accepts_agent_suggestions_and_refuses_the_rest(
 
     with GoogleDocsClient("claude", http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
         if refusal is None:
-            assert client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent, dry_run=True).dry_run is True
+            assert client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent, dry_run=True).changed is True
             assert batches == []
             client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent)
             assert batches == [{"requests": [{"acceptSuggestion": {"suggestionId": "suggest.agent"}}], "writeControl": {"requiredRevisionId": "rev-7"}}]
@@ -3385,6 +3385,16 @@ def test_accept_on_an_edit_doc_stamps_the_date_only_when_the_text_changes(monkey
     assert sent[-1]["requests"][0]["insertText"]["text"] == "2026-12-08"
     res = client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=lambda _a: True)
     assert res.last_edit is not None and res.last_edit.action == "skipped_header_only" and len(sent[-1]["requests"]) == 1
+
+
+def test_auto_suggests_a_header_change_when_a_pending_insertion_shifts_the_match() -> None:
+    raw = _suggest_doc()
+    runs = raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"]
+    runs[2]["textRun"]["content"], runs[3]["textRun"]["content"] = "a q", " q "  # a pending "q", then a live one
+    raw_text_doc = "DOC12345678901234567"
+    client = _recording_client(raw, [])
+    assert client.replace_text(raw_text_doc, find="q", replace="x", occurrence=2, write_mode="AUTO", dry_run=True).write_mode == "SUGGEST"
+    assert client.replace_text(raw_text_doc, find="NN__AA", replace="x", write_mode="AUTO", dry_run=True).write_mode == "EDIT"
 
 
 def test_accepting_text_in_another_tab_leaves_the_first_tabs_date() -> None:

@@ -229,6 +229,15 @@ def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, a
     return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), start, end, plain)
 
 
+def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int, tab_id: str | None, tab_id_only: bool) -> bool:
+    """Return whether find is at the same place when pending insertions are left out, as a direct edit reads the doc."""
+    try:
+        live = find_text_range(raw, find, occurrence=occurrence, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True)
+    except TargetNotFoundError:
+        return False
+    return (live.start_index, live.end_index) == (target.start_index, target.end_index)
+
+
 class WriteResult(BaseModel):
     output_state: str = "ok"
     changed: bool = True
@@ -2214,6 +2223,7 @@ class GoogleDocsClient:
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
+            and _same_in_accepted_text(raw, find, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
             and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
@@ -2285,6 +2295,7 @@ class GoogleDocsClient:
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
+            and _same_in_accepted_text(raw, after, anchor, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
             and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
@@ -2822,7 +2833,7 @@ class GoogleDocsClient:
         stamp_info, _stamp_range, stamp_reqs = plan_last_edit_stamp(raw, header_only=header_only, dry_run=dry_run)
         if dry_run:
             return WriteResult(
-                changed=False,
+                changed=True,
                 dry_run=True,
                 document_id=doc_id,
                 url=doc_url(doc_id),

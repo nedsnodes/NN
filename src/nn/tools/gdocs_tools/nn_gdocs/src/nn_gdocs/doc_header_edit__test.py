@@ -131,6 +131,7 @@ def test_accepts_a_header_replacement_with_a_link_style() -> None:
         [("Owner: a · #suggest", {}), (" · #edit", {INS: ["s1"]}), ("\n", {})],
         [("Owner: a · #suggest", {}), ("\nBody", {INS: ["s1"]}), ("\n", {})],
         [("Owner: a · #suggest", {}), ("\n", {DEL: ["s1"]})],
+        [("Owner: a · #suggest", {}), ("\n", {INS: ["s1"]})],
         [("Owner", {DEL: ["s1"]}), ("Boss", {INS: ["s1"]}), (": a · #suggest\n", {})],
     ],
 )
