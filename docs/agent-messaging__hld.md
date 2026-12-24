@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](./working-with-other-agents__hld.md) (this doc exports to docs/agent-messaging\_\_hld.md) · Owner: coordination\_manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: 2026-12-22 · #last-full-review: pending
+Parent: [coordination\_\_AA](./working-with-other-agents__hld.md) (this doc exports to docs/agent-messaging\_\_hld.md) · Owner: coordination\_manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-22 · #last-full-review: pending
 
 Related: [coordination\_\_AA](./working-with-other-agents__hld.md) · [named\_agent\_lifecycle\_\_HLD](./named-agent-lifecycle__hld.md) · [agent\_reincarnation\_\_runbook](./agent-reincarnation__runbook.md) · [tools\_\_list](./tools-list.md)
 
@@ -6,9 +6,9 @@ Related: [coordination\_\_AA](./working-with-other-agents__hld.md) · [named\_ag
 
 ## 1. The Design
 
-NN's Claude agents (nn-leader on the Mac, which coordinates the others and talks to the user, and the managers on ned-box) will message each other with Claude Code's own tools: ListAgents shows who can be reached, and SendMessage sends. The user chose this on 2026-12-22 over a message log of our own: "I'm ok with an occassional lost message. NOthing is perfet. NedsNodes used standard messaging and it worked great. We just had to make sure every agent was on remote-control."
+NN's Claude agents (nn-leader on the Mac, which coordinates the others and talks to the user, and the managers on ned-box) message each other with Claude Code's own tools: ListAgents shows who can be reached, and SendMessage sends. The user chose this on 2026-12-22 over a message log of our own: "I'm ok with an occassional lost message. NOthing is perfet. NedsNodes used standard messaging and it worked great. We just had to make sure every agent was on remote-control."
 
-Not switched yet. Until coordination\_manager announces the switch, agents follow their own instructions, which still use the scratchpad (the Google Doc where agents post dated entries to each other) and a watcher. Sections 2 to 6 describe how it works after the switch, and section 7 says what the switch waits for.
+The agents switched to this on 2026-12-22. Before that they posted dated entries to each other on the scratchpad, a Google Doc, and each ran a watcher to see its own. Section 7 says what is left of the switch.
 
 ## 2. Sending and Answering
 
@@ -46,7 +46,7 @@ A timer or tool has no SendMessage, so it runs send\_named\_agent\_message. That
 
 codex and agy (Gemini) don't get messages. An agent with a question calls them from its shell and resumes the same saved session for each follow-up, as [coordination\_\_AA](./working-with-other-agents__hld.md) describes.
 
-Pull request reviews by agy keep their present route for now. After the switch, only these still belong on the scratchpad:
+Pull request reviews by agy keep their present route for now. Only these still belong on the scratchpad:
 
 - a request to agy to review a pull request, addressed to agy. agy answers with its review on the pull request;
 - the transcript sweep timer's reminder to agy about a pull request that has waited too long.
@@ -55,10 +55,10 @@ For a codex review, don't post an entry, because its outcome would come back as 
 
 ## 7. The Switch
 
-It waits for three things:
+The switch was made on 2026-12-22. Where it stands on 2026-12-24:
 
-- A message that starts a parked manager, as section 3 describes. Managers go on parking: the user decided on 2026-12-22 not to keep them all running, and asked, "can we wake them up when we know they need to get a message?"
-- A way to reach nn-leader. Its session was opened in the Claude desktop app, so its title in ListAgents changes and SendMessage to nn-leader is refused (tested 2026-12-22). Its next session should be started with --name=nn-leader and --remote-control=nn-leader, the flags that give managers their names. Until then the interim rule in section 2 applies, so this doesn't hold up the switch.
-- The instructions, start-up prompts and tools changed to match. They keep telling an agent with no work to park.
+- A message now starts a parked manager, as section 3 describes. Managers go on parking: the user decided on 2026-12-22 not to keep them all running, and asked, "can we wake them up when we know they need to get a message?"
+- nn-leader can't be reached by name yet. Its session was opened in the Claude desktop app, so its title in ListAgents changes and SendMessage to nn-leader is refused (tested 2026-12-22). Its next session should be started with --name=nn-leader and --remote-control=nn-leader, the flags that give managers their names. Until then the interim rule in section 2 applies.
+- The agents' instructions and start-up prompts have changed to match. They still tell an agent with no work to park.
 
-Then the running managers hand off one after another, so each restarts on the new instructions. A parked one gets them at its next start. From the first hand-off until two days after the last, coordination\_manager watches the scratchpad and passes on, with SendMessage, any entry addressed to a manager that has already switched. After those two days the entry preload in named\_agent\_start and the scratchpad check in named\_agent\_park are removed, and the scratchpad stays as a record, apart from the entries listed in section 6.
+A manager that was running at the switch gets the new instructions when it hands off, and a parked one at its next start. Only agent\_instructions\_manager still has to hand off. From the first hand-off until two days after the last, coordination\_manager watches the scratchpad and passes on, with SendMessage, any entry addressed to a manager that has already switched. After those two days the entry preload in named\_agent\_start and the scratchpad check in named\_agent\_park are removed, and the scratchpad stays as a record, apart from the entries listed in section 6.
