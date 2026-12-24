@@ -25,6 +25,9 @@ Each reader's whole report is also written next to the change list, as OUT-STEM_
 text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
 sentence, so the author can check what the reader understood, even when the doc read clean.
 
+Each reader's brief is written there too, as OUT-STEM__READER__brief.md. A full cold read gives that file to another
+company's model, so that every reader gets the same text and metadata.
+
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed or gave no findings list (a lost answer is never a clean read).
@@ -34,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import re
 import subprocess
@@ -82,9 +86,12 @@ SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*\[(\"])")
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\./|mailto:)[^)\s]*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
-SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z_-]*)$")
+SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
 HEADER_LINE = re.compile(r"^\W*(Index|Parent|Owner|Status|Related|this doc exports to)\b| · .*\b(Owner|Status):")
-HEADER_SEARCH_LINES = 5
+HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
+HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
+HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
+LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
 
@@ -102,6 +109,7 @@ class ColdReadTarget:
     doc: str | None
     title: str
     revision_id: str | None
+    before_rule: str | None = None  # nn-gdocs drops a doc's horizontal rules from its text, so it gives this part apart
 
 
 @dataclass(frozen=True)
@@ -127,16 +135,23 @@ def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str
     return meanings
 
 
-def find_header(text: str) -> str | None:
-    """The doc's header: its first run of header lines (a title may come before it), if they name an owner or a status."""
-    header: list[str] = []
-    for line in [line.strip().replace("\\_", "_") for line in text.splitlines() if line.strip()][:HEADER_SEARCH_LINES]:
-        if HEADER_LINE.search(line):
-            header.append(line)
-        elif header:
-            break
+def find_header(text: str, before_rule: str | None = None) -> str | None:
+    """The doc's header lines, without a title line above them, or None if it has no header.
+
+    The header is what stands above the first horizontal rule (before_rule, or found in text). A doc with no rule near
+    its top has as its header the first run of lines that look like header lines.
+    """
+    if before_rule is None:
+        rule = HORIZONTAL_RULE.search(text)
+        before_rule = text[: rule.start()] if rule else ""
+    lines, above_rule = ([line.strip().replace("\\_", "_") for line in part.splitlines() if line.strip()] for part in (text, before_rule))
+    if 0 < len(above_rule) <= HEADER_MAX_LINES:
+        header = list(itertools.dropwhile(lambda line: not HEADER_LINE.search(line), above_rule))
+    else:
+        rest = itertools.dropwhile(lambda line: not HEADER_LINE.search(line), lines[:HEADER_SEARCH_LINES])
+        header = list(itertools.takewhile(HEADER_LINE.search, rest))
     joined = "\n".join(header)
-    return joined if re.search(r"\b(Owner|Status):", joined) else None
+    return joined if " · " in joined and (re.search(r"\b(Owner|Status):", joined) or TAG.search(joined)) else None
 
 
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
@@ -144,8 +159,8 @@ def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) 
     found = SUBTYPE.search(target.title)
     # Titles join a kind to a name with __, so try the last part only: cold_read__fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
-    header = find_header(target.text)
-    tags = list(dict.fromkeys(TAG.findall(header or "")))
+    header = find_header(target.text, target.before_rule)
+    tags = list(dict.fromkeys(TAG.findall(LINK_TARGET.sub("]", header or ""))))
     return ColdReadAbout(
         title=target.title,
         subtype=subtype,
@@ -259,6 +274,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         doc=args.doc,
         title=args.title or str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
+        before_rule=visible_text_from_gdocs_read(data.get("header_before_first_hr") or ""),
     )
 
 
@@ -266,6 +282,12 @@ def cold_read_report_file(change_list_file: Path, reader: str) -> Path:
     """Where a reader's report goes: next to the change list, named after it."""
     resolved = change_list_file.resolve()
     return resolved.with_name(f"{resolved.stem}__{reader}__report.md")
+
+
+def cold_read_brief_file(change_list_file: Path, reader: str) -> Path:
+    """Where a reader's brief goes: next to the change list, so another company's model can be given the same one."""
+    resolved = change_list_file.resolve()
+    return resolved.with_name(f"{resolved.stem}__{reader}__brief.md")
 
 
 def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> str:
@@ -359,6 +381,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     }
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
+        planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.change_list_file, r)}" for r in readers]
         planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": False, "planned_actions": planned, "pack_sha256": pack.sha256}
@@ -379,6 +402,13 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "cost_usd": record.get("cost_usd"),
             "wall_s": record.get("wall_s"),
         }
+        brief_file = cold_read_brief_file(args.change_list_file, reader)
+        try:
+            _write_mini_agent_file_atomically(brief_file, briefs[reader])
+        except OSError as exc:
+            reasons.append(f"could not write the {reader} reader's brief to {brief_file}: {exc}; pick a writable --change-list-file and run again")
+        else:
+            row["brief_file"] = str(brief_file)
         reply = record.get("result")
         if isinstance(reply, str) and reply.strip():
             report_file = cold_read_report_file(args.change_list_file, reader)

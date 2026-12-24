@@ -1,4 +1,5 @@
-These facts say what the document is. Use them to judge it; report no findings about them.
+===== ABOUT THE DOCUMENT =====
+These facts say what the document is. Use them to judge it. Report no findings about the explanations here; the header line is also in the document, where you may.
 
 Title: {title}
 Kind: {kind}

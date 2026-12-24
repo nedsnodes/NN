@@ -240,7 +240,7 @@ def test_unwritable_change_list_is_an_error(tmp_path, capsys):
         nn_gdocs_bin=Path("/bin/nn-gdocs"),
         pack_dir=tmp_path,
     )
-    assert code == 2 and "could not write the change list" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert code == 2 and any("could not write the change list" in reason for reason in json.loads(capsys.readouterr().out)["reasons"])
 
 
 def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
@@ -333,6 +333,7 @@ def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the
     assert about.subtype == "__AA" and about.subtype_meaning == meanings["__aa"]
     assert about.tag_meanings == {"#aspirational": meanings["#aspirational"], "#last-edit": meanings["#last_edit"], "#nonsuch": None}
     shown = build_about_document(about)
+    assert shown.startswith("===== ABOUT THE DOCUMENT =====\n") and shown.endswith("\n===== END ABOUT THE DOCUMENT =====")
     assert "Title: information_architecture__AA\n" in shown and "Header line: Parent: NN__AA · Owner: x" in shown
     assert f"- #aspirational: {meanings['#aspirational']}\n" in shown and "- #nonsuch: the glossary doesn't define it" in shown
 
@@ -350,21 +351,52 @@ def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the
 def test_subtype_is_the_last_ending_of_the_title(title, subtype):
     about = _about("Body.\n", title)
     assert about.subtype == subtype
-    assert (about.subtype_meaning is None) == (subtype in (None, "__odd"))
+    assert (about.subtype_meaning is None) == (subtype in (None, "__odd", "__design_v2"))
 
 
 @pytest.mark.parametrize(
     ("text", "header"),
     [
-        ("A plain first line.\nOwner: not a header, just text.\n", "Owner: not a header, just text."),
         ("Just prose.\nMore.\n", None),
+        ("Owner: a word in the text, with no header.\n", None),
         ("Related: a · b\n\nProse.\n", None),
-        ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nParent: later\n", "Index: h · #suggest\nOwner: x · Status: #live"),
-        ("1\n2\n3\n4\n5\nOwner: too late\n", None),
+        ("Index: h · #suggest\n\nProse.\n", "Index: h · #suggest"),
+        ("Parent: p · Owner: x\nRelated: r\n\nProse.\nStatus: a · b\n", "Parent: p · Owner: x\nRelated: r"),
+        ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nStatus: #raw · body\n", "Index: h · #suggest\nOwner: x · Status: #live"),
+        ("Parent: p · Owner: x\n\nBuilds: b\n\nRunbooks: none\n\nRelated: r\n\n---\nBody\n", "Parent: p · Owner: x\nBuilds: b\nRunbooks: none\nRelated: r"),
+        ("1\n2\n3\n4\n5\nOwner: too late · #live\n", None),
+        ("Owner: x · #live\n" + "Prose.\n" * 12 + "---\nMore.\n", "Owner: x · #live"),
+        ("---\nname: a-skill\n---\nBody\n", None),
     ],
 )
 def test_find_header(text, header):
     assert find_header(text) == header
+
+
+def test_a_google_docs_header_is_what_stands_above_its_first_rule(tmp_path, capsys):
+    head = "Parent: [NN__AA](https://x.y/z#live) · Owner: x · Status: #raw\n\nBuilds: the tool.\n\nRelated: r\n\n\n"
+    payload = {"text": f"{head}Status: #aspirational · a line of the body\n", "title": "a__HLD", "header_before_first_hr": head}
+    code, _ = _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["header"] == "Parent: NN__AA · Owner: x · Status: #raw\nBuilds: the tool.\nRelated: r"
+
+
+def test_a_tag_inside_a_links_target_is_not_the_docs_tag():
+    assert list(_about("Owner: x · Status: #raw\nRelated: [details](#live)\n", "t").tag_meanings) == ["#raw"]
+
+
+def test_each_readers_brief_is_kept_for_another_companys_model(tmp_path, capsys):
+    jr = _job_runner({"fast-clarify": _answered([])})
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
+    brief_file = tmp_path / "cl__fast-clarify__brief.md"
+    assert code == 0 and json.loads(capsys.readouterr().out)["readers"][0]["brief_file"] == str(brief_file)
+    assert brief_file.read_text(encoding="utf-8") == jr.calls[0]
+
+
+def test_brief_write_failure_is_an_error(tmp_path, capsys):
+    (tmp_path / "cl__fast-clarify__brief.md").mkdir()
+    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": _answered([])}))
+    assert code == 2 and "could not write the fast-clarify reader's brief" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
 def test_about_document_without_a_header_or_subtype_says_so():
