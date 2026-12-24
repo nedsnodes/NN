@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from nn_gdocs.doc_header_edit import header_lines
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _flatten_tabs
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _first_horizontal_rule_index, _flatten_tabs, _has_rule_near_top
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 30
@@ -36,14 +36,24 @@ def _tab_bodies(raw: dict[str, Any]) -> list[list[dict[str, Any]]]:
     return [tab.get("body", {}).get("content", []) for tab in tabs]
 
 
+def _split_header(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the header, with any title above it, and the text below.
+
+    The header runs down to the horizontal rule that closes it, so it may hold metadata lines that agents can't edit
+    directly on a #suggest doc, such as "Builds:". Without a rule near the top it ends at the last line header_lines finds.
+    """
+    lines = header_lines(body)
+    if not lines:
+        return [], body
+    end = next(i for i, el in enumerate(body) if el is lines[-1]) + 1
+    if _has_rule_near_top(body):
+        end = max(end, (_first_horizontal_rule_index(body) or 0) + 1)
+    return body[:end], body[end:]
+
+
 def cold_read_text(raw: dict[str, Any]) -> str:
     """The text a cold read covers: every tab as it would read with all suggestions accepted, without the header or a title above it."""
-    parts = []
-    for body in _tab_bodies(raw):
-        header = header_lines(body)
-        first = next(i for i, el in enumerate(body) if el is header[-1]) + 1 if header else 0
-        parts.append(_build_char_index_map_with_links(body[first:])[0])
-    return "\n".join(parts)
+    return "\n".join(_build_char_index_map_with_links(_split_header(body)[1])[0] for body in _tab_bodies(raw))
 
 
 def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -> int:
@@ -86,10 +96,9 @@ def _is_exempt(raw: dict[str, Any]) -> bool:
     if raw.get("documentId") == _scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     # Accepted text only: a suggested tag doesn't count until the user accepts it.
-    header = "".join(
-        _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0] for el in header_lines(_tab_bodies(raw)[0])
-    )
-    return bool(_EXEMPT_TAG_RE.search(header))
+    header = _split_header(_tab_bodies(raw)[0])[0]
+    text = _build_char_index_map_with_links(header, skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
+    return bool(_EXEMPT_TAG_RE.search(text))
 
 
 def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:

@@ -47,6 +47,15 @@ def test_text_applies_suggestions_and_leaves_out_the_title_and_header() -> None:
     assert cold_read_text({"documentId": "D", "body": {"content": _content(HEADER, "Old API shape.\n")}}) == "Old API shape.\n"
 
 
+def test_the_header_runs_down_to_its_rule(tmp_path: Path) -> None:
+    raw = _doc(HEADER, "Builds: a · b · Status: #placeholder\n", "\n", "Text.\n")
+    body = raw["tabs"][0]["documentTab"]["body"]["content"]
+    assert cold_read_text(raw).split()[0] == "Builds:"  # no rule, so the header ends at the last line it recognizes
+    body[2]["paragraph"]["elements"].insert(0, {"startIndex": body[2]["startIndex"], "endIndex": body[2]["startIndex"], "horizontalRule": {}})
+    assert cold_read_text(raw).strip() == "Text."
+    assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == "exempt"
+
+
 def test_text_covers_every_tab() -> None:
     raw = _doc(HEADER, "One.\n")
     child = {"tabProperties": {"tabId": "t.2"}, "documentTab": {"body": {"content": _content("Two.\n")}}}
