@@ -115,7 +115,7 @@ def run_codex_judge(model: str, brief: str, path: Path, timeout_s: int = 1500) -
     """Same job as run_judge on codex (cross-family): pack + brief in one prompt, in an empty temp git repo, sandbox read-only."""
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    pack_files = ("AGENTS.md", "docs/glossary.md", "docs/naming-rules.md")
+    pack_files = ("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "docs/naming-rules.md")
     pack = "\n".join(f"===== FILE: {n} =====\n{(REPO_ROOT / n).read_text(encoding='utf-8').rstrip()}\n" for n in pack_files)
     record: dict = {"kind": "cold-read-judge", "model": model}
     with tempfile.TemporaryDirectory(prefix="nn_cold_read_ab_codex_") as empty:
@@ -225,7 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     seeds_spec = json.loads(SEEDS_FILE.read_text(encoding="utf-8"))["docs"]
     setup = MiniAgentSetup(
-        kind="cold-read-judge", model=args.judge_model, files=("AGENTS.md", "docs/glossary.md", "docs/naming-rules.md"), tools=(), timeout_s=1500
+        kind="cold-read-judge",
+        model=args.judge_model,
+        files=("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "docs/naming-rules.md"),
+        tools=(),
+        timeout_s=1500,
     )
     runs = load_runs(args.out_dir)
     failed = [f"{r['rep']}__{r['doc']}__{r['arm']}: {r.get('output_state')}" for r in runs if r["findings"] is None]

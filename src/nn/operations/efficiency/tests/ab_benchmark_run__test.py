@@ -1078,7 +1078,7 @@ def test_agy_run_saves_its_stream_as_its_log(program, run_variant, tmp_path):
     assert message["event"] == "user" and "THE PROMPT" in message["message"]["content"]
 
 
-LARGE = "x" * 2_000_000  # more than a pipe holds, so a program that doesn't read it blocks the writer
+LARGE = "x" * 180_000  # more than a pipe holds, so a program that doesn't read it blocks the writer, but within agy's limit
 
 
 @pytest.mark.parametrize(
@@ -1108,6 +1108,65 @@ def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant,
     (record,) = run_variant("agy", prompt=prompt, timeout_s=1)
     assert 1 <= time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+
+
+AGY_LIMIT = 190_000  # bytes of UTF-8
+
+
+@pytest.mark.parametrize("prompt", ["x" * AGY_LIMIT, "é" * (AGY_LIMIT // 2)], ids=["one-byte characters", "two-byte characters"])
+def test_agy_prompt_at_the_limit_is_sent_whole(program, run_variant, prompt):
+    calls = program("agy", [reply(agy_answer())])
+    (record,) = run_variant("agy", prompt=prompt)
+    assert record.status == "ok"
+    assert prompt in json.loads(calls()[0]["stdin"])["message"]["content"]
+
+
+HALF = "x" * (AGY_LIMIT // 2 + 1)
+
+
+@pytest.mark.parametrize(
+    "prompt, file_text, fields",
+    [
+        ("x" * (AGY_LIMIT + 1), None, {}),
+        ("é" * (AGY_LIMIT // 2) + "x", None, {}),
+        (HALF, HALF, {}),
+        (HALF, None, {"prefix_text": HALF}),
+        (HALF, None, {"prefix_text": HALF, "warm_mode": "system_prompt"}),
+        (HALF, None, {"prefix_text": HALF, "warm_mode": "fork"}),
+    ],
+    ids=["prompt", "two-byte characters", "prereq file", "prefix_text", "system_prompt acts as stateless", "fork acts as stateless"],
+)
+def test_agy_prompt_over_the_limit_is_a_plan_error_before_any_run(program, tmp_path, capsys, prompt, file_text, fields):
+    calls = program("agy", [reply(agy_answer())] * 4)
+    if file_text:
+        (tmp_path / "rules.md").write_text(file_text, encoding="utf-8")
+        fields = fields | {"prereq_files": ["rules.md"]}
+    agy = {"harness": "agy", "model": MODELS["agy"], "cwd": str(tmp_path)}
+    # Runs that are within the limit come first, so a check made just before each run would start agy.
+    tasks = [task("small-task"), task("big-task", prompt=prompt)]
+    variants = [variant("wordy-variant", **agy, **fields)]
+    if fields:
+        variants.insert(0, variant("plain-variant", **agy))
+    path = write_plan(tmp_path, tasks=tasks, variants=variants)
+    output = tmp_path / "out" / "runs.jsonl"
+    with pytest.raises(ABPlanError) as raised:
+        run_ab_benchmark(load_ab_plan(path), output_jsonl=output, logs_dir=tmp_path / "logs", base_dir=tmp_path)
+    assert "wordy-variant" in str(raised.value) and "big-task" in str(raised.value)
+    exits_2_with_a_reason_and_no_stdout(capsys, ["--plan", str(path), "--output", str(output)])
+    assert calls() == []
+
+
+def test_prompt_limit_is_only_for_agy(program, run_variant):
+    prompt = "x" * (AGY_LIMIT + 1)
+    calls = program("claude", [reply(claude_answer("s1"))])
+    (record,) = run_variant("claude-code", prompt=prompt)
+    assert record.status == "ok" and prompt in calls()[0]["stdin"]
+
+
+def test_prompt_limit_does_not_apply_to_a_callers_own_executor(tmp_path, log):
+    data = plan_data(tasks=[task(prompt="x" * (AGY_LIMIT + 1))], variants=[variant(harness="agy", model=MODELS["agy"])])
+    (record,) = benchmark(tmp_path, data, lambda *args: outcome(log_path=log))
+    assert record.status == "ok"
 
 
 def test_agy_denied_actions_are_an_error_only_without_an_answer(program, run_variant):

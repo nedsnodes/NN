@@ -1,6 +1,6 @@
 Index: [NN\_home](./README.md) (this doc exports to docs/project-and-agent-state\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [named\_agent\_lifecycle\_\_hld](./named-agent-lifecycle__hld.md) · [efficiency\_\_hld](./token-and-context-efficiency__hld.md) · [skills\_\_list](./skills-list.md) · [documentation\_\_aa](./documentation__hld.md)
+Related: [named\_agent\_lifecycle\_\_hld](../src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [efficiency\_\_hld](../src/nn/operations/efficiency/efficiency__AA.md) · [skills\_\_list](./skills-list.md) · [documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md)
 
 ---
 

@@ -241,6 +241,13 @@ def test_usage_before_since_is_not_checked(read):
     assert (tokens.output, tokens.reasoning) == (22, 22)
 
 
+def test_first_counted_record_adds_its_own_usage_even_if_it_repeats_one_before_since(read):
+    last, total = usage(100, 10, 10, 10, 10), usage(210, 30, 30, 30, 30)
+    reading = read([count("09:59:59", last, total), count("10:00:00", last, total)], since="2026-12-08T10:00:00Z")
+    tokens = reading.tokens
+    assert (tokens.input_uncached, tokens.cache_read, tokens.cache_write, tokens.output, tokens.reasoning) == (80, 10, 10, 10, 10)
+
+
 def test_model_is_empty_when_nothing_names_one(read):
     assert read([simple()]).model == ""
 

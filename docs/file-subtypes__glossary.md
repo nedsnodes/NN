@@ -2,4 +2,4 @@ Index: [NN\_\_AA](./README.md) (this doc exports to docs/file-subtypes\_\_glossa
 
 ---
 
-NN's file subtypes are now defined in [NN\_glossary](./glossary.md). This page is kept only until nothing links to it.
+NN's file subtypes are now defined in [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md). This page is kept only until nothing links to it.

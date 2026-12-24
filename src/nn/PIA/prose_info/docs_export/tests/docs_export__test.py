@@ -26,6 +26,12 @@ from nn.PIA.prose_info.docs_export.docs_export import (
 )
 
 
+def write_manifest(repo: Path, text: str) -> None:
+    path = repo / MANIFEST_REL_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def _sample_config() -> ExportConfig:
     return ExportConfig(
         account="agy",
@@ -158,7 +164,8 @@ def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(
     retired.parent.mkdir(parents=True)
     retired.write_text("stale\n", encoding="utf-8")
 
-    (tmp_path / MANIFEST_REL_PATH).write_text(
+    write_manifest(
+        tmp_path,
         json.dumps(
             {
                 "version": 1,
@@ -168,7 +175,6 @@ def test_export_docs_writes_manifest_diffs_rejections_and_removes_retired_files(
                 },
             }
         ),
-        encoding="utf-8",
     )
 
     def fake_runner(args: list[str]) -> dict[str, Any]:
@@ -257,9 +263,8 @@ def test_verify_export_gate_catches_all_failure_modes_including_corrupt_manifest
         encoding="utf-8",
     )
     (docs / "goals.md").write_text("# Goals\n", encoding="utf-8")
-    (tmp_path / MANIFEST_REL_PATH).write_text(
-        json.dumps({"version": 1, "files": {"docs/README.md": {"applied_suggestion_ids": []}, "docs/orphan.md": {"applied_suggestion_ids": []}}}),
-        encoding="utf-8",
+    write_manifest(
+        tmp_path, json.dumps({"version": 1, "files": {"docs/README.md": {"applied_suggestion_ids": []}, "docs/orphan.md": {"applied_suggestion_ids": []}}})
     )
 
     def fake_runner(args: list[str]) -> dict[str, Any]:
@@ -302,7 +307,7 @@ def test_verify_export_gate_catches_all_failure_modes_including_corrupt_manifest
         assert expected in joined, f"Expected {expected!r} in errors:\n{joined}"
 
     # Corrupt JSON manifest is reported cleanly as INVALID MANIFEST in the gate (never crashes).
-    (tmp_path / MANIFEST_REL_PATH).write_text("{corrupt json", encoding="utf-8")
+    write_manifest(tmp_path, "{corrupt json")
     gate_corrupt = verify_export_gate(repo_root=tmp_path, config=cfg)
     assert gate_corrupt["ok"] is False
     assert any("INVALID MANIFEST" in e for e in gate_corrupt["errors"])
@@ -451,7 +456,7 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
     assert "New HLD (Drive only)" in (tmp_path / "docs" / "README.md").read_text(encoding="utf-8")
 
     # 5. Corrupt manifest on --export -> caught cleanly as DocsExportError (exit 2, no traceback!)
-    (tmp_path / MANIFEST_REL_PATH).write_text("{corrupt", encoding="utf-8")
+    write_manifest(tmp_path, "{corrupt")
     rc_corrupt = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(cfg_file), "--nn-gdocs-bin", "/fake/nn-gdocs", "--export"])
     cap_corrupt = capsys.readouterr()
     assert rc_corrupt == 2
@@ -480,7 +485,7 @@ def test_privacy_gate_reports_locations_without_repeating_matches(tmp_path, caps
         "# Header\n/HOME/sample/file\n/Volumes/sample/file\nContact name+tag@example.test\n`NOREPLY@ANTHROPIC.COM`\nMARKER\nnoreply@example.test\n",
         encoding="utf-8",
     )
-    (tmp_path / MANIFEST_REL_PATH).write_text('{\n"files":{"docs/a.md":{}},\n"note":"Marker"\n}\n', encoding="utf-8")
+    write_manifest(tmp_path, '{\n"files":{"docs/a.md":{}},\n"note":"Marker"\n}\n')
 
     assert run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)]) == 1
     result = json.loads(capsys.readouterr().out)
@@ -491,7 +496,7 @@ def test_privacy_gate_reports_locations_without_repeating_matches(tmp_path, caps
         "PRIVACY LEAK in docs/a.md:4 (email address)",
         "PRIVACY LEAK in docs/a.md:7 (email address)",
         "FORBIDDEN SUBSTRING in docs/a.md:6",
-        "FORBIDDEN SUBSTRING in docs/export-manifest.json:3",
+        f"FORBIDDEN SUBSTRING in {MANIFEST_REL_PATH}:3",
     ]
 
 
@@ -533,3 +538,30 @@ def test_privacy_gate_flags_dash_form_transcript_paths(tmp_path, capsys):
         "PRIVACY LEAK in docs/a.md:3 (local path)",
         "PRIVACY LEAK in docs/a.md:4 (local path)",
     ]
+
+
+def test_gate_checks_exports_anywhere_in_the_tree_and_skips_other_markdown(tmp_path):
+    clean = {
+        "NN__AA.md": "[Naming](src/nn/PIA/naming/naming__AA.md)\n",
+        "src/nn/PIA/naming/naming__AA.md": "[Tags](./docs/tags__glossary.md) and [Home](../../../../NN__AA.md)\n",
+        "src/nn/PIA/naming/docs/tags__glossary.md": "# Tags\n",
+    }
+    not_exports = ["README.md", "src/nn/a/a__prompt.md", "src/nn/a/a__instructions.md", "src/nn/a/README.md", "src/nn/a/.venv/docs/b.md"]
+    for rel, text in {**clean, **dict.fromkeys(not_exports, "Mail me@example.test\n")}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    write_manifest(tmp_path, json.dumps({"files": {rel: {} for rel in clean}}))
+    gate = verify_export_gate(repo_root=tmp_path)
+    assert gate["errors"] == [] and gate["files_checked"] == 3 and gate["relative_links_checked"] == 3
+
+    # Exports the manifest lacks are reported and still checked; a listed export that is gone is reported.
+    unlisted = ("loose.md", "docs/x__prompt.md", "src/nn/tools/tools__list.md", "src/nn/tools/docs/README.md")
+    for rel in unlisted:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("[Gone](./gone.md)\n", encoding="utf-8")
+    (tmp_path / "src/nn/PIA/naming/docs/tags__glossary.md").unlink()
+    errors = verify_export_gate(repo_root=tmp_path)["errors"]
+    for rel in unlisted:
+        assert f"DOC MISSING FROM MANIFEST: {rel}" in errors and f"BROKEN RELATIVE LINK in {rel}: ./gone.md" in errors
+    assert "MANIFEST ORPHAN ENTRY (file missing on disk): src/nn/PIA/naming/docs/tags__glossary.md" in errors
+    assert "BROKEN RELATIVE LINK in src/nn/PIA/naming/naming__AA.md: ./docs/tags__glossary.md" in errors

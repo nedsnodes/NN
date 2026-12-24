@@ -2,7 +2,7 @@
 
 **Index:** [NN\_\_AA](./README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #live · #suggest · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
 
-**Related:** [directory\_structure\_\_AA](./directory-structure.md) · [NN\_glossary](./glossary.md) · public\_name\_vetting\_\_HLD (Drive only)
+**Related:** [directory\_structure\_\_AA](./directory-structure.md) · [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md) · public\_name\_vetting\_\_HLD (Drive only)
 
 ---
 
@@ -14,7 +14,7 @@ Someone who has never seen the thing can guess what it is or does from its name 
 
 ## 2. One name, one meaning
 
-Different things get different names, and the same thing has the same name everywhere. Search before you coin a name, and define a new one in [NN\_glossary](./glossary.md), once.
+Different things get different names, and the same thing has the same name everywhere. Search before you coin a name, and define a new one in [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md), once.
 
 When a second thing of the same sort appears, both names must say which one they mean. Don't assume the old name was right: it was specific enough for one thing, and may not be for two.
 
