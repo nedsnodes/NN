@@ -30,7 +30,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -56,7 +56,7 @@ WRITABLE_FIELDS = ("owner", "last_edit")
 # A mistake in this tool must not reach every doc in one run. The docs left over wait for the next run.
 MAX_DOCS_WRITTEN = 20
 PACIFIC = ZoneInfo("America/Los_Angeles")
-_LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<value>[^\s·|]*)")
+_LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<value>(?:[^\s·|]*[^\s·|,.;)])?)")
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UTC_MINUTE_FORMAT = "%Y-%m-%dT%H:%MZ"
 _RECORD_KEYS = {"modified_time", "text_sha256", "owner_text"}
@@ -99,14 +99,16 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
 def compare_last_edit(value: str, modified_time: str) -> tuple[str, str]:
     """For a doc whose text changed: the date to write, or "", and why the doc must wait, or ""."""
     modified = datetime.fromisoformat(modified_time)
-    if value == "pending" or _DAY_RE.fullmatch(value):  # a plain date is a Pacific day
-        day = modified.astimezone(PACIFIC).date().isoformat()
-        return (day if value == "pending" or value < day else ""), ""
+    day = modified.astimezone(PACIFIC).date()
+    if value == "pending":
+        return day.isoformat(), ""
     try:
+        if _DAY_RE.fullmatch(value):  # a plain date is a Pacific day
+            return (day.isoformat() if date.fromisoformat(value) < day else ""), ""
         stamped = datetime.strptime(value, _UTC_MINUTE_FORMAT).replace(tzinfo=UTC)
     except ValueError:
         return "", f"can't read the date {value!r}: it must be pending, YYYY-MM-DD, or a UTC time such as 2026-12-24T15:36Z"
-    if modified.replace(second=0, microsecond=0) <= stamped:
+    if modified < stamped + timedelta(minutes=2):  # nn-gdocs reads the clock just before it writes, so the write can fall in the next minute
         return "", ""
     return "", f"its text changed, and Drive's time, {modified_time}, is later than {value} but may be a header edit's or a comment's"
 

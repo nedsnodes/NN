@@ -132,10 +132,12 @@ def test_text_edit_moves_the_date_forward_once(drive, apply, modified, date, tag
     [
         ("2026-12-24T20:00Z", False),  # the minute of DAY_2
         ("2026-12-24T20:01Z", False),
-        ("2026-12-24T19:59Z", True),
+        ("2026-12-24T19:59Z", False),  # stamped just before the minute changed
+        ("2026-12-24T19:58Z", True),
         ("2026-12-23T23:59Z", True),
         ("2026-12-24T20:00", True),  # no zone
         ("2026-13-45T20:00Z", True),
+        ("2026-13-45", True),
         ("soon", True),
         ("", True),
     ],
@@ -150,6 +152,13 @@ def test_time_or_unreadable_value_is_never_overwritten_and_a_later_edit_is_kept_
         assert [row["doc"] for row in output["waiting"]] == (["a__HLD"] if waits else [])
         assert (json.loads(apply.state.read_text())["a__HLD"] == before) == waits
     assert drive.texts["a__HLD"] == page(date=value, text="New text.")
+
+
+def test_punctuation_after_the_date_is_kept(drive, apply):
+    apply(*BOTH)
+    drive.edit("a__HLD", page(date="2026-12-20, checked", text="New."))
+    apply(*BOTH)
+    assert drive.texts["a__HLD"] == page(date="2026-12-24, checked", text="New.")
 
 
 def test_header_edit_beside_a_time_does_not_wait(drive, apply):
