@@ -78,6 +78,9 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "gpt-6.2-astra": 475_000,
 }
 
+# agy silently drops what is past about 192,000 bytes (UTF-8) of one message (measured 2026-12-24).
+AGY_PROMPT_MAX_BYTES = 190_000
+
 
 class ABPlanError(ValueError):
     """An A/B benchmark plan is malformed, or a required model window is unknown."""
@@ -352,13 +355,12 @@ class _SubprocessExecutor:
         prereq_sha: str | None,
     ) -> ExecutionOutcome:
         started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        prereq_prefix, _ = compute_prereq_bundle(variant.prereq_files, base_dir=self.base_dir)
-        combined_prefix = (prereq_prefix + ("\n" + variant.prefix_text if variant.prefix_text else "")).strip()
+        combined_prefix = _combined_prefix(variant, self.base_dir)
         cwd = Path(variant.cwd) if variant.cwd else _ensure_empty_git_repo()
         safe_tag = _safe_filename(f"{variant.name}__{task.task_id}__r{run_index}")
 
         if variant.harness == "agy":
-            prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
+            prompt = _agy_prompt(variant, task, combined_prefix)
             return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
             return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
@@ -708,6 +710,24 @@ def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | 
     return payload, exit_error if proc.returncode != 0 else None
 
 
+def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
+    """The text the model gets before the prompt: the prereq files, then prefix_text."""
+    prereq_prefix, _ = compute_prereq_bundle(variant.prereq_files, base_dir=base_dir)
+    return (prereq_prefix + ("\n" + variant.prefix_text if variant.prefix_text else "")).strip()
+
+
+def _agy_prompt(variant: ABVariant, task: ABTask, combined_prefix: str) -> str:
+    """The one message agy gets. Refuses one agy would cut; splitting it would add model calls and change what is measured."""
+    prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
+    size = len(prompt.encode("utf-8", errors="surrogatepass"))
+    if size > AGY_PROMPT_MAX_BYTES:
+        raise ABPlanError(
+            f"variant {variant.name!r}, task {task.task_id!r}: the prompt with its prefix is {size} bytes, "
+            f"and agy silently cuts a message that long; the limit is {AGY_PROMPT_MAX_BYTES}"
+        )
+    return prompt
+
+
 def _run_agy_subprocess(
     variant: ABVariant,
     prompt: str,
@@ -900,6 +920,12 @@ def run_ab_benchmark(
             prereq_hashes[v.name] = digest
         else:
             prereq_hashes[v.name] = None
+    if executor is None:
+        for v in plan.variants:
+            if v.harness == "agy":
+                combined_prefix = _combined_prefix(v, base_dir)
+                for task in plan.tasks:
+                    _agy_prompt(v, task, combined_prefix)  # raises here, before any run, if a prompt is too long
 
     last_end_by_variant: dict[str, float] = {}
     records: list[RunRecord] = []
