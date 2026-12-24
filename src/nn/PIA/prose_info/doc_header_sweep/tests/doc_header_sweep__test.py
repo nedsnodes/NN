@@ -152,6 +152,39 @@ def test_owner(drive, sweep, name, folder, owner, kind, value, why):
     assert (found["kind"], found.get("should_be", found.get("best_guess"))) == (kind, value) and why in found.get("why", "")
 
 
+def test_agents_instructions_owned_by_the_agent_go_to_the_leader(drive, sweep):
+    drive.add("NN tools_manager__instructions", "agents/tools_manager", header("agents_roster", "tools_manager"))
+    drive.add("NN tools_manager__handoff", "agents/tools_manager", header("agents_roster", "pia_manager", "#edit"))
+    _, _, found = sweep()
+    instructions, handoff = found["NN tools_manager__instructions", "owner"], found["NN tools_manager__handoff", "owner"]
+    assert instructions["best_guess"] == "nn-leader" and "instructions belong to nn-leader" in instructions["why"]
+    assert handoff["best_guess"] == "tools_manager" and "belongs to its agent" in handoff["why"]
+
+
+def test_deliberate_parent_in_a_system_with_no_page_is_kept(drive, sweep):
+    drive.add("gizmo__HLD", "gizmo", header("NN__AA", "nn-leader"))
+    drive.add("details__HLD", "gizmo/docs", header("gizmo__HLD", "nn-leader"))
+    drive.add("other__HLD", "gizmo/docs", header("agents_roster", "nn-leader"))
+    assert set(sweep("--field", "parent")[2]) == {("other__HLD", "parent")}
+
+
+def test_docs_folder_of_no_system_is_exempt_too(drive, sweep):
+    for folder in ("docs", "agents/docs"):
+        drive.add(f"{folder[:3]}__list", folder, header("PIA__AA", "nn-leader"))
+    assert sweep()[0] == 0
+
+
+def test_top_page_is_known_beside_a_second_one(drive, sweep):
+    drive.add("other__AA", "", header("NN__AA", "nn-leader"))
+    assert sweep()[0] == 0
+
+
+def test_hyphenated_roster_row_is_the_same_agent(drive, sweep):
+    folder, *texts = drive.docs["agents_roster"]
+    drive.docs["agents_roster"] = (folder, *(text.replace("`tools_manager`", "tools-manager") for text in texts))
+    assert sweep()[0] == 0
+
+
 def test_settled_owner_wins_over_the_folder(drive, sweep):
     drive.add("kept__HLD", "tools", header("tools__AA", "agy"))
     assert sweep()[0] == 0
@@ -176,7 +209,11 @@ def test_tester_owns_its_test_plan(drive, sweep):
 
 
 def test_exports_tags_and_missing_values(drive, sweep):
-    drive.add("names__runbook", "PIA/docs", header("PIA__AA", "pia_manager", "Exports To: docs/old.md · Status: #live · #suggest · #last-edit: 2026-12-24"))
+    drive.add(
+        "names__runbook",
+        "PIA/docs",
+        header("PIA__AA", "pia_manager", "Exports To: docs/old.md · Status: #live · #suggest · #last-edit: 2026-12-24 · #last-full-review: pending"),
+    )
     drive.add("extra__HLD", "PIA/docs", header("PIA__AA", "pia_manager", "Exports To: docs/extra.md"))
     _, _, found = sweep()
     assert {key: d["kind"] for key, d in found.items()} == {
@@ -188,7 +225,7 @@ def test_exports_tags_and_missing_values(drive, sweep):
         ("extra__HLD", "edit_mode"): "missing",
     }
     assert found["names__runbook", "exports_to"]["should_be"] == "docs/names.md"
-    assert found["names__runbook", "tag_spelling"]["should_be"] == "#last_edit"
+    assert found["names__runbook", "tag_spelling"]["now"] == "#last-full-review" and found["names__runbook", "tag_spelling"]["should_be"] == "#last_full_review"
 
 
 def test_pending_suggestion_is_marked_and_only_such_docs_are_read_twice(drive, sweep):
@@ -212,6 +249,8 @@ def test_archived_test_and_manifesto_docs_are_left_out(drive, sweep):
         ("Index: [NN Home](https://docs.google.com/document/d/H/edit) (this doc exports to docs/a\\_\\_b.md) · Owner: x\n\nBody\n", ("H", "x", "docs/a__b.md")),
         ("Owner: x · #edit\n\nExports to: [docs/README.md](http://docs/README.md) in nedsnodes/NN.\n\nBody. Parent: z\n", ("", "x", "docs/README.md")),
         ("**Index:** " + link("H") + " *(this doc exports to `docs/a.md`)* · **Owner:** `x-y` · **Status:** `#raw`\n\n## Body\n", ("H", "x-y", "docs/a.md")),
+        ("Index: " + link("H") + " (this doc exports to docs/a.md) · Parent: " + link("P") + " · Owner: x\n", ("P", "x", "docs/a.md")),
+        ("Parent: [P](https://docs.google.com/document/u/0/d/P/edit) (exports to docs/n.md in Git) · Owner: x\n", ("P", "x", "docs/n.md")),
         ("Parent: NN Agents Roster · Owner: x\n\nLast updated: now · Status: parked\n", ("", "x", "")),
         ("Text only, with Owner: x inside.\n", ("", "", "")),
     ],

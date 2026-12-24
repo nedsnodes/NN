@@ -10,7 +10,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     A handoff belongs to its agent, and an agent's instructions to nn-leader. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
-  - tag spelling: snake_case (#last_edit, not #last-edit).
+  - tag spelling: snake_case (#last_full_review, not #last-full-review), except tags nn-gdocs reads only with hyphens.
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
 
 Each difference has a kind:
@@ -42,6 +42,7 @@ from nn.PIA.prose_info.docs_export.docs_export import (
     DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH,
 )
 from nn.PIA.prose_info.docs_export.docs_export import (
+    DOC_URL_RE,
     DocsExportError,
     ExportConfig,
     load_export_config,
@@ -61,17 +62,19 @@ PARALLEL_READS = 2
 QUOTA_WAITS_S = (20, 40)
 HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
 LEADER = "nn-leader"
+# nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
+TAGS_READ_WITH_HYPHENS = ("last-edit",)
 TEST_DOC_PREFIX = "NN Test"
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc here may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 _HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
-_DOC_ID_RE = re.compile(r"/document/d/([\w-]+)")
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
-_PARENT_RE = re.compile(r"(?:Parent|Index):\s*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))")
+_PARENT_PATTERN = r"{label}:\s*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
+_PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
 _OWNER_RE = re.compile(r"Owner:\s*([\w-]+)")
-_EXPORTS_RE = re.compile(r"(?:Exports To:|this doc exports to)[\s\[]*([\w./-]*\w)", re.IGNORECASE)
+_EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[\s\[]*([\w./-]*\w)", re.IGNORECASE)
 _STATUS_RE = re.compile(r"Status:\s*#?([a-z]+)")
 _EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
 _HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
@@ -140,7 +143,8 @@ class DocTree:
                 pages.setdefault(doc.folder, []).append(doc)
         self.main_pages, self.unclear_folders = {}, {}
         for folder, found in pages.items():
-            named_after_folder = [doc for doc in found if doc.name == f"{folder.rpartition('/')[2]}__AA"]
+            system = folder.rpartition("/")[2] or "NN"
+            named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
                 self.main_pages[folder] = choice[0]
@@ -213,8 +217,9 @@ def extract_header_text(markdown: str) -> str:
 
 def parse_doc_header(markdown: str) -> DocHeader:
     text = extract_header_text(markdown)
-    parent, owner, exports, status, mode = (pattern.search(text) for pattern in (_PARENT_RE, _OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
-    parent_id = _DOC_ID_RE.search(parent["url"] or "") if parent else None
+    parent = _PARENT_RE.search(text) or _INDEX_RE.search(text)  # older headers have Index, and some have both
+    owner, exports, status, mode = (pattern.search(text) for pattern in (_OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
+    parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
         parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
@@ -236,15 +241,18 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return {"kind": "decide", "now": now, "best_guess": "", "why": "its folder has several __AA pages, none named after it, or no __AA page above it"}
     if header.parent_id == expected.doc_id or (not header.parent_id and now == expected.name):
         return None
+    fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
+    if tree.agent_of_doc(doc):
+        return fix
     current = tree.docs.get(header.parent_id)
-    below_expected = current is not None and (not expected.folder or f"{current.folder}/".startswith(f"{expected.folder}/"))
-    if below_expected and expected.folder and current.subtype != "AA":
+    below_expected = current is not None and expected.folder != "" and f"{current.folder}/".startswith(f"{expected.folder}/")
+    if current and current.subtype != "AA" and (below_expected or current.system_folder == doc.system_folder != ""):
         return None
-    if doc.folder in FOLDERS_OF_NO_SYSTEM and not tree.agent_of_doc(doc):
+    if doc.system_folder in FOLDERS_OF_NO_SYSTEM:
         return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
-    if doc.subtype in SPECIAL_SUBTYPES and not tree.agent_of_doc(doc) and now:
+    if doc.subtype in SPECIAL_SUBTYPES and now:
         return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
-    return {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
+    return fix
 
 
 def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
@@ -260,6 +268,9 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
         return {"kind": "fix", "now": now, "should_be": expected}
     if not now:
         return {"kind": "decide", "now": now, "best_guess": expected, "why": "it has no Owner"}
+    if tree.agent_of_doc(doc):
+        why = "a handoff belongs to its agent" if doc.subtype == "handoff" else f"an agent's instructions belong to {LEADER}"
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": why}
     if respelled not in tree.live_agents:
         return {"kind": "decide", "now": now, "best_guess": expected, "why": f"{now} is not a live agent on the roster"}
     if doc.subtype == "AA":
@@ -283,8 +294,9 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
             "best_guess": "",
             "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map",
         }
-    if header.hyphen_tags:
-        now = " ".join(f"#{tag}" for tag in header.hyphen_tags)
+    respellable = [f"#{tag}" for tag in header.hyphen_tags if tag not in TAGS_READ_WITH_HYPHENS]
+    if respellable:
+        now = " ".join(respellable)
         differences["tag_spelling"] = {"kind": "fix", "now": now, "should_be": now.replace("-", "_")}
     if not header.status and doc.subtype != "handoff":  # a handoff's Status is the agent's, on its own line
         differences["status"] = {"kind": "missing", "now": ""}
@@ -340,7 +352,7 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
         raise DocHeaderSweepError(f"the roster, doc {roster_id}, isn't in the Drive folder's list: check agents_roster_id in the config")
     # An agent runs before the user accepts its suggested roster row, so read the roster with its suggestions accepted.
     roster = run(["export", roster_id, "--pending-suggestions", "apply"])["markdown"].replace("\\", "")
-    live_agents = frozenset(_ROSTER_ROW_RE.findall(roster))
+    live_agents = frozenset(map(normalize_agent_name, _ROSTER_ROW_RE.findall(roster)))
     if LEADER not in live_agents:
         raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
     return DocTree(docs, live_agents, roster_id, export_paths, config.settled_owners)
