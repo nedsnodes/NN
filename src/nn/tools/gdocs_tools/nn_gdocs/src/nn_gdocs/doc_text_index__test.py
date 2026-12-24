@@ -12,6 +12,7 @@ from nn_gdocs.doc_text_index import (
     find_needle_positions,
     find_text_range,
     paragraph_at,
+    render_accepted_markdown,
     render_document_markdown,
     select_tab,
     split_list_markers,
@@ -913,8 +914,6 @@ def test_find_header_last_edit_range_skips_pending_suggestions() -> None:
 
 
 def test_render_accepted_markdown_headings_lists_hr_tables_and_links() -> None:
-    from nn_gdocs.doc_text_index import render_accepted_markdown
-
     doc = {
         "documentId": "DOC_EXP",
         "title": "Export Test",
@@ -1037,8 +1036,6 @@ def test_render_accepted_markdown_headings_lists_hr_tables_and_links() -> None:
 
 
 def test_render_accepted_markdown_escaping_styles_soft_breaks_and_chips() -> None:
-    from nn_gdocs.doc_text_index import render_accepted_markdown
-
     doc = {
         "documentId": "DOC_RICH",
         "title": "Rich Export",
@@ -1154,8 +1151,6 @@ def test_render_accepted_markdown_escaping_styles_soft_breaks_and_chips() -> Non
 
 
 def test_render_accepted_markdown_nested_list_indentation_counter_reset_and_rich_table_cells() -> None:
-    from nn_gdocs.doc_text_index import render_accepted_markdown
-
     doc = {
         "documentId": "DOC_LISTS",
         "title": "Lists and Tables",
@@ -1327,8 +1322,6 @@ def test_render_accepted_markdown_entities_intraword_punct_and_scoped_suggestion
 
 
 def test_render_accepted_markdown_merges_emphasis_around_code_and_avoids_double_bullets() -> None:
-    from nn_gdocs.doc_text_index import render_accepted_markdown
-
     doc = {
         "documentId": "DOC_EMPH",
         "tabs": [
@@ -1575,3 +1568,7 @@ def test_code_block_edge_inside_a_run_keeps_the_indices_after_it() -> None:
     assert (find_text_range(doc, "ab").end_index, find_text_range(doc, "cd").start_index) == (3, 4)
     with pytest.raises(ValueError, match="contiguous"):
         find_text_range(doc, "bc")
+
+
+def test_export_leaves_out_code_block_edges_and_the_paragraph_holding_only_one() -> None:
+    assert render_accepted_markdown(_code_block_doc()).markdown == "Intro\n\nrun --a\n\nAfter\n"
