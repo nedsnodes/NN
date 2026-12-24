@@ -67,13 +67,13 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_create import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.information_architecture.documentation.plain_text_masters_export.plain_text_masters_export import (
+from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
+from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
     export_plain_text_masters,
 )
-from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 
 _TOOL_NAME = "instructions_export_drift_check"
 INSTRUCTIONS_TITLE_PREFIX = "NN "
@@ -375,7 +375,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            f"the master is newer, run 'uv run --project ~/NN python -m nn.information_architecture.documentation.plain_text_masters_export' from an NN worktree and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )
