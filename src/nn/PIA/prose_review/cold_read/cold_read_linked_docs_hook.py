@@ -9,12 +9,16 @@ When an agent finishes a reply, it:
   2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. That command compares the doc
      with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
   3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
-     cold-read the doc now, or to answer that it isn't ready.
+     cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
 
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
-through. If the agent said the doc isn't ready, the next reply that links it is checked again.
+through. Unless the agent cold-read the doc, the next reply that links it is checked again.
+
+blocks.jsonl, in the folder that holds errors.log, gets a line for each block (the agent, the docs and their states)
+and one for how it ended: for each doc cold_read, not_ready, reference_only or other, with the start of the answer.
+A block with no ending was interrupted.
 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
@@ -38,7 +42,7 @@ import tempfile
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the hook imports nothing from nn.
@@ -57,6 +61,37 @@ def log_problem(state_folder: Path, problem: str) -> None:
     state_folder.mkdir(parents=True, exist_ok=True)
     with (state_folder / "errors.log").open("a", encoding="utf-8") as log:
         log.write(f"{datetime.now().isoformat(timespec='seconds')} {problem}\n")
+
+
+def log_block(state_folder: Path, entry: dict) -> None:
+    state_folder.mkdir(parents=True, exist_ok=True)
+    with (state_folder / "blocks.jsonl").open("a", encoding="utf-8") as log:
+        log.write(json.dumps({"at": utc_now(), **entry}, ensure_ascii=False) + "\n")
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")  # the form of a snapshot's read_at, so the two compare as text
+
+
+def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state_folder: Path) -> None:
+    """Log how this session's last block ended, if that isn't logged yet."""
+    log_file = state_folder / "blocks.jsonl"
+    if not log_file.exists():
+        return  # another Stop hook made Claude Code continue
+    entries = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    block = next((entry for entry in reversed(entries) if entry["session_id"] == hook_input["session_id"]), None)
+    if block is None or block["event"] != "block":
+        return
+    answer = hook_input.get("last_assistant_message") or ""
+    said = "reference_only" if "reference" in answer.lower() else "not_ready" if "ready" in answer.lower() else "other"
+
+    def ending(doc_id: str) -> str:
+        snapshot_file = snapshots_folder / f"{doc_id}.json"
+        was_read = snapshot_file.exists() and json.loads(snapshot_file.read_text(encoding="utf-8"))["read_at"] >= block["at"]
+        return "cold_read" if was_read else said
+
+    docs = {doc_id: ending(doc_id) for doc_id in block["docs"]}
+    log_block(state_folder, {"event": "ending", "session_id": hook_input["session_id"], "agent": agent, "docs": docs, "answer": answer[:500]})
 
 
 def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[str, ...] = ()) -> dict:
@@ -116,14 +151,20 @@ def block_reason_or_none(
 
     include_fixes_in_snapshots(hook_input["session_id"], snapshots_folder, check)
     if hook_input.get("stop_hook_active"):
+        log_block_ending(hook_input, project_dir.name, snapshots_folder, state_folder)
         return None
     linked = list(dict.fromkeys(DOC_LINK.findall(hook_input.get("last_assistant_message") or "")))
     if not linked:
         return None
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
         checks = dict(zip(linked, pool.map(check, linked), strict=True))
-    due = [describe_due_doc(doc_id, result) for doc_id, result in checks.items() if result["output_state"] in ("never", "changed")]
-    return REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(due)) if due else None
+    due = {doc_id: result for doc_id, result in checks.items() if result["output_state"] in ("never", "changed")}
+    if not due:
+        return None
+    reason = REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(describe_due_doc(*doc) for doc in due.items()))
+    docs = {doc_id: result["output_state"] for doc_id, result in due.items()}
+    log_block(state_folder, {"event": "block", "session_id": hook_input["session_id"], "agent": project_dir.name, "docs": docs})
+    return reason
 
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, runner: Runner = subprocess.run) -> int:
