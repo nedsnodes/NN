@@ -165,6 +165,14 @@ def load_export_config(path: Path) -> ExportConfig:
     )
 
 
+def _read_refusal_reasons(stdout: str) -> str:
+    """nn-gdocs says why it refused only in its JSON's reasons, near the end, where a cut-off copy of the JSON would lose them."""
+    try:
+        return "; ".join(json.loads(stdout)["reasons"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return ""
+
+
 def make_subprocess_runner(nn_gdocs_bin: str, account: str) -> GdocsRunner:
     """Create a ``GdocsRunner`` that invokes ``nn-gdocs -a <account> ...`` and parses JSON stdout."""
 
@@ -175,7 +183,7 @@ def make_subprocess_runner(nn_gdocs_bin: str, account: str) -> GdocsRunner:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise DocsExportError(f"Failed to run {' '.join(cmd)}: {exc}") from exc
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()
+            err = (proc.stderr or _read_refusal_reasons(proc.stdout) or proc.stdout or "").strip()
             raise DocsExportError(f"nn-gdocs exited {proc.returncode} for {' '.join(args)}: {err[:400]}")
         try:
             data = json.loads(proc.stdout)

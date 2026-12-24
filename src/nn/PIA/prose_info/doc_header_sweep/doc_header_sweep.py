@@ -1,6 +1,6 @@
 """Compare the header of every Google Doc in the NN Drive folder with what its place in the tree says it should be.
 
-Plain code, no model. Read-only: it changes no doc. For each doc it lists each header field that differs from
+Plain code, no model. This module only reads; doc_header_write.py, run by --apply, writes. For each doc it lists each header field that differs from
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
 "NN Test —" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
@@ -21,17 +21,16 @@ Each difference has a kind:
 
 Run via:
     uv run python -m nn.PIA.prose_info.doc_header_sweep [--field FIELD ...]
+    uv run python -m nn.PIA.prose_info.doc_header_sweep --apply --field owner --field last_edit [--dry_run]
 
 IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
-import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -40,21 +39,15 @@ from pathlib import Path
 from typing import Any
 
 from nn.PIA.prose_info.docs_export.docs_export import (
-    DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH,
-)
-from nn.PIA.prose_info.docs_export.docs_export import (
     DOC_URL_RE,
     DocsExportError,
     ExportConfig,
     load_export_config,
-    make_subprocess_runner,
-    resolve_nn_gdocs_bin,
 )
 
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
-_TOOL_NAME = "doc_header_sweep"
-DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+TOOL_NAME = "doc_header_sweep"
 SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep__settled_owners.json")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 # Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
@@ -69,7 +62,7 @@ SHARED_FOLDER = "shared"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
-_HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
+HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
@@ -77,7 +70,7 @@ _PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
 _INDEX_LINE_RE = re.compile(r"Index:[^·\n]*")
 _INDEX_LINK_RE = re.compile(r"\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)(?P<plain>)")
-_OWNER_RE = re.compile(r"Owner:[ \t]*([\w-]+)")
+OWNER_RE = re.compile(r"Owner:[ \t]*([\w-]+)")
 _EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _STATUS_RE = re.compile(r"Status:[ \t]*#?([a-z]+)")
 _EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
@@ -95,6 +88,7 @@ class Doc:
     doc_id: str
     name: str
     folder: str  # path below the NN Drive folder; "" for the top
+    modified_time: str = ""  # Drive's, in UTC; header edits and comments move it too
 
     @property
     def subtype(self) -> str:
@@ -200,23 +194,25 @@ def normalize_agent_name(name: str) -> str:
     return LEADER if name.replace("_", "-").lower() == LEADER else name.replace("-", "_").lower()
 
 
-def extract_header_text(markdown: str) -> str:
-    """The lines above the first horizontal line when it comes early, else the first run of lines that start with a header field.
+def split_doc_header(markdown: str) -> tuple[str, str]:
+    """The header and the text below it, without blank lines, backslash escapes, bold, italics or code marks.
 
-    Without backslash escapes, bold, italics or code marks, which may surround any label or value.
+    The header is the lines above the first horizontal line when it comes early, else the first run of lines that start with a header field.
     """
     plain = re.sub(r"[*`]|</?(?:strong|em)>", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
     lines = [line for line in plain.splitlines() if line.strip()]
     for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
         if line.strip() == "---":
-            return "\n".join(lines[:index])
-    header: list[str] = []
-    for index, line in enumerate(lines):
-        if _HEADER_LINE_RE.match(line):
-            header.append(line)
-        elif header or index >= _MAX_LINES_BEFORE_RULE:
-            break
-    return "\n".join(header)
+            return "\n".join(lines[:index]), "\n".join(lines[index + 1 :])
+    start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]) if HEADER_LINE_RE.match(line)), None)
+    if start is None:
+        return "", "\n".join(lines)
+    end = next((index for index in range(start, len(lines)) if not HEADER_LINE_RE.match(lines[index])), len(lines))
+    return "\n".join(lines[start:end]), "\n".join(lines[:start] + lines[end:])
+
+
+def extract_header_text(markdown: str) -> str:
+    return split_doc_header(markdown)[0]
 
 
 def parse_doc_header(markdown: str) -> DocHeader:
@@ -226,7 +222,7 @@ def parse_doc_header(markdown: str) -> DocHeader:
         index = _INDEX_LINE_RE.search(text)
         links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
         parent = links[-1] if links else _INDEX_RE.search(text)
-    owner, exports, status, mode = (pattern.search(text) for pattern in (_OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
+    owner, exports, status, mode = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
     parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
@@ -367,7 +363,7 @@ def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRun
 def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
     export_paths, roster_id = config.export.doc_export_map, config.roster_id
     docs = {
-        file["id"]: Doc(file["id"], file["name"], file.get("folder") or "")
+        file["id"]: Doc(file["id"], file["name"], file.get("folder") or "", file.get("modifiedTime") or "")
         for file in run(["list-folder", config.folder_id]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
@@ -419,35 +415,6 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
     }
 
 
-def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog=_TOOL_NAME,
-        description="List every NN Google Doc header field that differs from what the doc's place in the tree says. Changes nothing. "
-        "Exit 0 if no header differs, 1 if some do, 2 if it could not tell.",
-    )
-    parser.add_argument("--field", action="append", choices=HEADER_FIELDS, help="Report only this field (repeatable; default: all).")
-    parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
-    parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
-    parser.add_argument("--settled_owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
-    parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
-    return parser
-
-
-def run_doc_header_sweep_cli(argv: list[str] | None = None, runner: GdocsRunner | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
-    args = build_doc_header_sweep_parser().parse_args(argv)
-    try:
-        config = load_doc_header_sweep_config(args.agents_config, args.export_config, args.settled_owners)
-        run = runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account)
-        fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
-        output = sweep_doc_headers(wait_out_quota(run, sleep), config, fields)
-    except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
-        output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
-    for reason in output["reasons"]:
-        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
-    print(json.dumps(output, indent=1, ensure_ascii=False))
-    return {"clean": 0, "differences_found": 1, "error": 2}[output["output_state"]]
-
-
 if __name__ == "__main__":
-    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.PIA.prose_info.doc_header_sweep\n")
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.PIA.prose_info.doc_header_sweep\n")
     sys.exit(2)
