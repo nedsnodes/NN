@@ -118,8 +118,7 @@ class Machine:
         path = str(self.sockets / f"{name}.sock")
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(path)
-        listener.listen(4096)
-        listener.setblocking(False)
+        listener.listen()
         self.listeners[name] = listener
         record = {"name": name, "sessionId": f"session-of-{name}", "status": status, "messagingSocketPath": path, **fields}
         (self.sessions_folder / f"{name}.json").write_text(json.dumps(record))
@@ -132,14 +131,6 @@ class Machine:
             listener.close()
             (self.sockets / f"{name}.sock").unlink()
             (self.sessions_folder / f"{name}.json").unlink(missing_ok=True)
-
-    def sleep(self, seconds: float) -> None:
-        for listener in self.listeners.values():  # so that no session's queue of connections fills up
-            try:
-                while True:
-                    listener.accept()[0].close()
-            except BlockingIOError:
-                pass
 
     # --- the programs
 

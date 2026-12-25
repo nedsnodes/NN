@@ -34,6 +34,19 @@ def park(ready, capsys):
     return run_main
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize(
+    ("options", "status", "output_state", "helper"),
+    [([], "parked", "parking", QUIET), (["--hand-off"], "active", "handing_off", PARK)],
+    ids=["park", "hand-off"],
+)
+def test_changed_is_true_when_the_helper_started_or_in_a_dry_run_would_start(ready, park, options, status, output_state, helper, dry_run):
+    ready.docs[HANDOFF_ID] = ready.docs[HANDOFF_ID].replace("Status: parked", f"Status: {status}")
+    code, output = park(*options, *(["--dry-run"] if dry_run else []))
+    assert (code, output["output_state"], output["changed"], output["dry_run"]) == (0, output_state, True, dry_run)
+    assert ready.tmux == ({NAME} if dry_run else {NAME, helper})
+
+
 def write_quiet_wait(box, value):
     """value is JSON text, because null and 600.0 matter."""
     text = json.dumps({**json.loads(box.config.read_text()), "park_quiet_wait_s": "VALUE"})
@@ -127,7 +140,15 @@ def close(ready):
         ready.tmux.add(PARK)
         ready.answers.append(respond)
         code = run_named_agent_park_helper(
-            NAME, ACCOUNT, hand_off=False, cursor=CURSOR, docs_account="claude", paths=ready.park_paths, run=ready.run, sleep=ready.sleep, log=lambda line: None
+            NAME,
+            ACCOUNT,
+            hand_off=False,
+            cursor=CURSOR,
+            docs_account="claude",
+            paths=ready.park_paths,
+            run=ready.run,
+            sleep=lambda seconds: None,
+            log=lambda line: None,
         )
         return code, len(reads)
 
