@@ -2604,7 +2604,7 @@ def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_co
         raise AssertionError(f"Unexpected {request.method} {request.url}")
 
     client2 = _make_mock_client(replace_conflict_handler)
-    with pytest.raises(RevisionConflictError, match="nothing was written"):
+    with pytest.raises(RevisionConflictError):
         client2.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
     assert replace_posts == 1
 

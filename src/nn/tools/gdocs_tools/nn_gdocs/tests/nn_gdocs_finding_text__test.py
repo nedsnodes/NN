@@ -1,0 +1,168 @@
+"""tools__contract, section 2: text that occurs more than once, for the commands that find text in a doc."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+HEADER = "Owner: x · #edit\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+URL = "https://example.com/"
+
+
+@dataclass(frozen=True)
+class FindingCommand:
+    """A command that finds "beta" in a doc, and what it makes of it."""
+
+    name: str
+    options: dict[str, str]
+    tool_arguments: dict[str, str]
+    result: str
+    suggests: bool = False
+    has_dry_run: bool = True
+
+    def argv(self, doc_id: str) -> list[str]:
+        return [self.name, doc_id, *(part for option in self.options.items() for part in option)]
+
+    @property
+    def tool(self) -> str:
+        return "gdocs_" + self.name.replace("-", "_")
+
+
+def _replace(name: str, **more: Any) -> FindingCommand:
+    return FindingCommand(name, {"--find": "beta", "--replace": "NEW"}, {"find": "beta", "replace": "NEW"}, "NEW", **more)
+
+
+def _insert(name: str, **more: Any) -> FindingCommand:
+    return FindingCommand(name, {"--after": "beta", "--text": "NEW"}, {"after": "beta", "text": "NEW"}, "betaNEW", **more)
+
+
+COMMANDS = [
+    _replace("edit-replace"),
+    _replace("suggest-replace", suggests=True),
+    _insert("edit-insert"),
+    _insert("suggest-insert", suggests=True),
+    FindingCommand("edit-link", {"--text": "beta", "--url": URL}, {"text": "beta", "url": URL}, f"[beta]({URL})"),
+    FindingCommand("comment", {"--quote": "beta", "--text": "Why?"}, {"quote": "beta", "text": "Why?"}, "{beta: Why?}beta", suggests=True, has_dry_run=False),
+]
+each_command = pytest.mark.parametrize("command", COMMANDS, ids=lambda c: c.name)
+
+
+@each_command
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_text_that_occurs_more_than_once_is_refused_with_the_number_of_matches(google, run_command, run_mcp_tool, command, header) -> None:
+    doc = google.add(google.text(header), google.text("A beta and beta.\n" + "More beta.\n" * 5))
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id))
+    assert (result.state, result.exit_code) == ("refused", 1), result
+    assert re.search(r"\b7\b", result.reasons), result.reasons
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    assert tool_result.get("output_state") == "refused", tool_result
+    assert re.search(r"\b7\b", "\n".join(tool_result["reasons"])), tool_result
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c.has_dry_run], ids=lambda c: c.name)
+def test_a_dry_run_refuses_repeated_text_too(google, run_command, run_mcp_tool, command) -> None:
+    doc = google.add(google.text(HEADER), google.text("One beta.\nTwo beta.\n"))
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id), "--dry-run")
+    assert (result.state, result.exit_code) == ("refused", 1), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
+    assert tool_result.get("output_state") == "refused", tool_result
+    assert doc.snapshot() == before
+
+
+@each_command
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
+@pytest.mark.parametrize("occurrence", [1, 2, 3])
+def test_occurrence_picks_the_match_counted_from_one(google, run_command, run_mcp_tool, command, occurrence, through_mcp) -> None:
+    doc = google.add(google.text(HEADER), google.text("One 😀 beta, two beta.\nThree beta.\n"))
+    if through_mcp:
+        out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=occurrence, **command.tool_arguments)
+    else:
+        out = run_command(*command.argv(google.doc_id), "--occurrence", str(occurrence)).out
+    assert out.get("output_state") == "ok", out
+    words = ["beta"] * 3
+    words[occurrence - 1] = command.result
+    assert doc.view() == HEADER + "One 😀 {}, two {}.\nThree {}.\n".format(*words)
+
+
+@each_command
+def test_an_occurrence_past_the_last_match_is_not_found(google, run_command, run_mcp_tool, command) -> None:
+    doc = google.add(google.text(HEADER), google.text("One beta, two beta.\n"))
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id), "--occurrence", "3")
+    assert (result.state, result.exit_code) == ("not_found", 1), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=3, **command.tool_arguments)
+    assert tool_result.get("output_state") == "not_found", tool_result
+    assert doc.snapshot() == before
+
+
+@each_command
+@pytest.mark.parametrize("occurrence", [0, -1])
+def test_an_occurrence_below_one_is_an_error(google, run_command, run_mcp_tool, command, occurrence) -> None:
+    doc = google.add(google.text(HEADER), google.text("One beta.\n"))
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id), f"--occurrence={occurrence}")
+    assert (result.state, result.exit_code) == ("error", 2), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=occurrence, **command.tool_arguments)
+    assert "raised" in tool_result, tool_result
+    assert doc.snapshot() == before
+
+
+@each_command
+def test_words_with_a_pending_deletion_are_not_a_match(google, run_command, command) -> None:
+    doc = google.add(google.text(HEADER), google.text("Old "), google.text("beta", deleted_by="suggest.a"), google.text(", new beta.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    result = run_command(*command.argv(google.doc_id))
+    assert result.state == "ok", result
+    assert doc.view() == f"{HEADER}Old , new {command.result}.\n"
+
+
+@each_command
+def test_words_with_a_pending_insertion_count_only_for_a_suggestion_or_comment(google, run_command, command) -> None:
+    doc = google.add(google.text(HEADER), google.text("Added "), google.text("beta", inserted_by="suggest.a"), google.text(", old beta.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id))
+    if command.suggests:
+        assert result.state == "refused" and re.search(r"\b2\b", result.reasons), result
+        assert doc.snapshot() == before
+    else:
+        assert result.state == "ok", result
+        assert doc.view(accepted=False) == f"{HEADER}Added , old {command.result}.\n"
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c.name in ("edit-replace", "edit-insert")], ids=lambda c: c.name)
+def test_an_edit_that_becomes_a_suggestion_counts_pending_insertions(google, run_command, command) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("Added "), google.text("beta", inserted_by="suggest.a"), google.text(", old beta.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    before = doc.snapshot()
+    result = run_command(*command.argv(google.doc_id))
+    assert result.state == "refused" and re.search(r"\b2\b", result.reasons), result
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"op": "replace", "find": "beta", "text": "NEW"},
+        {"op": "insert_after", "find": "beta", "text": "NEW"},
+        {"op": "comment", "find": "beta", "text": "Why?"},
+    ],
+    ids=lambda c: c["op"],
+)
+def test_a_change_list_reports_repeated_text_as_ambiguous(google, run_mcp_tool, change) -> None:
+    doc = google.add(google.text(HEADER), google.text("One beta, two beta.\n"))
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert out["output_state"] == "refused" and out["changes"][0]["status"] == "ambiguous", out
+    assert doc.snapshot() == before
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{**change, "occurrence": 2}])
+    assert out["output_state"] == "applied", out
+    new = {"replace": "NEW", "insert_after": "betaNEW", "comment": "{beta: Why?}beta"}[change["op"]]
+    assert doc.view() == f"{HEADER}One beta, two {new}.\n"
