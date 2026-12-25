@@ -530,8 +530,11 @@ def verify_export_gate(
 
     # The manifest itself holds no Drive URLs or private text, and lists exactly the exports on disk.
     if manifest_path.exists():
-        # One that isn't UTF-8 is already reported above as an invalid manifest, so check what can be read of it.
-        manifest_text = manifest_path.read_bytes().decode("utf-8", errors="replace")
+        # One that can't be read, or isn't UTF-8, is already reported above as an invalid manifest, so check what can be read of it.
+        try:
+            manifest_text = manifest_path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            manifest_text = ""
         errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
     if manifest_files is not None:
