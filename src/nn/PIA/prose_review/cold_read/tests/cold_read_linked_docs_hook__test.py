@@ -96,6 +96,12 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
 
 
+def test_without_the_snapshots_directory_bad_input_is_not_logged_either(home):
+    home.snapshots.rmdir()
+    assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
+    assert not home.logs.exists()
+
+
 @pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
     "name",
