@@ -614,6 +614,13 @@ def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world, failure):
     assert line["verdict"] is None and line["head_sha"] == world.head
 
 
+def test_a_run_whose_second_answer_is_unusable_logs_the_cost_of_both(world):
+    world.claude = [answer(), Raw("words")]
+    code, _ = world.run()
+    (line,) = world.logged()
+    assert (code, line["cost_usd"], line["output_tokens"], line["verdict"]) == (2, 0.36, 100, None)
+
+
 def test_an_unknown_claude_version_is_null(world):
     world.version_fails = True
     assert world.run()[0] == 0 and world.logged()[0]["claude_version"] is None

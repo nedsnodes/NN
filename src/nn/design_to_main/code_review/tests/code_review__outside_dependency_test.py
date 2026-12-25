@@ -124,7 +124,7 @@ sleep {seconds}"""
         raise OutsideDependencyFailed(f"the script didn't run until its time limit (exit {jailed.exit_code})")
     for _ in range(50):
         found = subprocess.run(["pgrep", *ours], check=False, capture_output=True, text=True, timeout=10)
-        if found.returncode > 1:
+        if found.returncode not in (0, 1):
             raise OutsideDependencyNoAnswer(f"pgrep failed: {found.stderr[-500:]}")
         left = found.stdout.split()
         if not left:
