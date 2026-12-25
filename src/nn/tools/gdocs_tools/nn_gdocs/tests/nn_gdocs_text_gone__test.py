@@ -101,6 +101,10 @@ def _still_there(google) -> dict:
         "a_line_break_in_a_paragraph": ([text("the quoted\vwords\n")], QUOTE),
         "an_ampersand": ([text('Q&A for <all> isn\'t "new"\n')], "Q&amp;A for &lt;all&gt; isn&#39;t &quot;new&quot;"),
         "a_typed_entity": ([text("Write &amp; here\n")], "Write &amp; here"),
+        "part_of_a_typed_entity": ([text("Write &nbsp; here\n")], "nbsp"),
+        "after_an_ampersand": ([text("x?a=1&copy=2\n")], "copy=2"),
+        "around_an_ampersand": ([text("x?a=1&copy=2\n")], "a=1&copy=2"),
+        "around_an_ampersand_as_an_entity": ([text("x?a=1&copy=2\n")], "a=1&amp;copy=2"),
         "an_emoji": ([text("👩‍👩‍👧 the 🎉 party\n")], "the 🎉 party"),
         "a_person_chip": ([text("Ask "), google.chip("person", "Ann Lee"), text(" today.\n")], "Ask Ann Lee today"),
         "an_email_chip": ([text("Ask "), google.chip("email", "ann@example.com"), text(" today.\n")], "Ask ann@example.com today"),
@@ -112,6 +116,7 @@ def _still_there(google) -> dict:
 STILL_THERE = [
     *("elsewhere", "in_a_table", "across_table_cells", "partly_a_link", "a_pending_insertion", "a_pending_deletion"),
     *("with_a_pending_insertion_inside", "with_a_pending_deletion_inside", "other_line_breaks", "other_spaces", "a_line_break_in_a_paragraph"),
+    *("part_of_a_typed_entity", "after_an_ampersand", "around_an_ampersand", "around_an_ampersand_as_an_entity"),
     *("an_ampersand", "a_typed_entity", "an_emoji", "a_person_chip", "an_email_chip", "a_file_chip", "a_date_chip"),
 ]
 
@@ -124,6 +129,25 @@ def test_words_that_are_still_in_the_doc_are_not_gone(google, run_command, where
     assert _text_gone(google, run_command) is False
     doc.comments[0]["plainTextQuote"] = f"{quote} and more"
     assert _text_gone(google, run_command) is True
+
+
+@pytest.mark.parametrize("pending", ["deleted_by", "inserted_by"])
+@pytest.mark.parametrize("part", ["row", "cell", "table"])
+def test_words_around_a_pending_part_of_a_table_are_not_gone(google, run_command, part, pending) -> None:
+    """Only the row, cell or table itself is marked as pending, not the text in it."""
+    parts = {
+        "row": [google.table(["A"], ["B"], ["C"])],
+        "cell": [google.table(["A", "B", "C"])],
+        "table": [google.text("A\n"), google.table(["B"]), google.text("C\n")],
+    }[part]
+    doc = google.add(google.text(HEADER), *parts, google.text("End.\n"))
+    _comment(doc, "AC")
+    assert _text_gone(google, run_command) is True
+    marked = [token for token in doc.tokens if token["kind"] == part][0 if part == "table" else 1]
+    marked[pending] = ["suggest.a"]
+    for quote, gone in {"AC": False, "ABC": False, "B": False, "CA": True}.items():
+        doc.comments[0]["plainTextQuote"] = quote
+        assert _text_gone(google, run_command) is gone, quote
 
 
 def test_words_in_another_tab_are_not_gone(google, run_command) -> None:

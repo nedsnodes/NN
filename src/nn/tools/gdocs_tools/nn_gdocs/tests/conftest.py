@@ -105,6 +105,37 @@ def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     return [*tokens, {"kind": "table_end", **by}]
 
 
+def _part_end(tokens: list[Token], start: int) -> int:
+    """Where the part that starts at ``start`` ends: a table, row or cell ends after all that it holds."""
+    kind = tokens[start]["kind"]
+    if kind not in ("table", "row", "cell"):
+        return start + 1
+    next_part = {"table": (), "row": ("row",), "cell": ("cell", "row")}[kind]
+    inner_tables = 0
+    for position in range(start + 1, len(tokens)):
+        found = tokens[position]["kind"]
+        if inner_tables == 0 and found in next_part:
+            return position
+        if found == "table_end":
+            if inner_tables == 0:
+                return position + 1 if kind == "table" else position
+            inner_tables -= 1
+        inner_tables += found == "table"
+    raise AssertionError(f"the {kind} at {start} has no end")
+
+
+def _without(tokens: list[Token], is_removed: Callable[[Token], bool]) -> list[Token]:
+    """The tokens that are left. A table, row or cell that is removed takes all that it holds with it."""
+    left, position = [], 0
+    while position < len(tokens):
+        if is_removed(tokens[position]):
+            position = _part_end(tokens, position)
+        else:
+            left.append(tokens[position])
+            position += 1
+    return left
+
+
 @dataclass
 class FakeTab:
     tab_id: str
@@ -144,7 +175,7 @@ class FakeTab:
         while True:
             token = self.tokens[position]
             if token["kind"] == "line":
-                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._inserted_by(position)})
+                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._pending(position)})
                 last_format = None
             elif token["kind"] == "chip":
                 elements.append({"startIndex": position, "endIndex": position + 1} | copy.deepcopy(token["element"]))
@@ -173,9 +204,11 @@ class FakeTab:
             paragraph["bullet"] = {"listId": "kix.list"}
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
-    def _inserted_by(self, position: int) -> dict[str, Any]:
-        ids = self.tokens[position].get("inserted_by")
-        return {"suggestedInsertionIds": list(ids)} if ids else {}
+    def _pending(self, position: int) -> dict[str, Any]:
+        """The suggestions that would add or delete a horizontal line, or a table, row or cell as a whole."""
+        token = self.tokens[position]
+        names = {"inserted_by": "suggestedInsertionIds", "deleted_by": "suggestedDeletionIds"}
+        return {name: list(token[key]) for key, name in names.items() if token.get(key)}
 
     def _table_from(self, start: int) -> tuple[dict[str, Any], int]:
         position, rows = start + 1, []
@@ -185,12 +218,12 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._inserted_by(cell_start))
-            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._inserted_by(row_start))
+                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._pending(cell_start))
+            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         # Google can keep widths for columns that were removed, so the cells say how many columns there are.
         body = {"rows": len(rows), "columns": len(rows[0]["tableCells"]), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
-        body |= self._inserted_by(start)
+        body |= self._pending(start)
         return {"startIndex": start, "endIndex": position + 1, "table": body}, position + 1
 
 
@@ -453,7 +486,7 @@ class FakeDoc:
         self.suggestions.remove(self._thread("suggestion", suggestion_id))
         removed, cleared = ("deleted_by", "inserted_by") if accept else ("inserted_by", "deleted_by")
         for tab in self.tabs:
-            tab.tokens[:] = [t for t in tab.tokens if suggestion_id not in t.get(removed, [])]
+            tab.tokens[:] = _without(tab.tokens, lambda token: suggestion_id in token.get(removed, []))
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
@@ -464,7 +497,7 @@ class FakeDoc:
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:
-            tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
+            tab.tokens[:] = _without(tab.tokens, lambda token: bool(token.get(removed)))
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = []
