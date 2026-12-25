@@ -442,6 +442,9 @@ class FakeGoogle:
         return doc
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        sign_in = request.headers.get("Authorization", "")
+        if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
+            raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
         if request.method == "GET":
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")

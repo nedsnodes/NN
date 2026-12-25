@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -327,3 +329,45 @@ def test_a_change_is_unverified_when_the_doc_can_not_be_read_again(google, run_m
     out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
     assert "A NEW here." in doc.view()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_clearing_a_paragraph_that_then_moved_is_applied(google, run_mcp_tool, move, header) -> None:
+    doc = google.add(google.text(header + "First words.\nOnly text.\nLast words.\n"))
+    google.after_write = lambda: move(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+    assert "\n\nLast words." in doc.view()
+
+
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_clearing_a_paragraph_whose_text_is_still_there_after_a_move_is_unverified(google, run_mcp_tool, move) -> None:
+    doc = google.add(google.text(HEADER + "First words.\nOnly text.\nLast words.\n"))
+
+    def someone_puts_the_text_back() -> None:
+        doc.someone_inserts("\nLast", "Only text.")
+        move(doc)
+
+    google.after_write = someone_puts_the_text_back
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    assert "\nOnly text.\nLast words." in doc.view()
+    assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
+
+
+def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run_command, run_mcp_tool, doc) -> None:
+    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
+    for argv in (["read", google.doc_id], ["edit-append", google.doc_id, "--text", "NEW"], ["create", "--title", "Fresh"]):
+        result = run_command(*argv)
+        assert (result.state, result.exit_code) == ("error", 2), result
+        shown = json.dumps(result.out) + result.stderr
+        assert "firsthalf" not in shown and "secondhalf" not in shown, shown
+    for tool, arguments in (
+        ("gdocs_read", {"doc_id_or_url": google.doc_id}),
+        ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
+        ("gdocs_create", {"title": "Fresh"}),
+    ):
+        shown = run_mcp_tool(tool, **arguments)["raised"]
+        assert "firsthalf" not in shown and "secondhalf" not in shown, shown
+    assert google.writes_received == 0
