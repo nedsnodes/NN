@@ -60,6 +60,11 @@ def _name(value: Any) -> str:
     return getattr(value, "__name__", str(value))
 
 
+def _names_the_cause(reason: str, failure: Any) -> bool:
+    """The reason gives the HTTP status, or the type of the exception when there was no answer at all."""
+    return re.search(rf"\b{_name(failure)}\b", reason) is not None
+
+
 @pytest.fixture
 def doc(google, monkeypatch):
     """A doc that every writing command has something to change in."""
@@ -96,6 +101,7 @@ def test_a_write_with_no_clear_answer_says_that_it_may_have_landed(google, run_c
     tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
     assert MAY_HAVE_LANDED.search(tool_result.get("raised", "")), tool_result
     assert re.search(r"\bread\b", tool_result["raised"], re.IGNORECASE), tool_result
+    assert _names_the_cause(result.reasons, failure) and _names_the_cause(tool_result["raised"], failure), (result, tool_result)
 
 
 @each_writing_command
@@ -127,6 +133,7 @@ def test_a_change_list_with_no_clear_answer_says_that_it_may_have_landed(google,
     out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error", out
     assert MAY_HAVE_LANDED.search(json.dumps(out)) and re.search(r"\bread\b", json.dumps(out), re.IGNORECASE), out
+    assert _names_the_cause(json.dumps(out), failure), out
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -149,6 +156,7 @@ def test_create_with_no_clear_answer_says_to_look_for_the_title_in_the_folder(go
     tool_result = run_mcp_tool("gdocs_create", title="Fresh page", **({"markdown": "# Page\n"} if from_markdown else {}))
     for words in (result.reasons, tool_result.get("raised", "")):
         assert MAY_HAVE_LANDED.search(words) and "title" in words.lower() and "folder" in words.lower(), words
+        assert _names_the_cause(words, failure), words
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -188,6 +196,7 @@ def test_archive_entries_with_no_clear_answer_says_only_to_run_it_again(google, 
     assert google.writes_received > writes_before, "this run makes fewer writes, so nothing failed"
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
     assert re.search(r"\brun\b.*\bagain\b", result.reasons, re.IGNORECASE), result.reasons
+    assert _names_the_cause(result.reasons, failure), result.reasons
     # Running it again is safe, so the advice for other commands would only mislead.
     assert not re.search(r"\bread(ing)? the doc\b|\blook for\b", result.reasons, re.IGNORECASE), result.reasons
 
@@ -225,6 +234,7 @@ def test_the_sweep_with_no_clear_answer_says_that_it_may_have_landed(google, run
     google.write_failure = failure
     result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
+    assert _names_the_cause(result.reasons, failure), result.reasons
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -358,13 +368,20 @@ def test_clearing_a_paragraph_whose_text_is_still_there_after_a_move_is_unverifi
 def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run_command, run_mcp_tool, doc) -> None:
     (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
     token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
-    for argv in (["read", google.doc_id], ["edit-append", google.doc_id, "--text", "NEW"], ["create", "--title", "Fresh"]):
+    commands = [
+        ["read", google.doc_id],
+        ["export", google.doc_id, "--drive-export"],
+        ["edit-append", google.doc_id, "--text", "NEW"],
+        ["create", "--title", "Fresh"],
+    ]
+    for argv in commands:
         result = run_command(*argv)
         assert (result.state, result.exit_code) == ("error", 2), result
         shown = json.dumps(result.out) + result.stderr
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
     for tool, arguments in (
         ("gdocs_read", {"doc_id_or_url": google.doc_id}),
+        ("gdocs_export_md", {"doc_id_or_url": google.doc_id, "drive_export": True}),
         ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
         ("gdocs_create", {"title": "Fresh"}),
     ):
