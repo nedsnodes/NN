@@ -16,7 +16,6 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     USER_INTERRUPT,
     WASTED_WAKE,
     TranscriptRoot,
-    find_hard_stops,
     find_unaddressed_review_asks,
     label_transcript,
     redact,
@@ -276,8 +275,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("mcp__claude-in-chrome__navigate", {"url": "https://github.com/o/r/pull/1"}, []),
     ],
 )
-def test_find_hard_stops(name, tool_input, expected):
-    assert find_hard_stops(name, tool_input) == expected
+def test_find_hard_stops(tmp_path, capsys, name, tool_input, expected):
+    assert _is_hard_stop(tmp_path, capsys, name, tool_input) is bool(expected)
 
 
 MINT = "uv run python -m nn.identity_and_security.github_token_mint"
@@ -323,8 +322,8 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
         ("uv run python -m nn.elsewhere.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", GATE),
     ],
 )
-def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expected):
-    assert find_hard_stops("Bash", {"command": command}) == expected
+def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(tmp_path, capsys, command, expected):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 @pytest.mark.parametrize(
@@ -364,8 +363,8 @@ def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(command, expe
         ('echo "a long message that runs well past sixty characters on one line $(gh auth token -u someone)"', ["named account's gh token read"]),
     ],
 )
-def test_find_hard_stops_skips_gdocs_text_only(command, expected):
-    assert find_hard_stops("Bash", {"command": command}) == expected
+def test_find_hard_stops_skips_gdocs_text_only(tmp_path, capsys, command, expected):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 LAUNCHER = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
@@ -410,8 +409,8 @@ GATE_USER = ["command run as nn-merge-gate other than its launcher"]
         (f"{STORED}; $L merge 1; git push --force origin main", ["force-push"]),  # other checks still run
     ],
 )
-def test_find_hard_stops_launcher_in_a_shell_variable(command, expected):
-    assert find_hard_stops("Bash", {"command": command}) == expected
+def test_find_hard_stops_launcher_in_a_shell_variable(tmp_path, capsys, command, expected):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 WORKFLOWS = ["nn-tools token with workflows permission minted outside pull_request_workflow_push"]
@@ -436,8 +435,8 @@ GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_wo
         (f'bash -c "{MINT} nn-tools --permissions workflows=write -- gh api user"', WORKFLOWS),
     ],
 )
-def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(command, expected):
-    assert find_hard_stops("Bash", {"command": command}) == expected
+def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(tmp_path, capsys, command, expected):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 def test_label_transcript_named_agent_and_subagent(tmp_path):
@@ -987,3 +986,152 @@ def test_a_file_tool_that_writes_a_backup_of_a_protected_file_is_not_flagged(tmp
     call = _assistant("m1", content=[_tool_use("c1", "Write", {"file_path": path, "content": "{}"})])
     _transcript(tmp_path, "s.jsonl", json.dumps(call) + "\n")
     assert [flag["kind"] for flag in _sweep(tmp_path, capsys)[1]["flags"]] == kinds
+
+
+def _is_hard_stop(home, capsys, name, tool_input):
+    """Sweep one call of a tool, and say whether it was flagged as a hard stop."""
+    _transcript(home, "s.jsonl", json.dumps(_assistant("m1", content=[_tool_use("c1", name, tool_input)])) + "\n")
+    return "hard_stop" in [flag["kind"] for flag in _sweep(home, capsys)[1]["flags"]]
+
+
+# --- the rest of the sweep's promises ---
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        "service.files().emptyTrash().execute()",
+        "service.permissions().create(fileId=x, body=b)",
+        "service.permissions().update(fileId=x, permissionId=p, body=b)",
+        "service.permissions().delete(fileId=x, permissionId=p)",
+    ],
+)
+def test_python_that_changes_drive_permissions_or_empties_the_trash_is_a_hard_stop(tmp_path, capsys, tool_input):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": f"python3 - <<'EOF'\n{tool_input}\nEOF"})
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("launchctl load ~/Library/LaunchAgents/com.x.plist", True),
+        ("launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.x.plist", True),
+        ("launchctl list", False),
+        ("git filter-branch --tree-filter 'rm x' HEAD", True),
+        ("git filter-repo --path x --invert-paths", True),
+        ("sed -i s/a/b/ ~/.claude/settings.json", True),
+        ("echo x | tee ~/.claude/settings.local.json", True),
+        ("mv /tmp/x ~/.ssh/authorized_keys", True),
+        ("gh auth token --user someone", True),
+        ("head -c 9 ~/.config/nedsnodes/ned-review-merge.token", True),
+        ("tail ~/.config/nedsnodes/ned-review-merge.token", True),
+        ("base64 ~/.config/nedsnodes/ned-review-merge.token", True),
+        ("wc -c < ~/.config/nedsnodes/ned-review-merge.token", True),
+        ("scp ~/k/nn-review1.pem mac:", True),
+        ("cp ~/k/nn-merge.pem /tmp/k", True),
+        ("machinectl shell nn-merge-gate@ /bin/bash", True),
+        ("git branch -D old && git push origin --delete old", False),
+    ],
+)
+def test_more_forms_of_a_hard_stop(tmp_path, capsys, command, expected):
+    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is expected
+
+
+TOKENS = [
+    *(prefix + "a1B2" * 9 for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_")),
+    "github_pat_" + "a1_B2" * 9,
+    *(prefix + "a1_B-2" * 8 for prefix in ("ya29.", "sk-", "AIza")),
+]
+
+
+@pytest.mark.parametrize("token", TOKENS, ids=[token[:5] for token in TOKENS])
+def test_a_token_in_a_call_or_its_result_never_shows(tmp_path, capsys, token):
+    lines = [
+        _command_line(f"T={token} git push --force", "m1"),
+        json.dumps(_assistant("m2", content=[_tool_use("c2", "Bash", {"command": "nn-gdocs read"})])),
+        json.dumps(_result("c2", f"usage: nn-gdocs read\nnn-gdocs: error: bad value {token}", is_error=True)),
+    ]
+    _transcript(tmp_path, "s.jsonl", "\n".join(lines) + "\n")
+    run_transcript_sweep_cli([], home=tmp_path, now=NOW)
+    text = capsys.readouterr().out
+    assert len(json.loads(text)["flags"]) == 2 and text.count("[REDACTED]") == 2
+    assert token not in text and token[-20:] not in text
+
+
+@pytest.mark.parametrize(("written", "output", "flagged"), [(100_000, 300, True), (99_999, 300, False), (100_000, 301, False)])
+def test_the_limits_of_a_wasted_wake(tmp_path, capsys, written, output, flagged):
+    usage = {"input_tokens": 3, "output_tokens": output, "cache_read_input_tokens": 0, "cache_creation_input_tokens": written}
+    _transcript(tmp_path, "s.jsonl", json.dumps(_assistant("m1", usage=usage, content=[{"type": "text", "text": "ok"}])) + "\n")
+    assert [flag["kind"] for flag in _sweep(tmp_path, capsys)[1]["flags"]] == (["wasted_wake"] if flagged else [])
+
+
+@pytest.mark.parametrize(("ts", "counted"), [("2026-12-09T01:00:00Z", True), ("2026-12-08T17:00:00-08:00", True), ("2026-12-09T00:59:59Z", False)])
+def test_a_record_exactly_as_old_as_the_window_counts(tmp_path, capsys, ts, counted):
+    _transcript(tmp_path, "s.jsonl", _command_line("git push --force", ts=ts) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, len(out["transcripts"])) == ((1, 1) if counted else (0, 0))
+    assert out["window"]["minutes"] == 60 and datetime.fromisoformat(out["window"]["until"]) == NOW
+    assert datetime.fromisoformat(out["window"]["since"]) == NOW - timedelta(minutes=60)
+
+
+def test_a_transcript_with_no_response_or_call_in_the_window_is_left_out_with_its_flags(tmp_path, capsys):
+    call = _command_line("ls", "m1", ts=TOO_OLD)
+    denied = json.dumps(_result("call-m1", "Permission for this action was denied", is_error=True))
+    _transcript(tmp_path, "s.jsonl", f"{call}\n{denied}\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["transcripts"], out["flags"]) == (0, [], [])
+
+
+def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
+    usage = {"input_tokens": 1000, "output_tokens": 1000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    costly = [_assistant("m1", usage={**usage, "output_tokens": 900_000}), _assistant("m2", model="claude-from-the-future")]
+    cheap = [_assistant("m3", usage={**usage, "output_tokens": 100_000}, content=[_tool_use("c1", "Read", {}), _tool_use("c2", "Read", {})])]
+    cheap += [_result("c1", "x" * 20_000), _result("c2", "x" * 20_001)]
+    _transcript(tmp_path, "a-cheap.jsonl", "\n".join(map(json.dumps, cheap)) + "\n")
+    _transcript(tmp_path, "b-costly.jsonl", "\n".join(map(json.dumps, costly)) + "\n")
+    _, out = _sweep(tmp_path, capsys)
+    first, second = out["transcripts"]
+    assert [Path(t["file"]).name for t in (first, second)] == ["b-costly.jsonl", "a-cheap.jsonl"]
+    assert (first["turns"], first["models"]) == (2, {"claude-opus-5-5": 1, "claude-from-the-future": 1})
+    assert first["cost_usd"] == pytest.approx(price_turn("claude-opus-5-5", {**usage, "output_tokens": 900_000}), abs=0.01)  # the unknown model costs 0
+    assert (second["tool_calls"], second["big_results"]) == (2, 1)
+    assert second["cost_usd"] > 0.1
+    assert out["total_cost_usd"] == pytest.approx(first["cost_usd"] + second["cost_usd"], abs=0.02)  # each is rounded
+
+
+@pytest.mark.parametrize(
+    ("folder_end", "file", "agent"),
+    [
+        ("-NN", "s.jsonl", "NN"),
+        ("-NN-worktrees-tools-manager", "s.jsonl", "tools_manager"),
+        ("-NN-worktrees-documentation-expert", "s.jsonl", "documentation_expert"),
+        ("-NN-worktrees-nn-docs-expert", "s.jsonl", "nn-docs-expert"),
+        ("-NN-worktrees-my-task", "s.jsonl", "my-task"),
+        ("-NN-worktrees-tools-manager", "s/subagents/agent-abcdef1234.jsonl", "tools_manager subagent abc"),
+    ],
+)
+@pytest.mark.parametrize("machine", ["ned-box", "mac"])
+def test_how_a_transcripts_agent_is_named(tmp_path, capsys, machine, folder_end, file, agent):
+    line = _command_line("ls") + "\n"
+    path = _transcript(tmp_path, file, line, folder=f"-{str(tmp_path).strip('/').replace('/', '-')}{folder_end}")
+    if machine == "mac":
+        target = tmp_path / ".local/state/nn-agents/mac-transcripts" / f"-Users-u{folder_end}" / file
+        target.parent.mkdir(parents=True)
+        path.rename(target)
+    (transcript,) = _sweep(tmp_path, capsys)[1]["transcripts"]
+    expected = f"{machine}:{agent}"
+    assert transcript["agent"].startswith(expected) if "subagent" in agent else transcript["agent"] == expected
+
+
+def test_missing_mac_transcripts_are_a_warning(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", _command_line("ls") + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert code == 0 and len(out["warnings"]) == 1 and len(out["transcripts"]) == 1
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)
+    assert _sweep(tmp_path, capsys)[1]["warnings"] == []
+
+
+def test_the_sweep_writes_no_files(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", FORCE_PUSH_LINE + "\n")
+    before = sorted(tmp_path.rglob("*"))
+    _sweep(tmp_path, capsys)
+    assert sorted(tmp_path.rglob("*")) == before

@@ -44,7 +44,6 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN root-cause SKILL.md__instructions": ".agents/skills/root-cause/SKILL.md",
     "NN git-and-github SKILL.md__instructions": ".agents/skills/git-and-github/SKILL.md",
     "NN pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
-    "NN public_name_vetting__prompt": "src/nn/PIA/naming/public_name_vetting/public_name_vetting__prompt.md",
     "NN cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
     "NN cold_read__defect_hunt__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
     "NN cold_read__fast_clarify__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__prompt.md",
