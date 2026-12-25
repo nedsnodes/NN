@@ -90,9 +90,9 @@ def build_warning_message(warnings_due: list[dict[str, Any]]) -> str:
             lines.append("Its largest folders couldn't be listed; use du to find them.")
         lines.append("")
     lines.append("Find out whose the large folders are and ask each owner to clear what is no longer needed. Nothing was deleted.")
-    lines.append(
-        f"You'll hear again about the same disk and measure only at {WARNING_LEVELS[-1]}%, if it isn't there yet, or once it drops below {WARNING_LEVELS[0]}% and fills up again."
-    )
+    top_level = WARNING_LEVELS[-1]
+    at_top_level = f"at {top_level}%, if it isn't there yet, or " if any(due["level"] < top_level for due in warnings_due) else ""
+    lines.append(f"You'll hear again about the same disk and measure only {at_top_level}once it drops below {WARNING_LEVELS[0]}% and fills up again.")
     return "\n".join(lines)
 
 
