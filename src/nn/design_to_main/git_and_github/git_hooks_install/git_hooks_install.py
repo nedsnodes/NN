@@ -18,6 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import REFUSED
+
 TOOL_NAME = "git_hooks_install"
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-push")
 HOOK_MARKER = "Written by nn.design_to_main.git_and_github.git_hooks_install"
@@ -30,7 +32,8 @@ def hook_text(hook: str) -> str:
 common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
 check="$(dirname "$common_dir")/{CHECK_PATH_IN_REPO}"
 [ -f "$check" ] && command -v python3 >/dev/null || exit 0
-exec python3 "$check" {hook} "$@"
+python3 "$check" {hook} "$@"
+[ $? -ne {REFUSED} ]
 """
 
 

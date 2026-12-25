@@ -122,7 +122,14 @@ def test_commit_in_own_side_worktree_with_the_old_spelling_goes_through(machine,
 
 
 def test_commit_on_another_agents_branch_is_refused(machine):
-    refused(machine.commit(machine.worktree, "x", agent="pia_manager", check=False), f"belongs to {AGENT}, but you are pia_manager", "SendMessage")
+    machine.git(machine.worktree, "switch", "-qc", "pia_manager/task")
+    refused(machine.commit(machine.worktree, "x", check=False), f"belongs to pia_manager, but you are {AGENT}", "SendMessage")
+
+
+def test_commit_in_another_agents_worktree_is_refused_even_on_ones_own_branch(machine):
+    machine.git(machine.worktree, "switch", "-qc", "pia_manager/task")
+    done = machine.commit(machine.worktree, "x", agent="pia_manager", check=False)
+    refused(done, "another agent's worktree, and you are pia_manager", "NN-worktrees/pia_manager")
 
 
 def test_without_an_agent_name_the_folder_says_whose_branch_it_must_be(machine):
@@ -251,6 +258,13 @@ def test_a_crashing_check_lets_git_go_on_and_says_so(machine, monkeypatch, capsy
     monkeypatch.setattr("sys.argv", ["git_hook_check.py", "pre-commit"])
     assert git_hook_check.main() == 0
     assert "nothing was checked" in capsys.readouterr().err
+
+
+def test_a_check_that_cannot_start_lets_git_go_on(machine):
+    (machine.nn / CHECK_PATH_IN_REPO).write_text("not python (\n")
+    done = machine.commit(machine.worktree, "x")
+    assert "SyntaxError" in done.stderr
+    machine.push("origin", f"{AGENT}/task")
 
 
 def test_a_missing_check_lets_git_go_on(machine):

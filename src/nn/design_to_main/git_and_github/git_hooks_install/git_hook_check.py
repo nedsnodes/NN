@@ -6,19 +6,21 @@ this file, so a branch can't change its own check:
 
 pre-commit and pre-merge-commit refuse a commit:
   - in ~/NN itself, which stays on main;
+  - in another agent's worktree, whatever the branch;
   - on a detached HEAD in a worktree under ~/NN-worktrees, where the commit would belong to no branch;
   - on a branch that isn't AGENT/TASK, or whose AGENT is another agent.
 pre-push refuses a push that:
   - drops commits the remote branch has, which takes a force-push (git itself rejects a plain one, before this hook);
   - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way.
 
-Whose branch: AGENT must be the agent running git. Claude Code passes its name to the commands it runs, in
+Whose branch or worktree: AGENT must be the agent running git. Claude Code passes its name to the commands it runs, in
 CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX, because named_agent_start sets that flag. Without it (Codex, Antigravity,
 a person), a commit in ~/NN-worktrees/FOLDER must be on a branch of the agent FOLDER is named for, and a push isn't
 checked for whose branch it is. FOLDER is AGENT, or AGENT and a suffix; - and _ count as the same.
 
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
-Exit 0 lets git go on, 1 refuses. If the check itself fails, it says so and exits 0: a bug here must not stop work.
+Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
+must not stop work. If the check fails while it runs, it says so and exits 0.
 git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
@@ -31,6 +33,7 @@ from pathlib import Path
 
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 BRANCH_REF_PREFIX = "refs/heads/"
+REFUSED = 3  # as in the hooks that git_hooks_install writes
 
 
 def git(*arguments: str) -> subprocess.CompletedProcess:
@@ -83,6 +86,12 @@ def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) ->
             f"Then, once they are in your worktree, clear them here: git -C {top} restore --staged --worktree FILES"
         )
     folder = top.relative_to(worktrees_folder).parts[0] if worktrees_folder in top.parents else None
+    if folder and agent_name and not folder_belongs_to(folder, agent_name):
+        return (
+            f"{top} is another agent's worktree, and you are {agent_name}. Its owner may have work there that you can't see.\n"
+            f"If its owner should make this change, send it to them with SendMessage.\n"
+            f"Otherwise make it in your own worktree, {worktrees_folder}/{me}, on a branch named {me}/TASK."
+        )
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     if not branch:
         if folder is None:
@@ -168,7 +177,7 @@ def main() -> int:
     if refusal is None:
         return 0
     sys.stderr.write(f"git_hook_check: refused by NN's {hook} hook: {refusal}\n")
-    return 1
+    return REFUSED
 
 
 if __name__ == "__main__":
