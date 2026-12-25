@@ -278,8 +278,8 @@ def archive_entries(
     except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
         # A rerun skips what already landed, so leave out that error's advice to read the doc first.
         # create_doc wraps it when the archive doc was made but its layout wasn't confirmed.
-        unconfirmed = isinstance(exc, WriteUnconfirmedError) or isinstance(exc.__cause__, WriteUnconfirmedError)
-        cause = "Google gave no clear answer to a write, which may have landed" if unconfirmed else exc
+        unconfirmed = next((e for e in (exc, exc.__cause__) if isinstance(e, WriteUnconfirmedError)), None)
+        cause = unconfirmed.what if unconfirmed else exc
         raise EntriesArchiveError(
             f"Archiving stopped after {len(moved)} entries moved: {cause}. No entry is lost: each is still in {doc_url(doc_id)} or in an archive doc, "
             "and some may be in both. Run the same command again; it picks up where this run stopped. If it stops the same way, tell tools-manager."

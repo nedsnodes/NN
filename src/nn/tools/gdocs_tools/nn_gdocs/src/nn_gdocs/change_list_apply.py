@@ -146,8 +146,11 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
         return pos
     if not new_text and _paragraph_at(after, pos) == _paragraph_at(expected, pos):
         return pos
-    start = expected.rfind("\n", 0, pos) + 1
-    end = expected.find("\n", pos + len(new_text))
+    # Text that starts or ends with a line break leaves the paragraph beyond that break untouched, so that one isn't checked.
+    line_start = expected.rfind("\n", 0, pos) + 1
+    start = pos + 1 if new_text.startswith("\n") and pos > line_start else line_start
+    ends_line = new_text.endswith("\n") and new_text.strip("\n")
+    end = pos + len(new_text) - 1 if ends_line else expected.find("\n", pos + len(new_text))
     paragraph = expected[start : end if end != -1 else len(expected)]
     if not paragraph.strip() and end != -1:  # a cleared paragraph is only a blank line, so look for it with the line below it
         next_end = expected.find("\n", end + 1)
@@ -156,7 +159,7 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
     copies = _all_positions(f"\n{after}\n", line) if paragraph else []
     if not copies or len(copies) < len(_all_positions(f"\n{expected}\n", line)):
         return None
-    return min((copy + pos - start for copy in copies), key=lambda found: abs(found - pos))
+    return min((max(copy + pos - start, 0) for copy in copies), key=lambda found: abs(found - pos))
 
 
 def _refuse(index: int, op: str, status: str, reason: str, **extra: Any) -> dict[str, Any]:
