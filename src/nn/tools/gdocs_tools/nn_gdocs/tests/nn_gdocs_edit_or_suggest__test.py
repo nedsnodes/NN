@@ -143,7 +143,7 @@ def test_commands_that_can_not_suggest_are_refused_on_a_suggest_doc(google, run_
     for argv in (["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id", "rev-1"], ["format-tables", google.doc_id]):
         result = run_command(*argv, *options)
         assert (result.state, result.exit_code) == ("refused", 1), result
-    for tool, arguments in (("gdocs_replace_all", {"text": "NEW", "expected_revision_id": "rev-1"}), ("gdocs_format_tables", {})):
+    for tool, arguments in (("gdocs_overwrite_body_below_rule", {"text": "NEW", "expected_revision_id": "rev-1"}), ("gdocs_format_tables", {})):
         assert run_mcp_tool(tool, doc_id_or_url=google.doc_id, dry_run=dry_run, **arguments).get("output_state") == "refused"
     assert doc.snapshot() == before
 
