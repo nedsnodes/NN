@@ -170,6 +170,7 @@ def test_how_one_check_is_counted(paths, capsys, case, state) -> None:
 
 def test_the_output_has_the_promised_fields_and_earlier_lines_stay(paths, capsys) -> None:
     _, first = _run(paths, FakePytestAndGdocs(), capsys)
+    (paths.results_folder / "outside_dependency_tests.last-run").write_text("2026-01-01T00:00:00-0800\n", encoding="utf-8")
     _, second = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(FAIL,)), capsys)
     assert second["suite"] == "outside_dependency_tests" and second["warnings"] == [] and first["reasons"] == []
     assert [(line["output_state"], line["started_at"]) for line in _lines(paths)] == [("pass", first["started_at"]), ("fail", second["started_at"])]

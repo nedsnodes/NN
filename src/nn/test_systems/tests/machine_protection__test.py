@@ -84,7 +84,12 @@ def _pytest_run(tmp_path: Path, *arguments: str) -> dict[str, dict]:
         (folder / name).write_text(REPORT, encoding="utf-8")
     home = tmp_path / "real_home"
     home.mkdir()
-    environment = {**os.environ, "HOME": str(home), "SECRET_TOKEN": "x", "LC_TEST": "kept"}
+    environment = {
+        **{name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")},
+        "HOME": str(home),
+        "SECRET_TOKEN": "x",
+        "LC_TEST": "kept",
+    }
     command = [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", *arguments]
     done = subprocess.run(command, cwd=folder, env=environment, check=False, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stdout[-500:]
@@ -123,7 +128,11 @@ def test_a_program_started_by_another_program_is_blocked_too(command) -> None:
 
 def test_every_promised_program_is_blocked() -> None:
     promised = ["agy", "claude", "codex", "curl", "gh", "nn-gdocs", "notify-send", "osascript", "ssh", "sudo", "systemctl", "tmux"]
-    assert [name for name in promised if subprocess.run([name], check=False, capture_output=True).returncode != 97] == []
+    assert [
+        name
+        for name in promised
+        if subprocess.run([name, "--version"], check=False, capture_output=True, stdin=subprocess.DEVNULL, timeout=10).returncode != 97
+    ] == []
 
 
 def test_git_works_with_a_local_folder(tmp_path) -> None:

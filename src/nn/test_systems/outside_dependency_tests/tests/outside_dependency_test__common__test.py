@@ -354,14 +354,13 @@ def _parser(known: set[str]):
     return run
 
 
-def test_flags_claude_parses_pass_and_the_unknown_flag_goes_last() -> None:
-    calls = []
-    parser = _parser({"--name", "--safe-mode"})
-    validate_claude_flags_accepted(
-        {"a": ["claude", "--name=x", "prompt"], "b": ["claude", "-p", "--safe-mode"]}, lambda c, **k: calls.append(c) or parser(c, **k)
-    )
-    added = {call[-1] for call in calls if call[1:] != ["--version"]}
-    assert len(added) == 1 and added.pop().startswith("--")
+def test_every_command_line_is_tried_with_a_made_up_flag() -> None:
+    commands = {"a": ["claude", "--name=x", "prompt"], "b": ["claude", "-p", "--safe-mode"]}
+    calls, parser = [], _parser({"--name", "--safe-mode"})
+    validate_claude_flags_accepted(commands, lambda cmd, **kwargs: calls.append(list(cmd)) or parser(cmd, **kwargs))
+    for command in commands.values():
+        added = [[part for part in call if part not in command] for call in calls if set(command) <= set(call)]
+        assert len(added) == 1 and len(added[0]) == 1 and added[0][0].startswith("--"), calls
 
 
 def test_a_flag_claude_no_longer_parses_fails_naming_it() -> None:

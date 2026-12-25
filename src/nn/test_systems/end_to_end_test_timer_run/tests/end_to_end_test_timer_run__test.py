@@ -288,6 +288,10 @@ def test_a_state_file_that_cant_be_written_is_an_error(paths, capsys) -> None:
 
     code, out = _run(paths, run, capsys)
     assert (code, out["output_state"]) == (2, "error") and len(fake.suite_runs) == 1
+    assert paths.state.parent.is_file(), "the state was written before the suite had finished"
+    paths.state.parent.unlink()
+    code, _ = _run(paths, fake, capsys)
+    assert code == 0 and len(fake.suite_runs) == 2, "nothing was saved, so the next start tries again"
 
 
 def test_last_passed_sha_stays_through_a_later_failure_and_an_unwatched_commit(paths, capsys) -> None:

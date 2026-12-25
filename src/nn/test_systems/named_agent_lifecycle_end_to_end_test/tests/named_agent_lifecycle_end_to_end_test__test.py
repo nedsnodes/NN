@@ -44,7 +44,6 @@ class FakeLifecycle:
         self.sessions: dict[str, int] = {}
         self.next_pid = 100
         self.entries: list[tuple[str, str, list[str], str]] = []  # header, sender, recipients, body
-        self.minute = 0
         self.state_text = "Index: x\n\nLast updated: then · Status: active · Last scratchpad entry handled: [none]"
         self.events: list[tuple[float, str, dict]] = []
         self.calls: list[list[str]] = []
@@ -72,8 +71,8 @@ class FakeLifecycle:
 
     # --- simulated agent and helper ---
     def add_entry(self, sender: str, recipients: list[str], body: str = "") -> str:
-        self.minute += 1
-        header = f"[2026-12-08 10:{self.minute:02d} PST — {sender} → {', '.join(recipients)}]"
+        # The header has only minutes, as in the real scratchpad, so two entries of one sender can look the same.
+        header = f"[2026-12-08 10:{int(self.t // 60):02d} PST — {sender} → {', '.join(recipients)}]"
         self.entries.append((header, sender, recipients, body))
         return header
 
@@ -131,7 +130,10 @@ class FakeLifecycle:
         self.parks = getattr(self, "parks", 0) + 1
         if not (self.faults.get("final_helper_lingers") and self.parks == 4):
             self.sessions.pop(f"{NAME}-park", None)
-        late = any(NAME in r for _, s, r, _ in self.entries[cursor_after:] if s != NAME)
+        # The real helper knows the last handled entry only by its header.
+        headers = [entry[0] for entry in self.entries]
+        handled = len(headers) - headers[::-1].index(headers[cursor_after - 1])
+        late = any(NAME in r for _, s, r, _ in self.entries[handled:] if s != NAME)
         if hand_off:
             restart = not self.faults.get("hand_off_no_restart")
         else:
@@ -775,6 +777,8 @@ def test_only_the_test_scratchpad_and_the_handoff_doc_are_written(paths, capsys)
 def test_each_run_adds_a_line_and_the_stamp_holds_its_start(paths, capsys) -> None:
     lines = []
     for faults in ({}, {"drive_down": True}):
+        if lines:
+            (paths.results_folder / "named_agent_lifecycle.last-run").write_text("2026-01-01T00:00:00-0800\n", encoding="utf-8")
         code, out = _run(paths, FakeLifecycle(**faults), capsys)
         text = (paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8")
         assert text.splitlines()[:-1] == lines
