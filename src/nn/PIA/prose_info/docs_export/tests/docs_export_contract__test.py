@@ -587,6 +587,68 @@ def test_a_pending_insertion_in_an_accepted_only_file_fails_from_16_characters(s
     assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == (1 if found else 0)
 
 
+PENDING_NAME = "prose_review__AA"  # 16 characters
+
+
+@pytest.mark.parametrize(
+    "line, found",
+    [
+        ("See [the review page](src/nn/prose_review__AA.md).", False),
+        ("See [the review page](src/nn/prose_review__AA.md#part) and [the web](https://example.com/prose_review__AA).", False),
+        ("See `[the review page](src/nn/prose_review__AA.md)`.", False),
+        ("| Page |\n| --- |\n| [the review page](src/nn/prose_review__AA.md) |", False),
+        ("See [prose_review__AA](src/nn/other.md).", True),
+        ("See [prose_review__AA](src/nn/prose_review__AA.md).", True),
+        ("See [the review page](src/nn/prose_review__AA.md) or prose_review__AA.", True),
+        ("See prose_review__AA (the review page).", True),
+        ("See [the review page] (prose_review__AA).", True),
+        ("See [one](src/nn/other.md) prose_review__AA [two](src/nn/other.md).", True),
+        ("See `prose_review__AA`.", True),
+        (r"See [prose\_review\_\_AA](src/nn/other.md).", True),
+        (r"See prose\_review\_\_AA.", True),
+        ("| Page |\n| --- |\n| prose\\_review\\_\\_AA |", True),
+    ],
+)
+def test_a_pending_insertion_counts_only_outside_the_addresses_of_links(setup: Setup, line: str, found: bool) -> None:
+    setup.configure({AGENTS: "AGENTS.md"})
+    suggestions = [{"type": "insertion", "text": PENDING_NAME, "ids": ["suggest.1"]}]
+    setup.docs({AGENTS: {"markdown": "", "accepted": "# Agents\n", "suggestions": suggestions}})
+    pages = ("src/nn/prose_review__AA.md", "src/nn/other.md")
+    for path in pages:
+        write(setup.repo / path, "# Page\n")
+    setup.manifest(*pages)
+    write(setup.repo / "AGENTS.md", f"# Agents\n\n{line}\n")
+    assert setup.run("--verify-gate")[0] == 0
+    code, output = setup.run("--verify-gate", "--check-drive-suggestions")
+    assert code == (1 if found else 0)
+    assert any("AGENTS.md" in error for error in output["gate"]["errors"]) is found
+
+
+@pytest.mark.parametrize(
+    "accepted, line, found",
+    [
+        ("See [the review page](src/nn/prose_review__AA.md).", "See prose_review__AA.", True),
+        ("See [the review page](src/nn/prose_review__AA.md).", r"See [prose\_review\_\_AA](src/nn/prose_review__AA.md).", True),
+        (r"See prose\_review\_\_AA.", r"See prose\_review\_\_AA.", False),
+        (r"See prose\_review\_\_AA.", "See prose_review__AA.", False),
+        ("See prose_review__AA.", r"See [prose\_review\_\_AA](src/nn/other.md).", False),
+    ],
+)
+def test_the_accepted_text_is_read_without_addresses_and_escapes_too(setup: Setup, accepted: str, line: str, found: bool) -> None:
+    setup.configure({AGENTS: "AGENTS.md"})
+    suggestions = [{"type": "insertion", "text": PENDING_NAME, "ids": ["suggest.1"]}]
+    setup.docs({AGENTS: {"markdown": "", "accepted": f"# Agents\n\n{accepted}\n", "suggestions": suggestions}})
+    pages = ("src/nn/prose_review__AA.md", "src/nn/other.md")
+    for path in pages:
+        write(setup.repo / path, "# Page\n")
+    setup.manifest(*pages)
+    write(setup.repo / "AGENTS.md", f"# Agents\n\n{line}\n")
+    assert setup.run("--verify-gate")[0] == 0
+    code, output = setup.run("--verify-gate", "--check-drive-suggestions")
+    assert code == (1 if found else 0)
+    assert any("AGENTS.md" in error for error in output["gate"]["errors"]) is found
+
+
 def test_a_missing_exported_file_fails_the_check_against_drive(setup: Setup) -> None:
     write(setup.repo / "src/nn/a.md", "# A\n")
     setup.manifest("src/nn/a.md")
