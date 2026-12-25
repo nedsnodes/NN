@@ -36,7 +36,9 @@ AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 SHFMT_TIMEOUT_S = 5
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
-WRAPPERS = {"command", "env", "exec", "nohup", "timeout"}
+# Commands that run another command, and their options that take a separate value.
+WRAPPERS = {"command": (), "env": ("-u", "-C"), "exec": ("-a",), "nohup": (), "timeout": ("-s", "-k")}
+OPTIONS_WITH_VALUE = {"mkdir": ("-m",), "touch": ("-d", "-r", "-t"), "truncate": ("-s", "-r")}
 CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "patch", "rm", "rmdir", "tee", "touch", "truncate"}
 CHANGES_LAST_PATH = {"cp", "install", "ln", "rsync"}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
@@ -113,7 +115,7 @@ class ShellCheck:
     def refusal(self, command: str, cwd: Path | None, variables: dict | None = None) -> str | None:
         done = subprocess.run([self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=SHFMT_TIMEOUT_S, check=False)
         if done.returncode != 0:
-            return None  # the shell won't run it either
+            raise ValueError(f"shfmt could not parse the command: {done.stderr.strip()[:200]}")
         state = {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home), **(variables or {})}}
         return self.walk(json.loads(done.stdout), state)
 
@@ -123,7 +125,7 @@ class ShellCheck:
         if not isinstance(node, dict):
             return None
         kind = node.get("Type")
-        if kind in ("Subshell", "CmdSubst", "ProcSubst"):
+        if kind in ("Subshell", "CmdSubst", "ProcSubst", "FuncDecl"):
             state = {"cwd": state["cwd"], "variables": dict(state["variables"])}
         if kind == "WordIter":  # a loop's variable has many values
             state["variables"].pop((node.get("Name") or {}).get("Value"), None)
@@ -133,14 +135,22 @@ class ShellCheck:
                 if refusal:
                     return refusal
         refusal = self.walk(list(node.values()), state)
-        if refusal or kind != "CallExpr":
+        if refusal:
             return refusal
+        if kind == "DeclClause":  # export, local, declare
+            self.assign(node.get("Args"), state)
+        if kind != "CallExpr":
+            return None
         words = [self.word(word, state) for word in node.get("Args") or []]
         if not words:
-            for assign in node.get("Assigns") or []:
-                state["variables"][assign["Name"]["Value"]] = self.word(assign.get("Value"), state) if assign.get("Value") else None
+            self.assign(node.get("Assigns"), state)
             return None
         return self.call_refusal(words, state)
+
+    def assign(self, assigns: list | None, state: dict) -> None:
+        for assign in assigns or []:
+            if assign.get("Name") and assign.get("Value"):
+                state["variables"][assign["Name"]["Value"]] = self.word(assign["Value"], state)
 
     def word(self, word: dict | None, state: dict) -> str | None:
         """The text of a word, or None if only running the command would tell."""
@@ -179,25 +189,32 @@ class ShellCheck:
         while words and words[0] in WRAPPERS:
             wrapper, words = words[0], words[1:]
             while words and words[0] and (words[0].startswith("-") or (wrapper == "env" and "=" in words[0])):
-                words = words[1:]
+                words = words[2:] if words[0] in WRAPPERS[wrapper] else words[1:]
             if wrapper == "timeout":
                 words = words[1:]
         if not words or words[0] is None:
             return None
         name, arguments = os.path.basename(words[0]), words[1:]
-        plain = [word for word in arguments if word and not word.startswith("-")]
+        with_value = OPTIONS_WITH_VALUE.get(name, ())
+        plain = [word for before, word in zip([None, *arguments], arguments) if word and not word.startswith("-") and before not in with_value]
         if name in ("cd", "pushd"):
             state["cwd"] = self.resolve(plain[0], state["cwd"]) if plain else (self.checkouts.home if not arguments else None)
             return None
+        if name == "popd":
+            state["cwd"] = None
+            return None
         if name == "git":
             return self.git_refusal(arguments, state)
-        if name in ("bash", "sh", "zsh") and "-c" in arguments[:-1]:
-            script = arguments[arguments.index("-c") + 1]
+        runs_script = [at for at, word in enumerate(arguments[:-1]) if re.fullmatch(r"-[a-z]*c", word or "")]
+        if name in ("bash", "sh", "zsh") and runs_script:
+            script = arguments[runs_script[0] + 1]
             return self.refusal(script, state["cwd"], state["variables"]) if script else None
         if name in CHANGES_EVERY_PATH:
-            targets = plain[1:] if name == "chmod" else plain
+            targets = plain[1:] if name == "chmod" and not any(re.match(r"-[rwxXst]", word or "") for word in arguments) else plain
         elif name in CHANGES_LAST_PATH:
             targets = [arguments[-1]] if len(arguments) > 1 else []
+            if name == "rsync" and targets and ":" in (targets[0] or ""):  # on another machine
+                return None
         elif name in ("sed", "perl") and any(re.match(r"-[a-zA-Z]*i|--in-place", word or "") for word in arguments):
             paths = [(word, self.resolve(word, state["cwd"])) for word in plain]
             targets = [word for word, path in paths if path and path.is_file()]  # the script is a word too, but not a file
@@ -230,9 +247,7 @@ class ShellCheck:
             return None
         sets_hooks_path = any((text or "").lower().startswith("core.hookspath=") for text in settings)
         if verb == "config":
-            sets_hooks_path = sets_hooks_path or (
-                "core.hookspath" in [word.lower() for word in rest] and not re.search(r"(^| )(--get|--unset|get |unset )", " ".join(rest))
-            )
+            sets_hooks_path = sets_hooks_path or bool(re.search(r"core\.hookspath \S", " ".join(rest), re.IGNORECASE))  # a value follows
         if sets_hooks_path or self.skips_hooks(verb, rest):
             return (
                 f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that drop pushed commits.\n"
@@ -240,7 +255,10 @@ class ShellCheck:
                 "If you think the hook is wrong, tell git_and_github_manager with SendMessage, and don't work around it."
             )
         if self.checkouts.is_shared(folder):
-            leaves_main = verb in ("switch", "checkout") and "--" not in rest and [word for word in rest if not word.startswith("-")] != ["main"]
+            named = [word for word in rest if not word.startswith("-")]
+            leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or "--detach" in rest)) or (
+                verb == "pull" and len(named) > 1 and named[1:] != ["main"]
+            )
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
             if not leaves_main and (verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or (verb == "merge" and {"--ff-only", "--abort"} & set(rest))):
                 return None
@@ -268,7 +286,7 @@ class ShellCheck:
                 break
             if not takes_value and word.startswith("-"):
                 options.append(word)
-            takes_value = not takes_value and (word in ("--message", "--file") or bool(re.fullmatch(r"-[a-zA-Z]*[mFCct]", word)))
+            takes_value = verb == "commit" and not takes_value and (word in ("--message", "--file") or bool(re.fullmatch(r"-[^-mFCct]*[mFCct]", word)))
         if verb == "commit" and any(re.match(r"-[aqsvepiozS]*n", option) for option in options):
             return True
         return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options

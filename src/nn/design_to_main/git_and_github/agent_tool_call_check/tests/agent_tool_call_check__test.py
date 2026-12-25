@@ -59,6 +59,11 @@ def refusal(home, shfmt):
         "cat > ../../NN/f <<'E'\nx\nE",
         "timeout 5 env A=1 rm ~/NN/f",
         "bash -c 'rm ~/NN/f'",
+        "bash -lc 'rm ~/NN/f'",
+        "env -u GH_TOKEN timeout -s KILL 5 rm ~/NN/f",
+        "export D=~/NN; rm $D/f",
+        "chmod -w ~/NN/f",
+        "chmod 600 ~/NN/f",
         "if true; then rm ~/NN/f; fi",
         "x=$(touch ~/NN/g)",
     ],
@@ -68,7 +73,20 @@ def test_a_shell_write_in_the_shared_checkout_is_refused(refusal, command):
     assert "is the shared checkout" in message and f"on a branch named {ME}/TASK" in message
 
 
-@pytest.mark.parametrize("command", ["commit -am x", "switch -c a/b", "checkout HEAD~1", "add f", "merge origin/x", "-c user.name=x commit -m x", "rebase x"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "commit -am x",
+        "switch -c a/b",
+        "checkout HEAD~1",
+        "add f",
+        "merge origin/x",
+        "pull origin some-branch",
+        "switch --detach main",
+        "-c user.name=x commit -m x",
+        "rebase x",
+    ],
+)
 def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
     message = refusal(f"git -C ~/NN {command}")
     assert "stays on main" in message and f"git switch --no-track --create {ME}/TASK origin/main" in message
@@ -89,6 +107,14 @@ def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
         "git -C ~/NN worktree remove --force ~/NN-worktrees/tools-manager-side",
         "git -C ~/NN branch -D tools_manager/x",
         "git config --show-origin --get-all core.hooksPath",
+        "git config core.hooksPath",
+        "git config --unset core.hooksPath",
+        "git -C ~/NN pull --ff-only origin main",
+        "pushd ~/NN; git log -1; popd; touch x",
+        "f() { cd ~/NN; }; touch x",
+        "cd ~/NN; truncate -s 0 /tmp/log; mkdir -m 700 /tmp/d; touch -d yesterday /tmp/x",
+        "touch -r ~/NN/f x",
+        "cd ~/NN && rsync -a docs/ mac:backup/",
         "cat ~/NN/f > /tmp/f 2>&1; grep -rn x ~/NN 2>/dev/null",
         "cp ~/NN/f .",
         "cd ~/NN && uv run python -m x > /tmp/out",
@@ -104,7 +130,6 @@ def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
         "ssh mac 'rm ~/NN/f'",
         'echo "git push --no-verify"',
         "cd /tmp/scratch && git commit --no-verify -m x",
-        "if then broken (",
     ],
 )
 def test_ordinary_commands_go_through(refusal, command):
@@ -118,6 +143,8 @@ def test_ordinary_commands_go_through(refusal, command):
         "git commit --no-verify -m x",
         "git commit -nm x",
         "git commit -anm x",
+        "git commit -mtest --no-verify",
+        "git rebase -m --no-verify origin/main",
         "git -c core.hooksPath=/dev/null commit -m x",
         "git config core.hooksPath /x",
     ],
@@ -156,13 +183,20 @@ def test_every_clis_edit_tools_are_checked(home):
         lambda path: {"tool_name": "Write", "cwd": cwd, "tool_input": {"file_path": path}},
         lambda path: {"tool_name": "NotebookEdit", "cwd": cwd, "tool_input": {"notebook_path": path}},
         patch,
-        lambda path: {"cwd": cwd, "toolCall": {"name": "write_file", "args": {"Path": path}}},
-        lambda path: {"cwd": cwd, "toolCall": {"name": "edit_file", "args": {"Path": path}}},
+        # As agy 1.6.4 sent them, captured from its own hook input.
+        lambda path: {"cwd": cwd, "toolCall": {"name": "write_file", "args": {"Content": "hi", "Overwrite": True, "Path": path}}},
+        lambda path: {"cwd": cwd, "toolCall": {"name": "edit_file", "args": {"Path": path, "Replacement": "three", "Target": "two"}}},
     ]
     for call in calls:
         assert "is the shared checkout" in check.check_call(call(target), home, {}, None)
         assert check.check_call(call(own), home, {}, None) is None
     assert check.check_call(patch("../../NN/f"), home, {}, None)
+
+
+def test_a_command_that_cannot_be_parsed_is_logged_and_goes_through(monkeypatch, capsys, home, shfmt):
+    call = {"tool_name": "Bash", "cwd": "/", "tool_input": {"command": "rm ~/NN/f; if then broken ("}}
+    assert run_main(monkeypatch, capsys, home, call, shfmt) == ""
+    assert "could not parse" in log_entry(home)["error"]
 
 
 def run_main(monkeypatch, capsys, home: Path, call, shfmt: str | None) -> str:
