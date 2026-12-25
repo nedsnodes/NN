@@ -5,7 +5,7 @@ import json
 import pytest
 
 from nn.operations.efficiency.agy_log_read import read_agy_log
-from nn.operations.efficiency.run_record__shared import HarnessLogError, RunTokens
+from nn.operations.efficiency.run_record__common import HarnessLogError, RunTokens
 
 MODEL = "gemini-4-neon-high"
 INIT = {"event": "init", "init": {"model": MODEL}}

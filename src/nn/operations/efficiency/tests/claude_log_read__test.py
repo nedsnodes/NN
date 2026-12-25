@@ -5,7 +5,7 @@ import json
 import pytest
 
 from nn.operations.efficiency.claude_log_read import read_claude_log
-from nn.operations.efficiency.run_record__shared import HarnessLogError
+from nn.operations.efficiency.run_record__common import HarnessLogError
 
 USER = {"type": "user", "timestamp": "2026-12-08T10:00:00Z"}
 

@@ -28,7 +28,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.operations.efficiency.run_record__shared import RunRecord, read_run_records
+from nn.operations.efficiency.run_record__common import RunRecord, read_run_records
 
 
 @dataclass(frozen=True)

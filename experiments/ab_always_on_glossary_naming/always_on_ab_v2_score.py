@@ -25,7 +25,7 @@ from experiments.ab_always_on_glossary_naming.always_on_ab_score import (
     extract_json_object,
 )
 from nn.operations.efficiency.ab_benchmark_run import ABTask
-from nn.operations.efficiency.run_record__shared import RunQuality
+from nn.operations.efficiency.run_record__common import RunQuality
 
 
 def _score_word_order_and_subtypes(obj: dict[str, Any]) -> tuple[int, int, list[str]]:

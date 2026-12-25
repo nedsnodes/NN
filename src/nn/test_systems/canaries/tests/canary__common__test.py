@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
-from nn.test_systems.canaries.canary__shared import (
+from nn.test_systems.canaries.canary__common import (
     CANARY_UNKNOWN_FLAG,
     CanaryFailed,
     CanaryNoAnswer,
@@ -334,7 +334,7 @@ def test_mcp_server_problems(tmp_path, monkeypatch, mode, kind, needle) -> None:
 def test_an_mcp_answer_for_another_account_fails(tmp_path, monkeypatch) -> None:
     command = _mcp(tmp_path, monkeypatch, "ok")
     monkeypatch.setattr(
-        "nn.test_systems.canaries.canary__shared.call_mcp_server_whoami", lambda *a: {"structuredContent": {"output_state": "ok", "account": "agy"}}
+        "nn.test_systems.canaries.canary__common.call_mcp_server_whoami", lambda *a: {"structuredContent": {"output_state": "ok", "account": "agy"}}
     )
     with pytest.raises(CanaryFailed, match="didn't answer ok"):
         validate_mcp_whoami(command, "claude")

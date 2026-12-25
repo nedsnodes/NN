@@ -55,7 +55,7 @@ LIVE_TEST_SUITES = (
             "src/nn/agent_systems/named_agents/",
             "src/nn/test_systems/named_agent_lifecycle_live_test/",
             "src/nn/test_systems/live_test_timer_run/",
-            "src/nn/test_systems/live_test_result__shared.py",
+            "src/nn/test_systems/live_test_result__common.py",
         ),
         arguments=("--config", str(Path.home() / ".config" / "nn-agents" / "nn-agents__test.json")),
     ),

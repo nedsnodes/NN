@@ -32,7 +32,7 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
-from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 NAMED_AGENT_GITHUB_APP_STATE_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "github-app"
 GITHUB_TOKEN_MINT_MODULE = "nn.identity_and_security.github_token_mint"

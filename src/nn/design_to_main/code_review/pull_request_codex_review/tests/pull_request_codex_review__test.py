@@ -11,7 +11,7 @@ import pytest
 
 from nn.design_to_main.code_review.pull_request_codex_review import pull_request_codex_review as tool
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
-from nn.design_to_main.code_review.tests.pull_request_second_family_review__shared__test import FakeGh, fake_review, finding
+from nn.design_to_main.code_review.tests.pull_request_second_family_review__common__test import FakeGh, fake_review, finding
 
 
 def run_cli(tmp_path: Path, argv: list[str], gh: FakeGh, review=None, token: str | None = "github_pat_x\n") -> tuple[int, dict]:

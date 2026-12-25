@@ -2,7 +2,7 @@ Review pull request {number} in {repo}: "{title}" (branch {branch}, head commit 
 
 Your current folder holds the whole repository at that head commit, so read any file you need beyond the diff: callers, tests, the docs a change cites. You can only read; you cannot run ruff, pytest or the code, so reason through it, and say so in your summary.
 
-What to look for, per your standing context (AGENTS.md, code_review__runbook, tool_writing__runbook):
+What to look for, per your standing context (AGENTS.md, code_review__runbook, tool_and_meta_tool_writing__AA):
 - practical bugs: wrong results, crashes, data loss, a write that can clobber state it did not read;
 - missing tests: normal behavior, or an error path NN will likely hit, with no test;
 - over-engineering: code, state or tests in the diff that guard against failures unlikely in NN's real use, such as extra state, locking, retries or validation for a case nobody has seen. Name what to delete;

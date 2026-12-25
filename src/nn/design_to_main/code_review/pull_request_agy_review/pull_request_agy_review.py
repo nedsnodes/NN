@@ -10,7 +10,7 @@ file itself. The marker shows which model reviewed; it doesn't prove it, since w
 write one by hand. It:
   1. Stops unless the NN code it runs from matches main, and gh acts as nn-agy. It uses gh's own sign-in and reads,
      makes and moves no token.
-  2. Does what pull_request_second_family_review__shared describes with pull_request_review's gemini reviewer: reviews
+  2. Does what pull_request_second_family_review__common describes with pull_request_review's gemini reviewer: reviews
      the head, then posts APPROVE, or COMMENT with its findings, once for each head and base.
 
 --dry-run does everything except the post, and prints the review body it would post.
@@ -33,7 +33,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     run_command,
 )
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import REVIEWERS, review_pull_request, run_gh
-from nn.design_to_main.code_review.pull_request_second_family_review__shared import (
+from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_NN_DIR,
     GhRunner,
     Review,

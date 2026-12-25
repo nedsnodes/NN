@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from nn.operations.efficiency.efficiency_report import run_efficiency_report_cli, summarize_variants
-from nn.operations.efficiency.run_record__shared import parse_run_record
+from nn.operations.efficiency.run_record__common import parse_run_record
 
 BASE = {
     "harness": "claude-code",

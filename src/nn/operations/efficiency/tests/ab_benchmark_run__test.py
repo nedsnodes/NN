@@ -23,7 +23,7 @@ from nn.operations.efficiency.ab_benchmark_run import (
     run_ab_benchmark,
     run_ab_benchmark_cli,
 )
-from nn.operations.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__common import (
     HarnessLogError,
     HarnessLogReading,
     RunQuality,

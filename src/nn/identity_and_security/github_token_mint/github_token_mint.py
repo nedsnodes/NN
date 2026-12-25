@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 GITHUB_TOKEN_MINT_TOOL_NAME = "github_token_mint"
 GITHUB_TOKEN_MINT_COMMAND = "uv run --project ~/NN python -m nn.identity_and_security.github_token_mint"

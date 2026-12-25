@@ -40,7 +40,7 @@ except the review itself:
 folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0). With
 --capture-requests, replay.capture also holds what claude sent to and got from Anthropic's API, with credentials removed
-(nn.agent_systems.mini_agents.claude_request_capture__shared), to find what differs between two logins or machines.
+(nn.agent_systems.mini_agents.claude_request_capture__common), to find what differs between two logins or machines.
 
 Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
 planned: if it would run), 1 if it requests changes or the PR
@@ -66,7 +66,7 @@ from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_systems.mini_agents.claude_request_capture__shared import EMAIL_PATTERN, ClaudeRequestCapture, ClaudeRequestCaptureError
+from nn.agent_systems.mini_agents.claude_request_capture__common import EMAIL_PATTERN, ClaudeRequestCapture, ClaudeRequestCaptureError
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
