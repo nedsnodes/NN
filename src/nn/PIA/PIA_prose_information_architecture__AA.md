@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: #aspirational · #suggest · #last\_edit: 2026-12-25T04:37Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T18:46Z · #last\_user\_approval: 2026-12-24T07:09Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: #aspirational · #suggest · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T18:46Z · #last\_user\_approval: 2026-12-24T07:09Z
 
 Prose Information Architecture (PIA): what it is, what it’s for and why
 
@@ -54,7 +54,7 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 
 | **Component** | **For code** | **For prose, in NN** |
 | --- | --- | --- |
-| **Structure** | Modules, with walls between them | Every system's page has the same sections, and statements that depend on each other are kept together |
+| **Structure** | Modules, with walls between them | Every subsystem's page has the same sections, and statements that depend on each other are kept together |
 | **Definitions** | Types and declarations | NN\_glossary. Each term has one meaning across NN |
 | **Formalization** | A language with exact rules | Predefined kinds of docs, sections, metadata and various tags to indicate state or status. Agents get guidance for the kind of prose they are writing. |
 | **Testing** | Tests | Cold read tests if documents are readable by minimal-context agents. All docs need to be cold-read. Some skills or actionable statements can also be tested under a variety of conditions or contexts. |
@@ -66,7 +66,7 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 
 | **Page** | **What it covers** |
 | --- | --- |
-| [PIA\_\_runbook](./docs/PIA__runbook.md) | Which sections a system's page has, how to find something, and where to put it |
+| [PIA\_\_runbook](./docs/PIA__runbook.md) | Which sections a subsystem's page has, how to find something, and where to put it |
 | [documentation\_\_AA](./prose_info/documentation__AA.md) | How docs are written, given a header and a status, and exported to Git. It links to [citations\_\_best\_practices](./prose_info/docs/citations__best_practices.md) |
 | [naming\_\_AA](./naming/naming__AA.md) | How to name anything, including tags |
 | [glossaries\_\_AA](./glossaries/glossaries__AA.md) | How terms are defined and kept consistent |

@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T09:57Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
 ---
 
@@ -10,7 +10,7 @@ How we create, instruct, run and coordinate AI agents. The agents themselves, an
 | [agent\_reincarnation\_\_runbook](./named_agents/docs/agent_reincarnation__runbook.md) | How an agent hands off to a fresh session of itself |
 | [mini\_agents\_\_HLD](./mini_agents/docs/mini_agents__HLD.md) | Small, single-job agents and how they are started |
 | [agent\_instructions\_\_AA](./agent_instructions/agent_instructions__AA.md) | Where each kind of agent instruction belongs |
-| [wcrc\_and\_gbir\_\_best\_practices](./agent_instructions/docs/wcrc_and_gbir__best_practices.md) | What each coding agent loads into its context, and when |
+| [agent\_context\_loading\_\_best\_practices](./agent_instructions/docs/agent_context_loading__best_practices.md) | What each coding agent loads into its context, and when |
 | [agent\_memory\_to\_docs\_\_HLD](./agent_memory/docs/agent_memory_to_docs__HLD.md) | Moving rules out of agents' private memory into the docs |
 | [agent\_session\_continuity\_\_HLD](./agent_memory/docs/agent_session_continuity__HLD.md) | What an agent saves so that its next session can carry on |
 | [agent\_tasks\_\_HLD](./agent_tasks/docs/agent_tasks__HLD.md) | The shared list of work agents pick from |

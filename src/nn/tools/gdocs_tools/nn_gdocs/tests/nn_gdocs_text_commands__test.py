@@ -296,29 +296,71 @@ def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> N
     assert "→ a, b, c, d] Hi" in doc.view()
 
 
-# edit-replace-all.
+# edit-replace-all, whose MCP tool is gdocs_overwrite_body_below_rule.
 
 
-def test_replace_all_keeps_what_is_above_the_line(google, run_command) -> None:
+@pytest.fixture(params=["command", "mcp"])
+def overwrite(request, google, run_command, run_mcp_tool):
+    """Run edit-replace-all as the command or as the MCP tool, and give its result."""
+
+    def run(text: str, revision_id: str, **more) -> dict:
+        if request.param == "mcp":
+            return run_mcp_tool("gdocs_overwrite_body_below_rule", doc_id_or_url=google.doc_id, text=text, expected_revision_id=revision_id, **more)
+        names = {"tab_id": "--tab", "mode": "--mode", "dry_run": "--dry-run"}
+        options = [part for key, value in more.items() for part in ([names[key]] if value is True else [names[key], value])]
+        return run_command("edit-replace-all", google.doc_id, "--text", text, "--expected-revision-id", revision_id, *options).out
+
+    return run
+
+
+def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("Old text.\n"))
-    result = run_command("edit-replace-all", google.doc_id, "--text", f"# Title\n- one\nSee [x]({URL}).", "--expected-revision-id", "rev-1")
-    assert result.state == "ok" and doc.view().startswith(HEADER) and "Old" not in doc.view(), (result, doc.view())
+    out = overwrite(f"# Title\n- one\nSee [x]({URL}).", "rev-1")
+    assert out.get("output_state") == "ok" and doc.view().startswith(HEADER) and "Old" not in doc.view(), (out, doc.view())
     assert doc.view().split() == [*HEADER.split(), "Title", "one", "See", f"[x]({URL})."]
     assert _bullets(doc) == ["one"] and any(t["kind"] == "line" for t in doc.tokens)
     headings = [e["paragraph"]["paragraphStyle"]["namedStyleType"] for e in doc.tabs[0].content() if "paragraph" in e]
     assert "HEADING_1" in headings
 
 
-def test_replace_all_needs_the_live_version_and_no_other_editor(google, run_command) -> None:
+def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
     doc = google.add(google.text(HEADER + "Old text.\n"))
     doc.revision = 5
     before = doc.snapshot()
-    argv = ["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id"]
-    result = run_command(*argv, "rev-4")
-    assert (result.state, result.exit_code) == ("conflict", 1), result
+    out = overwrite("NEW", "rev-4")
+    assert out.get("output_state") == "conflict", out
     doc.editors.append("user@example.com")
-    result = run_command(*argv, "rev-5")
-    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+    out = overwrite("NEW", "rev-5")
+    assert out.get("output_state") == "refused" and doc.snapshot() == before, out
+
+
+def test_overwriting_takes_a_tab_a_mode_and_a_dry_run(google, overwrite) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "First.\n"))
+    google.add_tab(doc, google.text("Old text.\n"))
+    before = doc.snapshot()
+    assert overwrite("NEW", "rev-1", tab_id="t.second").get("output_state") == "refused"
+    out = overwrite("NEW", "rev-1", tab_id="t.second", mode="edit", dry_run=True)
+    assert (out.get("output_state"), out["dry_run"]) == ("ok", True) and doc.snapshot() == before, out
+    out = overwrite("NEW", "rev-1", tab_id="t.second", mode="edit")
+    assert out.get("output_state") == "ok" and "NEW" in doc.text(1) and "Old" not in doc.text(1), out
+    assert doc.text(0) == SUGGEST_HEADER + "First.\n"
+
+
+OLD_ARGUMENTS = {"text": "NEW", "expected_revision_id": "rev-1", "tab_id": "t.0", "mode": "edit", "dry_run": True}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, *({name: value} for name, value in OLD_ARGUMENTS.items()), {"text": "NEW", "expected_revision_id": "rev-1"}, OLD_ARGUMENTS],
+    ids=["only_the_doc", *OLD_ARGUMENTS, "the_usual_ones", "all"],
+)
+def test_the_old_name_of_the_overwriting_tool_only_names_the_new_ones(google, run_mcp_tool, arguments) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\n"))
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_replace_all", doc_id_or_url=google.doc_id, **arguments)
+    assert out.get("output_state") == "refused", out
+    assert all(name in "\n".join(out["reasons"]) for name in ("gdocs_overwrite_body_below_rule", "gdocs_edit_replace")), out
+    assert google.requests_received == 0 and doc.snapshot() == before
 
 
 # change-list-apply.

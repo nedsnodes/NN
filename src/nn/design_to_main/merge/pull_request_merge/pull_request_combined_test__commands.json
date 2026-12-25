@@ -6,7 +6,7 @@
     ],
     "commands": [
       ["", "uv run ruff check ."],
-      ["", "uv run pytest"],
+      ["", "uv run pytest -n 6"],
       ["src/nn/tools/gdocs_tools/nn_gdocs", "uv run --frozen pytest"],
       ["", "uv run python -m nn.PIA.prose_info.docs_export --verify-gate"]
     ]

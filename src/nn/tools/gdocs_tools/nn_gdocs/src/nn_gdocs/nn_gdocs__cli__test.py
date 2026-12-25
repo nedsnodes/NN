@@ -268,7 +268,7 @@ def test_auth_status_config_error_exits_2_with_error_state(monkeypatch: pytest.M
 
 @pytest.mark.parametrize(
     "module",
-    ["nn_gdocs.check_table_widths", "nn_gdocs.coordination_doc_entry_post", "nn_gdocs.coordination_doc_entries_watch"],
+    ["nn_gdocs.check_table_widths", "nn_gdocs.comment_text_gone", "nn_gdocs.coordination_doc_entry_post", "nn_gdocs.coordination_doc_entries_watch"],
 )
 def test_inner_modules_refuse_direct_execution_with_exit_2(module: str) -> None:
     done = subprocess.run(
@@ -859,7 +859,7 @@ def test_edit_replace_all_requires_expected_revision_id_and_refuses_moved_revisi
 
     # 3. MCP blank expected_revision_id raises ValueError without hitting network
     with pytest.raises(ValueError, match="expected_revision_id"):
-        mcp_mod.gdocs_replace_all("DOC_MOVED", text="Overwrite", expected_revision_id="  ")
+        mcp_mod.gdocs_overwrite_body_below_rule("DOC_MOVED", text="Overwrite", expected_revision_id="  ")
     assert batch_called is False
 
 
@@ -1107,7 +1107,7 @@ def test_a_suggest_tag_refusal_is_reported_as_refused_and_mode_edit_reaches_the_
         assert cli.run_nn_gdocs_cli([*argv, "--mode", "edit"]) == 0
         capsys.readouterr()
     for tool, args in (
-        (mcp_server.gdocs_replace_all, ("D", "x", "r")),
+        (mcp_server.gdocs_overwrite_body_below_rule, ("D", "x", "r")),
         (mcp_server.gdocs_edit_link, ("D", "x", "https://example.com/")),
         (mcp_server.gdocs_format_tables, ("D",)),
     ):
