@@ -42,4 +42,4 @@ extend-select = ["TID251"]
 
 [tool.ruff.lint.per-file-ignores]
 # sshd runs this with the Mac's own python3, outside uv, which may predate datetime.UTC (3.11).
-"src/nn/mac_requests/mac_request_from_ned_box_forced_command.py" = ["UP017"]
+"src/nn/identity_and_security/mac_requests/mac_request_from_ned_box_forced_command.py" = ["UP017"]

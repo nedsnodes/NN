@@ -965,7 +965,9 @@ def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None
     rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=calls.append, dry_run=True)
     assert rc == 0
     assert calls == []
-    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [["run nn.mac_requests.mac_agent_wake agy"]]
+    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [
+        ["run nn.identity_and_security.mac_requests.mac_agent_wake agy"]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -973,7 +975,7 @@ def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None
     [
         (2, '{"output_state": "not_woken"}', "could not reach the Mac", True),
         (1, '{"output_state": "refused"}', "no request was sent", False),
-        (1, "", "ModuleNotFoundError: No module named 'nn.mac_requests'", True),
+        (1, "", "ModuleNotFoundError: No module named 'nn.identity_and_security.mac_requests'", True),
         (1, '{"output_state": "woken"}', "odd", True),
         (1, "[]", "odd", True),
     ],
@@ -996,7 +998,7 @@ def test_wake_mac_agent_over_ssh_runs_the_script_isolated_and_returns_on_success
         return subprocess.CompletedProcess(cmd, 0, "woke agy", "")
 
     mod.wake_mac_agent_over_ssh("agy", run=run, python="py")
-    assert seen == [["py", "-m", "nn.mac_requests.mac_agent_wake", "agy"]]
+    assert seen == [["py", "-m", "nn.identity_and_security.mac_requests.mac_agent_wake", "agy"]]
 
 
 @pytest.mark.parametrize("failure", [OSError("no python"), subprocess.TimeoutExpired(["py"], 120)])

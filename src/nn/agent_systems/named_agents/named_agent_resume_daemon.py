@@ -10,7 +10,7 @@ tmux session is absent, starts it sequentially by running ``named_agent_start`` 
 
 Mac agents: names listed in the config's top-level ``mac_agents`` (agy, nn-leader)
 run on the user's Mac, not in tmux here. An entry naming one runs
-``python -m nn.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
+``python -m nn.identity_and_security.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
 the Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
 session, so Mac agents skip the start caps; a Mac that can't be reached keeps the
 wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once per outage
@@ -104,7 +104,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
 )
 from nn.agent_systems.named_agents.named_agent_wake_requests import WakeRequest, open_wake_requests_folder, read_wake_requests, refuse_wake_request
 from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, start_named_agent_alert
-from nn.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
+from nn.identity_and_security.mac_requests.mac_request_from_ned_box_forced_command import WAKE_AGENT_NAMES
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
 NAMED_AGENT_RESUME_DAEMON_MODULE = "nn.agent_systems.named_agents.named_agent_resume_daemon"
@@ -126,7 +126,7 @@ _SUBPROCESS_TIMEOUT_S = 60.0
 _ALERT_TIMEOUT_S = 30.0
 _NOTIFY_TIMEOUT_S = 10.0
 _SUPPORTED_HARNESSES = frozenset({"claude"})
-MAC_AGENT_WAKE_MODULE = "nn.mac_requests.mac_agent_wake"
+MAC_AGENT_WAKE_MODULE = "nn.identity_and_security.mac_requests.mac_agent_wake"
 MAC_AGENT_WAKE_TIMEOUT_S = 120.0
 MAC_AGENT_WAKE_RETRY_S = 300.0
 _MAC_AGENT_WAKE_REFUSED_EXIT = 1  # mac_agent_wake: 0 woken, 1 refused, 2 not woken (retry)
