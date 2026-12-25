@@ -526,7 +526,7 @@ def test_rule_out_measures_wrong_runs_without_failing(folder, start) -> None:
 
 def test_rule_out_with_one_run_without_a_verdict_is_no_answer(folder, start) -> None:
     folder.cases(_case(rule_out=_rule_out()))
-    code, out = start(FakeClaude(_reply(YES), LOST, _reply(YES)), "--rule-out")
+    code, out = start(FakeClaude(_reply(YES), LOST, _reply(YES)), "--rule-out", "--max-usd", "9")
     assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
 
 
