@@ -105,12 +105,12 @@ def read_folder(value: Any, base: Path | None = None) -> Path:
         raise FolderUnreadable
     if URI_START.match(value):
         uri = urlsplit(value)
-        if uri.scheme != "file" or uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
+        if uri.scheme != "file" or not uri.path.startswith("/") or uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
             raise FolderUnreadable
         value = unquote(uri.path)
     path = Path(value)
     if not path.is_absolute():
-        if base is None:
+        if base is None or ".." in path.parts:  # it may start from another folder than base
             raise FolderUnreadable
         path = base / path
     try:
@@ -164,8 +164,10 @@ def drop_unfinished_line(content: bytes) -> bytes:
     start = content.rfind(b"\n") + 1
     try:
         parse_json(content[start:].decode("utf-8", errors="replace"))
-    except (ValueError, RecursionError):
+    except ValueError:
         return content[:start]
+    except RecursionError:  # the line is whole, and read_codex_session_folder refuses it
+        pass
     return content
 
 
@@ -173,7 +175,7 @@ def read_codex_start_folder(line: str) -> str | None:
     try:
         first = dict(parse_json(line))
         return dict(first["payload"]).get("cwd") if first.get("type") == "session_meta" else None
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
 
 
@@ -202,7 +204,11 @@ def select_codex_sessions(home: Path) -> Source:
     source = Source("codex")
     for path in list_files(root, ".jsonl"):
         copy = f"{CODEX_SESSIONS}/{path.relative_to(root)}"
-        content = drop_unfinished_line(path.read_bytes())
+        try:
+            content = drop_unfinished_line(path.read_bytes())
+        except OSError:  # counted, because the error would name the session
+            source.kept_on_mac["file_unreadable"] += 1
+            continue
         folder, reason = read_codex_session_folder(content, home)
         if folder is None:
             source.kept_on_mac[reason] += 1
@@ -220,8 +226,11 @@ def select_claude_transcripts(home: Path) -> Source:
     root = home / ".claude" / "projects"
     source = Source("claude")
     nn = f"{str(home).replace('/', '-')}-NN"
-    for project in sorted([*root.glob(nn), *root.glob(f"{nn}-worktrees"), *root.glob(f"{nn}-worktrees-*")]):
+    for project in sorted(root.glob(f"{nn}*")):
         if project.is_symlink():
+            continue
+        if project.name != nn and not f"{project.name}-".startswith(f"{nn}-worktrees-"):  # ~/NN/src and ~/NN-src have the same name here
+            source.kept_on_mac["folder_not_surely_nn"] += 1
             continue
         for path in list_files(project, ".jsonl"):
             source.files[f"{TRANSCRIPTS}/{path.relative_to(root)}"] = path
