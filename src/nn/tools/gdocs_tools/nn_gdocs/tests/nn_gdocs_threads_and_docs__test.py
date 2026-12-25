@@ -134,18 +134,18 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
     "replies",
     [
         [],
-        [_reply(author=USER)],
-        [_reply(hours_ago=47)],
-        [_reply(content="Question: which?")],
-        [_reply(content="Donec")],
-        [_reply(post_id="post.other")],
-        [_reply(), _reply(author=USER, post_id="post.newer")],
-        [_reply(commentAction="REOPEN")],
+        [{"author": USER}],
+        [{"hours_ago": 47}],
+        [{"content": "Question: which?"}],
+        [{"content": "Donec"}],
+        [{"post_id": "post.other"}],
+        [{}, {"author": USER, "post_id": "post.newer"}],
+        [{"commentAction": "REOPEN"}],
     ],
     ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread"],
 )
 def test_the_sweep_is_refused_unless_the_thread_is_settled(google, run_sweep_resolve, doc, replies) -> None:
-    _thread(doc, "comment.user")["replies"].extend(replies)
+    _thread(doc, "comment.user")["replies"].extend(_reply(**reply) for reply in replies)
     before = doc.snapshot()
     result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
@@ -314,6 +314,7 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     new = google.docs[result.out["document_id"]]
     assert result.out["title"] == new.title == "Fresh" and new.doc_id in result.out["url"]
     assert new.drive["parents"] == [google.nn_folder_id]
+    assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     again = google.docs[run_command("create", "--title", "Fresh").out["document_id"]]
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]
@@ -371,7 +372,7 @@ def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> Non
     assert all(f"{n} Part" in outline for n in ("One", "Two", "Three")) and "Text of" not in outline
 
 
-def test_export_leaves_pending_suggestions_out_unless_asked(google, run_command, run_mcp_tool, doc, tmp_path, monkeypatch) -> None:
+def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when_asked(google, run_command, run_mcp_tool, doc, tmp_path, monkeypatch) -> None:
     result = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "x.md"))
     assert "raised" in result and not (tmp_path / "x.md").exists(), result
     folder = tmp_path / "exports"

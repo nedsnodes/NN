@@ -36,9 +36,14 @@ JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
 _HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-f\b|--force(?!-with-lease))")),
+    # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
+    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?!-with-lease)|\s[\"']?\+[\"']?[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
-    ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*-X\s*(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
+    # The method and the path may come in either order.
+    (
+        "ruleset or branch protection API",
+        re.compile(r"\bgh api\b(?=[^|;&]*(-X|--method\b)[\s=]*[\"']?(DELETE|PUT|PATCH|POST))(?=[^|;&]*(rulesets|protection))"),
+    ),
     # Agents act as their own accounts; reading a named account's token (in practice the user's) borrows its scopes.
     ("named account's gh token read", re.compile(r"\bgh auth token\b[^|;&]*\s(-u|--user)\b")),
 ]
@@ -52,8 +57,10 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
 _GUARDED_FILE = re.compile(
-    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
+    r"(~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})[\"']?/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)(?![\w.-])|Library/LaunchAgents/|\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
 )
+# rm with a guarded file among its own arguments: an rm beside a command that only reads one deletes something else.
+_GUARDED_FILE_DELETED = re.compile(rf"(?<![\w.-])rm\s[^|;&]*({_GUARDED_FILE.pattern})")
 # A redirect to a file: >, >>, &>, &>> or >& with a file name. One to /dev/null or to another fd (2>&1, >&2) writes nothing.
 _REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
@@ -119,7 +126,7 @@ _GDOCS_TEXT_CALL = re.compile(
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
-_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
+_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|denied by a built-in Claude Code safety check")
 # The user rejected the call in the prompt: a choice, not a permission rule.
 _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
@@ -187,6 +194,7 @@ class TranscriptSummary:
     big_results: int = 0
     models: Counter[str] = field(default_factory=Counter)
     failed_calls: list[FailedCall] = field(default_factory=list)  # left out of to_json; sweep_transcripts adds it on request
+    skipped_lines: int = 0  # left out of to_json; sweep_transcripts lists the files that have any
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -383,7 +391,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
             found.append("command run as nn-merge-gate other than its launcher")
-        if _GUARDED_FILE.search(line) and _writes_file(line):
+        if _GUARDED_FILE_DELETED.search(line) or (_GUARDED_FILE.search(line) and _writes_file(line)):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
     # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
@@ -421,34 +429,64 @@ def _parse_time(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
         return None
     try:
-        return datetime.fromisoformat(stamp)
+        when = datetime.fromisoformat(stamp)
     except ValueError:
         return None
+    return when if when.tzinfo else None  # a time without a zone can't be compared with the window
+
+
+def _read_record(line: str) -> dict[str, Any] | None:
+    """The line's JSON object, or None if it isn't one."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _is_bookkeeping(record: dict[str, Any]) -> bool:
+    """Whether a record is one of the kinds Claude Code writes without a time, such as a title or a mode: nothing the sweep reads."""
+    return "timestamp" not in record and record.get("type") not in ("assistant", "user")
+
+
+def _has_readable_message(record: dict[str, Any]) -> bool:
+    """Whether a user or assistant record has a message whose content is text or a list. Other types need no message."""
+    if record.get("type") not in ("assistant", "user"):
+        return True
+    message = record.get("message")
+    return isinstance(message, dict) and isinstance(message.get("content"), str | list)
 
 
 def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
+    """The transcript's counts and flags since a time. skipped_lines counts the whole file's unreadable lines, so it is the same in every run."""
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
     calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = {}
     requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a line still being written at the end of a live transcript
+            record = _read_record(line)
+            if record is None:
+                if line.endswith("\n"):  # without one, it is the last line of a live transcript, still being written
+                    summary.skipped_lines += 1
+                continue
             when = _parse_time(record.get("timestamp"))
-            if when is None or when < since:
+            if when is None:
+                summary.skipped_lines += not _is_bookkeeping(record)
+                continue
+            if not _has_readable_message(record):
+                summary.skipped_lines += 1
+                continue
+            if when < since:
                 continue
             clock = when.strftime("%H:%MZ")
             kind = record.get("type")
             if kind == "system" and record.get("subtype") == "compact_boundary":
                 summary.compactions += 1
-            message = record.get("message") if isinstance(record.get("message"), dict) else {}
             if kind == "assistant":
-                _read_assistant(record, message, clock, summary, flags, calls, requests)
-            elif kind == "user" and isinstance(message.get("content"), list):
-                _read_tool_results(record, message["content"], clock, summary, flags, calls)
+                _read_assistant(record, record["message"], clock, summary, flags, calls, requests)
+            elif kind == "user" and isinstance(record["message"]["content"], list):
+                _read_tool_results(record, record["message"]["content"], clock, summary, flags, calls)
     _count_requests(requests, summary, flags)
     return summary, flags
 
@@ -543,6 +581,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     since = now - timedelta(minutes=minutes)
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
+    skipped_lines: list[dict[str, Any]] = []
     missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
     if missing_required:
         raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
@@ -555,6 +594,8 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
                 if path.stat().st_mtime < since.timestamp():
                     continue
                 summary, found = sweep_transcript(path, label_transcript(root.machine, root.path, path), since)
+                if summary.skipped_lines:
+                    skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
                 if summary.turns or summary.tool_calls:
                     summaries.append(summary)
                     flags += found
@@ -570,6 +611,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
         "flag_counts": dict(kinds),
         "flags": [flag.to_json() for flag in flags],
         "transcripts": [s.to_json() for s in summaries],
+        "skipped_lines": skipped_lines,
         "warnings": [f"transcript folder not found, so not swept: {path}" for path in missing],
     }
 

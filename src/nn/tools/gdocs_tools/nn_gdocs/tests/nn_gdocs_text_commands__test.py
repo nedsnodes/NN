@@ -391,11 +391,12 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
     change = {"op": "replace", "find": "beta", "text": "NEW"}
     link = f"https://docs.google.com/document/d/{google.doc_id}/edit"
-    others = [{**change, "doc": second.doc_id}, {**change, "doc": link, "find": "A"}, {**change, "doc": "MissingDoc_abcdefghijklmnopqrstuvwxyz"}]
+    missing = {**change, "doc": "MissingDoc_abcdefghijklmnopqrstuvwxyz"}
+    others = [missing, {**change, "doc": second.doc_id}, {**change, "doc": link, "find": "A"}]
     out = _apply(run_mcp_tool, google, change, *others)
     assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
     assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out
     assert sorted(d["output_state"] for d in out["docs"]) == ["applied", "applied", "not_found"], out
     assert out["output_state"] == "partly_applied", out
-    out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, others[-1])
+    out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out

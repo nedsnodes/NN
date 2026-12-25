@@ -1,4 +1,4 @@
-Parent: tools\_\_AA (Drive only) · Exports To: src/nn/tools/gdocs\_tools/docs/gdocs\_content\_bridge\_\_HLD.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [tools\_\_AA](../../tools__AA.md) · Exports To: src/nn/tools/gdocs\_tools/docs/gdocs\_content\_bridge\_\_HLD.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](./gdocs_tools__runbook.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
 

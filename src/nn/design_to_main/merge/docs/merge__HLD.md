@@ -1,4 +1,4 @@
-Parent: design\_to\_main\_\_AA (Drive only) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:04Z · #last\_fast\_review: 2026-12-25T04:53Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:51Z · #last\_fast\_review: 2026-12-25T04:53Z · #last\_full\_review: pending
 
 Builds: NN's merge system: the local gate script, the merge tool (pull\_request\_merge), the rulesets on main, and the scheduled merge job.
 
@@ -103,7 +103,7 @@ Every 5 minutes the merge job (plain code, no model) takes a single-flight lock 
 
 Independent PRs never wait for each other: if 3 of 10 are rejected, the other 7 merge. A stacked PR waits until its base has merged, even if it passed its own review. A rejected base is normally fixed, not dropped; if it is dropped, the PRs stacked on it are reworked or closed.
 
-Nothing reaches main until the exact combination being merged has been tested together, because PRs that each pass alone can still break main together. Not enforced today: CI tests each PR, but GitHub doesn't require the branch to be up to date with main. The combined test (§2.5) will enforce it.
+Nothing reaches main until the exact combination being merged has been tested together, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main.
 
 What runs the combined test: pull\_request\_merge itself, one PR at a time (the user, 2026-12-24; §2.5). Their yes doesn't cover other ways to run it: GitHub's merge queue, changing the rulesets or .github/ for it, or testing several PRs as a group. Ask before any of those.
 
@@ -145,17 +145,17 @@ Recovery: there is only main, with no release-candidate or last-known-good branc
 
 Picking up main (#aspirational): agents get updated tools, MCP servers, prompts and skills as soon as they are on main. Each machine pulls main after every merge. Agents load tools, skills and prompts from the main checkout, not from their own worktree, except to test a change to them. A running MCP server and a session's standing instructions don't change until a restart, so agents that use them are told to restart at their next pause.
 
-\### 2.5 The combined test (#aspirational)
+\### 2.5 The combined test (#live)
 
 Just before it merges a PR, pull\_request\_merge tests the PR combined with the latest main, and merges only if every test passes. It works the same whether an agent or the merge job (§2.4) starts it. The PR gets no extra review, and its branch is never changed, so its approvals still count.
 
 Steps, after every check in §2.3 has passed:
 
-1\. Take the repo's merge lock, so that only one PR in that repo is tested and merged at a time. A run that finds the lock taken waits for it. If it is still taken when the wait runs out, the PR is blocked with "another merge is running; run this again".
+1\. Take the repo's merge lock, so that only one PR in that repo is tested and merged at a time. A run that finds the lock taken waits for it. If it is still taken when the wait runs out, the PR is blocked, and the message says to run it again. The same happens if a merge gate file changed on NN's main while the run waited, since the run still has the old rules.
 
 2\. Read main's commit and combine it with the PR's head in a throwaway clone, giving the same files that the squash merge will give.
 
-3\. Copy those files to a new, empty folder of the Unix user nn-merge-test, and run the repo's CI commands there: first uv sync, which downloads the packages, then the rest at the same time. The list of commands is in the tool's code, for NN and for nn-gdocs, and a test checks that NN's list matches ci.yml.
+3\. Copy those files to a new, empty folder of the Unix user nn-merge-test, and run the repo's CI commands there: first uv sync, which downloads the packages, then the rest at the same time. The commands for NN and nn-gdocs are in pull\_request\_combined\_test\_\_commands.json, and a test checks that NN's match ci.yml. NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
 
 4\. Check that main is still at the commit from step 2. If it has moved, go back to step 2 once. If it moves again, the PR is blocked.
 
@@ -164,23 +164,23 @@ Steps, after every check in §2.3 has passed:
 What the author sees when the PR doesn't merge:
 
 - Tests failed: "failed when combined with main at COMMIT", the commands that failed, the names of the failed tests and the end of the output. The author merges origin/main into the branch, fixes the failure and gets the new head reviewed. A PR that conflicts with main gets the same instruction, with the names of the conflicting files.
-- The tests couldn't run (no nn-merge-test user, uv sync failed, time ran out): the PR is blocked, and the message says that the tests didn't run, not that they failed. The author runs it again, and tells design\_to\_main\_manager if it happens twice. Once the merge job runs, it sends a PR back when its tests failed, and in every other case waits for its next run.
+- The tests couldn't run (no nn-merge-test user, uv sync failed, time ran out): the PR is blocked, and the message says that the tests didn't run, not that they failed. The author runs it again, and tells design\_to\_main\_manager if it happens twice. If uv sync failed for another reason than a failed download, the combined dependencies are at fault: the author merges origin/main into the branch and fixes them there. Once the merge job runs, it sends a PR back when its tests failed, and in every other case waits for its next run.
 
 Where the tests run: a PR's code can run during uv sync as well as during the tests, so both run as nn-merge-test. That user can't read nn-merge-gate's home, where the App keys are, and can't write to anything the gate runs. It has no keys, no logins and no sudo. Its environment is cleared, and its uv cache is its own. A sudoers rule lets nn-merge-gate, and no agent, run commands as nn-merge-test. merge\_gate\_install creates the user and the rule. Each run gets its own process list (bwrap --unshare-pid --die-with-parent), so when time runs out nothing is left running, and its folder is deleted afterwards.
 
 Time: the launcher stops a merge after 600 seconds, so the wait, the tests and the merge share one limit of 540 seconds. NN's combined test takes about 65 seconds (measured on ned-box, 2026-12-24).
 
-Putting it into use, in this order, because a gate that wrongly blocks everything would also block its own fix:
+Changing the combined test, in this order, because a gate that wrongly blocks everything would also block its own fix:
 
-1\. Run the combined test on open and recently merged PRs in the same jail, under an agent's own account, which needs no new user.
+1\. Run the changed code on an open PR first, as nn-merge-test. The launcher can't do this, because it runs only main's code.
 
-2\. Once the user has said yes to the new Unix user and its sudoers rule, create both on ned-box, and run the test again as nn-merge-test, so that whatever fails only because of the new account is fixed first. Then merge the PR that adds the combined test. The launcher doesn't change.
+2\. Merge the change.
 
 3\. Right after that merge, run the launcher with --dry-run on an open PR that is ready to merge, which runs the combined test but merges nothing. If the gate is broken, the way out is the user's emergency merge (§5) of a revert.
 
 ## 3. What GitHub Does vs. What Our System Does
 
-The Target ownership column is where each concern lives after the cutover (§5). Until then both rulesets stay active.
+The Target ownership column is where each concern lives after the cutover (§5). Until then both rulesets on main stay active.
 
 \| Concern \| Target ownership \| Note \|
 
@@ -189,6 +189,8 @@ The Target ownership column is where each concern lives after the cutover (§5).
 \| Only nn-merge (and the user, for emergencies) updates main \| GitHub ruleset (kept) \| The one simple gate \|
 
 \| Block force pushes and deletion of main \| GitHub ruleset (kept) \| Same ruleset \|
+
+\| Block force pushes on every branch of nedsnodes/NN \| GitHub ruleset (kept) \| Its own ruleset, nn-all-branches-no-force-push, with no other rule \|
 
 \| Squash merges only \| GitHub repo setting (squash only); pull\_request\_merge also always squashes \| A repo setting, not a ruleset rule \|
 
@@ -210,7 +212,7 @@ The Target ownership column is where each concern lives after the cutover (§5).
 
 \| Delete head branch after merge \| GitHub repo setting (kept, optional) \| Off today; pull\_request\_merge deletes the branch by API, which closes a stacked child PR, so the child is retargeted first (git\_and\_github\_rules §1) \|
 
-So the two rulesets (recorded in [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
+So the two rulesets on main (recorded in [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)) shrink to one, nn-main-merge-restriction, and nn-main-review-required is retired after the cutover. The remaining ruleset's shape:
 
 - Rules: update, non\_fast\_forward and deletion on main.
 - Bypass: the nn-merge App in pull-request-only mode, and the user as org admin, always.

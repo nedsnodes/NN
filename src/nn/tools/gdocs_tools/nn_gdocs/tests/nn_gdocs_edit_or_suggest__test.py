@@ -284,8 +284,8 @@ def test_an_append_follows_the_tag_as_it_is_when_the_write_lands(google, run_com
 
 
 def _minutes(start: datetime) -> set[str]:
-    now = datetime.now(UTC)
-    return {(start + timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%MZ") for m in range(int((now - start).total_seconds() // 60) + 2)}
+    first = start.replace(second=0, microsecond=0)
+    return {(first + timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%MZ") for m in range(int((datetime.now(UTC) - first).total_seconds() // 60) + 1)}
 
 
 @pytest.mark.parametrize("old", [OLD_TIME, "2020-01-02", "pending"])

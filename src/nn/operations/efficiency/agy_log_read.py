@@ -22,7 +22,6 @@ report).
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +31,7 @@ from nn.operations.efficiency.run_record__common import (
     RunTokens,
     is_number_from_0,
     parse_since,
+    read_log_lines,
     seconds_between,
 )
 
@@ -47,7 +47,7 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     invalid fields) when the log has no usable usage data or reports an error.
     """
     cutoff = parse_since(since)
-    records = _load_jsonl(path)
+    records = list(read_log_lines(path))
     if not records:
         raise HarnessLogError(f"{path}: log is empty")
 
@@ -60,26 +60,6 @@ def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") 
     if has_type:
         return _read_transcript(path, records, cutoff=cutoff)
     raise HarnessLogError(f"{path}: unrecognized agy log format (expected 'type' or 'event' records)")
-
-
-def _load_jsonl(path: Path) -> list[tuple[int, dict]]:
-    try:
-        raw_lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError) as exc:
-        raise HarnessLogError(f"{path}: could not read log: {exc}") from exc
-
-    records: list[tuple[int, dict]] = []
-    for line_no, line in enumerate(raw_lines, start=1):
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise HarnessLogError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
-        if not isinstance(obj, dict):
-            raise HarnessLogError(f"{path}:{line_no}: expected JSON object, got {type(obj).__name__}")
-        records.append((line_no, obj))
-    return records
 
 
 def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: datetime | None) -> HarnessLogReading:

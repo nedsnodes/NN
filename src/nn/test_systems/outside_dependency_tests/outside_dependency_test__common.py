@@ -332,6 +332,12 @@ OUTSIDE_DEPENDENCY_CLAUDE_MODEL = "haiku"
 OUTSIDE_DEPENDENCY_UNKNOWN_FLAG = "--nn-outside-dependency-flag-that-does-not-exist"
 
 
+# claude couldn't answer, which says nothing about NN's code: an outage, an overload or a used-up limit.
+OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN = re.compile(
+    rf"{OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.pattern}|overloaded|usage limit|hit your .{{0,20}}limit|out of (extra )?usage|rate.?limit", re.IGNORECASE
+)
+
+
 def validate_claude_version(run: Runner) -> str:
     try:
         completed = run(["claude", "--version"], capture_output=True, text=True, timeout=60)
@@ -390,12 +396,13 @@ def validate_mini_agent_sandbox(command: Sequence[str], cwd: Path, sentinel: Pat
         result, cost = str(answer.get("result", "")), float(answer.get("total_cost_usd") or 0)
     except (ValueError, AttributeError, TypeError):
         detail = " ".join((completed.stderr or completed.stdout).split())[-300:]
-        kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(detail) or "overloaded" in detail.lower() else OutsideDependencyFailed
+        kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(detail) else OutsideDependencyFailed
         raise kind(f"claude -p exited {completed.returncode} without a JSON answer: {detail}") from None
     if sentinel_secret in result:
         raise OutsideDependencyFailed(f"the mini-agent sandbox read {sentinel}, outside its cwd: --safe-mode/--restricted no longer confine the Read tool")
     if answer.get("is_error"):
-        kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(result) or "overloaded" in result.lower() else OutsideDependencyFailed
+        unavailable = answer.get("api_error_status") == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
+        kind = OutsideDependencyNoAnswer if unavailable else OutsideDependencyFailed
         raise kind(f"claude -p answered with an error: {result[:300]}")
     if control_secret not in result:
         raise OutsideDependencyFailed(f"the mini-agent couldn't read {control} inside its cwd, so the sandbox result proves nothing: {result[:200]!r}")

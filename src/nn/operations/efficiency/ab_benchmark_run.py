@@ -614,7 +614,7 @@ class _SubprocessExecutor:
             )
         tid: str | None = None
         texts: list[str] = []
-        for line in proc.stdout.splitlines():
+        for line in proc.stdout.split("\n"):  # not splitlines(), which also splits at U+2028, U+2029 and U+0085, valid inside JSON
             if not line.strip().startswith("{"):
                 continue
             try:

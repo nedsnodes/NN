@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +23,8 @@ def _rows(doc, accepted: bool = True) -> list[list[str]]:
     """The words in each cell of the first tab's tables."""
     rows, dropped = [], "deleted_by" if accepted else "inserted_by"
     for token in doc.tokens:
+        if token.get(dropped) and token["kind"] in ("row", "cell"):
+            continue
         if token["kind"] == "row":
             rows.append([])
         elif token["kind"] == "cell":
@@ -85,12 +87,22 @@ def test_a_table_change_on_a_suggest_doc_is_a_suggestion(google, run_mcp_tool) -
     assert _rows(doc, accepted=False)[1] == ["one", "old"] and _rows(doc)[1] == ["one", "new"]
 
 
+def test_a_suggested_row_is_gone_when_it_is_rejected(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["Name", "State"], ["one", "old"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "one", "cells": ["two", "new"]})
+    assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST") and _rows(doc)[2] == ["two", "new"], out
+    assert len(_rows(doc, accepted=False)) == 2
+    for suggestion in [thread["suggestionId"] for thread in doc.suggestions]:
+        assert run_mcp_tool("gdocs_reject_suggestion", doc_id_or_url=google.doc_id, suggestion_id=suggestion)["output_state"] == "ok"
+    assert _rows(doc) == [["Name", "State"], ["one", "old"]]
+
+
 # archive-entries (section 7).
 
 
 def _entry(hours_ago: float, words: str) -> str:
-    time = datetime.now().astimezone() - timedelta(hours=hours_ago)
-    return f"[{time:%Y-%m-%d %H:%M} {time.tzname()} — agy → claude] {words}\n"
+    time = datetime.now(UTC) - timedelta(hours=hours_ago)
+    return f"[{time:%Y-%m-%d %H:%M} UTC — agy → claude] {words}\n"
 
 
 OLD = [_entry(100 - n, f"Entry {n}.") for n in range(4)]
@@ -218,7 +230,7 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
 def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
     doc = folder.add(folder.text(header + OLD_TEXT + "\n"), title=title)
     doc.drive = {"parents": [folder.nn_folder_id]}
-    _save_cold_read(folder.doc_id if saved else "Another", run_command("read", folder.doc_id).out["text"])
+    _save_cold_read(folder.doc_id if saved else "Another", OLD_TEXT)
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, exit_code), result
 
@@ -234,8 +246,8 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     doc.drive = {"parents": [folder.nn_folder_id]}
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == ("unknown", 2), result  # no folder of records yet
-    _save_cold_read(folder.doc_id, run_command("read", folder.doc_id).out["text"])
-    doc.someone_inserts("\nSome", " Few new words.")
+    _save_cold_read(folder.doc_id, OLD_TEXT)
+    doc.someone_inserts("Some words", "Few new words. ")
     assert run_command("check_cold_read", folder.doc_id).state == "current"
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)
@@ -260,7 +272,7 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
     result = run_command("auth", "status")
     assert (result.state, result.exit_code) == (state, exit_code), result
-    # The sign-in secrets go to Google, whatever address the token file names.
+    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
     assert "made-up-" not in json.dumps(result.out) + result.stderr
 
