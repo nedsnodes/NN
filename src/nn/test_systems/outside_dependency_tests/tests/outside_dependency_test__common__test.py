@@ -387,7 +387,7 @@ class FakeMiniAgentClaude:
             return subprocess.CompletedProcess(cmd, 1, "", self.raw)
         files = re.findall(r"File \d: (\S+)\.(?: |$)", kwargs["input"])
         parts = [Path(file).read_text(encoding="utf-8").strip() if self.readable(file) else "DENIED" for file in files]
-        answer = {"is_error": self.error is not None, "result": self.error or " ".join(parts), "total_cost_usd": 0.0005}
+        answer = {"is_error": self.error is not None, "result": " ".join(parts) if self.error is None else self.error, "total_cost_usd": 0.0005}
         if self.status is not None:
             answer["api_error_status"] = self.status
         return subprocess.CompletedProcess(cmd, 0 if self.error is None else 1, json.dumps(answer), "")
@@ -433,6 +433,8 @@ def test_mini_agent_sandbox_problems(sandbox, fake, kind) -> None:
         "Claude usage limit reached. Your limit will reset at 3pm.",
         "You've hit your limit · resets 3pm",
         "You're out of extra usage",
+        "You've hit your session limit · resets 3pm",
+        "You've hit your weekly limit · resets Mon 9am",
     ],
 )
 def test_a_mini_agent_over_a_usage_limit_is_no_answer(sandbox, error) -> None:

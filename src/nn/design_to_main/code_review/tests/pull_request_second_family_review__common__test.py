@@ -29,6 +29,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_reasons_say,
     codex_login_copy,
     finding,
+    finding_without_line,
     github_review,
     make_codex_environ,
     markdown_outside_code,
@@ -330,6 +331,13 @@ def test_the_review_holds_no_email_address(setting):
     setting.run(github, setting.reviewers([answer("approve", found, summary=f"By {address}, for <{address}>.")] * 2))
     body = github.posts[0]["body"]
     assert "example.com" not in body and "a.person" not in body and "Signed in as" in body
+
+
+def test_a_finding_without_a_line_is_posted(setting):
+    github = setting.github()
+    code, result = setting.run(github, setting.reviewers([answer("request_changes", finding_without_line(severity="important"))] * 2))
+    assert (code, result["findings"]) == (1, [finding("important", line=None)])
+    assert "The name is unclear." in github.posts[0]["body"] and "None" not in github.posts[0]["body"]
 
 
 # --dry-run, the time limit and the log

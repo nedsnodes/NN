@@ -79,6 +79,11 @@ def answer(state: str = "approve", *findings: dict, summary: str = "Sets x to 1.
     return {"output_state": state, "summary": summary, "findings": list(findings)}
 
 
+def finding_without_line(**fields) -> dict:
+    """A finding that leaves line out, which counts as one whose line is null."""
+    return {key: value for key, value in finding(**fields).items() if key != "line"}
+
+
 UNUSABLE_ANSWERS = {
     "unknown output_state": {**answer(), "output_state": "maybe"},
     "no output_state": {"summary": "Fine.", "findings": []},

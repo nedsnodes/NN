@@ -491,7 +491,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
             outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
             return False
         outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
-        outcome.findings = [{key: finding[key] for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
+        outcome.findings = [{key: finding.get(key) for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
         return True
 
     def run_one(job: tuple) -> ReviewerOutcome:

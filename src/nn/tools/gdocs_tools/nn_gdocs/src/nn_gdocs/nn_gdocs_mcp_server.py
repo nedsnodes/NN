@@ -21,6 +21,7 @@ from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
 from nn_gdocs.nn_gdocs_errors import (
+    AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
@@ -56,7 +57,15 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((TargetNotFoundError, ApiNotFoundError), "not_found"),
     ((RevisionConflictError,), "conflict"),
     (
-        (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, SuggestTagRefusedError, ThreadSettleRefusedError, ExportTargetExistsError),
+        (
+            AmbiguousTextError,
+            SoleEditorRefusedError,
+            RenameRefusedError,
+            SuggestionAcceptRefusedError,
+            SuggestTagRefusedError,
+            ThreadSettleRefusedError,
+            ExportTargetExistsError,
+        ),
         "refused",
     ),
 )
@@ -235,7 +244,7 @@ def gdocs_suggest_replace(
     doc_id_or_url: str,
     find: str,
     replace: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     preserve_link: bool = True,
     dry_run: bool = False,
@@ -264,7 +273,7 @@ def gdocs_suggest_insert(
     doc_id_or_url: str,
     after: str,
     text: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
@@ -321,7 +330,7 @@ def gdocs_edit_replace(
     doc_id_or_url: str,
     find: str,
     replace: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     preserve_link: bool = True,
     mode: Literal["auto", "edit"] = "auto",
@@ -356,7 +365,7 @@ def gdocs_edit_insert(
     doc_id_or_url: str,
     after: str,
     text: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
@@ -431,7 +440,7 @@ def gdocs_edit_link(
     doc_id_or_url: str,
     text: str,
     url: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
@@ -458,7 +467,7 @@ def gdocs_comment(
     doc_id_or_url: str,
     quote: str,
     text: str,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     assignee: str | None = None,
     tab_id: str | None = None,
 ) -> dict[str, Any]:
