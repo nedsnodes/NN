@@ -1,6 +1,6 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/mini-agent\_\_hld.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [efficiency\_\_hld](../src/nn/operations/efficiency/efficiency__AA.md) · public\_name\_vetting\_\_hld (Drive only) · [cold\_read\_\_hld](../src/nn/PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [project\_and\_agent\_state\_\_hld](./project-and-agent-state__hld.md) · [coordination\_\_hld](../src/nn/agent_systems/coordination/coordination__AA.md)
+Related: [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · public\_name\_vetting\_\_hld (Drive only) · [cold\_read\_\_hld](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [project\_and\_agent\_state\_\_hld](../../agent_memory/docs/project_and_agent_state__HLD.md) · [coordination\_\_hld](../../coordination/coordination__AA.md)
 
 ---
 

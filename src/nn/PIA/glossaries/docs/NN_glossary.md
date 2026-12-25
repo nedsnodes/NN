@@ -1,6 +1,6 @@
-Index: [NN\_\_AA](../../../../../docs/README.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
+Index: [NN\_\_AA](../../../../../NN__AA.md) (this doc exports to docs/glossary.md) · Owner: information\_architecture\_manager · Status: #live · #suggest · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
 
-Related: [naming\_rules](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../../../docs/tools-list.md) · [skills\_\_list](../../../../../docs/skills-list.md)
+Related: [naming\_rules](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
 ---
 

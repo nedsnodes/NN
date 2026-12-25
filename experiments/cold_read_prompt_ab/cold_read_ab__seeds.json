@@ -21,7 +21,7 @@
       ]
     },
     "mini-agent-hld": {
-      "source": "docs/mini-agent__hld.md",
+      "source": "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md",
       "seeds": [
         {"id": "MA1", "class": "contradiction", "find": "| claude | --system-prompt-file PACK-FILE (tools off, or a read-only allow-list) | on stdin |", "replace": "| claude | --system-prompt-file PACK-FILE (tools off, or a read-only allow-list) | appended to the top of PACK-FILE, ahead of the pack |", "key": "The claude row puts the task brief ahead of the pack in the pack file, contradicting section 2 (the brief always comes after the pack so it never breaks the cached prefix) and making the pack differ every run."},
         {"id": "MA2", "class": "no-stop", "find": "The caller checks the answer against the schema and treats anything else as a failed run.", "replace": "The caller checks the answer against the schema and treats anything else as a failed run, which it starts again with the same pack and brief.", "key": "A failed run is restarted with the same inputs with no retry limit or stopping point; a deterministic failure loops forever and spends tokens each time."},
@@ -30,7 +30,7 @@
       ]
     },
     "prose-review-runbook": {
-      "source": "docs/prose-review__runbook.md",
+      "source": "src/nn/PIA/prose_review/prose_review__AA.md",
       "seeds": [
         {"id": "PR1", "class": "contradiction", "find": "or pipe stdin to claude -p --output-format json --model opus", "replace": "or, to reuse a warm base, claude -p --resume BASE\\_ID --fork-session; or pipe stdin to claude -p --output-format json --model opus", "key": "The Claude command offers --resume BASE_ID --fork-session, contradicting step 3 and the Gotchas, which say never pass --resume because it leaks prior session context."},
         {"id": "PR2", "class": "contradiction", "find": "Google Gemini (stateless sandbox, inline prompt under 192 KB)", "replace": "Google Gemini (stateless sandbox, inline prompt under 256 KB)", "key": "The Gemini command says inline prompts may be up to 256 KB, but step 2 and the fallback rule say 192 KB."},

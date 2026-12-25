@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../docs/README.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../NN__AA.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](../../../docs/tools-list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md) · [naming\_rules](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
+Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md) · [naming\_rules](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
 
 ---
 
@@ -73,7 +73,7 @@ Never put a secret on a command line, in an argument list another process can se
 
 ## 8. Before It Merges
 
-Name it by [naming\_rules](../PIA/naming/naming__AA.md), place it by [NN Directory Structure](../../../docs/directory-structure.md), run the commands in [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](../../../docs/tools-list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
+Name it by [naming\_rules](../PIA/naming/naming__AA.md), place it by [NN Directory Structure](../PIA/directory_structure/directory_structure__AA.md), run the commands in [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](./tools__list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
 
 ## 9. Hooks
 

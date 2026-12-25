@@ -1,6 +1,6 @@
 *Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *(this doc exports to docs/code-review\_\_runbook.md) · Owner: code-review-manager · Status: #raw · #edit · #last-edit: 2026-12-23 · #last-fast-review: pending · #last-full-review: pending*
 
-*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*file\_subtypes\_\_glossary*](../../../../../docs/file-subtypes__glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../../../docs/prose-code-data__hld.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md) *(Pure prose playbook for now; convert to a* [*meta-tool*](../../../PIA/glossaries/docs/NN_glossary.md) *once settled.)*
+*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*file\_subtypes\_\_glossary*](../../../PIA/naming/docs/file_subtypes__glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md) *(Pure prose playbook for now; convert to a* [*meta-tool*](../../../PIA/glossaries/docs/NN_glossary.md) *once settled.)*
 
 ---
 

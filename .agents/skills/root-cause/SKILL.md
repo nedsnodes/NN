@@ -5,7 +5,7 @@ description: Find and fix why a problem could happen, in code or prose, instead 
 
 # Root-Cause a Problem
 
-Definitions, kinds of fix, and the report format are in root_cause (docs/root-cause.md). These are the steps.
+Definitions, kinds of fix, and the report format are in root_cause (src/nn/common/docs/root_cause.md). These are the steps.
 
 Whoever wrote the code or the prose does this. If they are gone, its owner does, and marks the intent as inferred. A reviewer or reader reports what went wrong and what they understood. Take that as evidence, not as the diagnosis or the fix: they don't know what you meant.
 

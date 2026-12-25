@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../../docs/README.md) › [git\_and\_github\_rules](../../../../docs/git-and-github-rules.md) (this doc exports to docs/github-accounts-and-tokens\_\_hld.md) · Owner: nn-leader · Status: #live (unbuilt parts marked #aspirational) · #edit · #last-edit: 2026-12-22
+Index: [NN\_home](../../../../NN__AA.md) › [git\_and\_github\_rules](../../design_to_main/git_and_github/git_and_github_rules.md) (this doc exports to docs/github-accounts-and-tokens\_\_hld.md) · Owner: nn-leader · Status: #live (unbuilt parts marked #aspirational) · #edit · #last-edit: 2026-12-22
 
-Related: [merge\_\_hld](../../design_to_main/merge/docs/merge__HLD.md) · [code\_review\_and\_release\_\_hld](../../../../docs/code-review-and-release__hld.md) · [setup\_\_aa](../../operations/setup/setup__AA.md)
+Related: [merge\_\_hld](../../design_to_main/merge/docs/merge__HLD.md) · [code\_review\_and\_release\_\_hld](../../design_to_main/code_review/docs/code_review_and_release__HLD.md) · [setup\_\_aa](../../operations/setup/setup__AA.md)
 
 ---
 
@@ -105,7 +105,7 @@ Only the review tool's approval counts (the user, 2026-12-10, answering whether 
 - A browser agent in Brave on the Mac (see [browser\_use\_\_runbook](../../tools/browser_use/docs/browser_use__runbook.md)): for pages with no API (creating tokens, account settings, the App create button). The Claude extension in Brave can do this; so can Antigravity's built-in browser and Codex. The user signs in and does two-factor checks; the agent never types a password and never reads a secret off the page. A token or key goes from the page straight into an install script that stores it without echoing it.
 - The App manifest flow: the most automated path for step 2. A local script serves a one-page form describing each App; the user clicks Create; GitHub redirects back to the script with a code the script exchanges for the App's ID and private key. No secret is seen by a model.
 - A GitHub MCP server (github/github-mcp-server): covers repositories, PRs, issues and Actions, but not account settings, token creation or App creation, so it adds little over gh for this work.
-- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_and\_release\_\_hld](../../../../docs/code-review-and-release__hld.md) §2).
+- Claude Approvals (the Claude GitHub App reviewing PRs against a policy file in the repository) was evaluated and not adopted ([code\_review\_and\_release\_\_hld](../../design_to_main/code_review/docs/code_review_and_release__HLD.md) §2).
 
 ## 8. Open Questions
 

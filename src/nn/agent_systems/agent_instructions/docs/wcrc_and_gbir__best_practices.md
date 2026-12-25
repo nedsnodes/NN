@@ -1,6 +1,6 @@
-Index: [NN\_home](./README.md) (this doc exports to docs/dic\_\_best-practices.md) · Owner: tools-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21
+Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/dic\_\_best-practices.md) · Owner: tools-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21
 
-Related: [agent\_instructions\_\_aa](../src/nn/agent_systems/agent_instructions/agent_instructions__AA.md) · [python\_tooling\_\_hld](../src/nn/tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_hld](./mini-agent__hld.md) · [tools\_\_list](./tools-list.md) · [NN\_glossary](../src/nn/PIA/glossaries/docs/NN_glossary.md)
+Related: [agent\_instructions\_\_aa](../agent_instructions__AA.md) · [python\_tooling\_\_hld](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_hld](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 

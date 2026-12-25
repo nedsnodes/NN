@@ -1,4 +1,4 @@
-Index: [NN Home](./README.md) · #suggest #stable
+Index: [NN Home](../../../../NN__AA.md) · #suggest #stable
 
 Owner: documentation-manager · Status: #aspirational · #last-fast-review: 2026-12-04 · #last-full-review: 2026-12-04
 
@@ -64,11 +64,11 @@ Use standard src Python layout. [Python Packaging: src layout vs flat layout](ht
 
 Everything a system is made of lives together under src/nn/\<system\>/. The parts that do the work sit in the system's own directory: code, schemas, data, and the prose that agents act on (prompts, skills, agent instructions, lists). Two subdirectories hold the rest: docs/ for prose that only explains, and tests/ for its tests. Subsystems are subdirectories of their system, laid out the same way.
 
-The expert that owns each system is listed in the roster:  [NN Agents Roster](./named-agents-roster.md). The worktree folders names correspond to these names, less their final agent type suffix. While remote control names can change we don’t plan to change their worktree folder names. Put the agent worktrees at `~/NN-worktrees/`.
+The expert that owns each system is listed in the roster:  [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). The worktree folders names correspond to these names, less their final agent type suffix. While remote control names can change we don’t plan to change their worktree folder names. Put the agent worktrees at `~/NN-worktrees/`.
 
-[NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md)
+[NN Machine Setup (Mac & ned-box)](../../operations/setup/setup__AA.md)
 
-Directory names follow [NN Naming Rules](../src/nn/PIA/naming/naming__AA.md)
+Directory names follow [NN Naming Rules](../naming/naming__AA.md)
 
 ## How subsystems use our directory structure:
 

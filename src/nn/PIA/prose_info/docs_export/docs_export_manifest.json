@@ -1,77 +1,9 @@
 {
   "files": {
-    "docs/README.md": {
+    "NN__AA.md": {
       "applied_suggestion_ids": []
     },
-    "docs/agent-memory__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/code-review-and-release__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/dic__best-practices.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/directory-structure.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/documentation-expert__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/file-subtypes__glossary.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/git-and-github-rules.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/goals.md": {
-      "applied_suggestion_ids": [
-        "suggest.ji1dt17op839"
-      ]
-    },
-    "docs/maintenance__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/mini-agent__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/named-agents-roster.md": {
-      "applied_suggestion_ids": [
-        "suggest.39qdp43698gq",
-        "suggest.6oozt4ksnn75",
-        "suggest.7g5pdmhck7hn",
-        "suggest.bfux5lgj9xdm",
-        "suggest.c7sj80dwhgb4",
-        "suggest.hb0uz1udbot2",
-        "suggest.hh6zfyh80jnl",
-        "suggest.m6kdnutl071v",
-        "suggest.maei1ce22lfe",
-        "suggest.n3vrhpewzvz",
-        "suggest.o9irnsmi4wy8",
-        "suggest.yiu6l2m0ppei"
-      ]
-    },
-    "docs/peer-agents__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/project-and-agent-state__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/prose-code-data__hld.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/prose-review__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/root-cause.md": {
-      "applied_suggestion_ids": [
-        "suggest.hzy4p3pzottr"
-      ]
-    },
-    "docs/skills-list.md": {
-      "applied_suggestion_ids": []
-    },
-    "docs/tools-list.md": {
+    "src/nn/PIA/directory_structure/directory_structure__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
@@ -81,6 +13,9 @@
       ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/PIA/naming/docs/file_subtypes__glossary.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/naming/docs/tags__glossary.md": {
@@ -94,16 +29,34 @@
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/PIA/prose_info/docs/prose_code_data__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/PIA/prose_info/docs/runbook_writing__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/prose_info/documentation__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/PIA/prose_info/documentation_expert/docs/documentation_expert__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/PIA/prose_review/cold_read/docs/cold_read__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/PIA/prose_review/prose_review__AA.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/agent_instructions/agent_instructions__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_instructions/docs/wcrc_and_gbir__best_practices.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_memory/docs/agent_memory__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_memory/docs/project_and_agent_state__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_tasks/docs/agent_tasks__HLD.md": {
@@ -118,6 +71,28 @@
     },
     "src/nn/agent_systems/coordination/coordination__AA.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/named_agents/agents_roster.md": {
+      "applied_suggestion_ids": [
+        "suggest.39qdp43698gq",
+        "suggest.6oozt4ksnn75",
+        "suggest.7g5pdmhck7hn",
+        "suggest.bfux5lgj9xdm",
+        "suggest.c7sj80dwhgb4",
+        "suggest.hb0uz1udbot2",
+        "suggest.hh6zfyh80jnl",
+        "suggest.m6kdnutl071v",
+        "suggest.maei1ce22lfe",
+        "suggest.n3vrhpewzvz",
+        "suggest.o9irnsmi4wy8",
+        "suggest.yiu6l2m0ppei"
+      ]
     },
     "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
       "applied_suggestion_ids": []
@@ -147,13 +122,29 @@
         "suggest.2w8d8tqxngd4"
       ]
     },
+    "src/nn/common/docs/NN_principles.md": {
+      "applied_suggestion_ids": [
+        "suggest.ji1dt17op839"
+      ]
+    },
+    "src/nn/common/docs/root_cause.md": {
+      "applied_suggestion_ids": [
+        "suggest.hzy4p3pzottr"
+      ]
+    },
     "src/nn/design_to_main/code_review/code_review__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/design_to_main/code_review/docs/code_review_and_release__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/git_and_github/git_and_github_rules.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/merge/docs/merge__HLD.md": {
@@ -163,6 +154,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/operations/efficiency/efficiency__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/operations/maintenance/maintenance__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/operations/setup/setup__AA.md": {
@@ -210,7 +204,13 @@
         "suggest.x5xb1kzdvwef"
       ]
     },
+    "src/nn/tools/skills__list.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/tools/tool_and_meta_tool_writing__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/tools__list.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/user_experience/docs/user_tasks__runbook.md": {

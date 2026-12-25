@@ -1,12 +1,12 @@
-Index: [documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [documentation\_\_aa](../../documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md)
+Related: [mini\_agents\_\_hld](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_aa](../../../../benchmark_systems/benchmark_systems__AA.md)
 
 ---
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
@@ -70,7 +70,7 @@ The schema has no oneOf, anyOf or allOf at its top level, because the API refuse
 
 The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
 
-documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../src/nn/tools/tool_and_meta_tool_writing__AA.md):
+documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../../../../tools/tool_and_meta_tool_writing__AA.md):
 
 | **output\_state** | **Exit** | **Meaning** |
 | --- | --- | --- |

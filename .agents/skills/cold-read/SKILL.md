@@ -5,7 +5,7 @@ description: Cold-read an NN doc (a Google Doc or a local file) with fresh reade
 
 # Cold-Read a Doc
 
-Policy (tiers, when a Full cross-family read is required, review stamps) is in prose_review__AA (docs/prose-review__runbook.md). This skill is the fast cold read.
+Policy (tiers, when a Full cross-family read is required, review stamps) is in prose_review__AA (src/nn/PIA/prose_review/prose_review__AA.md). This skill is the fast cold read.
 
 1. Run the readers. From your worktree:
    `uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write --doc DOC-ID --change-list-file CHANGES.json`
