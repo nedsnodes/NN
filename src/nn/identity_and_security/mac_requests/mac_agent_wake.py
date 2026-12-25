@@ -135,7 +135,9 @@ def send_checked_request(result: dict[str, object], done_state: str, *, ack: str
         return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing; tell nn-leader."]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
-        done = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)
+        done = subprocess.run(
+            ssh_command(request, destination, ssh_program), check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS
+        )
     except subprocess.TimeoutExpired:
         return {
             **result,

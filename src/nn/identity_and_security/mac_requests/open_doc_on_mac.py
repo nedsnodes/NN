@@ -1,6 +1,6 @@
 """Open a Google Doc in Brave on the user's Mac.
 
-Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.mac_doc_open URL
+Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_doc_on_mac [--dry-run] URL
 
 where URL is a Google Docs document link, quoted since the shell reads ? and #,
 or a bare document ID. The doc opens at its top: a tab or heading in the link is
@@ -16,6 +16,8 @@ It prints one JSON object whose output_state is opened (exit 0: the Mac
 acknowledged opening that doc), refused (exit 1: ned-box or the Mac refused
 it), not_opened (exit 2: the Mac couldn't be reached, didn't answer in time or
 couldn't open it) or error (exit 2), with the reasons in a reasons list.
+--dry-run checks the link alone and sends nothing: its JSON has dry_run true and the
+planned actions, and opened there means only that the link is acceptable.
 """
 
 from __future__ import annotations
@@ -29,11 +31,11 @@ from typing import TextIO
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests.mac_agent_wake import send_checked_request
 
-PROGRAM = "mac_doc_open"
+PROGRAM = "open_doc_on_mac"
 _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}
 
 
-def open_doc_on_mac(url: str) -> dict[str, object]:
+def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
     """Send the document ID in one link; return the JSON result, whose output_state is opened, refused, not_opened or error."""
     # What follows the ID in a link is dropped; anything that isn't a Docs link is left for the check to refuse.
     doc_id = re.sub(rf"^{re.escape(forced_command.GOOGLE_DOC_URL_START)}([^/?#]+)([/?#].*)?", r"\1", url)
@@ -47,6 +49,8 @@ def open_doc_on_mac(url: str) -> dict[str, object]:
             "output_state": "refused",
             "reasons": [f"No request was sent, because {refusal}.", "Give the user the link instead, if it is a Google Doc."],
         }
+    if dry_run:
+        return {**result, "output_state": "opened", "dry_run": True, "changed": True, "planned_actions": [f"send {request!r} to the Mac"]}
     return send_checked_request(
         result, "opened", ack=f"{forced_command.OPEN_ACK} {doc_id}", not_done="the doc was not opened", maybe_not_done="the doc may not have opened"
     )
@@ -57,11 +61,14 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
     if arguments in (["--help"], ["-h"]):
         print(__doc__, file=out)
         return 0
+    dry_run = arguments[:1] == ["--dry-run"]
+    if dry_run:
+        del arguments[0]
     if len(arguments) != 1:
-        print(f"{PROGRAM}: usage: {PROGRAM} URL, one quoted Google Docs link", file=err)
+        print(f"{PROGRAM}: usage: {PROGRAM} [--dry-run] URL, one quoted Google Docs link", file=err)
         return 2
     try:
-        result = open_doc_on_mac(arguments[0])
+        result = open_doc(arguments[0], dry_run)
     except Exception as exc:  # noqa: BLE001 - top-level CLI boundary (NN Tool Writing__runbook §3)
         result = {"output_state": "error", "url": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "opened":

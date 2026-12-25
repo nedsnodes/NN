@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.identity_and_security.mac_requests import mac_agent_wake, mac_doc_open
+from nn.identity_and_security.mac_requests import mac_agent_wake, open_doc_on_mac
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
 DOC_ID = "aB3_-" * 8
@@ -83,7 +83,7 @@ def _send(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, ssh_body: s
     monkeypatch.setattr(mac_agent_wake, "MAC_SIDE_ACTION_KEY", tmp_path / "key")
     monkeypatch.setenv("NN_MAC_SSH_PROGRAM", str(stub))
     out = io.StringIO()
-    code = mac_doc_open.main([url], out=out, err=io.StringIO())
+    code = open_doc_on_mac.main([url], out=out, err=io.StringIO())
     return code, json.loads(out.getvalue()), (tmp_path / "ssh-ran").exists()
 
 
@@ -158,18 +158,27 @@ def test_each_failure_has_its_state(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_an_unexpected_exception_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(_url: str) -> dict:
+    def boom(_url: str, _dry_run: bool) -> dict:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(mac_doc_open, "open_doc_on_mac", boom)
+    monkeypatch.setattr(open_doc_on_mac, "open_doc", boom)
     code, result, _ = _send(monkeypatch, tmp_path, DOC, "exit 0")
     assert (code, result["output_state"]) == (2, "error")
 
 
+def test_a_dry_run_checks_the_link_and_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(open_doc_on_mac, "send_checked_request", lambda *_, **__: pytest.fail("a dry run sent a request"))
+    out = io.StringIO()
+    assert open_doc_on_mac.main(["--dry-run", DOC], out=out) == 0
+    result = json.loads(out.getvalue())
+    assert (result["dry_run"], result["planned_actions"]) == (True, [f"send 'open {DOC_ID}' to the Mac"])
+    assert open_doc_on_mac.main(["--dry-run", "file:///etc/passwd"], out=io.StringIO(), err=io.StringIO()) == 1
+
+
 def test_bad_usage_exits_2_with_nothing_on_stdout() -> None:
     out, err = io.StringIO(), io.StringIO()
-    assert (mac_doc_open.main([], out=out, err=err), out.getvalue()) == (2, "")
-    assert err.getvalue().startswith("mac_doc_open: usage:")
+    assert (open_doc_on_mac.main([], out=out, err=err), out.getvalue()) == (2, "")
+    assert err.getvalue().startswith("open_doc_on_mac: usage:")
 
 
 def test_open_runs_under_the_macs_python_3_9(program: Path) -> None:

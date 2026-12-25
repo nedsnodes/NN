@@ -52,7 +52,7 @@ nothing.
 
 Output is plain text and the exit status below, not NN's usual JSON and 0/1/2
 (NN Tool Writing__runbook §3): this runs under sshd on the Mac's Python 3.9,
-and its callers, mac_agent_wake and mac_doc_open in nn.identity_and_security.mac_requests, are the JSON CLIs.
+and its callers, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
 
 Exit status: 0 woken or opened; 2 refused (even when the refusal could not be logged,
 which stderr then says); 3 an accepted request could not be logged, so nothing
@@ -200,7 +200,7 @@ def main():
         print(f"{PROGRAM}: nothing was done, because {refusal}.", file=sys.stderr)
         print(
             f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs document ID>; "
-            "on ned-box, mac_agent_wake and mac_doc_open in nn.identity_and_security.mac_requests send them.",
+            "on ned-box, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
             file=sys.stderr,
         )
         if log_error:
