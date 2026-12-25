@@ -1,8 +1,8 @@
 """Export NN Google Docs to Markdown, record applied suggestions in a committed manifest, and run the export gate.
 
-Plain code, no model. Reads private Google Drive document ID mappings from a local
-JSON config file (default ``~/.config/nedsnodes/docs-export.json``) so no Drive IDs
-or machine-specific paths live in Git.
+Plain code, no model. Reads which Google Doc goes to which file from a local JSON config file
+(default ``~/.config/nedsnodes/docs-export.json``), so no Drive IDs or machine-specific
+paths live in Git.
 
 Modes:
   - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,7 +70,14 @@ GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 
 class DocsExportError(Exception):
-    """Configuration, manifest, CLI, or nn-gdocs execution error (exit 2)."""
+    """Configuration, manifest, file, CLI, or nn-gdocs execution error (exit 2)."""
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DocsExportError(f"Cannot read {path}: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,10 @@ def load_export_config(path: Path) -> ExportConfig:
                 f"Take the new paths from {MANIFEST_REL_PATH}."
             )
         doc_export_map[did.strip()] = rel.strip()
+    path_counts = Counter(os.path.normpath(rel) for rel in doc_export_map.values())
+    shared_paths = sorted(rel for rel, count in path_counts.items() if count > 1)
+    if shared_paths:
+        raise DocsExportError(f"Export config {path}: 'doc_export_map' sends more than one doc to {', '.join(shared_paths)}. Give each doc its own path.")
 
     raw_redir = raw.get("redirect_map") or {}
     if not isinstance(raw_redir, dict):
@@ -490,7 +502,7 @@ def verify_export_gate(
 
     for path in files:
         rel = path.relative_to(repo_root).as_posix()
-        text = path.read_text(encoding="utf-8")
+        text = _read_text(path)
 
         errors.extend(_drive_url_errors(rel, text))
         errors.extend(_privacy_errors(rel, text, forbidden))
@@ -518,7 +530,11 @@ def verify_export_gate(
 
     # The manifest itself holds no Drive URLs or private text, and lists exactly the exports on disk.
     if manifest_path.exists():
-        manifest_text = manifest_path.read_text(encoding="utf-8")
+        # One that can't be read, or isn't UTF-8, is already reported above as an invalid manifest, so check what can be read of it.
+        try:
+            manifest_text = manifest_path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            manifest_text = ""
         errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
     if manifest_files is not None:
@@ -536,7 +552,7 @@ def verify_export_gate(
             if not target_path.exists():
                 errors.append(f"MISSING EXPORTED FILE: {repo_rel}")
                 continue
-            exported_text = target_path.read_text(encoding="utf-8")
+            exported_text = _read_text(target_path)
             doc = runner(["read", doc_id])
             suggestions = doc.get("suggestions") or []
             if not suggestions:
@@ -606,8 +622,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"output_state": "error", "reasons": [msg]}))
         return 2
 
-    repo_root = args.repo_root.resolve()
+    result: dict[str, Any] = {"output_state": "ok"}
     try:
+        repo_root = args.repo_root.resolve()
         need_config = args.export or args.check_drive_suggestions or args.config.exists()
         config = load_export_config(args.config) if need_config else None
         runner: GdocsRunner | None = None
@@ -616,7 +633,6 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
             nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
             runner = make_subprocess_runner(nn_gdocs_bin, config.account)
 
-        result: dict[str, Any] = {"output_state": "ok"}
         if args.export:
             assert config is not None and runner is not None
             result["export"] = export_docs(repo_root=repo_root, config=config, runner=runner)
@@ -650,8 +666,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
 
         print(json.dumps(result, indent=2))
         return 0
-    except DocsExportError as exc:
-        msg = " ".join(str(exc).split())
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        msg = " ".join(str(exc).split()) or type(exc).__name__
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "reasons": [msg]}))
+        # If the export had already written its files, result still says what it changed.
+        print(json.dumps({**result, "output_state": "error", "reasons": [msg]}))
         return 2
