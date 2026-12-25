@@ -42,6 +42,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RenameRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
+    SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -1395,7 +1396,11 @@ def test_client_replace_all_enforces_sole_editor_preserves_hr_and_checks_revisio
                             "documentTab": {
                                 "body": {
                                     "content": [
-                                        {"startIndex": 1, "endIndex": 15, "paragraph": {"elements": [{"textRun": {"content": "Header block\n"}}]}},
+                                        {
+                                            "startIndex": 1,
+                                            "endIndex": 15,
+                                            "paragraph": {"elements": [{"startIndex": 1, "endIndex": 15, "textRun": {"content": "Header block.\n"}}]},
+                                        },
                                         {"startIndex": 15, "endIndex": 17, "paragraph": {"elements": [{"horizontalRule": {}}, {"textRun": {"content": "\n"}}]}},
                                         {"startIndex": 17, "endIndex": 40, "paragraph": {"elements": [{"textRun": {"content": "Old body text below HR\n"}}]}},
                                     ]
@@ -1846,6 +1851,7 @@ def test_format_tables_dry_run_live_apply_cli_and_mcp(monkeypatch: pytest.Monkey
             min_col_pt: float = 40.0,
             expected_revision_id: str | None = None,
             pageless: bool = True,
+            write_mode: str = "AUTO",
             dry_run: bool = False,
         ) -> dict[str, Any]:
             return {
@@ -3676,6 +3682,7 @@ def test_a_broken_or_empty_agent_list_refuses_instead_of_trusting_every_local_ac
     path = tmp_path / "human-edits-watch.json"
     path.write_text(config, encoding="utf-8")
     monkeypatch.setattr("nn_gdocs.human_edits_watch.DEFAULT_IGNORE_CONFIG_PATH", path)
+    monkeypatch.setattr("nn_gdocs.human_edits_watch.list_accounts", lambda: ["claude"])
     refusals = google_docs_client.thread_settle_refusals(_settle_doc(), comment_ids=["c.agent"])
     assert "the agent accounts couldn't be looked up" in refusals["c.agent"]
 
@@ -3684,6 +3691,116 @@ def test_agent_names_match_whole_never_in_part(monkeypatch: pytest.MonkeyPatch, 
     path = tmp_path / "human-edits-watch.json"
     path.write_text('{"ignore_display_names": ["agy Lerner"]}', encoding="utf-8")
     monkeypatch.setattr("nn_gdocs.human_edits_watch.DEFAULT_IGNORE_CONFIG_PATH", path)
+    monkeypatch.setattr("nn_gdocs.human_edits_watch.list_accounts", lambda: ["claude"])
     raw = {"comments": [_comment_thread(name, {"displayName": name}) for name in ("agy Lerner", "Ned Lerner", "Lerner", "agy")]}
     refusals = google_docs_client.thread_settle_refusals(raw, comment_ids=["agy Lerner", "Ned Lerner", "Lerner", "agy"])
     assert sorted(refusals) == ["Lerner", "Ned Lerner", "agy"]
+
+
+def _tag_client(doc: dict[str, Any], sent: list[dict[str, Any]]) -> GoogleDocsClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"revisions": []} if "revisions" in request.url.path else doc)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"writeControl": {"requiredRevisionId": "rev-11"}, "replies": [{}]})
+
+    return _make_mock_client(handler)
+
+
+def test_link_text_follows_the_tag() -> None:
+    sent: list[dict[str, Any]] = []
+    client = _tag_client(_build_header_doc("Owner: alice · #suggest\n"), sent)
+    link = {"text": "alpha", "url": "https://example.com/"}
+    res = client.link_text("DOC12345678901234567", **link)
+    assert (res.write_mode, res.mode_reason, res.last_edit) == ("SUGGEST", "the doc's header carries #suggest", None)
+    res = client.link_text("DOC12345678901234567", text="alice", url="https://example.com/")
+    assert res.write_mode == "EDIT" and "wholly inside the header" in str(res.mode_reason)
+    assert client.link_text("DOC12345678901234567", write_mode="EDIT", **link).write_mode == "EDIT"
+    assert [p["writeControl"]["writeMode"] for p in sent] == ["SUGGEST", "EDIT", "EDIT"]
+    edit_client = _tag_client(_build_header_doc("Owner: alice · #edit\n"), sent)
+    assert edit_client.link_text("DOC12345678901234567", dry_run=True, **link).write_mode == "EDIT"
+
+
+def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(GoogleDocsClient, "_verify_sole_editor", lambda *_a, **_kw: None)
+    sent: list[dict[str, Any]] = []
+    doc = _build_header_doc("Owner: alice · #suggest\n")
+    client = _tag_client(doc, sent)
+    for dry_run in (True, False):
+        with pytest.raises(SuggestTagRefusedError, match="carries #suggest"):
+            client.replace_all("DOC12345678901234567", text="New", expected_revision_id=doc["revisionId"], dry_run=dry_run)
+    assert sent == []
+    client.replace_all("DOC12345678901234567", text="New", expected_revision_id=doc["revisionId"], write_mode="EDIT")
+    assert len(sent) == 1
+
+
+def test_format_tables_is_refused_on_a_suggest_doc_unless_the_user_approved_it() -> None:
+    sent: list[dict[str, Any]] = []
+    client = _tag_client(_build_header_doc("Owner: alice · #suggest\n", with_table=True, pageless=False), sent)
+    for dry_run in (True, False):
+        with pytest.raises(SuggestTagRefusedError, match="change the layout"):
+            client.format_tables("DOC12345678901234567", dry_run=dry_run)
+    assert client.format_tables("DOC12345678901234567", write_mode="EDIT", dry_run=True)["changed"] is True
+    assert sent == []
+    assert client.format_tables("DOC12345678901234567", write_mode="EDIT")["changed"] is True
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "mode"),
+    [("#suggest", "", "SUGGEST"), ("#suggest", "Owner: x · #edit\n", "SUGGEST"), ("#edit", "", "EDIT"), ("#edit", "Owner: x · #suggest\n", "SUGGEST")],
+)
+def test_a_suggest_tag_in_the_first_tab_covers_every_tab(first: str, second: str, mode: str) -> None:
+    from nn_gdocs.doc_text_index import resolve_write_mode
+
+    def tab(tid: str, text: str) -> dict[str, Any]:
+        para = {
+            "startIndex": 1,
+            "endIndex": 1 + len(text),
+            "paragraph": {"elements": [{"startIndex": 1, "endIndex": 1 + len(text), "textRun": {"content": text}}]},
+        }
+        return {"tabProperties": {"tabId": tid, "title": tid}, "documentTab": {"body": {"content": [para]}}}
+
+    raw = {"tabs": [tab("t.1", f"Owner: x · {first}\n"), tab("t.2", second or "Just text.\n")]}
+    assert resolve_write_mode(raw, "auto", "t.2", True)[0] == mode
+
+
+def test_a_header_edit_in_an_untagged_tab_of_a_suggest_doc_is_direct() -> None:
+    sent: list[dict[str, Any]] = []
+    first, second = _build_header_doc("Owner: alice · #suggest\n"), _build_header_doc("Owner: bob · Status: #live\n")
+    tabs = [
+        {"tabProperties": {"tabId": tid, "title": tid}, "documentTab": doc["tabs"][0]["documentTab"] if "tabs" in doc else {"body": doc["body"]}}
+        for tid, doc in (("t.1", first), ("t.2", second))
+    ]
+    client = _tag_client({**first, "tabs": tabs}, sent)
+    assert client.replace_text("DOC12345678901234567", find="bob", replace="carol", write_mode="AUTO", tab_id="t.2").write_mode == "EDIT"
+    assert client.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="AUTO", tab_id="t.2").write_mode == "SUGGEST"
+
+
+def _tag_body(*paragraphs: tuple[str, bool]) -> dict[str, Any]:
+    """Build a tab body of (text, is a pending insertion) paragraphs; "<hr>" is a horizontal rule."""
+    content, idx = [], 1
+    for text, pending in paragraphs:
+        run: dict[str, Any] = {"horizontalRule": {}} if text == "<hr>" else {"textRun": {"content": text}}
+        if pending:
+            run["textRun"]["suggestedInsertionIds"] = ["suggest.new"]
+        end = idx + (1 if text == "<hr>" else len(text))
+        content.append({"startIndex": idx, "endIndex": end, "paragraph": {"elements": [{"startIndex": idx, "endIndex": end, **run}]}})
+        idx = end
+    return {"body": {"content": content}}
+
+
+def test_pending_insertions_above_the_header_line_do_not_hide_its_tag() -> None:
+    from nn_gdocs.doc_text_index import resolve_write_mode
+
+    raw = _tag_body(*[("New line.\n", True)] * 12, ("Owner: x · #suggest\n", False), ("Body.\n", False))
+    assert resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST"
+
+
+def test_link_text_on_a_suggest_doc_skips_a_pending_copy_of_its_target() -> None:
+    sent: list[dict[str, Any]] = []
+    raw = {**_tag_body(("Owner: x · #suggest\n", False), ("Title\n", True), ("Title\n", False)), "documentId": "D", "revisionId": "rev-1"}
+    _tag_client(raw, sent).link_text("DOC12345678901234567", text="Title", url="https://example.com/")
+    accepted = raw["body"]["content"][2]
+    assert sent[0]["requests"][0]["updateTextStyle"]["range"]["startIndex"] == accepted["startIndex"]
+    assert sent[0]["writeControl"]["writeMode"] == "SUGGEST"
