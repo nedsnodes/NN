@@ -165,6 +165,22 @@ def test_a_pr_that_cannot_be_read_is_an_error(setting):
     assert_posts_nothing(setting, setting.github(refuse=f"pulls/{NUMBER}"), 2, "error", reviewed=False)
 
 
+def test_a_link_that_leaves_the_repo_is_an_error(setting):
+    assert_posts_nothing(setting, setting.github(links={"docs/link.md": "/etc/passwd"}), 2, "error", reviewed=False)
+
+
+def test_a_failure_that_nobody_foresaw_is_an_error_and_nothing_is_posted(setting):
+    github = setting.github()
+    cli, fakes = setting.command(github, setting.reviewers())
+
+    def review(*args, **asked):
+        raise ZeroDivisionError("unforeseen")
+
+    argv = [str(NUMBER), *(["--token-file", str(setting.token_file)] if setting.tool is CODEX else [])]
+    code, result = run_command(cli, argv, setting.capsys, **{**fakes, "review": review})
+    assert (code, result["changed"], github.posts) == (2, False, [])
+
+
 @pytest.mark.parametrize("number", [0])
 def test_a_number_below_1_is_an_error_before_github_is_asked(setting, number):
     github = setting.github()

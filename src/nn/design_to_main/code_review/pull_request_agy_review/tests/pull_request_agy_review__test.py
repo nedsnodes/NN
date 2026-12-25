@@ -70,6 +70,13 @@ def test_code_that_differs_from_origin_main_is_refused(tmp_path, how):
         check_pull_request_agy_review_source_is_main(git_in(checkout))
 
 
+def test_a_main_that_cannot_be_fetched_is_refused(tmp_path):
+    checkout = make_nn_checkout(tmp_path)
+    (tmp_path / "nn-origin").rename(tmp_path / "gone")
+    with pytest.raises(SecondFamilyReviewError):
+        check_pull_request_agy_review_source_is_main(git_in(checkout))
+
+
 @pytest.mark.parametrize("how", CODE_THAT_IS_MAINS)
 def test_code_that_is_mains_is_accepted(tmp_path, how):
     checkout = make_nn_checkout(tmp_path)

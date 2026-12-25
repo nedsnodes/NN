@@ -29,12 +29,10 @@ def test_a_token_file_without_exactly_one_token_is_an_error_before_anything_is_r
     if content is not None:
         file.write_bytes(content)
 
-    def unexpected(*args, **kwargs):
-        raise AssertionError("nothing may be read or run")
-
+    used = []
     argv = ["7", "--token-file", str(file)]
-    code, result = run_command(run_pull_request_codex_review_cli, argv, capsys, review=unexpected, build_gh=lambda token: unexpected)
-    assert (code, result["changed"]) == (2, False)
+    code, result = run_command(run_pull_request_codex_review_cli, argv, capsys, review=lambda *args, **asked: used.append(args), build_gh=used.append)
+    assert (code, result["changed"], used) == (2, False, [])
 
 
 def test_the_token_comes_from_the_users_config_folder_by_default(tmp_path):

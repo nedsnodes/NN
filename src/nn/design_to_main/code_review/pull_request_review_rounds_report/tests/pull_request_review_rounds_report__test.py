@@ -132,8 +132,8 @@ def test_a_day_with_1000_merged_prs_is_reported_and_one_more_is_an_error(report)
     assert report(FakeGitHub(pull_request(), issue_count=1001))[0] == 2
 
 
-@pytest.mark.parametrize("problem", [FileNotFoundError("gh"), subprocess.TimeoutExpired("gh", 120)])
-def test_gh_that_cannot_run_or_is_too_slow_is_an_error(report, problem):
+@pytest.mark.parametrize("problem", [FileNotFoundError("gh"), subprocess.TimeoutExpired("gh", 120), ZeroDivisionError("unforeseen")])
+def test_gh_that_cannot_run_is_too_slow_or_fails_in_another_way_is_an_error(report, problem):
     def gh(cmd, **kwargs):
         raise problem
 

@@ -297,6 +297,7 @@ def git(folder: Path, *args: str) -> str:
 
 def assert_posted_review_holds(body: str, verdict: str, summary: str, findings: list[dict]) -> None:
     """The review names the verdict, the summary and every finding, with the blocking ones first and the minor ones last."""
+    body = "\n".join(body.splitlines()[:-1])  # without the marker, which names the verdict too
     assert summary in body and verdict in body.lower().replace(" ", "_").replace("changes_requested", "request_changes")
     places = []
     for wanted in sorted(findings, key=lambda f: ["blocking", "important", "minor"].index(f["severity"])):
