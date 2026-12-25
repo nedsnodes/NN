@@ -702,7 +702,7 @@ def test_a_message_lists_the_12_repeats_with_most_calls_and_the_rest_count_as_re
     text = runner.calls[0][-1]
     assert sum(program in text for program in programs) == 12
     rest = "\n".join(line for line in text.splitlines() if not any(program in line for program in programs))
-    assert re.search(r"\b3\b", rest)
+    assert re.search(r"\b3\b", rest.replace(str(tmp_path), ""))
     first = sorted((text.index(program), program) for program in programs if program in text)[:2]
     assert {program for _, program in first} == {"progn", "progo"}  # the two with most calls
     log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
