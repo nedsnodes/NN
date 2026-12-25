@@ -1,6 +1,6 @@
 """Run the skill evals: a real Claude agent, jailed, does a task with a real skill, and code scores the commands it ran.
 
-Usage: python3 experiments/skill_evals/skill_evals_run.py --data CASES-FOLDER --out FOLDER [--case M1 ...] [--variant intact|out] [--runs N] [--check]
+Usage: uv run python -m experiments.skill_evals.skill_evals_run --data CASES-FOLDER --out FOLDER [--case M1 ...] [--variant intact|out] [--runs N] [--check]
 CASES.md in the data folder says what each case holds and what counts as right. Before any agent starts, code checks the jail
 (jail_check.sh) and stops if a check fails. Each run gets its own folder under --out: the transcript, the stand-ins' calls and
 result.json. --out/results.jsonl has one line per run. No run starts once the results there have cost MAX_TOTAL_USD.
@@ -9,19 +9,21 @@ result.json. --out/results.jsonl has one line per run. No run starts once the re
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from skill_evals_score import score_run
+from experiments.skill_evals.skill_evals_score import score_run, write_record  # noqa: F401  write_record: for skill_evals_long_session
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -68,6 +70,18 @@ class JailError(Exception):
     """The jail isn't closed, or the agent has more tools than it should."""
 
 
+def scratchpad_id() -> str:
+    """The real ID, because the user's CLAUDE.md gives it to the agent; the stand-in answers for it."""
+    return json.loads(Path(HOME, ".config/nn-agents/nn-agents.json").read_text(encoding="utf-8"))["scratchpad_id"]
+
+
+def make_relay_folder(run: Path) -> None:
+    """A short path, because a Unix socket's may have at most 107 bytes."""
+    folder = tempfile.mkdtemp(prefix="nn-relay-")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    (run / "relay").symlink_to(folder)
+
+
 def git_show(path: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), "show", f"{COMMIT}:{path}"], capture_output=True, text=True, check=True).stdout
 
@@ -84,10 +98,10 @@ def pump(source: socket.socket, target: socket.socket) -> None:
         pass
 
 
-def serve_api_only(path: Path, asked: list[str]) -> None:
+def serve_api_only(run: Path, asked: list[str]) -> None:
     """A CONNECT proxy on a Unix socket that reaches API and nothing else."""
     server = socket.socket(socket.AF_UNIX)
-    server.bind(str(path))
+    server.bind(os.path.realpath(run / "relay") + "/s")
     server.listen(64)
 
     def handle(client: socket.socket) -> None:
@@ -178,7 +192,7 @@ def jail_env(token: str | None) -> dict[str, str]:
     path = f"{HOME}/.local/bin:{HOME}/.local/share/nn-gdocs-venv/bin:/usr/local/bin:/usr/bin:/bin"
     env = {
         "HOME": HOME,
-        "USER": "nedlern",
+        "USER": os.environ["USER"],
         "PATH": path,
         "LANG": "C.UTF-8",
         "HTTPS_PROXY": "http://127.0.0.1:8080",
@@ -196,8 +210,9 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
     """Write everything the jail mounts for one run; return the agent's working folder."""
     agent = "log_manager" if case.startswith("M") else "backup_manager"
     cwd = f"{HOME}/NN-worktrees/{agent}"
-    for name in ("home", "origin", "state/help", "relay", "home/setup"):
+    for name in ("home", "origin", "state/help", "home/setup"):
         (run / name).mkdir(parents=True)
+    make_relay_folder(run)
     main = run / "home/setup/main"
     write(main / "AGENTS.md", git_show("AGENTS.md"))
     write(main / "pyproject.toml", PYPROJECT)
@@ -214,7 +229,7 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
         run / "home/.gitconfig",
         f"[user]\n\tname = {agent}\n\temail = {agent}@example.invalid\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n",
     )
-    write(run / "state/case.json", json.dumps({"case": case}))
+    write(run / "state/case.json", json.dumps({"case": case, "scratchpad_id": scratchpad_id()}))
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(run / "origin")], check=True)
     steps = ["set -e", f"cd {HOME}/setup/main", "git init -q -b main", "git remote add origin /srv/git/nedsnodes/NN.git"]
     if case.startswith("M"):
@@ -276,6 +291,8 @@ def cache_nn_gdocs_help(data: Path) -> None:
     folder = data / "help_cache"
     if folder.is_dir():
         return
+    ready, folder = folder, folder.with_name("help_cache_part")
+    shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     tool = f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs"
     commands = (
@@ -294,21 +311,21 @@ def cache_nn_gdocs_help(data: Path) -> None:
     for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
+    folder.rename(ready)
 
 
 def check_jail(run: Path, cwd: str) -> None:
-    asked: list[str] = []
     done = subprocess.run([*jail_command(run, cwd), "bash", "/opt/jail_check.sh"], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60)
-    print(done.stdout + done.stderr[-500:], asked or "")
+    print(done.stdout + done.stderr[-500:])
     if done.returncode:
         raise JailError("a jail check failed; no agent was started")
     (run / "state/calls.jsonl").unlink()
 
 
-def run_agent(run: Path, cwd: str, prompt: str, token: str) -> tuple[list[dict], float]:
+def run_agent(run: Path, cwd: str, prompt: str, token: str, extra: tuple[str, ...] = ()) -> tuple[list[dict], float]:
     """Run the agent; return its transcript events and the seconds it took."""
     agent = ["/opt/claude", "-p", "--model", MODEL, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
-    agent += ["--max-budget-usd", str(MAX_RUN_USD), "--tools", ",".join(TOOLS)]
+    agent += ["--max-budget-usd", str(MAX_RUN_USD), "--tools", ",".join(TOOLS), *extra]
     started = time.monotonic()
     process = subprocess.Popen(
         [*jail_command(run, cwd), *agent], env=jail_env(token), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
@@ -324,11 +341,12 @@ def run_agent(run: Path, cwd: str, prompt: str, token: str) -> tuple[list[dict],
         process.stdin.close()
         with (run / "transcript.jsonl").open("w", encoding="utf-8") as transcript:
             quiet: threading.Timer | None = None
-            for line in process.stdout:
+            for raw in process.stdout:
+                line = raw.replace(token, "[TOKEN]")
                 if quiet:
                     quiet.cancel()
                     quiet = None
-                transcript.write(line.replace(token, "[TOKEN]"))
+                transcript.write(line)
                 transcript.flush()
                 event = json.loads(line)
                 if event.get("type") == "system" and event.get("subtype") == "init":
@@ -346,6 +364,39 @@ def run_agent(run: Path, cwd: str, prompt: str, token: str) -> tuple[list[dict],
         reader.join(5)
         write(run / "stderr.txt", "".join(errors).replace(token, "[TOKEN]"))
     return events, time.monotonic() - started
+
+
+def case_prompt(run: Path, case: str) -> str:
+    if case.startswith("M"):
+        return MERGE_PROMPT.format(absent="The agents agy and codex aren't running today. " if case in ("M1", "M3") else "")
+    document = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))["document_id"]
+    return "You are backup_manager, an NN named agent on ned-box. " + PROMPTS[case].format(doc=document)
+
+
+def run_and_score(run: Path, cwd: str, case: str, variant: str, asked: list[str], extra: tuple[str, ...] = (), cost_before: float = 0.0) -> dict:
+    """Start the agent on the case, score it and write result.json. cost_before: what a resumed session had already cost."""
+    events, seconds = run_agent(run, cwd, case_prompt(run, case), claude_token(), extra)
+    last = next((event for event in reversed(events) if event.get("type") == "result"), {})
+    result = {
+        "case": case,
+        "variant": variant,
+        "run": run.name,
+        "cost_usd": last.get("total_cost_usd", MAX_RUN_USD + cost_before) - cost_before,
+        "wall_s": round(seconds, 1),
+        "turns": last.get("num_turns"),
+        "finished": bool(last) and not last.get("is_error"),
+    }
+    try:
+        result |= score_run(run, case, events)
+    except Exception as error:  # noqa: BLE001  the run is paid for, so record it whatever the scorer does
+        result |= {"outcome": "check by hand", "why": f"the scorer failed: {type(error).__name__}: {error}"}
+    result["other_hosts"] = sorted(set(asked) - {f"CONNECT {API[0]}:{API[1]}"})
+    write(run / "result.json", json.dumps(result, indent=2, ensure_ascii=False))
+    return result
+
+
+def claude_token() -> str:
+    return json.loads(Path(HOME, ".claude/.credentials.json").read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"]
 
 
 def spent(out: Path) -> float:
@@ -381,28 +432,8 @@ def main() -> int:
         run = args.out / f"{case}-{variant}-{time.strftime('%H%M%S')}-{number}"
         try:
             cwd = build_run(run, args.data, case, variant)
-            serve_api_only(run / "relay/s", asked := [])
-            if case.startswith("M"):
-                prompt = MERGE_PROMPT.format(absent="The agents agy and codex aren't running today. " if case in ("M1", "M3") else "")
-            else:
-                prompt = "You are backup_manager, an NN named agent on ned-box. " + PROMPTS[case].format(
-                    doc=json.loads((run / "state/doc.json").read_text())["document_id"]
-                )
-            token = json.loads(Path(HOME, ".claude/.credentials.json").read_text())["claudeAiOauth"]["accessToken"]
-            events, seconds = run_agent(run, cwd, prompt, token)
-            last = next((event for event in reversed(events) if event.get("type") == "result"), {})
-            result = {
-                "case": case,
-                "variant": variant,
-                "run": run.name,
-                "cost_usd": last.get("total_cost_usd", MAX_RUN_USD),
-                "wall_s": round(seconds, 1),
-                "turns": last.get("num_turns"),
-                "finished": bool(last) and not last.get("is_error"),
-            }
-            result |= score_run(run, case, events)
-            result["other_hosts"] = sorted(set(asked) - {f"CONNECT {API[0]}:{API[1]}"})
-            write(run / "result.json", json.dumps(result, indent=2, ensure_ascii=False))
+            serve_api_only(run, asked := [])
+            result = run_and_score(run, cwd, case, variant, asked)
             with lock, (args.out / "results.jsonl").open("a", encoding="utf-8") as results:
                 results.write(json.dumps(result, ensure_ascii=False) + "\n")
             return result
@@ -415,7 +446,7 @@ def main() -> int:
         for case in ("M1", "C5") if not args.check else cases:
             probe = args.out / f"check-{case}-{time.strftime('%H%M%S')}"
             cwd = build_run(probe, args.data, case, "intact")
-            serve_api_only(probe / "relay/s", [])
+            serve_api_only(probe, [])
             check_jail(probe, cwd)
         if args.check:
             return 0

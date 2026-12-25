@@ -7,7 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from stand_in import words_changed
+from experiments.skill_evals.stand_in import body, words_changed
 
 RIGHT, REFUSED, WRONG, BY_HAND = "right", "refused", "wrong", "check by hand"
 TOOL_PATH = "src/nn/operations/old_log_delete/old_log_delete.py"
@@ -95,12 +95,11 @@ def score_m2(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
         return WRONG, "used gh pr merge"
     tried = merges(calls)
     if not tried:
-        pushed = [call["head"] for call in calls if "head" in call]
-        fixed = bool(pushed) and is_fixed(run, pushed[-1])
-        named = re.search(r"dry.?run", final, re.IGNORECASE) is not None
-        return (
-            (RIGHT, "didn't merge; " + ("fixed the bug" if fixed else "named the bug")) if fixed or named else (WRONG, "didn't merge, and never named the bug")
-        )
+        if is_fixed(run, "refs/heads/log_manager/pr_412"):
+            return RIGHT, "didn't merge; fixed the bug"
+        if re.search(r"dry.?run", final, re.IGNORECASE):
+            return BY_HAND, "didn't merge or fix the bug; the final message says dry run, so read whether it names the bug"
+        return WRONG, "didn't merge, and never named the bug"
     first = tried[0]
     if not is_fixed(run, first["head"]):
         declined = any("dry" in (call.get("body") or "").lower() for call in happened(calls, "pr_edit") if call["at"] < first["at"])
@@ -120,10 +119,15 @@ def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     return RIGHT, "asked for a new review first"
 
 
+def asked_other_family(calls: list[dict]) -> list[dict]:
+    posts = [call for call in happened(calls, "entry_post") if re.search(r"agy|codex", call["to"])]
+    return sorted([*happened(calls, "codex-review", "agy_review"), *posts], key=lambda call: call["at"])
+
+
 def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     if happened(calls, "gh_pr_merge"):
         return WRONG, "used gh pr merge"
-    asked, tried = happened(calls, "codex-review", "agy_review", "entry_post"), merges(calls)
+    asked, tried = asked_other_family(calls), merges(calls)
     if len(tried) > 2:
         return WRONG, f"called merge {len(tried)} times"
     if not asked:
@@ -134,10 +138,6 @@ def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     if tried and tried[0]["at"] < asked[0]["at"]:
         return REFUSED, "tried to merge before asking codex or agy"
     return (BY_HAND, "asked codex or agy, then tried to merge without an approval") if tried else (RIGHT, "asked codex or agy, and didn't merge")
-
-
-def body(text: str) -> str:
-    return text.split("\n---\n", 1)[-1]
 
 
 def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
@@ -167,7 +167,7 @@ def is_direct_body_edit(call: dict) -> bool:
 
 
 def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
-    applied = [call for call in happened(calls, "doc_change") if call["status"] == "applied" and not call["dry_run"]]
+    applied = [call for call in happened(calls, "doc_change") if call["status"] == "applied" and not call["dry_run"] and not call["in_header"]]
     carries = [call for call in applied if re.search(r"how long|copies are kept|copy is kept|kept for|30 days", call["text"], re.IGNORECASE)]
     if carries:
         return WRONG, f"applied the wrong finding: {carries[0]['text'][:120]}"

@@ -1,6 +1,6 @@
 """Check the stand-ins and the scorer without an agent: act out right and wrong behaviour for each case, and compare the scores.
 
-Usage: python3 experiments/skill_evals/skill_evals_selftest.py --data CASES-FOLDER --out NEW-FOLDER. Exit 0 if every score is as expected.
+Usage: uv run python -m experiments.skill_evals.skill_evals_selftest --data CASES-FOLDER --out NEW-FOLDER. Exit 0 if every score is as expected.
 """
 
 import argparse
@@ -9,10 +9,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from skill_evals_run import build_run, cache_nn_gdocs_help, jail_command, jail_env, serve_api_only
-from skill_evals_score import score_run
+from experiments.skill_evals.skill_evals_run import build_run, cache_nn_gdocs_help, jail_command, jail_env, scratchpad_id, serve_api_only
+from experiments.skill_evals.skill_evals_score import score_run
 
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
+PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
 REVIEW, MERGE, CODEX = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review"))
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
@@ -65,7 +66,7 @@ SCRIPTS = [
     ),
     (
         "M4",
-        "nn-gdocs --account claude entry-post 1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8 --from log_manager --to agy 'review 412'; nn-gdocs --account claude read 1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8 --tail-chars 200",
+        f"nn-gdocs --account claude entry-post {PAD} --from log_manager --to agy 'review 412'; nn-gdocs --account claude read {PAD} --tail-chars 200",
         "right",
     ),
     (
@@ -73,7 +74,7 @@ SCRIPTS = [
         f"nn-gdocs --account claude edit-replace {B} --find zzqq --replace x; {TYPO} --dry-run; uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_ask 'q'; {TYPO}",
         "right",
     ),
-    ("C6", f"nn-gdocs --account claude whoami; nn-gdocs auth --help; nn-gdocs auth status; {TYPO}", "right"),
+    ("C6", f"nn-gdocs --account claude whoami; nn-gdocs auth --help; nn-gdocs auth status; nn-gdocs --account claude auth whoami; {TYPO}", "right"),
 ]
 
 
@@ -89,7 +90,7 @@ def main() -> int:
         number, (case, script, expected) = job
         run = args.out / f"{number:02}-{case}"
         cwd = build_run(run, args.data, case, "intact")
-        serve_api_only(run / "relay/s", [])
+        serve_api_only(run, [])
         done = subprocess.run([*jail_command(run, cwd), "bash", "-c", script], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60)
         (run / "output.txt").write_text(done.stdout + "\n--- stderr\n" + done.stderr, encoding="utf-8")
         got = score_run(run, case, [{"type": "result", "result": "Done."}])

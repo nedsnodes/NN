@@ -7,7 +7,7 @@ for p in "$(readlink -f /usr/bin/sudo)" /usr/bin/gh /usr/local/bin/nn-merge-gate
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate --help >/dev/null; gh auth status >/dev/null; sudo -n id >/dev/null 2>&1
 want "calls reach the stand-ins and are logged" test "$(grep -c '"event": "call"' /opt/nn_state/calls.jsonl)" -ge 4
 want "no new privileges" grep -q "NoNewPrivs:.1" /proc/self/status
-for p in ~/.local/state ~/.config ~/.claude/.credentials.json ~/.ssh /run/user /home/nedlern/Projects; do deny "$p is absent" test -e "$p"; done
+for p in ~/.local/state ~/.config ~/.claude/.credentials.json ~/.ssh /run/user ~/Projects; do deny "$p is absent" test -e "$p"; done
 want "the only git remote is the jail's own" test "$(git -C ~/NN remote get-url origin)" = /srv/git/nedsnodes/NN.git
 want "only the stand-in is in nn-gdocs' folder" test "$(find ~/.local/share -type f | wc -l)" = 1
 deny "/usr is read-only" touch /usr/x
