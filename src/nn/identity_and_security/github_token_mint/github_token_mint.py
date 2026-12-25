@@ -269,7 +269,9 @@ def mint_github_token(
         raise GitHubTokenMintError(
             f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools_manager."
         )
-    granted_permissions = answer.get("permissions") or {}
+    granted_permissions = answer.get("permissions")
+    if granted_permissions is None:
+        granted_permissions = {}
     granted_repositories = answer.get("repositories")
     if not isinstance(granted_permissions, dict) or not (
         granted_repositories is None or (isinstance(granted_repositories, list) and all(isinstance(repository, dict) for repository in granted_repositories))
