@@ -441,6 +441,9 @@ class FakeGoogle:
         self.docs[doc_id] = doc
         return doc
 
+    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second") -> None:
+        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
+
     def answer(self, request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             if self.read_failure_after_write and self.writes_received:
