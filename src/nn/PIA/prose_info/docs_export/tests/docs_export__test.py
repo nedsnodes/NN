@@ -34,7 +34,8 @@ with open(here / "calls.jsonl", "a") as calls:
 command, doc_id, *options = sys.argv[3:]
 doc = json.loads((here / "docs.json").read_text())[doc_id]
 if command in doc.get("fails", []):
-    sys.exit("no access")
+    print("no access", file=sys.stderr)
+    sys.exit(2)
 if "refuses" in doc:
     print(json.dumps({{"output_state": "refused", "mode_reason": "x" * 500, "reasons": doc["refuses"]}}))
     sys.exit(1)
@@ -276,6 +277,10 @@ def test_the_gate_alone_runs_without_a_config_but_not_with_a_bad_one(setup: Setu
     setup.manifest()
     setup.config.unlink()
     assert setup.run("--verify-gate")[0] == 0
+    write(setup.repo / "src/nn/a.md", "[Gone](./gone.md)\n")
+    setup.manifest("src/nn/a.md")
+    code, output = setup.run("--verify-gate")
+    assert code == 1 and all("src/nn/a.md" in reason for reason in output["reasons"])
     assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 2
     assert setup.run("--export")[0] == 2
     write(setup.config, "{")
@@ -643,7 +648,7 @@ def test_a_manifest_that_does_not_match_fails_the_gate(setup: Setup, problem: st
         setup.manifest()
     code, output = setup.run("--verify-gate")
     assert (code, output["output_state"]) == (1, "gate_failed")
-    named = {"lists a missing file": "src/nn/gone.md", "lacks a file": "src/nn/a.md"}.get(problem, "")
+    named = {"lists a missing file": "src/nn/gone.md", "lacks a file": "src/nn/a.md"}.get(problem, MANIFEST)
     assert any(named in error for error in output["gate"]["errors"])
 
 
