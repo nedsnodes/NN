@@ -1179,6 +1179,16 @@ def test_codex_fork_must_be_a_new_thread_from_the_base(program, run_variant, thr
     assert "fork" in argv and "base" in argv
 
 
+def test_each_codex_variant_has_its_own_base_session(program, run_variant):
+    sessions = [("base-a", None), ("fork-a", "base-a"), ("base-b", None), ("fork-b", "base-b")]
+    calls = program("codex", [reply(codex_answer(thread), logs=codex_log(thread, parent)) for thread, parent in sessions])
+    records = run_variant("codex", names=("A", "B"), prefix_text="x", warm_mode="fork")
+    assert [(r.variant, r.status) for r in records] == [("A", "ok"), ("B", "ok")]
+    first_base, first_fork, second_base, second_fork = (call["argv"] for call in calls())
+    assert "fork" not in first_base and "fork" not in second_base
+    assert "base-a" in first_fork and "base-b" in second_fork
+
+
 # agy
 
 
