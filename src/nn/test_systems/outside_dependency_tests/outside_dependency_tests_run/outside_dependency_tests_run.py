@@ -4,8 +4,8 @@ Usage (the timer runs it daily; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no_record]
 
 outside_dependency_tests (*__outside_dependency_test.py, NN Test Systems__hld §5) check that the outside programs and APIs NN relies on
-still behave as NN's code expects. Plain uv run pytest skips them; this job runs the files in OUTSIDE_DEPENDENCY_TEST_FILES
-with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
+still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
+src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
 other failure is a verdict.
 
 Every run appends a results line to ~/.local/state/nn-tests/outside_dependency_tests.jsonl. On fail, no_answer or error it also
@@ -46,15 +46,10 @@ OUTSIDE_DEPENDENCY_TOOL_NAME = "outside_dependency_tests_run"
 OUTSIDE_DEPENDENCY_SUITE = "outside_dependency_tests"
 OUTSIDE_DEPENDENCY_SENDER = "outside-dependency-tests-run"
 OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "fail": 1}
-OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 10 * 60
+OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 20 * 60
 OUTSIDE_DEPENDENCY_NO_ANSWER_EXCEPTION = "OutsideDependencyNoAnswer"
-OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[1]
-OUTSIDE_DEPENDENCY_TEST_FILES = (
-    "claude_cli__outside_dependency_test.py",
-    "github_tokens__outside_dependency_test.py",
-    "google_docs__outside_dependency_test.py",
-    "end_to_end_test_stamps__outside_dependency_test.py",
-)
+OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[3]  # src/nn
+OUTSIDE_DEPENDENCY_TEST_PATTERN = "*__outside_dependency_test.py"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -65,7 +60,9 @@ class OutsideDependencyPaths:
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
 
     def outside_dependency_test_files(self) -> list[Path]:
-        return [self.outside_dependency_folder / name for name in OUTSIDE_DEPENDENCY_TEST_FILES]
+        """Every check file in the folder and below it, in a stable order. Installed packages in a .venv aren't NN's."""
+        found = self.outside_dependency_folder.rglob(OUTSIDE_DEPENDENCY_TEST_PATTERN)
+        return sorted(path for path in found if ".venv" not in path.relative_to(self.outside_dependency_folder).parts)
 
 
 class OutsideDependencyRunError(Exception):
@@ -100,9 +97,8 @@ def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
 
 def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, python: str) -> dict:
     files = paths.outside_dependency_test_files()
-    missing = [str(path) for path in files if not path.is_file()]
-    if missing:
-        raise OutsideDependencyRunError(f"outside_dependency_test files missing: {missing}")
+    if not files:
+        raise OutsideDependencyRunError(f"no {OUTSIDE_DEPENDENCY_TEST_PATTERN} file in {paths.outside_dependency_folder} or below it")
     with tempfile.TemporaryDirectory(prefix="nn-outside-dependency-tests-") as folder:
         junit = Path(folder) / "junit.xml"
         try:
@@ -185,7 +181,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
     if args.dry_run:
         output["output_state"] = "planned"
         output["planned_actions"] = [
-            f"run {', '.join(OUTSIDE_DEPENDENCY_TEST_FILES)}, which write to their test doc and sentinel file",
+            f"run {', '.join(path.name for path in paths.outside_dependency_test_files())}, some of which write to their test doc and sentinel file",
             f"append a results line to {results_file} and rewrite {recorded_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
