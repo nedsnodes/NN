@@ -95,7 +95,12 @@ class NedBox:
                 f"import sys\nfrom {package} import mac_agent_wake, {command.name}\nmac_agent_wake.SSH_TIMEOUT_SECONDS = {time_limit}\nsys.exit({command.name}.main())",
             ]
         return subprocess.run(
-            [sys.executable, *start, *arguments], check=False, capture_output=True, timeout=60, env=self.environment(**environment), input=b""
+            [sys.executable, *start, *arguments],
+            check=False,
+            capture_output=True,
+            timeout=60,
+            env=self.environment(**environment),
+            input=b"input that is not for ssh\n",
         )
 
     def run(self, command: Command, *arguments: str | bytes, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
