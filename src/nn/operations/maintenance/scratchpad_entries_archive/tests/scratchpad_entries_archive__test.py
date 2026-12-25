@@ -18,7 +18,7 @@ ONE = "[2026-12-09 09:00 PST — nn-leader → alpha, beta]"
 TWO = "[2026-12-10 09:00 PST — nn-leader → beta]"
 THREE = "[2026-12-11 09:00 PST — nn-leader → alpha]"
 SCRATCHPAD = f"Intro\n{ONE} one\n{TWO} two\n{THREE} three\n"
-CONFIG = {"folder_id": "folder-1", "scratchpad_id": "pad-1", "agents": {"alpha": {}, "beta": {}}}
+CONFIG = {"folder_id": "folder-1", "scratchpad_id": "pad-1", "scratchpad_archive_folder_id": "archive-1", "agents": {"alpha": {}, "beta": {}}}
 
 
 def _handoff(cursor: str | None) -> str:
@@ -77,12 +77,12 @@ def _holds(world: FakeNnGdocs) -> list[str]:
     return [call[i + 1] for i, word in enumerate(call) if word == "--hold-header"]
 
 
-def test_passes_the_scratchpad_folder_and_prefix_and_previews_by_default(paths, capsys):
+def test_passes_the_scratchpad_archive_folder_and_prefix_and_previews_by_default(paths, capsys):
     world = FakeNnGdocs()
     code, out, _ = _main(paths, world, capsys)
-    expected = ["archive-entries", "pad-1", "--folder", "folder-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
+    expected = ["archive-entries", "pad-1", "--folder", "archive-1", "--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", "24.0"]
     assert code == 0 and out["dry_run"] is True and out["held"] == {}
-    assert world.call("archive-entries") == expected
+    assert world.call("archive-entries") == expected and world.call("list-folder") == ["list-folder", "folder-1"]
     code, out, _ = _main(paths, world, capsys, "--apply")
     assert code == 0 and out["dry_run"] is False and world.calls[-1] == [*expected, "--apply"]
 
@@ -166,7 +166,7 @@ def test_a_missing_handoff_doc_moves_nothing(paths, capsys):
     assert world.call("archive-entries") is None
 
 
-@pytest.mark.parametrize("text", ["not json", "[]", json.dumps({**CONFIG, "agents": {}}), json.dumps({"folder_id": "f"})])
+@pytest.mark.parametrize("text", ["not json", "[]", json.dumps({**CONFIG, "agents": {}}), json.dumps({**CONFIG, "scratchpad_archive_folder_id": ""})])
 def test_an_unusable_config_exits_2(paths, capsys, text):
     paths.config.write_text(text, encoding="utf-8")
     world = FakeNnGdocs()
