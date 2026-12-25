@@ -252,9 +252,8 @@ def test_an_entry_goes_at_the_end_while_others_append(google, run_command, other
 
     google.before_write = another_agent_appends
     result = run_command("entry-post", google.doc_id, *COMMANDS["entry-post"])
-    assert result.state in ("ok", "conflict") and "Start. Other1." in doc.view(), result
-    assert doc.view().count("NEW") == (1 if result.state == "ok" else 0)
-    assert result.state == "conflict" or doc.view().endswith("NEW\n")
+    assert result.state == "ok" and "Start. Other1." in doc.view(), result
+    assert doc.view().count("NEW") == 1 and doc.view().endswith("NEW\n")
 
 
 def test_an_append_adds_no_line_break_of_its_own(google, run_command) -> None:
@@ -384,6 +383,14 @@ def test_a_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_tool
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": "beta", "text": "NEW"})
     assert out["output_state"] == state and ("NEW" in doc.view()) == (state == "applied"), out
     assert doc.view().count("More. ") == others
+
+
+def test_each_doc_in_the_result_is_named_by_its_bare_id(google, run_mcp_tool) -> None:
+    google.add(google.text(HEADER + "A beta.\n"))
+    ids = [google.doc_id, "MissingDoc_abcdefghijklmnopqrstuvwxyz"]
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    out = run_mcp_tool("gdocs_change_list_apply", changes=[change | {"doc": f"https://docs.google.com/document/d/{doc_id}/edit"} for doc_id in ids])
+    assert {d["document_id"]: d["output_state"] for d in out["docs"]} == dict(zip(ids, ("applied", "not_found"), strict=True)), out
 
 
 def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None:

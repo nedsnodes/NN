@@ -42,6 +42,10 @@ HEADERS = {
     "suggest_tag_above_the_edit_tag": ([("text", "Parent: x · #suggest\nStatus: #raw · #edit\n")], True),
     "above_a_horizontal_line": ([("text", "Notes · #suggest\n"), ("line", "")], True),
     "with_a_horizontal_line_below": ([("text", SUGGEST_HEADER), ("line", "")], True),
+    "more_than_five_header_lines": ([("text", "Title\nParent: x · #raw\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n")], True),
+    "below_a_first_line_without_a_tag": ([("text", "Parent: x\nStatus: #suggest\n")], True),
+    "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
+    "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "edit_tag": ([("text", EDIT_HEADER)], False),
     "no_header": ([("text", "Just text.\n")], False),
     "only_in_the_text": ([("text", EDIT_HEADER + "\nDocs with #suggest are different.\n")], False),
@@ -172,6 +176,32 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
     assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
     assert doc.view(accepted=False) == (HEADER + BODY).replace(find, new) and not doc.suggestions
+
+
+def test_a_header_change_below_the_docs_fifth_line_is_direct(google, run_command) -> None:
+    header = "Title\nParent: x · #tag\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n"
+    doc = google.add(google.text(header), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
+    assert doc.view(accepted=False) == header.replace("#raw", "#live") + BODY and not doc.suggestions
+
+
+@pytest.mark.parametrize(
+    ("header", "sentence"),
+    [
+        ("Parent: x\nOwner: this is a sentence of mine\nStatus: #suggest\n", "a sentence of mine"),
+        ("Owner: this is a sentence of mine\nOrdinary text.\nParent: y · #suggest\n", "a sentence of mine"),
+        ("Parent: x\nStatus: #suggest\n", "x"),
+    ],
+    ids=["between_header_lines", "above_the_header", "the_first_line"],
+)
+@pytest.mark.parametrize("change", ["sentence", "tag"])
+def test_a_header_line_without_a_tag_and_the_suggest_tag_are_never_edited_directly(google, run_command, header, sentence, change) -> None:
+    doc = google.add(google.text(header), google.text("Some beta.\n"))
+    find, new = (sentence, "NEW") if change == "sentence" else ("#suggest", "#edit")
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, header + "Some beta.\n")
 
 
 @pytest.mark.parametrize(
