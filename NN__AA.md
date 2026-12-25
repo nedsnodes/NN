@@ -17,29 +17,29 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 **First and Second Level Systems and Their Agents**
 
-- PIA\_prose\_information\_architecture\_\_AA (Drive only) · pia\_manager
+- [PIA\_prose\_information\_architecture\_\_AA](src/nn/PIA/PIA_prose_information_architecture__AA.md) · pia\_manager
   - [documentation\_\_AA](src/nn/PIA/prose_info/documentation__AA.md) · prose\_info\_manager
   - [prose\_review\_\_AA](src/nn/PIA/prose_review/prose_review__AA.md) · prose\_review\_manager
   - [glossaries\_\_AA](src/nn/PIA/glossaries/glossaries__AA.md) · glossaries\_manager
   - [directory\_structure\_\_AA](src/nn/PIA/directory_structure/directory_structure__AA.md) · directory\_structure\_manager
-- agent\_systems\_\_AA (Drive only) · agent\_systems\_manager
+- [agent\_systems\_\_AA](src/nn/agent_systems/agent_systems__AA.md) · agent\_systems\_manager
   - [coordination\_\_AA](src/nn/agent_systems/coordination/coordination__AA.md) · coordination\_manager
   - [agent\_instructions\_\_AA](src/nn/agent_systems/agent_instructions/agent_instructions__AA.md) · agent\_instructions\_manager
-- code\_to\_design\_\_AA (Drive only) · code\_to\_design\_manager
-- design\_to\_main\_\_AA (Drive only) · design\_to\_main\_manager
+- [code\_to\_design\_\_AA](src/nn/code_to_design/code_to_design__AA.md) · code\_to\_design\_manager
+- [design\_to\_main\_\_AA](src/nn/design_to_main/design_to_main__AA.md) · design\_to\_main\_manager
   - [code\_review\_\_AA](src/nn/design_to_main/code_review/code_review__AA.md) · code\_review\_manager
   - [git\_and\_github\_\_AA](src/nn/design_to_main/git_and_github/git_and_github__AA.md) · git\_and\_github\_manager
 - [test\_systems\_\_AA](src/nn/test_systems/test_systems__AA.md) · test\_systems\_manager
 - [benchmark\_systems\_\_AA](src/nn/benchmark_systems/benchmark_systems__AA.md) · benchmark\_systems\_manager
-- tools\_\_AA (Drive only) · tools\_manager
-  - meta\_tools\_\_AA (Drive only) · meta\_tools\_manager
-- operations\_\_AA (Drive only) · operations\_manager
+- [tools\_\_AA](src/nn/tools/tools__AA.md) · tools\_manager
+  - [meta\_tools\_\_AA](src/nn/tools/meta_tools/meta_tools__AA.md) · meta\_tools\_manager
+- [operations\_\_AA](src/nn/operations/operations__AA.md) · operations\_manager
   - [setup\_\_AA](src/nn/operations/setup/setup__AA.md) · setup\_manager
   - [maintenance\_\_AA](src/nn/operations/maintenance/maintenance__AA.md) · maintenance\_manager
   - [efficiency\_\_AA](src/nn/operations/efficiency/efficiency__AA.md) · efficiency\_manager
-- identity\_and\_security\_\_AA (Drive only) · identity\_and\_security\_manager
-- user\_experience\_\_AA (Drive only) · user\_experience\_manager
-- marketing\_\_AA (Drive only) · marketing\_manager
+- [identity\_and\_security\_\_AA](src/nn/identity_and_security/identity_and_security__AA.md) · identity\_and\_security\_manager
+- [user\_experience\_\_AA](src/nn/user_experience/user_experience__AA.md) · user\_experience\_manager
+- [marketing\_\_AA](src/nn/marketing/marketing__AA.md) · marketing\_manager
 
 **Foundational Documents**
 

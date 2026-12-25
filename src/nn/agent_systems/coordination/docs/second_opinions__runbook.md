@@ -1,0 +1,36 @@
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:49Z
+
+Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
+
+# NN Second Opinions
+
+How a named agent asks another model for advice on a plan, a design or a doc before acting. A second opinion is read-only: the advisor reads and answers, and the asking agent decides and does the work.
+
+## 1. When to Ask
+
+- Before a large or hard-to-undo change: a doc restructure, a new system, a migration plan.
+- When the user asks for a specific model's view, such as "use Fable" or "run it by neon".
+- Ask a model from another family when you want a view that isn't anchored on your own. Models from different companies often see different problems; models\_\_AA (Drive only), section 1, says what we have measured.
+
+## 2. Prepare the Folder
+
+1. Make an empty folder in your scratchpad, for example $D.
+2. Put everything the advisor needs into it as files: your plan as plan.md, and each Google Doc it should read as JSON from nn-gdocs --account ACCOUNT read DOC\_ID \> NAME.json.
+3. Write brief.md. It states the goal, what is already decided, the questions you want answered, and a word limit. It also says "read and advise only".
+
+The advisor sees only this folder, so leave nothing out.
+
+## 3. The Commands
+
+- To choose a model, and for the command to run it and to follow up, see models\_\_AA (Drive only). Its folder D is the folder you made in section 2.
+- Claude, from code: uv run python -m nn.agent\_systems.mini\_agents.mini\_agent\_start SETUP --cwd "$D" --brief-file "$D/brief.md" --answer-file ANSWER.json, run from your worktree, starts a read-only, isolated claude (mini\_agents\_\_HLD). Without --cwd it can't read the folder. The call-agent skill says what goes in SETUP, whose tools must include Read, and how the brief must ask for its answer.
+- For a review of a pull request, follow the merge skill instead.
+
+Run them in the background, and work on something else until each one finishes.
+
+## 4. Using the Answers
+
+- Read each answer in full. Where the advisors agree, act. Where they disagree, decide, and say why.
+- Weigh each finding by how likely it is to happen and what it would cost. Codex in particular raises unlikely or nearly impossible edge cases that would bloat the code; decline those in one line. The user, 2026-12-11: "Codex is paranoid, it finds unlikely or nearly impossible edge cases with no real value that massively bloat code".
+- A user ruling beats any advisor. Record where you followed one and where you didn't.
+- Tell the user, in a few lines, what each advisor changed in your plan.

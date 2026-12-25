@@ -1,8 +1,8 @@
 # naming\_\_AA
 
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) *· Exports To: src/nn/PIA/naming/naming\_\_AA.md* · Owner: pia\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) *· Exports To: src/nn/PIA/naming/naming\_\_AA.md* · Owner: pia\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
 
-**Related:** [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · public\_name\_vetting\_\_HLD (Drive only)
+**Related:** [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
 ---
 
