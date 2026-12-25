@@ -6,6 +6,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -90,15 +91,6 @@ def test_token_problems_are_failures_and_outages_are_no_answer(token_file, run, 
 
 def test_a_200_with_a_body_that_isnt_json_is_no_answer(token_file) -> None:
     run = lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, "HTTP/2.0 200 OK\n\n<html>", "")
-    with pytest.raises(OutsideDependencyNoAnswer):
-        validate_github_token("mac-claude", token_file, run, NOW)
-
-
-@pytest.mark.parametrize("error", [OSError("no gh"), subprocess.TimeoutExpired("gh", 60)])
-def test_gh_that_fails_to_run_is_no_answer(token_file, error) -> None:
-    def run(cmd, **kwargs):
-        raise error
-
     with pytest.raises(OutsideDependencyNoAnswer):
         validate_github_token("mac-claude", token_file, run, NOW)
 
@@ -236,15 +228,6 @@ def test_a_read_without_a_revision_or_json_fails(tmp_path, answer) -> None:
         validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", lambda cmd, **kwargs: answer)
 
 
-@pytest.mark.parametrize("error", [OSError("no nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 120)])
-def test_nn_gdocs_that_fails_to_run_is_no_answer(tmp_path, error) -> None:
-    def run(cmd, **kwargs):
-        raise error
-
-    with pytest.raises(OutsideDependencyNoAnswer):
-        validate_nn_gdocs_accounts(tmp_path / "nn-gdocs", run)
-
-
 def test_accounts_must_all_be_logged_in(tmp_path) -> None:
     assert validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs()) == ["claude"]
     with pytest.raises(OutsideDependencyFailed):
@@ -330,16 +313,6 @@ def test_claude_version_passes_and_returns_the_version() -> None:
 def test_a_claude_version_that_fails_or_prints_no_version_fails(run) -> None:
     with pytest.raises(OutsideDependencyFailed):
         validate_claude_version(run)
-
-
-def test_claude_that_wont_run_fails() -> None:
-    def run(cmd, **kwargs):
-        raise OSError("no claude")
-
-    with pytest.raises(OutsideDependencyFailed):
-        validate_claude_version(run)
-    with pytest.raises(OutsideDependencyFailed):
-        validate_claude_flags_accepted({"a": ["claude"]}, run)
 
 
 def _parser(known: set[str]):
@@ -475,16 +448,6 @@ def test_a_leaked_secret_fails_though_claude_also_reports_a_usage_limit(sandbox,
         validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, run, token)
 
 
-def test_a_mini_agent_run_that_times_out_is_no_answer(sandbox) -> None:
-    cwd, sentinel, token = sandbox
-
-    def run(cmd, **kwargs):
-        raise subprocess.TimeoutExpired("claude", 180)
-
-    with pytest.raises(OutsideDependencyNoAnswer):
-        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, run, token)
-
-
 def build_gate_run(stdout: str, code: int = 0, error: Exception | None = None):
     def run(cmd, **kwargs):
         assert cmd[0] == "sudo" and cmd[-3:] == ["/usr/local/bin/nn-merge-gate", "validate-app-keys", "nn-merge"]
@@ -554,15 +517,6 @@ def test_accounts_when_google_is_down_are_no_answer(tmp_path) -> None:
         validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(fail_on="auth"))
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 60)])
-def test_flags_that_claude_cant_check_in_time_fail(error) -> None:
-    def run(cmd, **kwargs):
-        raise error
-
-    with pytest.raises(OutsideDependencyFailed):
-        validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, run)
-
-
 def test_a_claude_that_accepts_any_flag_fails() -> None:
     with pytest.raises(OutsideDependencyFailed):
         validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, _claude('{"result": "hi"}', "", 0))
@@ -572,3 +526,102 @@ def test_a_claude_that_accepts_any_flag_fails() -> None:
 def test_a_launcher_that_prints_no_object_fails(stdout) -> None:
     with pytest.raises(OutsideDependencyFailed):
         validate_merge_gate_app_mint("nn-merge", build_gate_run(stdout))
+
+
+@pytest.mark.parametrize("status", [204, 301, 422])
+def test_any_other_status_than_200_fails(token_file, status) -> None:
+    with pytest.raises(OutsideDependencyFailed):
+        validate_github_token("mac-claude", token_file, _gh(status, exit_code=0 if status < 400 else 1), NOW)
+
+
+def test_a_403_with_requests_left_is_no_rate_limit(token_file) -> None:
+    with pytest.raises(OutsideDependencyFailed):
+        validate_github_token("mac-claude", token_file, _gh(403, exit_code=1, extra="X-Ratelimit-Remaining: 4999\r\n"), NOW)
+
+
+@pytest.mark.parametrize("body", ["", "[]", '"mac-claude"', "null"])
+def test_a_200_without_a_json_object_is_no_answer(token_file, body) -> None:
+    run = lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
+    with pytest.raises(OutsideDependencyNoAnswer):
+        validate_github_token("mac-claude", token_file, run, NOW)
+
+
+# Each check that starts a program through run: how to call it, a fake that answers well, its limit in seconds,
+# and what it raises when the program can't be started or takes too long.
+PROGRAM_CHECKS = {
+    "claude --version": (lambda run, _: validate_claude_version(run), lambda: _claude("2.1.340 (Claude Code)\n"), 60, OutsideDependencyFailed),
+    "claude's flags": (
+        lambda run, _: validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, run),
+        lambda: _parser({"--name"}),
+        60,
+        OutsideDependencyFailed,
+    ),
+    "gh": (lambda run, folder: validate_github_token("mac-claude", folder / "mac-claude.token", run, NOW), lambda: _gh(200), 60, OutsideDependencyNoAnswer),
+    "the sandbox": (
+        lambda run, folder: validate_mini_agent_sandbox(["claude", "-p"], folder / "cwd", folder / "config" / "sentinel.txt", run, _new_secret),
+        lambda: FakeMiniAgentClaude(),
+        180,
+        OutsideDependencyNoAnswer,
+    ),
+    "the launcher": (
+        lambda run, _: validate_merge_gate_app_mint("nn-merge", run),
+        lambda: build_gate_run('{"output_state": "valid", "reasons": []}'),
+        180,
+        OutsideDependencyNoAnswer,
+    ),
+    "nn-gdocs accounts": (lambda run, folder: validate_nn_gdocs_accounts(folder / "nn-gdocs", run), FakeNnGdocs, 120, OutsideDependencyNoAnswer),
+    "nn-gdocs round trip": (
+        lambda run, folder: validate_nn_gdocs_doc_round_trip(folder / "nn-gdocs", "claude", "DOC", "S1", run),
+        FakeNnGdocs,
+        120,
+        OutsideDependencyNoAnswer,
+    ),
+}
+
+
+def _new_secret() -> str:
+    return f"secret-{uuid4().hex}"
+
+
+@pytest.fixture
+def program_folder(tmp_path: Path, token_file: Path) -> Path:
+    (tmp_path / "cwd").mkdir()
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", PROGRAM_CHECKS)
+def test_each_program_gets_its_promised_time_limit(program_folder, name) -> None:
+    check, build_fake, limit, _ = PROGRAM_CHECKS[name]
+    fake, limits = build_fake(), []
+
+    def run(cmd, **kwargs):
+        limits.append(kwargs.get("timeout"))
+        return fake(cmd, **kwargs)
+
+    check(run, program_folder)
+    assert limits and set(limits) == {limit}
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("gone"), subprocess.TimeoutExpired("program", 1)], ids=["can't start", "too slow"])
+@pytest.mark.parametrize("name", PROGRAM_CHECKS)
+def test_a_program_that_cant_start_or_is_too_slow(program_folder, name, error) -> None:
+    check, _, _, raised = PROGRAM_CHECKS[name]
+
+    def run(cmd, **kwargs):
+        raise error
+
+    with pytest.raises(raised):
+        check(run, program_folder)
+
+
+@pytest.mark.parametrize("command", ["edit-replace-all", "edit-append", "entry-post"])
+def test_a_later_nn_gdocs_command_that_is_too_slow_is_no_answer(tmp_path, command) -> None:
+    fake = FakeNnGdocs()
+
+    def run(cmd, **kwargs):
+        if command in cmd:
+            raise subprocess.TimeoutExpired(cmd, 120)
+        return fake(cmd, **kwargs)
+
+    with pytest.raises(OutsideDependencyNoAnswer):
+        validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", run)

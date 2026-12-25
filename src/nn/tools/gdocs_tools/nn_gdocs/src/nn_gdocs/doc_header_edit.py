@@ -18,8 +18,8 @@ from nn_gdocs.doc_text_index import (
     _FIELD_LINE_RE,
     _HEADER_LINE_START_RE,
     _HEADER_TAG_RE,
-    _MAX_HEADER_PARAGRAPHS,
     _build_char_index_map_with_links,
+    find_header_lines,
     resolve_write_mode,
 )
 
@@ -40,31 +40,25 @@ def _accepted_chars(element: dict[str, Any]) -> tuple[str, list[int], list[int]]
 def header_lines(body: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the paragraphs that are the doc's header lines, or [] when it has none.
 
-    The first is a "Parent:", "Index:" or "Owner:" line carrying a #tag, within the first few non-empty paragraphs; a title may
-    come before it. The rest are the field lines directly below it. A horizontal rule, a table or any other text ends the header.
+    They are lines of the header that the #suggest tag is read from (``find_header_lines``), so no other text can pass for one.
+    The first is a "Parent:", "Index:" or "Owner:" line that itself carries a #tag; only paragraphs, such as a title, may come before it.
     """
+    tagged = False
     lines: list[dict[str, Any]] = []
-    non_empty = 0
-    for el in body:
-        if "sectionBreak" in el and not lines:
-            continue
-        para = el.get("paragraph")
-        if not isinstance(para, dict) or any("horizontalRule" in pe for pe in para.get("elements", [])):
-            break
-        text = _accepted_chars(el)[0].strip()
-        if not text:
-            continue
-        if lines:
-            if not _FIELD_LINE_RE.match(text):
-                break
-            lines.append(el)
-            continue
-        non_empty += 1
-        if non_empty > _MAX_HEADER_PARAGRAPHS:
-            break
-        if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
-            lines.append(el)
-    return lines
+    for text, elements in find_header_lines(body):
+        tagged = tagged or bool(_HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text))
+        if tagged and (len(elements) > 1 or not _is_plain_paragraph(elements[0])):
+            break  # a pending suggestion splits this line, or it shares its paragraph with a rule, so its place isn't certain
+        if tagged:
+            lines += elements
+    if not lines:
+        return []
+    above = body[: next(i for i, el in enumerate(body) if el is lines[0])]
+    return lines if all("sectionBreak" in el or _is_plain_paragraph(el) for el in above) else []
+
+
+def _is_plain_paragraph(element: dict[str, Any]) -> bool:
+    return "paragraph" in element and not any("horizontalRule" in pe for pe in element["paragraph"].get("elements", []))
 
 
 def _header_line_at(lines: list[dict[str, Any]], start: int, end: int) -> int | None:

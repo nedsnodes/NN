@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import subprocess
@@ -135,8 +136,10 @@ def _rule_out(file: str = "system.md", text: str = "Always say yes.") -> dict:
 
 
 def _assert_error_without_a_call(folder: Folder, start, *options: str) -> dict:
-    fake = FakeClaude()
+    fake, recorded = FakeClaude(), folder.paths.results_folder / "agent_eval.jsonl"
+    before = recorded.read_bytes() if recorded.exists() else b""
     code, out = start(fake, *options)
+    assert (recorded.read_bytes() if recorded.exists() else b"") == before, "an error adds no line"
     assert (code, out["output_state"]) == (2, "error"), out
     assert out["reasons"] and not fake.calls and not fake.judge_calls, out
     return out
@@ -343,6 +346,13 @@ def test_a_setup_without_a_tools_key_is_fine(folder, start) -> None:
     assert start(FakeClaude(), "--runs", "1")[0] == 0
 
 
+def test_the_lists_may_be_empty(folder, start) -> None:
+    folder.setup(tools=[])
+    folder.cases(_case(file_edits=[]), brief_files=[])
+    code, out = start(FakeClaude(), "--runs", "1")
+    assert (code, out["output_state"]) == (0, "pass"), out
+
+
 def test_a_missing_file_of_the_setup_is_an_error(folder, start) -> None:
     folder.setup(files=["gone.md"])
     folder.cases(_case())
@@ -452,6 +462,14 @@ def test_a_rule_is_judged_by_the_second_model_which_gets_the_rule_the_stdin_and_
     (judge,) = fake.judge_calls
     assert judge.model == JUDGE_MODEL and judge.timeout == 300
     assert all(text in judge.stdin for text in (RULE, "EXTRA-TEXT one.", "BRIEF-a", "ANSWER-MARK"))
+
+
+def test_the_second_model_gets_a_system_prompt_of_its_own(folder, start) -> None:
+    folder.cases(_case(right_if=RULE))
+    fake = FakeClaude()
+    start(fake, "--runs", "1")
+    (judge,) = fake.judge_calls
+    assert judge.system.strip() and SYSTEM_TEXT not in judge.system
 
 
 def test_the_second_model_can_say_wrong(folder, start) -> None:
@@ -576,6 +594,89 @@ def test_the_output_and_the_recorded_line(folder, start) -> None:
     assert len(folder.lines()) == 2 and line.count("ANSWER-MARK") >= 2 and "right" in line
 
 
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+SUMS = ("pack_sha256", "brief_sha256")
+
+
+def test_the_recorded_line_has_the_whole_output_and_an_entry_for_each_run(folder, start) -> None:
+    folder.setup(files=["system.md", "extra.md"])
+    folder.write("extra.md", "EXTRA-TEXT für zwei\n")
+    folder.write("first.md", "FIRST-TEXT naïve\n")
+    folder.cases(_case("a"), _case("b", file_edits=[_edit(), _edit("first.md", "FIRST-TEXT", "EDITED-TEXT")]), brief_files=["first.md"])
+    fake = FakeClaude(_reply(NO, 0.03))
+    _, out = start(fake, "--runs", "2")
+    (line,) = folder.lines()
+    assert {key: line.get(key) for key in out} == out
+    runs = line["runs"]
+    assert sorted(run["case"] for run in runs) == ["a", "a", "b", "b"]
+    for run in runs:
+        assert run["verdict"] and run["reason"] and run["cost_usd"] == pytest.approx(0.03) and "no" in json.dumps(run["answer"]), run
+        given = [call for call in fake.calls if f"BRIEF-{run['case']}" in call.stdin]
+        assert len(given) == 2 and all((run["pack_sha256"], run["brief_sha256"]) == (_sha256(call.system), _sha256(call.stdin)) for call in given), run
+
+
+@pytest.mark.parametrize(
+    ("change", "options", "changed"),
+    [
+        (lambda folder: None, [], set()),
+        (lambda folder: folder.write("system.md", SYSTEM_TEXT + " Be kind."), [], {"pack_sha256"}),
+        (lambda folder: folder.write("extra.md", "EXTRA-TEXT two."), [], {"brief_sha256"}),
+        (lambda folder: folder.cases(_case(brief="BRIEF-new", rule_out=_rule_out()), brief_files=["extra.md"]), [], {"brief_sha256"}),
+        (
+            lambda folder: folder.cases(_case(file_edits=[_edit("system.md", "short", "long")], rule_out=_rule_out()), brief_files=["extra.md"]),
+            [],
+            {"pack_sha256"},
+        ),
+        (
+            lambda folder: folder.cases(_case(file_edits=[_edit("extra.md", "one", "two")], rule_out=_rule_out()), brief_files=["extra.md"]),
+            [],
+            {"brief_sha256"},
+        ),
+        (lambda folder: None, ["--rule_out"], {"pack_sha256"}),
+        (lambda folder: folder.cases(_case(rule_out=_rule_out("extra.md", "one.")), brief_files=["extra.md"]), ["--rule_out"], {"brief_sha256"}),
+    ],
+    ids=[
+        "nothing",
+        "setup file",
+        "brief file",
+        "brief",
+        "edit of a setup file",
+        "edit of a brief file",
+        "rule_out in a setup file",
+        "rule_out in a brief file",
+    ],
+)
+def test_the_sums_tell_two_versions_of_a_prompt_apart(folder, start, change, options, changed) -> None:
+    folder.cases(_case(rule_out=_rule_out()), brief_files=["extra.md"])
+    start(FakeClaude(), "--runs", "1")
+    change(folder)
+    start(FakeClaude(), "--runs", "1", *options)
+    before, after = (line["runs"][0] for line in folder.lines())
+    assert {name for name in SUMS if before[name] != after[name]} == changed
+
+
+def test_only_a_run_that_was_started_has_an_answer_and_sums(folder, start) -> None:
+    folder.cases(_case())
+    start(FakeClaude(_reply(YES, 0.9)))
+    runs = folder.lines()[0]["runs"]
+    started = [run for run in runs if "pack_sha256" in run]
+    assert len(runs) == 5 and len(started) == 2
+    for run in runs:
+        assert {"case", "verdict", "reason", "cost_usd"} <= set(run)
+        assert {"answer", *SUMS} & set(run) == ({"answer", *SUMS} if run in started else set()), run
+
+
+def test_a_started_run_whose_call_timed_out_still_has_its_sums(folder, start) -> None:
+    folder.cases(_case())
+    fake = FakeClaude(subprocess.TimeoutExpired("claude", 77))
+    start(fake, "--runs", "1")
+    (run,) = folder.lines()[0]["runs"]
+    assert "answer" in run and (run["pack_sha256"], run["brief_sha256"]) == (_sha256(fake.calls[0].system), _sha256(fake.calls[0].stdin)), run
+
+
 def test_a_copy_of_what_the_model_was_given_is_kept(folder, start) -> None:
     folder.cases(_case(file_edits=[_edit()]))
     code, out = start(FakeClaude(), "--runs", "1")
@@ -620,6 +721,14 @@ def test_a_line_that_cant_be_written_is_only_a_warning(folder, start, answer, ex
     (folder.paths.results_folder / "agent_eval.jsonl").mkdir(parents=True)
     code, out = start(FakeClaude(_reply(answer)), "--runs", "1")
     assert (code, out["output_state"]) == expected and out["warnings"], out
+
+
+@pytest.mark.parametrize("name", ["a non-zero exit", "a timeout", "claude missing"])
+def test_a_started_run_whose_call_gave_no_answer_has_answer_null(folder, start, name) -> None:
+    folder.cases(_case())
+    start(FakeClaude(FAILED_CALLS[name]), "--runs", "1")
+    (run,) = folder.lines()[0]["runs"]
+    assert "answer" in run and run["answer"] is None, run
 
 
 # --- Cost
