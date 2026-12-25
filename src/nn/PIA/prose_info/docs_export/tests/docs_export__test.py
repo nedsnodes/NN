@@ -585,7 +585,9 @@ def test_gate_checks_exports_anywhere_in_the_tree_and_skips_other_markdown(tmp_p
 
 FAKE_NN_GDOCS = """#!{python}
 import json, sys
-command = sys.argv[3]  # after -a NAME
+command, doc_id = sys.argv[3:5]  # after -a NAME
+if command == "read" and "CLOSED" in doc_id:
+    sys.exit("no access")
 print(json.dumps({{
     "export": {{"export_mode": "docs_suggestions_applied", "markdown": "# Fresh\\n", "applied_suggestion_ids": []}},
     "read": {{"title": "A", "text": "# Fresh\\n", "suggestions": [], "links": []}},
@@ -677,13 +679,36 @@ def test_config_that_is_not_utf8_is_an_error_and_nothing_is_written(tmp_path: Pa
     assert list(repo.iterdir()) == []
 
 
-def test_manifest_that_is_not_utf8_fails_the_gate(tmp_path: Path) -> None:
+@pytest.mark.parametrize("problem", ["not UTF-8", "a folder"])
+def test_manifest_that_cannot_be_read_fails_the_gate_and_stops_an_export(tmp_path: Path, problem: str) -> None:
     repo = tmp_path / "repo"
     (repo / "src/nn").mkdir(parents=True)
     (repo / "src/nn/a.md").write_text("# A\n", encoding="utf-8")
-    write_manifest(repo, "")
-    (repo / MANIFEST_REL_PATH).write_bytes(b'{"files": {"caf\xe9.md": {}}}')
+    if problem == "not UTF-8":
+        write_manifest(repo, "")
+        (repo / MANIFEST_REL_PATH).write_bytes(b'{"files": {"caf\xe9.md": {}}}')
+    else:
+        (repo / MANIFEST_REL_PATH).mkdir(parents=True)
     done = run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--verify-gate")
     has_traceback = "Traceback" in done.stderr
     assert (done.returncode, has_traceback) == (1, False)
     assert json.loads(done.stdout)["output_state"] == "gate_failed"
+    assert_error_without_traceback(run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--export"))
+    assert (repo / "src/nn/a.md").read_text(encoding="utf-8") == "# A\n"
+
+
+@pytest.mark.parametrize("later_failure", ["the check against Drive", "a file the gate can't read"])
+def test_an_error_after_everything_was_written_still_reports_the_export(tmp_path: Path, later_failure: str) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src/nn").mkdir(parents=True)
+    doc_id = "DOC_A_1234567890123"
+    if later_failure == "the check against Drive":
+        doc_id = "DOC_CLOSED_1234567890"
+    else:
+        (repo / "src/nn/other.md").write_bytes(b"# Caf\xe9\n")
+    done = run_command(tmp_path, repo, {doc_id: "src/nn/a.md"}, "--export")
+    assert_error_without_traceback(done)
+    assert (repo / "src/nn/a.md").read_text(encoding="utf-8") == "# Fresh\n"
+    export = json.loads(done.stdout)["export"]
+    assert export["exported_count"] == 1
+    assert export["manifest_diff"]["added_files"] == ["src/nn/a.md"]
