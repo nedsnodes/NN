@@ -10,8 +10,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
-  - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags, except those
-    nn-gdocs reads only with hyphens.
+  - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags.
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
 
 Each difference has a kind:
@@ -55,8 +54,6 @@ PARALLEL_READS = 2
 QUOTA_WAITS_S = (20, 40)
 HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
 LEADER = "nn-leader"
-# nn-gdocs finds this tag only with its hyphen, so respelling it would stop the date being updated. Empty this once it reads both.
-TAGS_READ_WITH_HYPHENS = ("last-edit",)
 TEST_DOC_PREFIX = "NN Test —"
 COMMON_FOLDERS = ("common", "shared")  # nn-leader owns it (directory_structure__AA); "shared" is its old name, kept until the Drive folder is renamed
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
@@ -302,9 +299,8 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
             "best_guess": "",
             "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map. Never add a prompt, skill or instructions master, which plain_text_masters_export exports",
         }
-    respellable = [f"#{tag}" for tag in header.hyphen_tags if tag not in TAGS_READ_WITH_HYPHENS]
-    if respellable:
-        now = " ".join(respellable)
+    if header.hyphen_tags:
+        now = " ".join(f"#{tag}" for tag in header.hyphen_tags)
         differences["tag_spelling"] = {"kind": "fix", "now": now, "should_be": now.replace("-", "_")}
     if not header.status and doc.subtype != "handoff":  # a handoff's Status is the agent's, on its own line
         differences["status"] = {"kind": "missing", "now": ""}

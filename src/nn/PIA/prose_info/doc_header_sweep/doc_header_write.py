@@ -8,9 +8,9 @@
     too: the doc is listed in waiting and keeps its old record, so the change stays on file.
 
 Drive gives only the last modified time, which a header edit or a comment moves too, so the time can be late by up to the time
-between two runs. That matters when a review or approval was recorded in between: writing its tag moves Drive's time past it, and
+since the doc's last record, normally the last run. That matters when a review or approval was recorded in between: writing its tag moves Drive's time past it, and
 the doc would look changed since. So an edit in such a gap is dated no later than the review or approval, unless Drive already
-showed the review or approval at the last run. An edit the user makes after approving, but before the next run, is therefore
+showed the review or approval at that record. An edit the user makes after approving, but before the next run, is therefore
 dated as if it came before. Running often keeps that gap short.
 
 The state file keeps, per doc, Drive's modified time, a hash of the accepted text below the header, and the Owner. So a run reads
@@ -63,6 +63,7 @@ _LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<value>(?:[^\s·|]*
 _REVIEW_TIME_RE = re.compile(r"#last[-_](?:fast[-_]review|full[-_]review|user[-_]approval):[ \t]*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)")
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UTC_MINUTE_FORMAT = "%Y-%m-%dT%H:%MZ"
+_READ_OWNER_AGAIN = "read the Owner again"  # as a record's owner_text: read the doc next time, whatever Drive's list says
 _RECORD_KEYS = {"modified_time", "text_sha256", "owner_text"}
 
 
@@ -134,7 +135,7 @@ def compare_last_edit(value: str, edited: datetime) -> tuple[str, str]:
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...]) -> DocPlan:
     """What to write in one doc, reading it only if Drive says it was modified since its record."""
     changes, waiting = [], ""
-    if old and old["modified_time"] == doc.modified_time != "":
+    if old and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
         record = old
     else:
         header_text, text = split_doc_header(run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"])
@@ -224,14 +225,14 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
             except Exception as error:  # noqa: BLE001 - one doc's failed write must not stop the others; it is listed and the run exits 2
                 errors.append(
                     f"Not confirmed as written: {plan.doc.name} ({plan.doc.doc_id}): {' '.join(str(error).split())}. "
-                    "The next run reads the header again and writes only what is still wrong."
+                    "The next run reads the header again. If the write landed, it may set last_edit to the time of that write."
                 )
         # Without last_edit, a new record would hide a text change from the next run that does look for one.
         if "last_edit" in fields and not plan.waiting and (landed or not any(change.field == "last_edit" for change in plan.changes)):
             records[plan.doc.doc_id] = plan.record
         if any(change.field == "owner" for change in plan.changes) and plan.doc.doc_id in records:
-            # Drive's list shows a write's new modified time only later, so forget the time: the next run then reads the Owner again.
-            records[plan.doc.doc_id] = {**records[plan.doc.doc_id], "modified_time": ""}
+            # Drive's list shows a write's new modified time only later, so the time alone wouldn't make the next run read the doc.
+            records[plan.doc.doc_id] = {**records[plan.doc.doc_id], "owner_text": _READ_OWNER_AGAIN}
 
     if not dry_run and records != old_records:
         try:
