@@ -485,8 +485,8 @@ def replace_changes_nothing(find: str, text: str, target: TextRange, *, preserve
     if text != find or not preserve_link:
         return False
     _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=True)
-    # A "- item" that was found as a real bullet covers less of the doc than its own length: the marker isn't text there.
-    return not links and (not list_lines or (list_lines == {0} and target.end_index - target.start_index < utf16_len(find)))
+    # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
+    return not links and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
 
 
 def build_list_paragraph_requests(
