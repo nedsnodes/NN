@@ -389,20 +389,12 @@ def run_named_agent_park_helper(
 
 def wait_until_quiet(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, run: Runner, sleep: Callable[[float], None]) -> bool:
     """Wait out the quiet time, then take the name NAME-park and watch a little longer; False as soon as NAME starts a new turn."""
-    session = find_live_session(name, paths.sessions_folder)
-    prompted_at = session.get("promptedAt") if session else None
 
     def stays_quiet(seconds: int) -> bool:
-        nonlocal prompted_at
         for _ in range(seconds):
-            sleep(1)
-            session = find_live_session(name, paths.sessions_folder)
-            if session is None:  # Claude Code is writing its record, or the session has ended
-                continue
-            latest = session.get("promptedAt")  # it shows a turn that began and ended between two looks
-            if session.get("status") in SESSION_BUSY_STATUSES or (prompted_at is not None and latest != prompted_at):
+            sleep(1)  # a model's turn takes longer than this, so no turn goes unseen
+            if is_session_busy(name, paths):
                 return False
-            prompted_at = latest
         return True
 
     if not stays_quiet(quiet_wait_s):

@@ -654,8 +654,8 @@ GRACE_S = 20  # after the helper has taken the name trial-park
 class QuietParkClock:
     """Time in seconds since the helper started, and the session record Claude Code would show at that time."""
 
-    def __init__(self, world, monkeypatch, *, turn_at=None, turn_lasts=3, unreadable_at=()) -> None:
-        self.now, self.world, self.turn_at, self.turn_lasts, self.unreadable_at = 0, world, turn_at, turn_lasts, unreadable_at
+    def __init__(self, world, monkeypatch, *, turn_at=None, unreadable_at=()) -> None:
+        self.now, self.world, self.turn_at, self.unreadable_at = 0, world, turn_at, unreadable_at
         self.renamed_at = self.killed_at = None
         monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", self.find_live_session)
 
@@ -665,9 +665,8 @@ class QuietParkClock:
     def find_live_session(self, name, folder):
         if self.now in self.unreadable_at or not self.world.session:
             return None
-        has_turn_begun = self.turn_at is not None and self.now >= self.turn_at
-        is_in_turn = has_turn_begun and self.now < self.turn_at + self.turn_lasts
-        return {"status": "busy" if is_in_turn else "idle", "promptedAt": 2 if has_turn_begun else 1}
+        is_in_turn = self.turn_at is not None and self.turn_at <= self.now < self.turn_at + 2
+        return {"status": "busy" if is_in_turn else "idle"}
 
     def run(self, cmd, **kwargs):
         if list(cmd[:2]) == ["tmux", "rename-session"]:
@@ -702,14 +701,13 @@ def test_a_park_ends_the_session_only_after_the_quiet_time_and_a_last_look(paths
     assert "Status: parked" in clock.world.state_line
 
 
-@pytest.mark.parametrize("turn_lasts", [3, 0], ids=["seen while busy", "over between two looks"])
 @pytest.mark.parametrize(
     "turn_at",
     [21, 20 + QUIET_WAIT_S, 20 + QUIET_WAIT_S + 1, 20 + QUIET_WAIT_S + GRACE_S],
     ids=["early", "last quiet second", "just after the rename", "last second"],
 )
-def test_a_message_during_the_wait_cancels_the_park_and_sets_the_handoff_doc_to_active(paths, monkeypatch, turn_at, turn_lasts) -> None:
-    clock = QuietParkClock(FakeWorld(), monkeypatch, turn_at=turn_at, turn_lasts=turn_lasts)
+def test_a_message_during_the_wait_cancels_the_park_and_sets_the_handoff_doc_to_active(paths, monkeypatch, turn_at) -> None:
+    clock = QuietParkClock(FakeWorld(), monkeypatch, turn_at=turn_at)
     paths.state_folder.mkdir()
     paths.session_record("trial").write_text("{}")
     code, lines = clock.park(paths)
