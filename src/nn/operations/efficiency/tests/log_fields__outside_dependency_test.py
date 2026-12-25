@@ -22,19 +22,22 @@ CLAUDE_MODEL, CODEX_MODEL, AGY_MODEL = "haiku", "gpt-6-luna", "gemini-4-hydrogen
 PROMPT = "Reply with the one word PONG and nothing else."
 TIMEOUT_S = 120
 CLAUDE_USAGE = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
-CODEX_USAGE = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens"]
+CODEX_USAGE = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]
 AGY_USAGE = ["input_tokens", "cache_read_tokens", "output_tokens"]
 # What a program says when its service, its login or the usage limit is the trouble, and not its output.
 NO_ANSWER = re.compile(
-    r"\b(401|429|50[0-4]|529)\b|(usage|rate|session|weekly|hour) limit|hit your limit|quota|exhausted|overloaded|unavailable"
-    r"|log ?in\b|logged (in|out)|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|could not resolve|timed out",
+    r"\b(401|429|50[0-4]|529)\b|(usage|rate|session|weekly|hour) limit|hit your limit|limit reached|quota|exhausted|overloaded|unavailable"
+    r"|log ?in\b|logged (in|out)|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|disconnected|unable to connect|error sending request|discovery failed|time(d )?out"
+    r"|could not resolve|no such host|temporary failure|name or service not known",
     re.IGNORECASE,
 )
 
 
 @pytest.fixture(autouse=True)
-def no_real_harness():
-    """Replace the fixture in conftest.py that hides the real programs: this file is meant to run them."""
+def no_real_harness(monkeypatch):
+    """Replace the fixture in conftest.py that hides the real programs: this file is meant to run them, without the caller's GitHub token."""
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def stop(program: str, trouble: str) -> None:
@@ -111,7 +114,7 @@ def test_codex_prints_and_logs_the_fields_the_contract_names(tmp_path):
     printed = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]
     if done.returncode:
         errors = [line for line in printed if "error" in line or line.get("type") == "error"]
-        stop("codex", f"exit {done.returncode}: {json.dumps(errors[-1:]) if errors else done.stderr[-300:]}")
+        stop("codex", f"exit {done.returncode}: {json.dumps(errors[-2:]) if errors else done.stderr[-300:]}")
     threads = [line.get("thread_id") for line in printed if line.get("type") == "thread.started"]
     require(len(threads) == 1 and threads[0], "codex printed no thread.started line with a thread_id")
     items = [line.get("item") or {} for line in printed if line.get("type") == "item.completed"]
@@ -138,7 +141,7 @@ def test_agy_prints_the_stream_the_contract_describes(tmp_path):
     if record.status == "timed_out":
         raise OutsideDependencyNoAnswer(f"agy didn't finish in {TIMEOUT_S} seconds")
     if record.status != "ok":
-        stop("agy", record.error)
+        stop("agy", record.error.replace(str(tmp_path), ""))  # a folder named pytest-429 is no HTTP status
     require(record.quality.value == 1, "agy's printed response doesn't hold the model's answer")
 
     _, records = read_log("agy", read_agy_log, Path(record.source_log))
