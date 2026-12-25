@@ -728,6 +728,15 @@ def test_a_replay_whose_first_run_fails_holds_that_runs_record_without_an_answer
     assert code == 2 and len(world.reviews) == 1 and not result["replay"].get("answer") and world.logged() == []
 
 
+@pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary=" "), answer("approve", finding("huge"))], ids=str)
+@pytest.mark.parametrize("which", [1, 2])
+def test_a_replay_whose_reviewer_fails_is_an_error_that_says_what_to_do(world, failure, which):
+    world.claude = [failure, answer()] if which == 1 else [answer(), failure]
+    code, result = world.run("--replay-head", world.head)
+    assert (code, result["output_state"], len(world.reviews)) == (2, "error", which)
+    assert_reasons_say(result, "run this again once", "code_review_manager")
+
+
 @pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
 def test_a_replay_uses_the_given_effort_or_claudes_own(tmp_path, capsys, effort):
     world = World(tmp_path, capsys, setup={"effort": "medium"})
