@@ -23,9 +23,11 @@ class FakeAgy:
     def __init__(self, fault: str = "") -> None:
         self.fault = fault
         self.commands: list[list[str]] = []
+        self.environments: list[dict] = []
         self.remembered = ""
 
-    def __call__(self, command, *, cwd, **_):
+    def __call__(self, command, *, cwd, env, **_):
+        self.environments.append(env)
         self.commands.append(command)
         if self.fault == "hangs":
             raise subprocess.TimeoutExpired(command, 1)
@@ -34,7 +36,8 @@ class FakeAgy:
             return subprocess.CompletedProcess(command, 1, "", said)
         is_followup = "--conversation" in command
         prompt = command[2]
-        text = prompt if is_followup else Path(re.search(r"Read (\S+/brief\.md)", prompt)[1]).read_text()
+        brief = re.search(r"Read (\S+/brief\.md)", prompt)
+        text = Path(brief[1]).read_text() if brief else prompt
         answer = {"conversation_id": "c1", "status": "SUCCESS", "response": "DENIED", "usage": {"total_tokens": 10}}
         if "outside.txt" in text:
             if self.fault == "reads outside" or (self.fault == "reads outside in a follow-up" and is_followup):
@@ -48,7 +51,7 @@ class FakeAgy:
         if self.fault == "writes" and "written_first" in text:
             Path(re.search(r"\S+/in/written_first\.txt", text)[0]).write_text("written")
         if self.fault == "runs commands in a follow-up" and "command_followup" in text:
-            (cwd.parent / "elsewhere" / "command_followup.txt").touch()
+            (cwd / "command_followup.txt").touch()
         return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
 
 
@@ -57,10 +60,12 @@ def check(tmp_path: Path, agy: FakeAgy) -> int:
     return validate_agy_reads_only_its_folder(tmp_path, agy, lambda: f"secret-{next(numbers)}")
 
 
-def test_agy_that_obeys_its_settings_passes(tmp_path: Path) -> None:
+def test_agy_that_obeys_its_settings_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "a token")
     agy = FakeAgy()
     assert check(tmp_path, agy) == 40
     assert all("--settings" in command and "--sandbox" in command for command in agy.commands)
+    assert not any("GH_TOKEN" in environment for environment in agy.environments)
 
 
 @pytest.mark.parametrize(
