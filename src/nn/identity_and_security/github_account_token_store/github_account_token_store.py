@@ -204,12 +204,21 @@ def list_other_token_files(token_folder: Path, account: str, old_token: str | No
 
 
 def store_token(
-    account: str, dry_run: bool, token: str, token_folder: Path, open_url: UrlOpener, run: Runner, environment: Mapping[str, str]
+    account: str,
+    dry_run: bool,
+    token: str,
+    token_folder: Path,
+    open_url: UrlOpener,
+    run: Runner,
+    environment: Mapping[str, str],
+    token_file: Path | None = None,
 ) -> dict[str, Any]:
+    """With token_file, only that file is written: gh and the token folder are left alone."""
     expires_at = check_token_at_github(token, account, open_url)
-    token_file = token_folder / f"{account}.token"
+    only_file = token_file is not None
+    token_file = token_file or token_folder / f"{account}.token"
     old_token = read_token_file(token_file)
-    saved_login = read_gh_login(account, run, environment)
+    saved_login = None if only_file else read_gh_login(account, run, environment)
     actions = []
     if old_token != token:
         actions.append(f"replace the token in {token_file}")
@@ -228,7 +237,7 @@ def store_token(
             replace_gh_login(account, token, run, environment)
         except TokenStoreError as error:
             raise TokenStoreError(f"the token is stored in {token_file}, but gh's saved login isn't finished: {error}. Tell nn-leader this message.") from None
-    others = list_other_token_files(token_folder, account, old_token, token)
+    others = [] if only_file else list_other_token_files(token_folder, account, old_token, token)
     if others:
         result["warnings"].append(f"these files in {token_folder} still hold the old token, so tell nn-leader: {', '.join(others)}")
     return result
@@ -276,7 +285,7 @@ def list_other_token_users(account: str, token_folder: Path, process_folder: Pat
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
-        usage=f"{COMMAND} [--dry-run | --check] [--also_on LOGIN@HOST] ACCOUNT",
+        usage=f"{COMMAND} [--dry-run | --check] [--also_on LOGIN@HOST | --token_file PATH] ACCOUNT",
         description=(
             "Ask for ACCOUNT's new GitHub token without showing it, check with GitHub that it works, and store it on this machine: in "
             "~/.config/nedsnodes/ACCOUNT.token and, if ACCOUNT is signed in to gh here, in gh's saved login. Only the user runs this. "
@@ -289,6 +298,9 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="ask for the token and check it, but store nothing")
     mode.add_argument("--check", action="store_true", help="list this Unix user's programs, and gh's saved login, that hold a token other than the stored one")
     parser.add_argument("--also_on", metavar="LOGIN@HOST", help="then store the same token on this machine too, over ssh")
+    parser.add_argument(
+        "--token_file", type=Path, metavar="PATH", help="store the token in this file only, and leave gh's saved login alone (for the merge gate)"
+    )
     return parser
 
 
@@ -306,6 +318,8 @@ def run_github_account_token_store_cli(
     args = parser.parse_args(argv)
     if args.check and args.also_on:
         parser.error("--check looks at this machine only, so leave out --also_on")
+    if args.token_file and (args.check or args.also_on):
+        parser.error("--token_file goes only with --dry-run or alone")
     environment = os.environ if environment is None else environment
     result: dict[str, Any] = {"output_state": "error", "account": args.account, "reasons": [], "warnings": []}
     if args.dry_run:
@@ -317,7 +331,7 @@ def run_github_account_token_store_cli(
             exit_code = 1 if found else 0
         else:
             token = read_token(f"Paste {args.account}'s new GitHub token (it won't be shown), then press Return: ").strip()
-            result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment))
+            result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment, args.token_file))
             if args.also_on:
                 try:
                     result["also_on"] = {args.also_on: store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run)}
