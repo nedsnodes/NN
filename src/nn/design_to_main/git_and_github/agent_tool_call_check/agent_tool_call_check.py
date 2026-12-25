@@ -34,6 +34,7 @@ from pathlib import Path
 
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 SHFMT_TIMEOUT_S = 5
+PERMANENT_WORKTREE = re.compile(r"[a-z0-9_-]+[_-](?:leader|manager|expert|tester)(?:[_-]\d+)?")  # a named agent's own, not a task's
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
 # Commands that run another command, and their options that take a separate value.
@@ -118,7 +119,7 @@ class ShellCheck:
     def refusal(self, command: str, cwd: Path | None, variables: dict | None = None) -> str | None:
         done = subprocess.run([self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=SHFMT_TIMEOUT_S, check=False)
         if done.returncode != 0:
-            raise ValueError(f"shfmt could not parse the command: {done.stderr.strip()[:200]}")
+            raise ValueError("shfmt could not parse the command")  # its message can quote the command, so it is not logged
         state = {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home), **(variables or {})}}
         return self.walk(json.loads(done.stdout), state)
 
@@ -237,15 +238,19 @@ class ShellCheck:
         if not arguments or arguments[0] is None or folder is None:
             return None
         verb, rest = arguments[0], [word or "" for word in arguments[1:]]
-        # Without --force, git removes only a worktree with nothing uncommitted in it, so nothing is lost.
-        if verb == "worktree" and (rest[:1] == ["move"] or (rest[:1] == ["remove"] and {"--force", "-f"} & set(rest))):
+        if verb == "worktree" and rest[:1] and rest[0] in ("remove", "move"):
+            is_forced = rest[0] == "move" or bool({"--force", "-f"} & set(rest))
             paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
-            owner = next((other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other), None)
-            return (
-                f"{owner} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\nAsk them (the call-agent skill says how), or run git worktree remove without --force, which removes it only if nothing would be lost."
-                if owner
-                else None
-            )
+            others = [other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other]
+            permanent = next((other for other in others if PERMANENT_WORKTREE.fullmatch(other)), None)
+            if permanent:
+                return f"{permanent} is another agent's permanent worktree, which stays; you are {self.checkouts.me}. If you think it should go, ask nn-leader."
+            if others and is_forced:
+                return (
+                    f"{others[0]} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\n"
+                    "Ask them (the call-agent skill says how), or run git worktree remove without --force, which refuses if there are uncommitted files."
+                )
+            return None
         if not self.checkouts.is_nn(folder):
             return None
         sets_hooks_path = any((text or "").lower().startswith("core.hookspath=") for text in settings)
@@ -297,13 +302,15 @@ class ShellCheck:
         return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options
 
 
-def check_call(call: dict, home: Path, environ, shfmt: str | None) -> str | None:
-    """Why this tool call must not run, or None. call is the hook input of any of the three CLIs."""
+def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "") -> str | None:
+    """Why this tool call must not run, or None. call is the hook input of any of the three CLIs.
+
+    hook_folder is where the CLI runs the hook: the session's folder. Codex's input has only the command's own folder, which may be anywhere."""
     antigravity = call.get("toolCall")
     tool = antigravity["name"] if antigravity else call.get("tool_name")
     arguments = (antigravity["args"] if antigravity else call.get("tool_input")) or {}
     cwd = arguments.get("Cwd") or call.get("cwd") or ""
-    session_folders = [environ.get("CLAUDE_PROJECT_DIR") or "", call.get("cwd") or ""]
+    session_folders = [environ.get("CLAUDE_PROJECT_DIR") or "", hook_folder, call.get("cwd") or ""]
     checkouts = Checkouts(home, environ.get(AGENT_NAME_VARIABLE) or None, session_folders)
     if tool in ("Bash", "run_command"):
         if shfmt is None:
@@ -329,7 +336,7 @@ def main() -> int:
     try:
         call = json.load(sys.stdin)
         local_shfmt = home / ".local" / "bin" / "shfmt"
-        refusal = check_call(call, home, os.environ, shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None))
+        refusal = check_call(call, home, os.environ, shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None), os.getcwd())
         if refusal is None:
             return 0
         reason = f"Refused by NN's agent_tool_call_check, and nothing was run: {refusal}"

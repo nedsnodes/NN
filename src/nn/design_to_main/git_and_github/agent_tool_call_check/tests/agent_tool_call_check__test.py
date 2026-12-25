@@ -103,7 +103,7 @@ def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
         "git -C ~/NN restore f && git -C ~/NN clean -f g",
         "git -C ~/NN merge --ff-only origin/main",
         "git -C ~/NN worktree add ~/NN-worktrees/tools_manager-x -b tools_manager/x origin/main",
-        "git -C ~/NN worktree remove ~/NN-worktrees/pia_manager",
+        "git -C ~/NN worktree remove ~/NN-worktrees/pia_manager_old_task",
         "git -C ~/NN worktree remove --force ~/NN-worktrees/tools-manager-side",
         "git -C ~/NN branch -D tools_manager/x",
         "git config --show-origin --get-all core.hooksPath",
@@ -177,8 +177,17 @@ def test_the_folder_of_all_worktrees_is_guarded(refusal):
 
 def test_git_in_another_agents_worktree_may_only_read(refusal):
     assert "another agent's worktree (pia_manager)" in refusal("git -C ~/NN-worktrees/pia_manager commit -am x")
-    assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager")
+    assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager_old_task")
+    for force in ("", "--force"):
+        assert "permanent worktree" in refusal(f"git -C ~/NN worktree remove {force} ~/NN-worktrees/pia_manager")
     assert refusal("git -C ~/NN-worktrees/pia_manager log; git -C ~/NN-worktrees/pia_manager stash list") is None
+
+
+def test_codex_ownership_comes_from_the_session_not_from_the_commands_folder(home, shfmt):
+    mine, theirs = (str(home / "NN-worktrees" / name) for name in (ME, "pia_manager"))
+    call = {"tool_name": "Bash", "cwd": theirs, "tool_input": {"command": "touch x"}}
+    assert "another agent's worktree (pia_manager)" in check.check_call(call, home, {}, shfmt, mine)
+    assert check.check_call(call, home, {}, shfmt, theirs) is None
 
 
 def test_outside_any_worktree_only_the_shared_checkout_is_guarded(refusal):
