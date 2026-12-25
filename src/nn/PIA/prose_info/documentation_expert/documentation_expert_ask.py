@@ -63,9 +63,7 @@ DOCUMENTATION_EXPERT_ASK_TOOL_NAME = "documentation_expert_ask"
 DOCUMENTATION_EXPERT_ASK_EXIT_CODES = {"answered": 0, "not_in_docs": 1, "docs_conflict": 1}
 DEFAULT_ASK_TIMEOUT_S = 180
 OUTPUT_STATE_BY_KIND = {"answered": "answered", "not-in-docs": "not_in_docs", "docs-conflict": "docs_conflict"}
-SEARCH_YOURSELF = (
-    "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/docs ~/NN/src/nn) and carry on; a failed ask never blocks your work."
-)
+SEARCH_YOURSELF = "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on; a failed ask never blocks your work."
 
 Spawner = Callable[[list[str], Path], None]
 

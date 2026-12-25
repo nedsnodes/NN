@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../docs/README.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../NN__AA.md) (this doc exports to docs/experiments\_\_hld.md) · Owner: efficiency-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN Goals](../../../docs/goals.md) · [efficiency\_\_hld](../operations/efficiency/efficiency__AA.md) · [peer\_agents\_\_hld](../../../docs/peer-agents__hld.md) · [mini\_agents\_\_hld](../../../docs/mini-agent__hld.md)
+Related: [NN Goals](../common/docs/NN_principles.md) · [efficiency\_\_hld](../operations/efficiency/efficiency__AA.md) · [peer\_agents\_\_hld](../agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_hld](../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 
 ---
 

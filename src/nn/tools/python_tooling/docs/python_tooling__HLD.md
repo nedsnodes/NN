@@ -1,6 +1,6 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Index:** [NN Home](../../../../../docs/README.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../../../docs/directory-structure.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../../../docs/file-subtypes__glossary.md)
+**Index:** [NN Home](../../../../../NN__AA.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../PIA/naming/docs/file_subtypes__glossary.md)
 
 ---
 

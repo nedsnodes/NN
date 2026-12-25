@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../../docs/README.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../NN__AA.md) (this doc exports to docs/agent-instructions.md) · Owner: agent-ops-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [file\_subtypes\_\_glossary](../../../../docs/file-subtypes__glossary.md) · [NN Agents Roster](../../../../docs/named-agents-roster.md) · [coordination\_\_hld](../coordination/coordination__AA.md)
+Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [file\_subtypes\_\_glossary](../../PIA/naming/docs/file_subtypes__glossary.md) · [NN Agents Roster](../named_agents/agents_roster.md) · [coordination\_\_hld](../coordination/coordination__AA.md)
 
 ---
 
@@ -24,7 +24,7 @@ A task file survives context compaction because the agent can re-read it, and ed
 
 ## 3. Rules That Apply to All Kinds
 
-- Write for a fresh reader: an instruction must not depend on context the agent will not have (see [NN Goals](../../../../docs/goals.md) › NN\_principles).
+- Write for a fresh reader: an instruction must not depend on context the agent will not have (see [NN Goals](../../common/docs/NN_principles.md) › NN\_principles).
 - Prefer enforcement over prose: if an instruction is a do-or-don't rule that keeps being broken, enforce it in code instead (structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose).
 - Opening briefs to another agent get a fast cold-read (see [coordination\_\_hld](../coordination/coordination__AA.md)).
 

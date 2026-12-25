@@ -1,6 +1,6 @@
-Index: [project\_and\_agent\_state\_\_hld](../../../../../docs/project-and-agent-state__hld.md) (this doc exports to docs/agent-reincarnation\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [project\_and\_agent\_state\_\_hld](../../agent_memory/docs/project_and_agent_state__HLD.md) (this doc exports to docs/agent-reincarnation\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [named\_agent\_lifecycle\_\_hld](./named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../../../../docs/named-agents-roster.md) · [tools\_\_list](../../../../../docs/tools-list.md)
+Related: [named\_agent\_lifecycle\_\_hld](./named_agent_lifecycle__HLD.md) · [NN Agents Roster](../agents_roster.md) · [tools\_\_list](../../../tools/tools__list.md)
 
 ---
 

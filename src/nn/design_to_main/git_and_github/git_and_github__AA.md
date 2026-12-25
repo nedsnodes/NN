@@ -1,8 +1,8 @@
-Index: [NN\_home](../../../../docs/README.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit (this doc exports to docs/git-and-github\_\_overview.md) · #last-edit: 2026-12-21
+Index: [NN\_home](../../../../NN__AA.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit (this doc exports to docs/git-and-github\_\_overview.md) · #last-edit: 2026-12-21
 
-Children: [merge\_\_hld](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](../../../../docs/git-and-github-rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
+Children: [merge\_\_hld](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
 
-Related: [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_hld](../code_review/code_review__AA.md) · [code\_review\_and\_release\_\_hld](../../../../docs/code-review-and-release__hld.md)
+Related: [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_hld](../code_review/code_review__AA.md) · [code\_review\_and\_release\_\_hld](../code_review/docs/code_review_and_release__HLD.md)
 
 ## 1. What This System Is
 
@@ -18,7 +18,7 @@ Owner: a gap. merge-manager is planned to own Git, GitHub and the merge system; 
 - Once CI is green, the author merges with pull\_request\_merge, which merges as the GitHub App nn-merge, pinned to the reviewed head.
 - No PR waits for the user, gate-file PRs included. Rulesets, App permissions, keys, secrets and token scopes are changed outside PRs, so they stay the user's hard stops.
 
-## 3. Rules for Git and GitHub ([git\_and\_github\_rules](../../../../docs/git-and-github-rules.md))
+## 3. Rules for Git and GitHub ([git\_and\_github\_rules](./git_and_github_rules.md))
 
 The day-to-day rules: read-only reference checkouts, one worktree and branch per task, forward-only branches, syncing with main only on conflict, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the v1 mechanisms worth porting. It becomes NN Git & GitHub\_\_best-practices in the doc-tree migration; its rules stay binding.
 

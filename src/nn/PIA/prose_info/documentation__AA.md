@@ -1,6 +1,6 @@
 Parent: prose\_information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
 
-Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../../../../docs/prose-review__runbook.md) · [prose\_code\_data\_\_HLD](../../../../docs/prose-code-data__hld.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [NN Drives, Directories and File Names](../../../../docs/directory-structure.md)
+Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [NN Drives, Directories and File Names](../directory_structure/directory_structure__AA.md)
 
 ---
 
@@ -32,14 +32,14 @@ Aspirational content is welcome, but it should be marked #aspirational.
 | --- | --- |
 | temp-docs | Temporary docs including: logs, reviews, message queues, scratchpads, one-off briefs, … |
 | Docs export | docs/\*.md in nedsnodes/NN: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
-| [NN\_\_AA](../../../../docs/README.md) | The root of the doc graph and the index of top-level publishable docs |
+| [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
 | published docs | Docs that have been properly cleaned, formatted, and pushed to main. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
 
 ## 3. The Doc Graph
 
-- Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../docs/README.md).
-- Every page except [NN\_\_AA](../../../../docs/README.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../docs/README.md) as their parent; a subsystem doc's parent is its system's page.
+- Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
+- Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; a subsystem doc's parent is its system's page.
 - NN\_\_AA lists the top-level systems, each with its agent, and the foundational documents. Other docs are linked from their system's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that builds other pages (for example a runbook or HLD that defines a kind of page) links to the pages it builds, and they link back.
@@ -48,8 +48,8 @@ Aspirational content is welcome, but it should be marked #aspirational.
 
 - Do not repeat the Drive file name at the top of the page. The page's first line is a title in normal words (section 5).
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
-- The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../docs/README.md).
-- Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: some Drive file names still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](../../../../docs/root-cause.md) exports to root\_cause.md).
+- The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
+- Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: some Drive file names still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
 - Suggestions on Git export: the copy of a doc in Git (docs/\*.md) includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
@@ -60,7 +60,7 @@ Every page starts with a header block (its frontmatter), ended by a Google Docs 
 1. Parent: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
 2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank
 
-The owner is a named agent from [NN Agents Roster](../../../../docs/named-agents-roster.md). The overall information architecture is owned by the documentation manager.
+The owner is a named agent from [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by the documentation manager.
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
 
@@ -87,7 +87,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 ## 7. Reviews and How They Are Tracked
 
 - Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Since users do not set their #last-edit this should be updated by some tool.
-- Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](../../../../docs/prose-review__runbook.md).
+- Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live
@@ -97,8 +97,8 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 | Citing docs, files, PRs and other evidence | [citations\_\_best\_practices](./docs/citations__best_practices.md) |
 | Editing a page (who may edit what, links, suggestions, privacy) | [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) |
 | Glossaries | [glossaries\_\_AA](../glossaries/glossaries__AA.md) |
-| Prose vs code tracks | [prose\_code\_data\_\_HLD](../../../../docs/prose-code-data__hld.md) |
-| Reviewing prose | [prose\_review\_\_AA](../../../../docs/prose-review__runbook.md) |
+| Prose vs code tracks | [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) |
+| Reviewing prose | [prose\_review\_\_AA](../prose_review/prose_review__AA.md) |
 | The doc system as a whole | This page |
 
 ## 9. Gotchas Sections

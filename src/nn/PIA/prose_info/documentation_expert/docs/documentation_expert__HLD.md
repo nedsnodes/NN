@@ -1,12 +1,12 @@
-Index: [documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [documentation\_\_aa](../../documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [mini\_agents\_\_hld](./mini-agent__hld.md) · [benchmark\_systems\_\_aa](../src/nn/benchmark_systems/benchmark_systems__AA.md)
+Related: [mini\_agents\_\_hld](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_aa](../../../../benchmark_systems/benchmark_systems__AA.md)
 
 ---
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../src/nn/PIA/prose_info/documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
@@ -53,7 +53,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/docs \~/NN/src/nn) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/src/nn) and go on.
 
 ## 5. The Answer
 
@@ -70,7 +70,7 @@ The schema has no oneOf, anyOf or allOf at its top level, because the API refuse
 
 The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
 
-documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../src/nn/tools/tool_and_meta_tool_writing__AA.md):
+documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../../../../tools/tool_and_meta_tool_writing__AA.md):
 
 | **output\_state** | **Exit** | **Meaning** |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 - Unit tests: every output\_state and error path, with claude, git and the clock injected.
 - A live check on ned-box before merge: a rebuild, three asks at once, a diff refresh and an ask after it.
-- A comparison on 20 to 30 real questions mined from recent transcripts. The miners are maintenance-manager's and efficiency-manager's extractors. Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches \~/NN/docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
+- A comparison on 20 to 30 real questions mined from recent transcripts. The miners are maintenance-manager's and efficiency-manager's extractors. Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches the docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
 - Results (2026-12-08, 30 questions; the judge failed on 4, which went ungraded):
 - Expert on Opus 5.5: 27 of 27 graded correct. $0.065 a question on average, 12 s median, 18 s at most.
 - Expert on Sonnet 5.5: 25 correct and 2 partial. $0.031, 7 s median.

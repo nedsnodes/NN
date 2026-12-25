@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../../../../docs/README.md) (this doc exports to `docs/warm-start-cold-readers.md`) · `Owner: prose-review-manager · Status: #aspirational · #edit · #last-edit: 2026-12-22` · `#last-fast-review: pending` · `#last-full-review: pending`
+Index: [NN\_home](../../../../../../NN__AA.md) (this doc exports to `docs/warm-start-cold-readers.md`) · `Owner: prose-review-manager · Status: #aspirational · #edit · #last-edit: 2026-12-22` · `#last-fast-review: pending` · `#last-full-review: pending`
 
-Related: [prose\_review\_\_aa](../../../../../../docs/prose-review__runbook.md) · [coordination\_\_hld](../../../../agent_systems/coordination/coordination__AA.md) · [named\_agent\_lifecycle\_\_hld](../../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
+Related: [prose\_review\_\_aa](../../prose_review__AA.md) · [coordination\_\_hld](../../../../agent_systems/coordination/coordination__AA.md) · [named\_agent\_lifecycle\_\_hld](../../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 
@@ -129,7 +129,7 @@ Real Unseeded Live-Doc Bugs Surfaced by Experiment 1 (Bonus Value):
 
 2\. [agent\_instructions\_\_aa](../../../../agent_systems/agent_instructions/agent_instructions__AA.md): §1 lists instruction kinds (skills, mini-agent prompts, one-off prompts) that are missing from §2's table.
 
-3\. [documentation\_\_aa](../../../prose_info/documentation__AA.md): §3's rule "Docs nearest NN\_home are listed first" is incoherent for top-level docs (every top-level doc is distance 1 from [NN\_home](../../../../../../docs/README.md)).
+3\. [documentation\_\_aa](../../../prose_info/documentation__AA.md): §3's rule "Docs nearest NN\_home are listed first" is incoherent for top-level docs (every top-level doc is distance 1 from [NN\_home](../../../../../../NN__AA.md)).
 
 ## 7. Empirically Proven SOP Decisions (Ready for Rollout)
 

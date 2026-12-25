@@ -1,4 +1,4 @@
-Index: [NN Home](docs/README.md) \#aspirational
+Index: [NN Home](NN__AA.md) \#aspirational
 
 # **SDLC 2.0 \= AI+BI+CI+HI**
 

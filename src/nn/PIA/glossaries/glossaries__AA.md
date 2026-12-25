@@ -1,8 +1,8 @@
-Index: [NN\_\_AA](../../../../docs/README.md) (this doc exports to docs/glossary\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_\_AA](../../../../NN__AA.md) (this doc exports to docs/glossary\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
 
-Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../../../docs/skills-list.md) · [tools\_\_list](../../../../docs/tools-list.md)
+Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
-Related: [naming\_rules](../naming/naming__AA.md) · [NN Agents Roster](../../../../docs/named-agents-roster.md)
+Related: [naming\_rules](../naming/naming__AA.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md)
 
 ---
 
@@ -25,8 +25,8 @@ Define each defined NN term in exactly one glossary, and link if that definition
 | --- | --- |
 | #tag or $state | [NN\_glossary](./docs/NN_glossary.md) |
 | file subtype (a \_\_suffix) | [NN\_glossary](./docs/NN_glossary.md) |
-| named program (a tool, script, hook or CLI) | [tools\_\_list](../../../../docs/tools-list.md); a named program is a tool, not a glossary term |
-| skill (/\<skill-name\>) | [skills\_\_list](../../../../docs/skills-list.md) |
+| named program (a tool, script, hook or CLI) | [tools\_\_list](../../tools/tools__list.md); a named program is a tool, not a glossary term |
+| skill (/\<skill-name\>) | [skills\_\_list](../../tools/skills__list.md) |
 | term used in multiple systems | [NN\_glossary](./docs/NN_glossary.md) › In the section most relevant to that term. |
 
 ## How NN\_glossary Is Organized

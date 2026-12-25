@@ -1,8 +1,8 @@
 # naming\_rules
 
-**Index:** [NN\_\_AA](../../../../docs/README.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #live · #suggest · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
+**Index:** [NN\_\_AA](../../../../NN__AA.md) *(exports to docs/naming-rules.md in Git)* · Owner: documentation-manager · Status: #live · #suggest · #last-fast-review: pending · #last-full-review: pending · #last\_user\_approval: 2026-12-22
 
-**Related:** [directory\_structure\_\_AA](../../../../docs/directory-structure.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · public\_name\_vetting\_\_HLD (Drive only)
+**Related:** [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · public\_name\_vetting\_\_HLD (Drive only)
 
 ---
 

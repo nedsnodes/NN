@@ -1,4 +1,4 @@
-Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/meta-tool-plans\_\_hld.md) · Parent: [meta\_tools\_\_hld](./meta_tools__HLD.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/meta-tool-plans\_\_hld.md) · Parent: [meta\_tools\_\_hld](./meta_tools__HLD.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
 ---
 

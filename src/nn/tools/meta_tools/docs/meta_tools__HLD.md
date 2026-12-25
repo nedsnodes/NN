@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_writing\_\_runbook](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · meta\_tools\_\_aa (Drive only)
+Related: [tools\_\_list](../../tools__list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_writing\_\_runbook](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_hld](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · meta\_tools\_\_aa (Drive only)
 
 ---
 
@@ -19,7 +19,7 @@ The user's design (2026-12-08): one generic meta-tool framework, plus project-sp
 - A simple chain is a pipe: each step's output feeds the next.
 - A chain with branches or judgment is a small state machine.
 
-Tools and meta-tools are peer pages. [tools\_\_list](../../../../../docs/tools-list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
+Tools and meta-tools are peer pages. [tools\_\_list](../../tools__list.md) lists every tool, meta-tools included, with status and owner. This doc holds the meta-tool design. Each page links to the other.
 
 Why a meta-tool saves money: every agent turn re-reads the agent's whole context. A real NN Opus tool turn re-reads 165K to 229K cached tokens and costs $0.127 to $0.158 (median and mean, NN transcripts 2026-12-03 to 12-09). A meta-tool removes the calling agent's turns between steps. Its own judgment steps run on a small model with a small context, at about $0.0005 each.
 
@@ -39,7 +39,7 @@ Savings scale with spend. If NN's daily spend grows, the dollar figure grows wit
 
 These figures exclude two things that other tools already capture:
 
-- Moving review subagents to cheaper models is mini-agent work ([mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md)), not meta-tool work.
+- Moving review subagents to cheaper models is mini-agent work ([mini\_agents\_\_hld](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)), not meta-tool work.
 - Old-fleet plumbing that NN replaced (idle sweeps, Yield polling) is gone already.
 
 ### 2.1 Evidence Against
