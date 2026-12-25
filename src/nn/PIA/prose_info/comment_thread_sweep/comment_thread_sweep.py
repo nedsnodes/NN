@@ -53,6 +53,9 @@ _SUBPROCESS_TIMEOUT_S = 60.0
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
+# nn-gdocs refuses to resolve the user's threads; the user approved this sweep doing it (2026-12-08), through this module alone.
+_RESOLVE_COMMAND = "comment_thread_sweep_resolve"
+_RESOLVE_MODULE = "nn_gdocs.comment_thread_sweep_resolve"
 
 _STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
@@ -156,13 +159,18 @@ def load_sweep_config(
 
 
 def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRunner:
-    """Create a subprocess-backed runner for nn-gdocs CLI commands returning parsed JSON."""
+    """Create a subprocess-backed runner for nn-gdocs CLI commands returning parsed JSON.
+
+    _RESOLVE_COMMAND isn't an nn-gdocs command: it runs _RESOLVE_MODULE with the python beside the nn-gdocs binary.
+    """
 
     def _run(args: list[str]) -> Any:
-        cmd = [nn_gdocs_bin]
-        if account:
-            cmd.extend(["--account", account])
-        cmd.extend(args)
+        account_args = ["--account", account] if account else []
+        if args and args[0] == _RESOLVE_COMMAND:
+            python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
+            cmd = [str(python), "-m", _RESOLVE_MODULE, *args[1:], *account_args]
+        else:
+            cmd = [nn_gdocs_bin, *account_args, *args]
         try:
             done = subprocess.run(
                 cmd,
@@ -174,9 +182,9 @@ def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRun
         except OSError as exc:
             raise SweepError(f"Failed to run nn-gdocs executable {nn_gdocs_bin}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
-            if args and args[0] == "reply":
+            if args and args[0] == _RESOLVE_COMMAND:
                 raise SweepError(
-                    f"nn-gdocs reply timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
+                    f"{_RESOLVE_COMMAND} timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
                     "may have already applied; run dry-run to check the thread before retrying."
                 ) from exc
             raise SweepError(f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s.") from exc
@@ -729,11 +737,12 @@ def sweep_comment_threads(
             try:
                 run_gdocs(
                     [
-                        "reply",
+                        _RESOLVE_COMMAND,
                         doc_id,
-                        "--comment-id",
+                        "--comment_id",
                         comment_id,
-                        "--resolve",
+                        "--last_reply_post_id",
+                        cand["last_reply_post_id"],
                         "--text",
                         re_record["audit_reply"],
                     ]
