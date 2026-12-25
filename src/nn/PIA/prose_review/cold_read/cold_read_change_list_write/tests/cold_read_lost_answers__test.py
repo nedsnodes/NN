@@ -10,6 +10,7 @@ from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_
 
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 GOOD = {"anchor": "Kappa lambda", "problem": "a good finding", "confidence": "sure"}
+NO_LIST = object()
 
 
 class Tool:
@@ -27,7 +28,8 @@ class Tool:
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
             self.briefs.append(brief)
             findings = answers["fast-clarify" if "[s1]" in brief else "defect-hunt"]
-            return {"output_state": "answered", "answer": {"findings": findings}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60}
+            answer = {} if findings is NO_LIST else {"findings": findings}
+            return {"output_state": "answered", "answer": answer, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60}
 
         def runner(cmd, **kwargs):
             if "check_cold_read" in cmd:
@@ -128,18 +130,27 @@ def test_a_snapshot_is_saved_only_when_the_answer_is_well_formed(tool, findings,
 @pytest.mark.parametrize("has_snapshots", [False, True])
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("earlier", [None, "an earlier list"])
-def test_a_google_doc_with_no_text_is_an_error_before_any_reader_runs(tool, earlier, dry_run, has_snapshots):
+@pytest.mark.parametrize("text", ["", "\n", " \n\t\n "])
+def test_a_google_doc_with_no_text_is_an_error_before_any_reader_runs(tool, text, earlier, dry_run, has_snapshots):
     if earlier:
         tool.out.parent.mkdir()
         tool.out.write_text(earlier, encoding="utf-8")
     if has_snapshots:
         tool.snapshots.mkdir()
-    code, result, err = tool.run("--doc", "DOC9", *(["--dry-run"] if dry_run else []), doc_text="")
+    code, result, err = tool.run("--doc", "DOC9", *(["--dry-run"] if dry_run else []), doc_text=text)
     assert len(tool.briefs) == 0
     assert_error(code, result, err)
     assert set(result) == {"output_state", "reasons"}
     assert (tool.out.read_text(encoding="utf-8") if tool.out.exists() else None) == earlier
     assert not has_snapshots or list(tool.snapshots.iterdir()) == []
+
+
+@pytest.mark.parametrize("findings", [NO_LIST, None, "none", {}], ids=["missing", "null", "text", "an object"])
+def test_a_reader_whose_answer_has_no_list_of_findings_is_not_called_answered(tool, findings):
+    code, result, err = tool.run_file(answers={"fast-clarify": findings})
+    assert_error(code, result, err)
+    (row,) = result["readers"]
+    assert row["findings"] is None and row["output_state"] != "answered"
 
 
 @pytest.mark.parametrize(("findings", "code", "state"), [([], 0, "clean"), ([GOOD], 1, "findings_listed")])
