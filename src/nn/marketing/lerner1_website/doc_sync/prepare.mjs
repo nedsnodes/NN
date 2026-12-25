@@ -19,7 +19,7 @@ const digest = reuseVerifier
 if (!digest || (reuseVerifier && digest === keyDigest)) {
   throw Error('No configured publish-key verifier to reuse');
 }
-const fixture = JSON.parse(read(resolve(folder, 'doc-content.json')));
+const fixture = JSON.parse(read(resolve(folder, 'doc_content.json')));
 const context = createContext({ fixture });
 runInContext(read(resolve(folder, 'Code.gs')), context);
 const baseline = runInContext('makePublication(fixture)', context);

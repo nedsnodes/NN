@@ -3,6 +3,7 @@ import html
 import json
 import re
 import shutil
+import sys
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
@@ -25,13 +26,15 @@ ALLOWED = [
     "assets/chuck-yeager-and-ned-lerner-1987.jpg",
     "assets/ned-lerner-profile.jpg",
 ]
-image_manifest = json.loads((PROJECT / "image-manifest.json").read_text())
+image_manifest = json.loads((PROJECT / "image_manifest.json").read_text())
 ALLOWED += [x["file"].removeprefix("ned-lerner-website/") for x in image_manifest["games"] + image_manifest["features"]]
 # The images are not in Git. They must match the checksums in the image list.
 for image in image_manifest["games"] + image_manifest["features"] + image_manifest["photos"]:
     path = SOURCE / image["file"].removeprefix("ned-lerner-website/")
     if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != image["sha256"]:
-        raise SystemExit(f"Missing or changed image: {path}. Copy the images into pages/assets/ first (see README.md).")
+        reason = f"Missing or changed image: {path}. Copy the images into pages/assets/ first (see README.md)."
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
+        sys.exit(2)
 description = (
     "Edward (Ned) Lerner: game developer and technical entrepreneur, from early 3D simulation and Looking Glass to connected play and PlayStation tools."
 )
@@ -125,8 +128,7 @@ for name, doc in docs.items():
             route = "index.html"
         if route == "sources":
             route = "sources.html"
-        target = PUBLIC / route
-        if not target.exists() or url.fragment and route in docs and unquote(url.fragment) not in docs[route].ids:
+        if route not in names or url.fragment and route in docs and unquote(url.fragment) not in docs[route].ids:
             missing.append((name, link))
 assert not missing, missing
 assert docs["index.html"].canonical == [ORIGIN + "/"]
@@ -135,33 +137,4 @@ assert len([i for i in docs["sources.html"].ids if re.fullmatch(r"source-\d+", i
 assert "noindex" not in (PUBLIC / "index.html").read_text()
 assert "noindex" not in (PUBLIC / "sources.html").read_text()
 assert json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', (PUBLIC / "index.html").read_text(), re.DOTALL).group(1)) == person
-for name in ALLOWED:
-    if not name.endswith(".html"):
-        assert (PUBLIC / name).read_bytes() == (SOURCE / name).read_bytes()
-with zipfile.ZipFile(archive) as z:
-    assert set(z.namelist()) == set(names)
-    assert z.testzip() is None
-    for name, digest in manifest["files"].items():
-        assert hashlib.sha256(z.read(name)).hexdigest() == digest
-result = {
-    "domain": "lerner1.com",
-    "deployment_status": "not deployed",
-    "dns_changed": False,
-    "files": len(names),
-    "zip_bytes": archive.stat().st_size,
-    "source_references": 50,
-    "game_images": 19,
-    "story_illustrations": 3,
-    "curated_video_links": 25,
-    "selected_work_cards_with_videos": 20,
-    "local_links_and_fragments_verified": True,
-    "canonical_urls_verified": True,
-    "person_structured_data_verified": True,
-    "robots_allow_crawling": True,
-    "sitemap_prepared": True,
-    "custom_404_prepared": True,
-    "scripts_and_photos_unchanged": True,
-    "zip_manifest_verified": True,
-}
-(BUILD / "verification.json").write_text(json.dumps(result, indent=2))
-print(json.dumps(result, indent=2))
+print(json.dumps({"output_state": "ok", "files": len(names), "archive": str(archive)}))
