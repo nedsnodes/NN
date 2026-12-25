@@ -22,7 +22,8 @@ Then it tests the PR combined with the latest commit of its base branch
 repo keeps it to one PR at a time, since each merge changes what the next is
 combined with.
 It squash-merges with the head commit pinned (so a push after the checks
-can't slip in), then deletes the branch if it lives in the same repo.
+can't slip in), then deletes the branch if it lives in the same repo and no other
+open PR is based on it (GitHub would close that PR).
 
 The token (minted for --app, or read from --token-file) is passed to gh as
 GH_TOKEN for this process only and never printed. Output is one JSON object on
@@ -39,6 +40,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -148,7 +150,7 @@ class PullRequestMergeResult:
     warnings: list[str] = field(default_factory=list)
     dry_run: bool = False
     # Whether the PR was merged (with --dry-run: whether a real run would merge it);
-    # None when a merge request timed out and the outcome is unknown.
+    # None when the merge call got no clear answer, so the outcome is unknown.
     changed: bool | None = False
     planned_actions: list[str] = field(default_factory=list)
     merged_sha: str | None = None
@@ -371,8 +373,10 @@ def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner
     return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
 
 
-def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
+def find_untested_merge_warning(repo: str, merged_sha: str | None, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
     """GitHub can't pin the base branch in a merge, so check afterwards that what merged is what was tested."""
+    if merged_sha is None:
+        return "GitHub merged the PR without naming the new commit, so it couldn't be compared with what was tested: check main's latest CI run, and tell nn-leader if it fails"
     try:
         commit = json.loads(gh(["api", f"repos/{repo}/git/commits/{merged_sha}"], env))
         if commit["tree"]["sha"] == tested.tree_sha and [parent["sha"] for parent in commit["parents"]] == [tested.base_sha]:
@@ -383,6 +387,28 @@ def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTest
     return f"the merged commit {merged_sha[:7]} {problem}: check its CI run, and tell nn-leader if it fails"
 
 
+def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+    """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
+
+    listing = f"gh pr list --repo {repo} --base {branch}"
+
+    def build_advice(numbers: list) -> str:
+        edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
+        delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+        return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
+
+    try:
+        pulls = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/pulls", "-f", "state=open", "-f", f"base={branch}", "-f", "per_page=100"], env))
+        if not isinstance(pulls, list):
+            raise TypeError("GitHub's answer isn't a list")
+        stacked = [int(pull["number"]) for pull in pulls]
+    except (GhError, ValueError, KeyError, TypeError) as exc:
+        return f"couldn't check whether open PRs are based on it ({exc}). List them with: {listing} . {build_advice(['NUMBER'])}"
+    if not stacked:
+        return None
+    return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
+
+
 def merge_tested_pull_request(
     result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float, *, checks_required: bool
 ) -> PullRequestMergeResult:
@@ -391,6 +417,7 @@ def merge_tested_pull_request(
     head = pr["head"]["sha"]
     try:
         tested = run_combined_test_on_latest_base(repo, pr, env, gh, test_deadline)
+        result.warnings += tested.warnings
         if tested.output_state != "passed":
             result.output_state = "blocked"
             result.reasons = tested.reasons
@@ -408,21 +435,34 @@ def merge_tested_pull_request(
         if dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
             if deletes_branch:
-                result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
+                if keep:
+                    result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
+                else:
+                    result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
             result.changed = True
             result.output_state = "merged"
             return result
         try:
             merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
-        except GhTimeoutError as exc:
+            if not isinstance(merged, dict) or merged.get("merged") is False:
+                raise GhError("GitHub's answer to the merge call doesn't say that it merged")
+        except (GhError, json.JSONDecodeError) as exc:
+            # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
+            if re.search(r"\(HTTP 4\d\d\)", str(exc)):
+                raise
             result.changed = None
-            raise GhTimeoutError(
-                f"{exc}, so the merge may already have happened. Check before running this again: gh pr view {number} --repo {repo} --json state"
+            raise GhError(
+                f"{exc}, so the PR may have merged. Don't run the merge again before you know. Check: gh pr view {number} --repo {repo} --json state. "
+                "MERGED: it worked, and only the branch is left to delete, unless open PRs are based on it. OPEN after a minute: it didn't, and you can run this again"
             ) from exc
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
-        if deletes_branch:
+        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh) if deletes_branch else None
+        if keep:
+            result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
+        elif deletes_branch:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
                 result.branch_deleted = True
@@ -430,7 +470,7 @@ def merge_tested_pull_request(
                 result.warnings.append(
                     f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
-        warning = find_untested_merge_warning(repo, merged["sha"], tested, env, gh)
+        warning = find_untested_merge_warning(repo, result.merged_sha, tested, env, gh)
         if warning:
             result.warnings.append(warning)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
