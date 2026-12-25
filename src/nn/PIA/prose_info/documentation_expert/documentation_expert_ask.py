@@ -2,21 +2,22 @@
 
 Usage (on ned-box; from the Mac, through ssh ned-box):
     uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "QUESTION"
-        [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
+        [--expert documentation|code_review] [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
-The expert is a warm Claude session that has read AGENTS.md, README.md and every exported doc on origin/main. Each ask
+The expert is a warm Claude session that has read AGENTS.md, README.md and every exported doc on origin/main. With --expert
+code_review, it is one that has read the code and docs on reviewing and merging pull requests instead. Each ask
 runs in a discarded fork of it (design: NN Documentation Expert__hld), so asks never wait for each other. The tool
 checks every citation against the expert's copy of the corpus, notes the docs changed since that copy, and starts a
 refresh in the background when there are any.
 
-A question the docs don't answer, or on which they conflict, is passed on to prose_info_manager in the background, with
+A question the docs don't answer, or on which they conflict, is passed on to the expert's manager in the background, with
 what the expert found. It answers a named agent by message and has the docs fixed, so the asker carries on meanwhile.
-prose_info_manager's own questions aren't passed on.
+The manager's own questions aren't passed on.
 
 Output is one JSON object on stdout, with answer, citations (each marked verified or not), corpus_commit, stale_files,
 passed_on, cost_usd and warnings. output_state is "answered" (exit 0), "not_in_docs" (exit 1: the docs don't say),
-"docs_conflict" (exit 1: the docs disagree with themselves; recorded for prose_info_manager) or "error" (exit 2:
+"docs_conflict" (exit 1: the docs disagree with themselves; recorded in the expert's home) or "error" (exit 2:
 no answer; search the docs yourself and carry on).
 """
 
@@ -38,15 +39,15 @@ from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePath
 from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.PIA.prose_info.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
-    CORPUS_TOO_BIG,
     DOCUMENTATION_EXPERT_ASK_COMMAND,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
-    DOCUMENTATION_EXPERT_REFRESH_COMMAND,
     EXPERT_ENVIRONMENT,
+    SYSTEM_EXPERTS,
     DocumentationExpertError,
     DocumentationExpertPaths,
     Runner,
+    SystemExpertConfig,
     append_json_line,
     build_claude_arguments,
     find_latest_corpus_commit,
@@ -63,7 +64,6 @@ DOCUMENTATION_EXPERT_ASK_TOOL_NAME = "documentation_expert_ask"
 DOCUMENTATION_EXPERT_ASK_EXIT_CODES = {"answered": 0, "not_in_docs": 1, "docs_conflict": 1}
 DEFAULT_ASK_TIMEOUT_S = 180
 OUTPUT_STATE_BY_KIND = {"answered": "answered", "not-in-docs": "not_in_docs", "docs-conflict": "docs_conflict"}
-SEARCH_YOURSELF = "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on; a failed ask never blocks your work."
 
 Spawner = Callable[[list[str], Path], None]
 
@@ -125,15 +125,15 @@ def find_asker(environment: Mapping[str, str], run: Runner, agents_config: Path)
     return name if done.returncode == 0 and is_named_agent(name, agents_config) else None
 
 
-def pass_on_question(paths: DocumentationExpertPaths, question: str, output: dict, asker: str | None, spawn: Spawner) -> str:
+def pass_on_question(paths: DocumentationExpertPaths, config: SystemExpertConfig, question: str, output: dict, asker: str | None, spawn: Spawner) -> str:
     """Send the expert's manager a question the docs don't settle; returns what to tell the asker."""
-    manager = DOCUMENTATION_EXPERT_CONFIG.manager
+    manager = config.manager
     if asker == manager:
         return "Settle it and put the answer in the docs."
-    found = "the docs don't answer it" if output["output_state"] == "not_in_docs" else "the docs conflict"
+    found = f"{config.source} don't answer it" if output["output_state"] == "not_in_docs" else f"{config.source} conflict"
     places = "; ".join(f"{citation.get('doc')} ({citation.get('section')})" for citation in output["citations"]) or "none"
     reply = f"1. Send {asker} the answer with SendMessage." if asker else "1. Nobody waits for the answer: the asker isn't a named agent."
-    text = f"""{DOCUMENTATION_EXPERT_CONFIG.name} couldn't settle this question: {found}. Please settle it.
+    text = f"""{config.name} couldn't settle this question: {found}. Please settle it.
 Question{f" from {asker}" if asker else ""}: {question}
 What the expert found: {output["answer"]}
 {f"The conflict: {output['conflict']}" if output.get("conflict") else ""}
@@ -151,18 +151,20 @@ If the question is where something belongs and you can't tell, ask pia_manager."
     return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer, find it in the code or message {manager}."
 
 
-def ensure_warm_session(paths: DocumentationExpertPaths, state: dict | None, run: Runner, environment: Mapping[str, str], output: dict) -> dict:
+def ensure_warm_session(
+    paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None, run: Runner, environment: Mapping[str, str], output: dict
+) -> dict:
     """The warm session's state, building it first when there is none or it was built with other flags."""
-    if state is not None and state["fingerprint"] == fingerprint_expert(DOCUMENTATION_EXPERT_CONFIG, state["model"]):
+    if state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"]):
         return state
     model = state["model"] if state else None
     with hold_refresh_lock(paths) as held:
         if not held:
-            raise DocumentationExpertError("documentation-expert is being rebuilt right now; ask again in a minute. " + SEARCH_YOURSELF)
+            raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute. {config.search_yourself}")
         refresh_output: dict = {"warnings": [], "reasons": []}
         refresh_documentation_expert(
             paths,
-            DOCUMENTATION_EXPERT_CONFIG,
+            config,
             model or DOCUMENTATION_EXPERT_DEFAULT_MODEL,
             refresh_output,
             rebuild=False,
@@ -173,14 +175,15 @@ def ensure_warm_session(paths: DocumentationExpertPaths, state: dict | None, run
             clock=time.time,
         )
     output["warnings"].append(f"built a new warm session first ({refresh_output.get('why')})")
-    new_state = read_state(paths)
+    new_state = read_state(paths, config)
     if new_state is None:
-        raise DocumentationExpertError(f"the build wrote no {paths.state_file}; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild and read its output")
+        raise DocumentationExpertError(f"the build wrote no {paths.state_file}; run {config.refresh_command} --rebuild and read its output")
     return new_state
 
 
 def ask_documentation_expert(
     paths: DocumentationExpertPaths,
+    config: SystemExpertConfig,
     question: str,
     output: dict,
     *,
@@ -194,17 +197,17 @@ def ask_documentation_expert(
     pass_on: bool,
     agents_config: Path,
 ) -> str:
-    state = ensure_warm_session(paths, read_state(paths), run, environment, output)
+    state = ensure_warm_session(paths, config, read_state(paths, config), run, environment, output)
     if state.get("compacted_at_build"):
-        raise DocumentationExpertError(f"{CORPUS_TOO_BIG} {SEARCH_YOURSELF}")
+        raise DocumentationExpertError(f"{config.corpus_too_big} {config.search_yourself}")
     source = paths.transcript(state["warm_session_id"])
     if source.is_file() and has_compact_boundary(source):
         raise DocumentationExpertError(
-            f"Claude Code compacted the warm session, so it holds only a summary of the docs; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}. {SEARCH_YOURSELF}"
+            f"Claude Code compacted the warm session, so it holds only a summary of {config.source}; run {config.refresh_command}. {config.search_yourself}"
         )
     if not source.is_file():
         raise DocumentationExpertError(
-            f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again. " + SEARCH_YOURSELF
+            f"the warm session's transcript {source} is missing; run {config.refresh_command} --rebuild, then ask again. {config.search_yourself}"
         )
     output.update(corpus_commit=state["corpus_commit"], model=state["model"], context_tokens=state.get("context_tokens"))
     fork_output: dict = {"warnings": [], "reasons": []}
@@ -212,17 +215,17 @@ def ask_documentation_expert(
         fork_state = fork_agent_session(
             source,
             question,
-            "documentation-expert-ask",
+            f"{config.name}-ask",
             paths.fork_paths(),
             fork_output,
-            claude_arguments=build_claude_arguments(DOCUMENTATION_EXPERT_CONFIG, state["model"]),
+            claude_arguments=build_claude_arguments(config, state["model"]),
             cwd=paths.home,
             timeout=timeout,
             run=run,
             environment=environment,
         )
     except AgentSessionForkError as error:  # a timeout, or claude missing; the next refresh deletes any transcript left behind
-        raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}). " + SEARCH_YOURSELF) from error
+        raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}). {config.search_yourself}") from error
     fork_transcript = paths.transcript(fork_output["fork_session_id"]) if fork_output.get("fork_session_id") else None
     output.update(fork_session_id=fork_output.get("fork_session_id"), duration_ms=fork_output.get("duration_ms"))
     fork_compacted = fork_transcript is not None and fork_transcript.is_file() and has_compact_boundary(fork_transcript)
@@ -234,15 +237,15 @@ def ask_documentation_expert(
             fork_transcript.unlink(missing_ok=True)
     if fork_compacted:  # its answer came from a summary of the docs, not the docs
         raise DocumentationExpertError(
-            "Claude Code compacted this ask's fork, so its answer would come from a summary of the docs; tell prose_info_manager. " + SEARCH_YOURSELF
+            f"Claude Code compacted this ask's fork, so its answer would come from a summary of {config.source}; tell prose_info_manager. {config.search_yourself}"
         )
     if fork_state != "forked":
-        raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}). " + SEARCH_YOURSELF)
+        raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}). {config.search_yourself}")
     answer = fork_output.get("structured_output")
     problem = check_answer_shape(answer)
     if problem:
         raise DocumentationExpertError(
-            f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell prose_info_manager. " + SEARCH_YOURSELF
+            f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell prose_info_manager. {config.search_yourself}"
         )
     citations = []
     for citation in answer.get("citations", []):
@@ -256,18 +259,18 @@ def ask_documentation_expert(
     if output_state == "docs_conflict":
         record_conflict(paths, question, answer, state["corpus_commit"], now().isoformat(timespec="seconds"))
         output["reasons"].append(
-            "the docs disagree with themselves. Follow the answer, which names the version it trusts, and say in your work that the docs conflict."
+            f"{config.source} disagree with themselves. Follow the answer, which names the version it trusts, and say in your work that they conflict."
         )
     elif output_state == "not_in_docs":
-        output["reasons"].append("the docs don't answer this.")
+        output["reasons"].append(f"{config.source} don't answer this.")
     if output_state != "answered" and pass_on:
-        output["reasons"].append(pass_on_question(paths, question, output, find_asker(environment, run, agents_config), spawn))
-    latest = find_latest_corpus_commit(paths, DOCUMENTATION_EXPERT_CONFIG, run)
-    stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, state["corpus_commit"], latest, run)
+        output["reasons"].append(pass_on_question(paths, config, question, output, find_asker(environment, run, agents_config), spawn))
+    latest = find_latest_corpus_commit(paths, config, run)
+    stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, config, state["corpus_commit"], latest, run)
     output["stale_files"] = [path for _, path in stale]
     if stale:
         output["warnings"].append(
-            f"the expert read the docs at {state['corpus_commit'][:12]}; {len(stale)} file(s) changed since. Check those files yourself if your answer depends on them."
+            f"the expert read {config.source} at {state['corpus_commit'][:12]}; {len(stale)} file(s) changed since. Check those files yourself if your answer depends on them."
         )
         if refresh:
             spawn(
@@ -279,7 +282,8 @@ def ask_documentation_expert(
                     "python",
                     "-m",
                     "nn.PIA.prose_info.documentation_expert.documentation_expert_refresh",
-                    *(["--home", str(paths.home)] if paths.home != DocumentationExpertPaths().home else []),
+                    *config.options,
+                    *(["--home", str(paths.home)] if paths.home != config.home else []),
                 ],
                 paths.refresh_log,
             )
@@ -299,7 +303,7 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if NN's docs answer the question, 1 if they don't or they contradict themselves, 2 if the expert could not answer. "
-            "Asks documentation-expert, which has read every NN doc on origin/main, one question."
+            "Asks one question of documentation-expert, which has read every NN doc on origin/main, or of another system's expert (--expert)."
         ),
     )
     parser.add_argument("question", help="one question about NN's docs; '-' reads it from stdin")
@@ -307,7 +311,13 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-refresh", action="store_true", help="don't start a background refresh when the docs changed since the expert read them")
     parser.add_argument("--no-pass-on", action="store_true", help="don't pass the question on when the docs don't settle it, as for a test question")
     parser.add_argument("--keep-transcript", action="store_true", help="keep the fork's transcript (it is deleted by default)")
-    parser.add_argument("--home", type=Path, help="the expert's home folder (default ~/.local/state/nn-agents/documentation-expert)")
+    parser.add_argument(
+        "--expert",
+        choices=sorted(SYSTEM_EXPERTS),
+        default=DOCUMENTATION_EXPERT_CONFIG.key,
+        help=f"which expert to ask (default {DOCUMENTATION_EXPERT_CONFIG.key}); code_review knows the code and docs on reviewing and merging pull requests",
+    )
+    parser.add_argument("--home", type=Path, help="the expert's home folder (default: its own, in ~/.local/state/nn-agents)")
     return parser
 
 
@@ -331,7 +341,8 @@ def main(
 ) -> int:
     args = build_documentation_expert_ask_parser().parse_args(arguments)
     environment = {**environment, **EXPERT_ENVIRONMENT}
-    paths = paths or (DocumentationExpertPaths(home=args.home) if args.home else DocumentationExpertPaths())
+    config = SYSTEM_EXPERTS[args.expert]
+    paths = paths or DocumentationExpertPaths(home=args.home or config.home)
     output: dict = {"output_state": "error", "passed_on": False, "reasons": [], "warnings": []}
     started = time.monotonic()
     try:
@@ -339,9 +350,10 @@ def main(
         output["question"] = question
         try:
             if not question.strip():
-                raise DocumentationExpertError("the question is blank; pass one question about NN's docs")
+                raise DocumentationExpertError(f"the question is blank; pass one question about {config.source}")
             output["output_state"] = ask_documentation_expert(
                 paths,
+                config,
                 question,
                 output,
                 timeout=args.timeout,
@@ -360,7 +372,7 @@ def main(
         _log_ask(paths, output, now, time.monotonic() - started)
         return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = f"unexpected {type(error).__name__}: {error}. {SEARCH_YOURSELF} Tell prose_info_manager about this error."
+        reason = f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell prose_info_manager about this error."
         output.update(output_state="error", reasons=[*output["reasons"], reason])
         return print_ask_output(output, f"error: {reason}")
 
