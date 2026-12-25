@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import subprocess
+import sys
 
 import pytest
 
@@ -414,3 +416,59 @@ def test_tilde_fence_is_not_closed_by_a_backtick_line():
     text = "~~~\nPR #9\n~~~`\nPR #9 still code\n~~~\n"
     result = rewrite(text)
     assert result.text == text
+
+
+# The command as a caller runs it: a real process, with a fake gh as the only program on PATH.
+
+
+def run_command(tmp_path, stdin: bytes, gh_output: bytes) -> tuple[int, dict]:
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write({gh_output!r})\n", encoding="utf-8")
+    gh.chmod(0o755)
+    command = [sys.executable, "-m", "nn.PIA.prose_info.bare_citation_rewrite", "--default-repo", NN]
+    done = subprocess.run(command, check=False, input=stdin, capture_output=True, timeout=60, env={**os.environ, "PATH": str(tmp_path)})
+    has_traceback = b"Traceback" in done.stderr
+    assert not has_traceback
+    if done.returncode == 2:
+        assert done.stderr.strip()
+    return done.returncode, json.loads(done.stdout)
+
+
+def test_command_rewrites_a_citation_with_what_gh_prints(tmp_path):
+    item = {"title": NN_PR_9.title, "html_url": NN_PR_9.url, "pull_request": {"url": NN_PR_9.url}}
+    code, output = run_command(tmp_path, b"See PR 9.", json.dumps(item).encode())
+    assert (code, output["output_state"]) == (0, "fixed")
+    assert output["text"] == f"See PR [{NN_PR_9.title}]({NN_PR_9.url})."
+
+
+def test_command_input_that_is_not_utf8_is_an_error(tmp_path):
+    code, output = run_command(tmp_path, b"Caf\xe9, see PR 9.", b"{}")
+    assert (code, output["output_state"]) == (2, "error")
+    assert output["reasons"]
+
+
+@pytest.mark.parametrize(
+    "gh_output",
+    [
+        b"",
+        b"not JSON",
+        b"[1, 2]",
+        b"null",
+        b"{}",
+        b'{"title": "No address"}',
+        b'{"html_url": "https://github.com/nedsnodes/NN/pull/9"}',
+        b'{"title": null, "html_url": null}',
+        b'{"title": "Caf\xe9", "html_url": "https://github.com/nedsnodes/NN/pull/9"}',
+    ],
+)
+def test_command_reports_a_citation_when_gh_prints_something_unusable(tmp_path, gh_output):
+    code, output = run_command(tmp_path, b"See PR 9.", gh_output)
+    assert (code, output["output_state"], output["text"]) == (1, "needs_human", "See PR 9.")
+    assert [entry["original"] for entry in output["unresolved"]] == ["PR 9"]
+
+
+@pytest.mark.parametrize("gh_output", [b"[]", b'{"sha": "bf2abe5aaaaaaa"}', b'{"sha": "bf2abe5aaaaaaa", "html_url": "https://x.test", "commit": null}'])
+def test_command_reports_a_commit_when_gh_prints_something_unusable(tmp_path, gh_output):
+    code, output = run_command(tmp_path, b"See commit bf2abe5.", gh_output)
+    assert (code, output["output_state"], output["text"]) == (1, "needs_human", "See commit bf2abe5.")
+    assert [entry["original"] for entry in output["unresolved"]] == ["commit bf2abe5"]

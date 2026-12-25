@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -578,3 +579,111 @@ def test_gate_checks_exports_anywhere_in_the_tree_and_skips_other_markdown(tmp_p
         assert f"DOC MISSING FROM MANIFEST: {rel}" in errors and f"BROKEN RELATIVE LINK in {rel}: ./gone.md" in errors
     assert "MANIFEST ORPHAN ENTRY (file missing on disk): src/nn/PIA/naming/docs/tags__glossary.md" in errors
     assert "BROKEN RELATIVE LINK in src/nn/PIA/naming/naming__AA.md: ./docs/tags__glossary.md" in errors
+
+
+# The command as a caller runs it: a real process, with a fake nn-gdocs program.
+
+FAKE_NN_GDOCS = """#!{python}
+import json, sys
+command = sys.argv[3]  # after -a NAME
+print(json.dumps({{
+    "export": {{"export_mode": "docs_suggestions_applied", "markdown": "# Fresh\\n", "applied_suggestion_ids": []}},
+    "read": {{"title": "A", "text": "# Fresh\\n", "suggestions": [], "links": []}},
+}}[command]))
+"""
+
+
+def run_command(tmp_path: Path, repo: Path, doc_export_map: dict[str, str], *arguments: str, **more_config: Any) -> subprocess.CompletedProcess[str]:
+    fake = tmp_path / "nn-gdocs"
+    fake.write_text(FAKE_NN_GDOCS.format(python=sys.executable), encoding="utf-8")
+    fake.chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"account": "claude", "doc_export_map": doc_export_map, **more_config}), encoding="utf-8")
+    command = [sys.executable, "-m", "nn.PIA.prose_info.docs_export"]
+    options = ["--repo-root", str(repo), "--config", str(config), "--nn-gdocs-bin", str(fake)]
+    return subprocess.run([*command, *options, *arguments], check=False, capture_output=True, text=True, timeout=60)
+
+
+def assert_error_without_traceback(done: subprocess.CompletedProcess[str]) -> None:
+    has_traceback = "Traceback" in done.stderr
+    assert (done.returncode, has_traceback, bool(done.stderr.strip())) == (2, False, True)
+    output = json.loads(done.stdout)
+    assert output["output_state"] == "error"
+    assert output["reasons"]
+
+
+def test_command_exports_a_doc_through_the_fake_program(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+    done = run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--export")
+    assert done.returncode == 0
+    assert json.loads(done.stdout)["output_state"] == "ok"
+    assert (repo / "src/nn/a.md").read_text(encoding="utf-8") == "# Fresh\n"
+
+
+def test_two_docs_with_the_same_path_are_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src/nn").mkdir(parents=True)
+    (repo / "src/nn/a.md").write_text("# Old\n", encoding="utf-8")
+    same_path = {"DOC_A_1234567890123": "src/nn/a.md", "DOC_B_1234567890123": "src/nn/a.md"}
+    assert_error_without_traceback(run_command(tmp_path, repo, same_path, "--export"))
+    assert [path.relative_to(repo).as_posix() for path in repo.rglob("*") if path.is_file()] == ["src/nn/a.md"]
+    assert (repo / "src/nn/a.md").read_text(encoding="utf-8") == "# Old\n"
+    with pytest.raises(DocsExportError):
+        load_export_config(tmp_path / "config.json")
+
+
+@pytest.mark.parametrize("problem", ["not UTF-8", "a folder"])
+def test_gate_stops_with_an_error_at_a_file_it_cannot_read(tmp_path: Path, problem: str) -> None:
+    repo = tmp_path / "repo"
+    path = repo / "src/nn/a.md"
+    path.parent.mkdir(parents=True)
+    if problem == "not UTF-8":
+        path.write_bytes(b"# Caf\xe9\n")
+    else:
+        (repo / "AGENTS.md").mkdir()
+        path.write_text("# A\n", encoding="utf-8")
+    write_manifest(repo, json.dumps({"files": {"src/nn/a.md": {"applied_suggestion_ids": []}}}))
+    assert_error_without_traceback(run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--verify-gate"))
+
+
+@pytest.mark.parametrize("problem", ["target is a folder", "parent is a file"])
+def test_export_stops_with_an_error_at_a_file_it_cannot_write(tmp_path: Path, problem: str) -> None:
+    repo = tmp_path / "repo"
+    if problem == "target is a folder":
+        (repo / "src/nn/sub/a.md").mkdir(parents=True)
+    else:
+        (repo / "src/nn").mkdir(parents=True)
+        (repo / "src/nn/sub").write_text("a file\n", encoding="utf-8")
+    assert_error_without_traceback(run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/sub/a.md"}, "--export"))
+
+
+def test_export_stops_with_an_error_at_a_retired_file_it_cannot_delete(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src/nn/old.md").mkdir(parents=True)
+    done = run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--export", retired_files=["src/nn/old.md"])
+    assert_error_without_traceback(done)
+
+
+def test_config_that_is_not_utf8_is_an_error_and_nothing_is_written(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    config = tmp_path / "latin1.json"
+    config.write_bytes(b'{"account": "caf\xe9", "doc_export_map": {"DOC_A_1234567890123": "src/nn/a.md"}}')
+    # The last --config given is the one used
+    done = run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--export", "--config", str(config))
+    assert_error_without_traceback(done)
+    assert list(repo.iterdir()) == []
+
+
+def test_manifest_that_is_not_utf8_fails_the_gate(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src/nn").mkdir(parents=True)
+    (repo / "src/nn/a.md").write_text("# A\n", encoding="utf-8")
+    write_manifest(repo, "")
+    (repo / MANIFEST_REL_PATH).write_bytes(b'{"files": {"caf\xe9.md": {}}}')
+    done = run_command(tmp_path, repo, {"DOC_A_1234567890123": "src/nn/a.md"}, "--verify-gate")
+    has_traceback = "Traceback" in done.stderr
+    assert (done.returncode, has_traceback) == (1, False)
+    assert json.loads(done.stdout)["output_state"] == "gate_failed"
