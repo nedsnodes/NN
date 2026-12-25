@@ -1,10 +1,12 @@
-Parent: tools\_\_AA (Drive only) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:36Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
 
 ---
 
 Scope: how to write any NN tool: a meta-tool, a plain tool or a script. A tool is a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (directory\_structure\_\_AA), repo commands ([python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md)), and names (naming\_\_AA).
+
+Agents may build any tool, skill or node they judge useful once the team agrees on the plan and reviews the PR.
 
 ## 1. Tool or meta-tool
 

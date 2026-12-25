@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:30Z · #last\_fast\_review: 2026-12-25T00:15Z · #last\_full\_review: pending
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:34Z · #last\_fast\_review: 2026-12-25T00:15Z · #last\_full\_review: pending
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -132,13 +132,13 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 ## 10. Other System Experts
 
-The user plans "similar systems experts" for other systems (#aspirational: none is built yet). Each is the same machinery with three inputs:
+The user plans "similar systems experts" for other systems. The first, code\_review\_expert, runs since 2026-12-24: ask it with documentation\_expert\_ask --expert code\_review. Each is the same machinery with three inputs:
 
-1. A corpus: files at the repo's root, and a manifest such as docs\_export's that lists the rest, all on origin/main.
+1. A corpus, all on origin/main: single files, whole folders, and a manifest such as docs\_export's that lists more. A citation of a code file needs a quote, since code has no headings to check.
 2. A system prompt naming the system and its boundaries.
 3. An answer schema, which can be the one above.
 
-The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. The second will be for code\_review, after the directory move and the docs export that follows it. Two weeks later its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). An expert's manager gets the questions that it can't settle.
+The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. Two weeks after agents are told about code\_review\_expert, its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). An expert's manager gets the questions that it can't settle.
 
 ## Gotchas
 

@@ -1,0 +1,64 @@
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-25T00:13Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
+
+`PIA` runbook: what a system's page contains, how to find something, and where to put it
+
+Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md).
+
+## What Is on a System's Page
+
+Every system listed on [NN\_\_AA](../../../../NN__AA.md) has a page named SYSTEM\_\_AA, where SYSTEM is its name. Its sections come in this order, so that a reader always knows where to look. Leave out any that would be empty.
+
+| **Section** | **What a reader finds there** | **Its own doc, if it outgrows the page** |
+| --- | --- | --- |
+| Summary | What the system is for, and what it doesn't do | None: shorten it instead |
+| Design | How it works, and why it was built that way | SYSTEM\_\_HLD |
+| Runbook | How to do each job, step by step | SYSTEM\_\_runbook |
+| Agents | Which agents work in it or test it, and what each does | SYSTEM\_agents\_\_list |
+| Tools | Its tools, meta-tools and skills, and when to use each | SYSTEM\_tools\_\_list |
+| Best practices | What works well, and what to avoid | SYSTEM\_\_best\_practices |
+| Guards | What automatically stops a mistake (`IBIR`) or undoes it (`WCRC`) | One doc for each guard, named GUARD\_\_IBIR or GUARD\_\_WCRC |
+| Subsystems | The smaller systems inside this one: a sentence for each, and a link if it has a page | None |
+| Deferred | What we chose to leave for later, and why | SYSTEM\_\_deferred |
+| Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
+
+When a page passes about 4,000 words, move the longest section that the table gives a doc for. Leave a link and a short summary in its place. Repeat until the page is under 4,000 words, or nothing more can be moved.
+
+A small subsystem needs no page, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
+
+The first line of every doc links to its parent, the doc above it. Only the home page, NN\_\_AA, has none.
+
+## Find Something
+
+Agents ask documentation\_expert first, because it answers questions from all the docs. If it can't answer, its manager messages you the answer. [AGENTS](../../../../AGENTS.md) has the command. To look for yourself:
+
+1. Start at [NN\_\_AA](../../../../NN__AA.md), the home page. It lists the systems and the agent that manages each.
+2. Open the page of the system your question is about, and go to the section that would hold the answer.
+3. If your question is about a smaller system inside it, find it in the Subsystems section. If it has a page, go there and repeat. If it has none, look in the other sections of the page you're on.
+
+Some things have a place outside the systems, such as NN's principles and the list of work for agents. The table under "Put Something in Its Place" has them.
+
+If something isn't where you expected it, tell the manager of the system where you looked, so that it can be moved or linked from there.
+
+## Put Something in Its Place
+
+1. Look for it first, as described in "Find Something". If it is already written down, change that text, or suggest the change if the doc is `#suggest`. Repeat it elsewhere only where that helps, and cite the canonical place.
+2. If it is in the table below, put it where the table says.
+3. Otherwise, find the system it is about. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) explains how to choose when it is about several.
+4. In that system, put it in the section of the system's page that fits, or in that section's own doc if it has moved to one. Some things are always files of their own, such as a skill, a contract or a test plan. [NN\_glossary](../glossaries/docs/NN_glossary.md) lists the kinds of file, and [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where they go.
+
+| **What you have** | **Where it goes** |
+| --- | --- |
+| What NN values and how it decides | [NN\_principles](../../common/docs/NN_principles.md) |
+| What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
+| The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
+| A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now and why |
+| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. user\_tasks\_\_list (Drive only) also needs an item from you: a few words on what it is, with a link to the comment, placed by importance. If no doc fits, put the question or job itself in the list |
+| Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
+| What a named agent must remember between sessions | Its handoff doc, named NN AGENT\_\_handoff |
+| A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |
+| Raw notes | The Notes section of the system's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
+| A doc we no longer use | The archived/ directory at the top of the NN folder in Google Drive, under the same path the doc had: a doc from PIA/docs/ goes in archived/PIA/docs/ |
+
+If you still can't tell, ask documentation\_expert.
+
+To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md).

@@ -1,4 +1,4 @@
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: 2026-12-25T00:18Z · #last\_full\_review: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:31Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -10,17 +10,17 @@ NN's documentation system: what it is, how it works and why
 
 This page covers how docs link into one graph, what’s in their header or frontmatter, how they are reviewed, and how they are pushed to main. Rules for the act of editing a page live in [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md); rules for glossaries live in [glossaries\_\_AA](../glossaries/glossaries__AA.md).
 
-When info changes, update every doc it affects, in the same PR, to minimize duplication and potential drift.
+When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies.
 
-If no documents are an appropriate home for this info, agents create a new, correctly named document in the correct section. Most document subtypes have (or should have) clearly defined sections.
+If no documents are an appropriate home for this info, agents create a new, correctly named document in its system's folder. Most document subtypes have (or should have) clearly defined sections.
 
 If there are multiple existing documents, carefully select the primary location of the new or changed info, and update that spot.
 
-The other documents ideally do not need to duplicate this info as agents should be able to find info in the right place, and we don’t want to train them to not look in the right place. This is why documents should cross reference, or cite each other as necessary.
+The other documents ideally do not need to duplicate this info as agents should be able to find info in the right place, and copies teach them to look elsewhere. This is why documents should cross reference, or cite each other as necessary.
 
 When the right document exists, agents place new or changed information in the correct, best file and section. If new info replaces old info, revise the section to eliminate the old info.
 
-When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves or approves or rejects comments or suggestions, except its own.
+When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves the comments of the user or another agent, or accepts or rejects their suggestions. It may resolve its own comments and withdraw its own suggestions. On a #suggest page, only the user accepts a suggestion.
 
 Delete trashed or obsolete material instead of leaving it marked as old or trashed.
 
@@ -34,7 +34,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 | Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its system's directory: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
 | [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
-| published docs | Docs that have been properly cleaned, formatted, and pushed to main. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
+| published docs | Docs that have been exported to main, whatever their status. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
 
 ## 3. The Doc Graph
 
@@ -49,8 +49,9 @@ Aspirational content is welcome, but it should be marked #aspirational.
 - Do not repeat the Drive file name at the top of the page. The page's first line is a title in normal words (section 5).
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
-- Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: some Drive file names still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
+- Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
+- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first (the user, 2026-12-24: "Export is not restricted."). Only handoffs, scratchpads, agents' instructions, user\_tasks\_\_list and archived docs stay in Drive on purpose. The repo is public, so the export gate still stops a page that holds private data. prose\_info\_manager runs the export and opens its PR; to have a page added, ask it.
 - Suggestions on Git export: the copy of a doc in Git includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
@@ -76,11 +77,11 @@ If the page needs a one-line summary before its Summary section, put it under th
 Every page's header carries exactly one status, which says how ready the page is. From most to least ready:
 
 - #live when the user approved it and most of what it describes works on main today;
-- #aspirational when the user approved it but only some of it works on main yet;
+- #aspirational when the user approved it but only some or none of it works on main yet;
 - #raw, the default, when it holds real material that the user hasn't approved;
 - #placeholder when it says what the page should become but isn't that yet.
 
-who may edit a page is set by its #edit or #suggest tag. Pages created by agents are initially set to #edit, and pages reviewed by the user, the user may set to #suggest. On a #suggest page, agents still edit the header lines directly, but only the user changes the #edit or #suggest tag (the user, 2026-12-24).
+Who may edit a page is set by its #edit or #suggest tag. Pages created by agents start as #edit, and the user may set any page to #suggest. On a #suggest page, agents still edit the header lines directly, but only the user changes the #edit or #suggest tag (the user, 2026-12-24).
 
 Only the user's approval moves a page from #raw to #aspirational or #live. Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet with its own status (#aspirational, #raw or #placeholder); in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status.
 
@@ -89,7 +90,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 - Every doc carries #last\_edit, #last\_fast\_review and #last\_full\_review in its header, spelled with underscores. A TIME is in UTC, to the minute, and written exactly like 2026-12-24T15:36Z. #last\_user\_approval and #last\_checked hold one too; #revisit\_after holds a plain date or an event.
 - nn-gdocs updates #last\_edit when an agent changes the text below the header. It can't see the user's own edits, or suggestions the user accepts, so doc\_header\_sweep updates the time for those every hour. It uses the time Drive last saw any change to the doc. A comment or header edit after the text edit moves that time too, so #last\_edit can be up to an hour late. One exception: when the user approves a doc, or it is reviewed, and its text also changed since the last hourly run, the sweep can't tell which came first. It then sets #last\_edit no later than the approval or review, so that the doc doesn't look changed since. A real edit in that hour, after the approval, is therefore missed.
 - A plain date, such as 2026-12-22, is from before 2026-12-24 and is a Pacific day. It stays until the next edit, review or approval replaces it. Never guess a time for it.
-- Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
+- Give every doc a fast cold read, even at #raw, as soon as you finish writing it or have changed more than 30 words of it, while you still have the context to fix what the reader didn't understand. Then stamp it. A #placeholder doc needs none, and neither does a kind of doc that NN\_glossary marks "Cold read: none". See [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-System Rules Live
@@ -121,7 +122,7 @@ Replace Google Docs links with links to the exported .md files, and never link a
 
 Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_AA › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.PIA.prose\_info.docs\_export) skips AGENTS.md, so export that file by itself with nn-gdocs export DOC --pending-suggestions exclude -o FILE, which leaves out pending suggestions, then scrub FILE and copy it over AGENTS.md. Then run docs\_export with --verify-gate --check-drive-suggestions. It catches most pending suggestions that got in, but not short insertions or deletions, so compare AGENTS.md with FILE as well. An agent does the rest of the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.PIA.prose\_info.docs\_export) skips AGENTS.md, so export that file by itself with nn-gdocs export DOC --pending-suggestions exclude -o FILE, which leaves out pending suggestions, then scrub FILE and copy it over AGENTS.md. Then run docs\_export with --verify-gate --check-drive-suggestions. It catches most pending suggestions that got in, but not short insertions or deletions, so also read the Google Doc's pending suggestions and check that none of them is in AGENTS.md. An agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 
