@@ -54,7 +54,7 @@ _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
 # nn-gdocs refuses to resolve the user's threads; the user approved this sweep doing it (2026-12-08), through this module alone.
-_RESOLVE_COMMAND = "comment-thread-sweep-resolve"
+_RESOLVE_COMMAND = "comment_thread_sweep_resolve"
 _RESOLVE_MODULE = "nn_gdocs.comment_thread_sweep_resolve"
 
 _STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
@@ -739,9 +739,9 @@ def sweep_comment_threads(
                     [
                         _RESOLVE_COMMAND,
                         doc_id,
-                        "--comment-id",
+                        "--comment_id",
                         comment_id,
-                        "--last-reply-post-id",
+                        "--last_reply_post_id",
                         cand["last_reply_post_id"],
                         "--text",
                         re_record["audit_reply"],

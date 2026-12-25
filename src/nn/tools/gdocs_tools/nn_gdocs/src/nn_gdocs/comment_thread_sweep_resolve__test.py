@@ -77,7 +77,7 @@ class _Client:
 
 
 def test_command_resolves_refuses_and_reports_errors(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ["D", "--account", "claude", "--comment-id", "c1", "--last-reply-post-id", "p1", "--text"]
+    argv = ["D", "--account", "claude", "--comment_id", "c1", "--last_reply_post_id", "p1", "--text"]
     audit = f"{mod.AUDIT_REPLY_PREFIX} (now)"
     monkeypatch.setattr(mod, "GoogleDocsClient", _Client)
     monkeypatch.setattr(mod, "agent_account_matcher", lambda: IgnoredAccounts(display_names=frozenset({"agent beta"})))

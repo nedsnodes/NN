@@ -7,7 +7,7 @@ Agents: never run this yourself; reply on the thread and leave it open.
 The sweep decides which threads are ready. This module reads the thread again and refuses unless it is open, its last reply
 is still the one the sweep judged, an agent wrote that reply, it starts with Done or Suggested, and it is at least 48 hours old.
 
-    python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment-id ID --last-reply-post-id ID --text AUDIT_REPLY
+    python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment_id ID --last_reply_post_id ID --text AUDIT_REPLY
 
 Prints one JSON object. Exit 0 if resolved, 1 if refused, 2 on error.
 """
@@ -40,7 +40,7 @@ def sweep_resolve_refusal(
     if thread.get("status") != "OPEN":
         return "the thread isn't open"
     try:
-        replies = sorted(thread.get("replies") or [], key=lambda r: datetime.fromisoformat(r["createTime"]))
+        replies = sorted(thread.get("replies") or [], key=lambda r: (datetime.fromisoformat(r["createTime"]), str(r.get("postId"))))
         written = datetime.fromisoformat(replies[-1]["createTime"]) if replies else None
         old_enough = written is not None and now - written >= MIN_AGE
     except (KeyError, TypeError, ValueError):
@@ -66,8 +66,8 @@ def run_comment_thread_sweep_resolve(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("doc", help="Document ID or URL.")
     parser.add_argument("--account", help="The nn-gdocs account to post as.")
-    parser.add_argument("--comment-id", required=True, help="The thread to resolve.")
-    parser.add_argument("--last-reply-post-id", required=True, help="The postId of the last reply, as the sweep judged it.")
+    parser.add_argument("--comment_id", required=True, help="The thread to resolve.")
+    parser.add_argument("--last_reply_post_id", required=True, help="The postId of the last reply, as the sweep judged it.")
     parser.add_argument("--text", required=True, help=f"The audit reply; it must start with '{AUDIT_REPLY_PREFIX}'.")
     args = parser.parse_args(argv)
     if not args.text.startswith(AUDIT_REPLY_PREFIX):

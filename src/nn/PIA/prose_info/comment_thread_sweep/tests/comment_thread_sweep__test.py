@@ -720,7 +720,7 @@ def test_apply_mode_rechecks_aborts_on_race_missing_resolved_and_records_errors(
                 return raced_doc
             raise SweepError("recheck read 503")
         if args[0] == mod._RESOLVE_COMMAND:
-            assert args[4] == "--last-reply-post-id" and args[5]
+            assert args[4] == "--last_reply_post_id" and args[5]
             reply_calls.append(args)
             if "doco.reply_fail" in args:
                 raise SweepError("reply API 500")
@@ -843,14 +843,14 @@ def test_resolve_nn_gdocs_bin_and_make_gdocs_runner_error_paths(tmp_path: Path, 
     assert make_gdocs_runner("/bin/nn-gdocs", account="agy")(["list-folder", "F1"]) == [{"id": "D1"}]
 
     def fake_run_resolve(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        assert cmd == ["/venv/bin/python", "-m", "nn_gdocs.comment_thread_sweep_resolve", "D1", "--comment-id", "c1", "--account", "claude"]
+        assert cmd == ["/venv/bin/python", "-m", "nn_gdocs.comment_thread_sweep_resolve", "D1", "--comment_id", "c1", "--account", "claude"]
         return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run_resolve)
-    assert make_gdocs_runner("/venv/bin/nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment-id", "c1"]) == {}
+    assert make_gdocs_runner("/venv/bin/nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment_id", "c1"]) == {}
     with monkeypatch.context() as on_path:  # a bare name is looked up on PATH
         on_path.setattr(mod.shutil, "which", lambda _name: "/venv/bin/nn-gdocs")
-        assert make_gdocs_runner("nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment-id", "c1"]) == {}
+        assert make_gdocs_runner("nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment_id", "c1"]) == {}
 
     def fake_run_oserr(_cmd: list[str], **_kw: Any) -> Any:
         raise PermissionError("not executable")
@@ -864,7 +864,7 @@ def test_resolve_nn_gdocs_bin_and_make_gdocs_runner_error_paths(tmp_path: Path, 
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run_timeout)
     with pytest.raises(SweepError, match="may have already applied"):
-        make_gdocs_runner("/bin/nn-gdocs")([mod._RESOLVE_COMMAND, "DOC_1", "--comment-id", "c1", "--last-reply-post-id", "p1", "--text", "ok"])
+        make_gdocs_runner("/bin/nn-gdocs")([mod._RESOLVE_COMMAND, "DOC_1", "--comment_id", "c1", "--last_reply_post_id", "p1", "--text", "ok"])
     with pytest.raises(SweepError, match="timed out"):
         make_gdocs_runner("/bin/nn-gdocs")(["read", "DOC_1"])
 
