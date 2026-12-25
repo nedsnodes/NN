@@ -76,17 +76,18 @@ def text(
     return tokens
 
 
-def horizontal_line() -> list[Token]:
-    return [{"kind": "line"}, *text("\n")]
+def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
+    return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
 
 
-def table(*rows: list[str]) -> list[Token]:
-    tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]]}]
+def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
+    by = {"inserted_by": [inserted_by]} if inserted_by else {}
+    tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
     for row in rows:
-        tokens.append({"kind": "row"})
+        tokens.append({"kind": "row", **by})
         for cell in row:
-            tokens += [{"kind": "cell"}, *text(f"{cell}\n")]
-    return [*tokens, {"kind": "table_end"}]
+            tokens += [{"kind": "cell", **by}, *text(f"{cell}\n", inserted_by=inserted_by)]
+    return [*tokens, {"kind": "table_end", **by}]
 
 
 @dataclass
@@ -115,7 +116,7 @@ class FakeTab:
         while True:
             token = self.tokens[position]
             if token["kind"] == "line":
-                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}}})
+                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._inserted_by(position)})
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])
@@ -141,6 +142,10 @@ class FakeTab:
             paragraph["bullet"] = {"listId": "kix.list"}
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
+    def _inserted_by(self, position: int) -> dict[str, Any]:
+        ids = self.tokens[position].get("inserted_by")
+        return {"suggestedInsertionIds": list(ids)} if ids else {}
+
     def _table_from(self, start: int) -> tuple[dict[str, Any], int]:
         position, rows = start + 1, []
         while self.tokens[position]["kind"] == "row":
@@ -149,10 +154,11 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}})
-            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}})
+                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._inserted_by(cell_start))
+            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._inserted_by(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         body = {"rows": len(rows), "columns": len(columns), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
+        body |= self._inserted_by(start)
         return {"startIndex": start, "endIndex": position + 1, "table": body}, position + 1
 
 
@@ -343,6 +349,8 @@ class FakeDoc:
         start = cell["tableStartLocation"]["index"]
         end = next(i for i in range(start, len(tokens)) if tokens[i]["kind"] == "table_end")
         rows = [i for i in range(start, end) if tokens[i]["kind"] == "row"]
+        if tokens[start]["kind"] != "table" or cell.get("rowIndex", 0) >= len(rows) or cell.get("columnIndex", 0) >= len(tokens[start]["columns"]):
+            raise BadRequest("No such table cell.")
         row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
         position = rows[row] if row < len(rows) else end
         by = {"inserted_by": [suggestion] if suggestion else []}
@@ -402,8 +410,9 @@ class FakeDoc:
         for tab in self.tabs:
             tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
             for token in tab.tokens:
-                if token["kind"] == "char":
+                if cleared in token:
                     token[cleared] = []
+                if token["kind"] == "char":
                     if accept and token["style_changes"]:
                         token["text_style"] = next(iter(token["style_changes"].values()))
                     token["style_changes"] = {}

@@ -38,7 +38,8 @@ except the review itself:
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
 folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
-or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0). With
+or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
+if there is no usable answer). With
 --capture-requests, replay.capture also holds what claude sent to and got from Anthropic's API, with credentials removed
 (nn.agent_systems.mini_agents.claude_request_capture__common), to find what differs between two logins or machines.
 
@@ -566,8 +567,10 @@ def review_pull_request_with_mini_agent(
             else:
                 record = run_replay(runner)
             result.replay = {**record, "effort": setup.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
-            result.output_state = "replayed" if record["output_state"] == "answered" else "error"
-            result.reasons += record.get("reasons", [])
+            answered = record["output_state"] == "answered"
+            problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
+            result.output_state = "replayed" if answered and not problems else "error"
+            result.reasons += problems
             return result
         author_agent = find_pull_request_author_agent(branch)
         author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)

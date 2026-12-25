@@ -16,6 +16,7 @@ from nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_wo
     run_git,
     run_pull_request_workflow_push_cli,
 )
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 
@@ -39,17 +40,22 @@ class PullRequest:
         self.on_gh = lambda path: None
         self.tokens_seen: set[str | None] = set()
         self.git_arguments: list[list[str]] = []
-        self.git("init", "-q", "--bare", "-b", "main", str(self.bare), cwd=folder)
+        self.staged = {f"{STAGED}/ci.yml": "new", f"{STAGED}/sub/more.yml": "more", f"{STAGED}/run.sh": "run"}
+        if not self.work.exists():
+            self.build()
+        self.head = self.remote_head()
+
+    def build(self) -> None:
+        self.git("init", "-q", "--template=", "--bare", "-b", "main", str(self.bare), cwd=self.work.parent)
         self.git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.bare)
-        self.git("init", "-q", "-b", "main", str(self.work), cwd=folder)
+        self.git("init", "-q", "--template=", "-b", "main", str(self.work), cwd=self.work.parent)
         self.git("remote", "add", "origin", str(self.bare))
         self.commit({f"{LIVE}/ci.yml": "old", f"{LIVE}/keep.yml": "keep", "README.md": "one"})
         self.git("push", "-q", "origin", "main")
         self.git("switch", "-qc", BRANCH)
-        self.staged = {f"{STAGED}/ci.yml": "new", f"{STAGED}/sub/more.yml": "more", f"{STAGED}/run.sh": "run"}
         (self.work / STAGED).mkdir()
         (self.work / f"{STAGED}/run.sh").touch(0o755)
-        self.head = self.commit(self.staged | {"README.md": "two"})
+        self.commit(self.staged | {"README.md": "two"})
         self.push()
 
     def git(self, *arguments: str, cwd: Path | None = None) -> str:
@@ -142,8 +148,15 @@ class PullRequest:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    """The pull request that every test gets a copy of."""
+    return PullRequest(tmp_path_factory.mktemp("built")).work.parent
+
+
 @pytest.fixture
-def pr(tmp_path) -> PullRequest:
+def pr(tmp_path, built) -> PullRequest:
+    copy_scratch_repos(built, tmp_path)
     return PullRequest(tmp_path)
 
 

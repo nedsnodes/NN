@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -757,6 +758,7 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
 
 _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
+_FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 
 
 def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -812,36 +814,97 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
-    # The header block ends at the first horizontal rule. Without one, the header is the doc's metadata line: the
-    # first of the first few paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag. Body prose never
-    # counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
+    # The header is the block above a horizontal rule near the top (without one, the first tagged header paragraph), and the
+    # header lines: a "Parent:", "Index:" or "Owner:" line among the first few paragraphs, with the field lines directly below
+    # it, if any of them carries a #tag.
+    # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
-    header_block = _extract_header_elements(body)
-    if header_block:
-        text, *_ = _build_char_index_map_with_links(header_block, skip_suggested_deletions=False, skip_suggested_insertions=True)
-        return text
-    return _header_line_text(body)
+    block, *_ = _build_char_index_map_with_links(header_block_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
+    return f"{block}\n{_header_lines_text(body)}\n{_first_tagged_start_line(body)}"
 
 
-def _header_line_text(body: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag, or "" when there is none.
+def _header_lines_text(body: list[dict[str, Any]]) -> str:
+    """Return the accepted text of the header lines, or "" when there are none."""
+    return "\n".join(text for text, _ in find_header_lines(body))
 
-    Only the first few paragraphs with accepted text are searched, so pending insertions above the line can't hide it.
+
+def _first_tagged_start_line(body: list[dict[str, Any]]) -> str:
+    """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, or "" when there is none among the first few lines.
+
+    It counts for the tag even below a field that ``find_header_lines`` doesn't know, such as "Builds:". A rule or a table below
+    an earlier such line ends the search.
     """
+    started = False
     non_empty = 0
-    for el in body:
-        if "paragraph" not in el:
-            continue
-        text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
-        text = text.strip()
-        if not text:
+    for text, _ in _accepted_lines(body):
+        if text is None:
+            if started:
+                return ""
             continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
-            break
-        if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
-            return text
+            return ""
+        if _HEADER_LINE_START_RE.match(text):
+            started = True
+            if _HEADER_TAG_RE.search(text):
+                return text
     return ""
+
+
+def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Return the header lines, each as its accepted text and the paragraphs that hold it, or [] when there are none.
+
+    They start with a "Parent:", "Index:" or "Owner:" line, go on through the field lines directly below it, and hold a #tag on
+    any of them. Only the first few lines with accepted text are searched for the start, so pending insertions above it
+    can't hide it. A horizontal rule or any other text ends them.
+    """
+    lines: list[tuple[str, list[dict[str, Any]]]] = []
+    non_empty = 0
+
+    def is_tagged() -> bool:
+        return any(_HEADER_TAG_RE.search(text) for text, _ in lines)
+
+    for text, elements in _accepted_lines(body):
+        if text is not None:
+            non_empty += 1
+            if lines and _FIELD_LINE_RE.match(text):
+                lines.append((text, elements))
+                continue
+        if is_tagged() or (lines and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
+            break
+        lines = [(text, elements)] if text is not None and _HEADER_LINE_START_RE.match(text) else []
+    return lines if is_tagged() else []
+
+
+def _accepted_lines(body: list[dict[str, Any]]) -> Iterator[tuple[str | None, list[dict[str, Any]]]]:
+    """Yield each non-empty line of accepted text with the paragraphs that hold it, and None for anything else, such as a rule or a table.
+
+    A line break, a rule or a table that is only a pending insertion ends no line, so a pending suggestion can't hide a tag. A paragraph
+    whose text is all pending holds nothing of a line.
+    """
+    text = ""
+    held: list[dict[str, Any]] = []
+    for el in body:
+        if any(isinstance(el.get(kind), dict) and el[kind].get("suggestedInsertionIds") for kind in ("table", "tableOfContents", "sectionBreak")):
+            continue
+        parts = (el.get("paragraph") or {}).get("elements") or []
+        rule = next((i for i, pe in enumerate(parts) if "horizontalRule" in pe and not pe["horizontalRule"].get("suggestedInsertionIds")), None)
+        if "paragraph" in el:
+            before_rule = {**el, "paragraph": {**el["paragraph"], "elements": parts[:rule]}}
+            part = _build_char_index_map_with_links([before_rule], skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
+            text += part
+            if part.strip():
+                held.append(el)
+            last_run = (parts[-1].get("textRun") if parts else None) or {}
+            if rule is None and last_run.get("suggestedInsertionIds") and str(last_run.get("content") or "").endswith("\n"):
+                continue
+        if text.strip():
+            yield text.strip(), held
+        text, held = "", []
+        if rule is not None or "paragraph" not in el:
+            yield None, [el]
+    if text.strip():
+        yield text.strip(), held
 
 
 def _has_rule_near_top(body_content: list[dict[str, Any]]) -> bool:

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
-SHFMT_TIMEOUT_S = 5
+SHFMT_TIME_LIMIT_S = 5
 PERMANENT_WORKTREE = re.compile(r"[a-z0-9_-]+[_-](?:leader|manager|expert|tester)(?:[_-]\d+)?")  # a named agent's own, not a task's
 RETIRES_AGENTS = {"nn_leader", "agent_systems_manager"}  # named_agent_lifecycle__HLD, How to Retire a Named Agent
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
@@ -116,12 +116,15 @@ class Checkouts:
 class ShellCheck:
     """Walks shfmt's syntax tree in the order the shell runs it, following cd and simple variables. A value it can't know is None."""
 
-    def __init__(self, checkouts: Checkouts, shfmt: str):
+    def __init__(self, checkouts: Checkouts, shfmt: str, shfmt_time_limit_s: float):
         self.checkouts = checkouts
         self.shfmt = shfmt
+        self.shfmt_time_limit_s = shfmt_time_limit_s
 
     def refusal(self, command: str, cwd: Path | None, variables: dict | None = None) -> str | None:
-        done = subprocess.run([self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=SHFMT_TIMEOUT_S, check=False)
+        done = subprocess.run(
+            [self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=self.shfmt_time_limit_s, check=False
+        )
         if done.returncode != 0:
             raise ValueError("shfmt could not parse the command")  # its message can quote the command, so it is not logged
         state = {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home), **(variables or {})}}
@@ -370,10 +373,11 @@ class ShellCheck:
         return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options
 
 
-def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "") -> str | None:
+def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "", shfmt_time_limit_s: float = SHFMT_TIME_LIMIT_S) -> str | None:
     """Why this tool call must not run, or None. call is the hook input of any of the three CLIs.
 
-    hook_folder is where the CLI runs the hook: the session's folder. Codex's input has only the command's own folder, which may be anywhere."""
+    hook_folder is where the CLI runs the hook: the session's folder. Codex's input has only the command's own folder, which may be anywhere.
+    When shfmt takes longer than shfmt_time_limit_s, check_call raises, as for any other failure."""
     antigravity = call.get("toolCall")
     tool = antigravity["name"] if antigravity else call.get("tool_name")
     arguments = (antigravity["args"] if antigravity else call.get("tool_input")) or {}
@@ -383,7 +387,9 @@ def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: 
     if tool in ("Bash", "run_command"):
         if shfmt is None:
             raise FileNotFoundError("shfmt is not installed; run: uv tool install shfmt-py==4.3.0")
-        return ShellCheck(checkouts, shfmt).refusal(arguments.get("command") or arguments.get("CommandLine") or "", Path(cwd) if cwd else None)
+        return ShellCheck(checkouts, shfmt, shfmt_time_limit_s).refusal(
+            arguments.get("command") or arguments.get("CommandLine") or "", Path(cwd) if cwd else None
+        )
     if tool == "apply_patch":
         paths = PATCH_FILE.findall(arguments.get("command") or "")
     else:

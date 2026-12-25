@@ -17,8 +17,9 @@ def run(home: Path, session: str = "s1", **fields: str) -> str:
 def test_only_a_sessions_first_browser_call_is_denied(tmp_path):
     decision = json.loads(run(tmp_path))["hookSpecificOutput"]
     assert (decision["hookEventName"], decision["permissionDecision"]) == ("PreToolUse", "deny")
-    for needed in ("browser_use__runbook", "list_connected_browsers", "Brave", "tell the user"):
-        assert needed in decision["permissionDecisionReason"]
+    shown = " ".join(decision["permissionDecisionReason"].split())
+    needed = ("browser_use__runbook", "list_connected_browsers", "Brave", "tell the user", "ask the user to connect it", "wait for their answer")
+    assert [words for words in needed if words not in shown] == []
     assert run(tmp_path) == ""
     assert run(tmp_path, session="s2") != ""
 

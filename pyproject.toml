@@ -30,6 +30,8 @@ testpaths = ["src"]
 python_files = ["*__test.py"]
 # nn_gdocs runs its own tests, in its own environment (a separate CI step).
 addopts = ["--import-mode=importlib", "--ignore-glob=*__outside_dependency_test.py", "--ignore-glob=*nn_gdocs"]
+# Delete a test's tmp_path once it passes: one run makes 260,000 files, and pytest would keep three runs in /tmp.
+tmp_path_retention_policy = "failed"
 
 [tool.ruff]
 line-length = 160
