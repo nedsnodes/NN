@@ -298,6 +298,13 @@ def test_a_role_that_is_not_an_app_slug_is_an_error(mint, capsys, role):
     assert mint.github.requests == []
 
 
+def test_a_role_that_ends_in_a_line_break_is_an_error_even_with_app_files_of_that_name(mint):
+    write_app(mint.apps, f"{ROLE}\n")
+    with pytest.raises(GitHubTokenMintError):
+        mint.uncached(f"{ROLE}\n")
+    assert mint.github.requests == []
+
+
 @pytest.mark.parametrize("metadata", ["{not json", "[7]", "{}", '{"id": "7"}', '{"id": true}', '{"id": 0}'])
 def test_a_bad_app_file_is_an_error(mint, metadata):
     write_app(mint.apps, metadata=metadata)
@@ -361,6 +368,14 @@ def test_a_cached_token_is_reused_with_at_least_10_minutes_left(mint, seconds_le
     second = mint.cached()
     assert (len(mint.github.requests), len(mint.openssl.calls)) == ((2, 1) if reused else (4, 2))
     assert second == first
+
+
+def test_a_refresh_returns_and_caches_the_new_token(mint):
+    mint.cached()
+    mint.now += 3600
+    mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, "token": "ghs_second", "expires_at": "2027-01-15T10:00:00Z"}})
+    assert [mint.cached().token for _ in range(2)] == ["ghs_second"] * 2
+    assert len(mint.github.requests) == 2
 
 
 def test_a_reused_token_needs_no_app_files(mint, tmp_path):
@@ -575,7 +590,7 @@ def not_found(arguments, environment):
     raise FileNotFoundError(2, "No such file or directory", arguments[0])
 
 
-@pytest.mark.parametrize("failure", ["GitHub", "malformed", "openssl", "unexpected", returns, not_found], ids=str)
+@pytest.mark.parametrize("failure", ["GitHub", "malformed", "openssl", "unexpected", returns, not_found])
 def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure):
     exec_command = failure if callable(failure) else None
     if failure == "GitHub":
