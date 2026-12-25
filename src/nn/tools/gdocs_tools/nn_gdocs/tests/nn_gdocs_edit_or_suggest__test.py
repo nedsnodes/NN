@@ -46,6 +46,14 @@ HEADERS = {
     "below_a_first_line_without_a_tag": ([("text", "Parent: x\nStatus: #suggest\n")], True),
     "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
+    "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
+    "a_pending_line_break_above_the_tag": (
+        [("text", "Parent: x · #raw\nStatus: #raw\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
+        True,
+    ),
+    "a_pending_line_break_in_the_tag": ([("text", "Parent: x · #raw\nOwner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
+    "a_pending_line_break_in_the_first_lines_tag": ([("text", "Owner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
+    "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #raw\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),
     "edit_tag": ([("text", EDIT_HEADER)], False),
     "no_header": ([("text", "Just text.\n")], False),
     "only_in_the_text": ([("text", EDIT_HEADER + "\nDocs with #suggest are different.\n")], False),
@@ -57,8 +65,8 @@ HEADERS = {
 def _tokens(google, parts):
     tokens = []
     for kind, words in parts:
-        if kind == "line":
-            tokens += google.horizontal_line()
+        if kind in ("line", "inserted_line"):
+            tokens += google.horizontal_line(inserted_by="suggest.a" if kind == "inserted_line" else None)
         else:
             tokens += google.text(words, inserted_by="suggest.a" if kind == "inserted" else None, deleted_by="suggest.a" if kind == "deleted" else None)
     return tokens
@@ -67,7 +75,7 @@ def _tokens(google, parts):
 @pytest.mark.parametrize(("parts", "is_suggest_doc"), HEADERS.values(), ids=HEADERS)
 def test_the_header_tag_decides_whether_an_edit_is_direct(google, run_command, parts, is_suggest_doc) -> None:
     doc = google.add(_tokens(google, parts), google.text(BODY))
-    if any(kind in ("inserted", "deleted") for kind, _ in parts):
+    if any(kind in ("inserted", "deleted", "inserted_line") for kind, _ in parts):
         doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.view(accepted=False)
     result = _replace_beta(run_command, google)
@@ -202,6 +210,15 @@ def test_a_header_line_without_a_tag_and_the_suggest_tag_are_never_edited_direct
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
     _assert_only_suggested(doc, header + "Some beta.\n")
+
+
+@pytest.mark.parametrize(("find", "new"), [("#raw", "#live"), ("Related: example", "Related: NEW"), ("prose", "NEW")])
+def test_lines_like_a_header_in_the_text_are_never_edited_directly(google, run_command, find, new) -> None:
+    text = "Parent: x\nStatus: #suggest\nAn ordinary line.\nOwner: example · #raw\nRelated: example\nStatus: prose\n"
+    doc = google.add(google.text(text))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, text)
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -822,33 +823,58 @@ def _tab_header_text(doc_tab: dict[str, Any]) -> str:
 
 
 def _header_lines_text(body: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the header lines, or "" when there are none.
+    """Return the accepted text of the header lines, or "" when there are none."""
+    return "\n".join(text for text, _ in find_header_lines(body))
+
+
+def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Return the header lines, each as its accepted text and the paragraphs that hold it, or [] when there are none.
 
     They start with a "Parent:", "Index:" or "Owner:" line, go on through the field lines directly below it, and hold a #tag on
-    any of them. Only the first few paragraphs with accepted text are searched for the start, so pending insertions above it
+    any of them. Only the first few lines with accepted text are searched for the start, so pending insertions above it
     can't hide it. A horizontal rule or any other text ends them.
     """
-    lines: list[str] = []
+    lines: list[tuple[str, list[dict[str, Any]]]] = []
     non_empty = 0
-    for el in body:
-        text = None
-        if "paragraph" in el and not any("horizontalRule" in pe for pe in el["paragraph"].get("elements", [])):
-            text = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0].strip()
-            if not text:
-                continue
+
+    def is_tagged() -> bool:
+        return any(_HEADER_TAG_RE.search(text) for text, _ in lines)
+
+    for text, elements in _accepted_lines(body):
+        if text is not None:
             non_empty += 1
             if lines and _FIELD_LINE_RE.match(text):
-                lines.append(text)
+                lines.append((text, elements))
                 continue
-        if _HEADER_TAG_RE.search("\n".join(lines)):
+        if is_tagged() or (lines and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
             break
-        lines = []
-        if non_empty > _MAX_HEADER_PARAGRAPHS:
-            break
-        if text and _HEADER_LINE_START_RE.match(text):
-            lines.append(text)
-    header = "\n".join(lines)
-    return header if _HEADER_TAG_RE.search(header) else ""
+        lines = [(text, elements)] if text is not None and _HEADER_LINE_START_RE.match(text) else []
+    return lines if is_tagged() else []
+
+
+def _accepted_lines(body: list[dict[str, Any]]) -> Iterator[tuple[str | None, list[dict[str, Any]]]]:
+    """Yield each non-empty line of accepted text with the paragraphs that hold it, and None for anything else, such as a rule or a table.
+
+    A line break or a rule that is only a pending insertion ends no line, so a pending suggestion can't hide a tag.
+    """
+    text = ""
+    held: list[dict[str, Any]] = []
+    for el in body:
+        parts = (el.get("paragraph") or {}).get("elements") or []
+        is_text = "paragraph" in el and not any("horizontalRule" in pe and not pe["horizontalRule"].get("suggestedInsertionIds") for pe in parts)
+        if is_text:
+            text += _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
+            held.append(el)
+            last_run = (parts[-1].get("textRun") if parts else None) or {}
+            if last_run.get("suggestedInsertionIds") and str(last_run.get("content") or "").endswith("\n"):
+                continue
+        if text.strip():
+            yield text.strip(), held
+        text, held = "", []
+        if not is_text:
+            yield None, [el]
+    if text.strip():
+        yield text.strip(), held
 
 
 def _has_rule_near_top(body_content: list[dict[str, Any]]) -> bool:
