@@ -337,14 +337,15 @@ def stage_files(sources: list[Source], outbox: Path) -> None:
 def build_push_steps(sources: list[Source], outbox: Path) -> list[tuple[str, list[str], str | None]]:
     """What each step does, its command and its stdin."""
     # ned-box sets the modes itself, because rsync programs differ in the modes they give new files. The first step closes
-    # the top folders, so a new copy is never open to others, even before the last step.
+    # the top folders, so a new copy is never open to others, even before the last step. The umask gives new copies the
+    # right modes at once with most rsyncs, in case the connection is lost before that step.
     copies = f"{TRANSCRIPTS} {STATE} {CODEX_SESSIONS}"
     make_private = f"chmod -R u=rwX,go= {copies}"
     prepare = f"umask 077 && mkdir -p {NED_BOX_STATE} && cd {NED_BOX_STATE} && mkdir -p {copies} && {make_private}"
     folders = [str(outbox / folder) for folder in copies.split()]
     steps = [
         ("make the folders private", [*SSH.split(), NED_BOX, prepare], None),
-        ("copy the files", ["rsync", "-rt", "-e", SSH, *folders, f"{NED_BOX}:{NED_BOX_STATE}/"], None),
+        ("copy the files", ["rsync", "-rt", "--rsync-path", "umask 077 && rsync", "-e", SSH, *folders, f"{NED_BOX}:{NED_BOX_STATE}/"], None),
         ("make the new copies private", [*SSH.split(), NED_BOX, f"cd {NED_BOX_STATE} && {make_private}"], None),
     ]
     refused = [name for source in sources for name in source.refused]
