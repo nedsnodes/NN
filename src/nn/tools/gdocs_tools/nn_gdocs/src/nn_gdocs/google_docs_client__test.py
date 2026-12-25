@@ -42,10 +42,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RenameRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
-<<<<<<< HEAD
     SuggestTagRefusedError,
-=======
->>>>>>> origin/main
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -3698,7 +3695,6 @@ def test_agent_names_match_whole_never_in_part(monkeypatch: pytest.MonkeyPatch, 
     raw = {"comments": [_comment_thread(name, {"displayName": name}) for name in ("agy Lerner", "Ned Lerner", "Lerner", "agy")]}
     refusals = google_docs_client.thread_settle_refusals(raw, comment_ids=["agy Lerner", "Ned Lerner", "Lerner", "agy"])
     assert sorted(refusals) == ["Lerner", "Ned Lerner", "agy"]
-<<<<<<< HEAD
 
 
 def _tag_client(doc: dict[str, Any], sent: list[dict[str, Any]]) -> GoogleDocsClient:
@@ -3766,5 +3762,3 @@ def test_a_tab_without_its_own_tag_follows_the_first_tabs(first: str, second: st
 
     raw = {"tabs": [tab("t.1", f"Owner: x · {first}\n"), tab("t.2", second or "Just text.\n")]}
     assert resolve_write_mode(raw, "auto", "t.2", True)[0] == mode
-=======
->>>>>>> origin/main
