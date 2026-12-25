@@ -129,6 +129,32 @@ def test_the_forced_commands_own_refusal_is_refused_with_every_line_it_printed(n
     assert stderr.startswith(command.name)
 
 
+@both_commands
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(f"printf '\\377'; echo '{REFUSAL_START}no' >&2; exit 2", "refused", id="refusal, bad stdout"),
+        pytest.param(f"printf '{REFUSAL_START}\\377\\n' >&2; exit 2", "refused", id="refusal, bad stderr"),
+        pytest.param("printf '\\377\\n' >&2; exit 2", "not confirmed", id="another program's exit 2"),
+        pytest.param("printf '\\377\\n' >&2; exit 255", "not confirmed", id="no connection"),
+        pytest.param("printf '\\377\\n'", "not confirmed", id="no acknowledgement"),
+    ],
+)
+def test_an_answer_that_is_not_readable_text_keeps_its_state(ned_box: NedBox, command: Command, script: str, expected: str) -> None:
+    ned_box.answer_with(script)
+    code, result, stderr = ned_box.run(command, command.good_argument)
+    assert (code, result["output_state"]) == ((1, "refused") if expected == "refused" else (2, command.not_confirmed))
+    assert "Traceback" not in stderr
+
+
+@both_commands
+def test_an_acknowledgement_beside_unreadable_text_still_counts(ned_box: NedBox, command: Command) -> None:
+    acknowledgement, done = ("nn-wake-ack agy", "woken") if command is WAKE else (f"nn-open-ack {DOC_ID}", "opened")
+    ned_box.answer_with(f"printf '\\377\\n' >&2; echo '{acknowledgement}'")
+    code, result, _ = ned_box.run(command, command.good_argument)
+    assert (code, result["output_state"]) == (0, done)
+
+
 def test_a_not_opened_from_a_strange_exit_2_says_to_give_the_user_the_link(ned_box: NedBox) -> None:
     ned_box.answer_with("exit 2")
     _, result, _ = ned_box.run(OPEN, DOC_URL)
