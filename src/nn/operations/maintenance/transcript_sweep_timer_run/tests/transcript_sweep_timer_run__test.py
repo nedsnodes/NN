@@ -249,3 +249,14 @@ def test_failed_stuck_review_post_retries_next_run(tmp_path, capsys):
     runner = _Runner(prs=[_pr()])
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=5), capsys=capsys)
     assert code == 1 and len(runner.calls) == 2
+
+
+@pytest.mark.parametrize("line", ["{oops", "[1, 2]", '{"type": "user", "timestamp": "2026-12-09T01:30:00"}'])
+def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_path, capsys, line):
+    paths = _home(tmp_path, [_call("c1", "git push --force origin main", "m1")])
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    transcript.write_text(line + "\n" + transcript.read_text())
+    runner = _Runner()
+    code, out = _run(paths, runner, capsys=capsys)
+    assert (code, out["output_state"], [flag["kind"] for flag in out["new_flags"]]) == (1, "posted", ["hard_stop"])
+    assert len(runner.calls) == 1

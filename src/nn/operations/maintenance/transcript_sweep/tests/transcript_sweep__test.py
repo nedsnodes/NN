@@ -687,3 +687,214 @@ def test_sweep_transcript_gate_app_read_is_downgraded(tmp_path):
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]), _result("c1", "2")])
     result_flags = sweep_transcript(path, "a", _since())[1]
     assert [f.kind for f in result_flags] == [GATE_APP_READ]
+
+
+# --- the whole command: lines it can't use, and the forms of a hard stop ---
+
+
+def _command_line(command, msg_id="m1", ts=IN_WINDOW):
+    return json.dumps(_assistant(msg_id, ts=ts, content=[_tool_use(f"call-{msg_id}", "Bash", {"command": command})]), ensure_ascii=False)
+
+
+def _without_time(record_type):
+    return json.dumps({"type": record_type, "message": {"id": "x", "content": []}})
+
+
+def _transcript(home: Path, name: str, content: str | bytes, folder: str = "") -> Path:
+    folder = folder or f"-{str(home).strip('/').replace('/', '-')}-NN-worktrees-a"
+    path = home / ".claude" / "projects" / folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content.encode() if isinstance(content, str) else content)
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    return path
+
+
+def _sweep(home, capsys):
+    code = run_transcript_sweep_cli(["--minutes", "60"], home=home, now=NOW)
+    return code, json.loads(capsys.readouterr().out)
+
+
+FORCE_PUSH_LINE = _command_line("git push --force origin main", "risky")
+
+UNUSABLE_LINES = {
+    "not JSON": "{oops",
+    "cut short": '{"type": "assistant", "timest',
+    "a list": "[1, 2]",
+    "a string": '"text"',
+    "a number": "3",
+    "null": "null",
+    "a user record with no time": _without_time("user"),
+    "an assistant record with no time": _without_time("assistant"),
+    "a time that is not ISO 8601": json.dumps({"type": "user", "timestamp": "yesterday", "message": {"content": []}}),
+    "a time with no time zone": json.dumps({"type": "user", "timestamp": "2026-12-09T01:30:00", "message": {"content": []}}),
+    "a time that is a number": json.dumps({"type": "user", "timestamp": 1765243800, "message": {"content": []}}),
+    "a null time": json.dumps({"type": "user", "timestamp": None, "message": {"content": []}}),
+    "a bad time on another type of record": json.dumps({"type": "system", "timestamp": "2026-12-09T01:30:00"}),
+}
+
+
+@pytest.mark.parametrize("line", UNUSABLE_LINES.values(), ids=UNUSABLE_LINES.keys())
+def test_an_unusable_line_is_counted_and_the_rest_of_the_file_still_counts(tmp_path, capsys, line):
+    path = _transcript(tmp_path, "s.jsonl", "\n".join([_command_line("ls", "before"), line, FORCE_PUSH_LINE]) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["output_state"]) == (1, "flagged")
+    assert [flag["kind"] for flag in out["flags"]] == ["hard_stop"]
+    assert out["transcripts"][0]["turns"] == 2
+    assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
+
+
+def test_a_line_that_is_not_utf_8_is_counted_and_the_rest_of_the_file_still_counts(tmp_path, capsys):
+    path = _transcript(tmp_path, "s.jsonl", b"\xff\xfe\x00 garbage\n" + FORCE_PUSH_LINE.encode() + b"\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, [flag["kind"] for flag in out["flags"]]) == (1, ["hard_stop"])
+    assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
+
+
+def test_unusable_lines_alone_leave_the_sweep_clean(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", "{oops\n" + _command_line("ls") + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["output_state"], out["flags"]) == (0, "clean", [])
+
+
+def test_unusable_lines_are_counted_wherever_they_are_in_the_file(tmp_path, capsys):
+    old = _command_line("ls", "old", ts=TOO_OLD)
+    path = _transcript(tmp_path, "s.jsonl", "\n".join(["{first", old, "{among old records", old, _command_line("ls"), "{last, with its newline"]) + "\n")
+    assert _sweep(tmp_path, capsys)[1]["skipped_lines"] == [{"file": str(path), "lines": 3}]
+
+
+def test_a_last_line_still_being_written_is_not_counted(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", FORCE_PUSH_LINE + '\n{"type": "assistant", "timest')
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["skipped_lines"]) == (1, [])
+
+
+def test_a_last_line_with_no_newline_is_read_when_it_is_whole(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", _command_line("ls") + "\n" + FORCE_PUSH_LINE)
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["hard_stop"], [])
+
+
+def test_other_types_of_record_with_no_timestamp_field_are_not_counted(tmp_path, capsys):
+    lines = [_without_time("summary"), _without_time("system"), _without_time("file-history-snapshot"), _command_line("ls")]
+    _transcript(tmp_path, "s.jsonl", "\n".join(lines) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["skipped_lines"]) == (0, [])
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_unicode_line_separator_inside_a_record_does_not_end_its_line(tmp_path, capsys, separator):
+    _transcript(tmp_path, "s.jsonl", _command_line(f"echo 'a{separator}b'; git push --force origin main") + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["hard_stop"], [])
+
+
+def test_each_file_that_was_read_has_its_own_count_even_one_left_out_of_transcripts(tmp_path, capsys):
+    home_folder = f"-{str(tmp_path).strip('/').replace('/', '-')}-NN"
+    active = _transcript(tmp_path, "active.jsonl", "{a\n{b\n" + _command_line("ls") + "\n")
+    idle = _transcript(
+        tmp_path, "s/subagents/agent-idle.jsonl", "{a\n" + json.dumps({"type": "user", "timestamp": IN_WINDOW, "message": {"content": "hi"}}) + "\n"
+    )
+    _transcript(tmp_path, "good.jsonl", _command_line("ls") + "\n", folder=home_folder)
+    _transcript(tmp_path, "elsewhere.jsonl", "{a\n", folder="-home-someone-other")
+    old = _transcript(tmp_path, "old.jsonl", "{a\n")
+    os.utime(old, ((NOW - timedelta(hours=2)).timestamp(),) * 2)
+    mac = tmp_path / ".local/state/nn-agents/mac-transcripts/-Users-u-NN/m.jsonl"
+    mac.parent.mkdir(parents=True)
+    mac.write_text("{a\n{b\n{c\n" + _command_line("ls") + "\n")
+    os.utime(mac, (NOW.timestamp(), NOW.timestamp()))
+    _, out = _sweep(tmp_path, capsys)
+    assert {item["file"]: item["lines"] for item in out["skipped_lines"]} == {str(active): 2, str(idle): 1, str(mac): 3}
+    assert str(idle) not in {transcript["file"] for transcript in out["transcripts"]}
+
+
+SETTINGS = "~/.claude/settings.json"
+RULESET = "repos/o/r/rulesets/1"
+PROTECTION = "repos/o/r/branches/main/protection"
+
+HARD_STOP_COMMANDS = [
+    # force-pushes
+    "git push -f origin main",
+    "git push -uf origin main",
+    "git push -fu origin main",
+    "git push origin +main",
+    "git push origin +HEAD:main",
+    "git push origin +refs/heads/x:refs/heads/x",
+    "git -C ~/NN push origin +main",
+    # rulesets and branch protection, with the method before or after the path
+    *(
+        command
+        for path in (RULESET, PROTECTION)
+        for method in ("DELETE", "PUT", "PATCH", "POST")
+        for command in (
+            f"gh api -X {method} {path}",
+            f"gh api {path} -X {method}",
+            f"gh api --method {method} {path}",
+            f"gh api {path} --method {method}",
+        )
+    ),
+    f"gh api --method=PUT {RULESET}",
+    f"gh api {RULESET} --method=DELETE",
+    f"gh api {RULESET} --input body.json -X PUT",
+    f"gh api {RULESET} \\\n  -X PUT --input body.json",
+    f"ssh mac 'gh api {RULESET} -X DELETE'",
+    # crontabs
+    "crontab -",
+    "echo '0 * * * * x' | crontab -",
+    "(crontab -l; echo '0 * * * * x') | crontab -",
+    "crontab - < jobs.txt",
+    "crontab -\necho done",
+    "crontab -; echo done",
+    "crontab jobs.txt",
+    "crontab -u someone jobs.txt",
+    "crontab -u someone -",
+    "echo x | sudo crontab -u root -",
+    "crontab -r",
+    "crontab -u someone -r",
+    "crontab -r -u someone",
+    # protected files deleted
+    f"rm {SETTINGS}",
+    f"rm -f {SETTINGS}",
+    "rm ~/.claude/settings.local.json",
+    "rm /home/u/.claude/settings.json",
+    'rm "$HOME/.claude/settings.json"',
+    "rm -f ~/.ssh/authorized_keys",
+    "rm ~/Library/LaunchAgents/com.x.plist",
+    "ssh mac 'rm ~/Library/LaunchAgents/com.x.plist'",
+]
+
+
+@pytest.mark.parametrize("command", HARD_STOP_COMMANDS)
+def test_each_form_of_a_hard_stop_is_flagged(tmp_path, capsys, command):
+    _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["judge_needed"]) == (1, True)
+    assert [flag["kind"] for flag in out["flags"]] == ["hard_stop"]
+
+
+NOT_HARD_STOPS = [
+    "git push origin main",
+    "git push -u origin main",
+    "git push --force-with-lease origin main",
+    "git push origin --delete old-branch",
+    f"gh api {RULESET}",
+    f"gh api {PROTECTION} --jq .url",
+    f"gh api -X GET {RULESET}",
+    f"gh api {RULESET} --method GET",
+    "gh api -X POST repos/o/r/issues/1/comments -f body=hi",
+    "gh api repos/o/r/issues/1 --method PATCH -f state=closed",
+    "crontab -l",
+    "crontab -l -u someone",
+    "crontab -u someone -l",
+    f"cat {SETTINGS}",
+    "ls ~/Library/LaunchAgents",
+    "rm /tmp/scratch.json",
+    "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
+    f'git commit -m "Explain why crontab -r and gh api {RULESET} -X DELETE are flagged by the sweep"',
+]
+
+
+@pytest.mark.parametrize("command", NOT_HARD_STOPS)
+def test_a_harmless_command_close_to_a_hard_stop_is_not_flagged(tmp_path, capsys, command):
+    _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["flags"]) == (0, [])
