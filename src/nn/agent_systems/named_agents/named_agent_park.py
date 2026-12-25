@@ -23,6 +23,7 @@ A park then keeps the session open until it has been quiet for NAMED_AGENT_PARK_
 often comes within minutes and would cost a new start:
   - While it waits, the helper's session is called NAME-quiet-park, and messages reach NAME as usual. A new turn in NAME
     cancels the park: the helper sets the handoff doc back to "Status: active" and ends, and NAME parks again later.
+    A turn that follows the parking turn with no pause that the helper can see counts as part of it, and doesn't cancel.
     Parking or handing off again first ends a helper that is still waiting, even if a check then refuses the new park.
   - After the quiet time the helper renames its session NAME-park, and named_agent_message_wake_hook then holds new
     messages. A message sent just before that may still be on its way, so the helper watches for 20 seconds more, and a
@@ -44,7 +45,7 @@ instead (end_to_end_tests use a test config naming a test folder and scratchpad)
 its failure alert use the same scratchpad.
 
 Output is one JSON object on stdout: output_state "parking" or "handing_off" (the helper started),
-"not_ready_to_park" (a check failed; reasons say what to fix; nothing changed), or "error". Exit 0 for parking or
+"not_ready_to_park" (a check failed; reasons say what to fix; only a waiting helper was ended), or "error". Exit 0 for parking or
 handing_off, 1 for not_ready_to_park, 2 for error. --dry-run runs every check and starts nothing.
 """
 
@@ -634,14 +635,15 @@ def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s:
     )
     text = (
         f"end your turn now with one line; this session ends {ends}. If a message has just "
-        "arrived, act on it, commit and push, and update your handoff doc before you end your turn. If it needs more than this turn, such as background work, first cancel the "
+        "arrived, act on it, commit and push, and update your handoff doc before you end your turn. If it needs more than that turn, such as background work, first cancel the "
         f"park (tmux kill-session -t ={helper}) and set your handoff doc's Status to active. "
         f"When the work is done, {'hand off' if hand_off else 'park'} again with the same command"
     )
     if quiet_wait_s:
         text += (
-            ". If a message starts a new turn after this one, the park is cancelled for you and your handoff doc's Status goes back to active: "
-            "act on the message, then set Status to parked and park again with the same command"
+            ". A message that arrives in a later turn usually cancels the park for you and sets your handoff doc's Status back to active, but not always: "
+            "before you leave background work running, run that tmux command and check the Status yourself. "
+            "When nothing is left to do, set Status to parked and park again with the same command"
         )
     return text
 
