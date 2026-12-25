@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parent.parent / "build_nedsnodes_website.py"
 INDEX = '<p>Index: <a href="https://docs.google.com/document/d/ID/edit">NN Home</a></p>'
 TITLE = '<p class="c1 title">What is NedsNodes</p>'
@@ -19,20 +21,23 @@ def build(folder, body):
     return run, page.read_text() if page.exists() else None
 
 
-def google_link(url):
-    return f'<p><a href="https://www.google.com/url?q={url}&amp;sa=D">a link</a></p>'
+def google_link(url, label="a link"):
+    return f'<p><a href="https://www.google.com/url?q={url}&amp;sa=D">{label}</a></p>'
 
 
 def test_links_are_rewritten(tmp_path):
-    run, page = build(tmp_path, INDEX + TITLE + google_link("https://example.com/a"))
+    run, page = build(tmp_path, INDEX + TITLE + google_link("https://example.com/a") + '<a href="mailto:a@example.com">mail</a><a href="#h.1">section</a>')
     assert run.returncode == 0, run.stderr
     assert '<a href="https://github.com/nedsnodes/NN/blob/main/NN__AA.md">NN Home</a>' in page
     assert 'href="https://example.com/a"' in page
+    assert 'href="mailto:a@example.com"' in page
+    assert 'href="#h.1"' in page
     assert "google.com" not in page
 
 
-def test_blah_py_link_stops_the_build(tmp_path):
-    run, page = build(tmp_path, INDEX + TITLE + google_link("http://x.py"))
+@pytest.mark.parametrize("url", ["http://x.py", "https://blah.py"])
+def test_blah_py_link_stops_the_build(tmp_path, url):
+    run, page = build(tmp_path, INDEX + TITLE + google_link(url, "<span>blah.py</span>"))
     assert run.returncode != 0
     assert "Remove the link on blah.py" in run.stderr
     assert page is None

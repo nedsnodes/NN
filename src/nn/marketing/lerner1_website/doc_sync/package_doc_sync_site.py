@@ -9,6 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 folder = Path(__file__).resolve().parent
 outputs = folder.parent / "build"
 archive = outputs / "lerner1-doc-sync-pages.zip"
+archive.unlink(missing_ok=True)  # A refusal must not leave an old ZIP to upload.
 static_archive = outputs / "lerner1-cloudflare-pages.zip"
 for path, command in ((static_archive, "uv run python build_lerner1_website.py"), (folder / "_worker.js", "node doc_sync/build_doc_sync_worker.mjs KEY_FILE")):
     if not path.exists():
