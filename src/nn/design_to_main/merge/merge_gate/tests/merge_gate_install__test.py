@@ -518,4 +518,9 @@ def test_cli_keeps_the_steps_done_before_a_failure(capsys, as_root, error):
 def test_a_second_run_finishes_the_job_whichever_command_failed_in_the_first(tmp_path, job):
     for machine, *_ in run_with_failures(tmp_path, job, "exit 1"):
         getattr(machine.installer(), job)()
+        # The contract's two exceptions, which a second run doesn't notice: an unlocked password and a key folder's mode.
+        machine.locked |= machine.users
+        if job == "copy_keys":
+            for folder in machine.key_copies():
+                folder.chmod(0o700)
         (assert_installed if job == "install" else assert_keys_copied)(machine)
