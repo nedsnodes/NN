@@ -90,7 +90,8 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     ready.write_config(**setting)
     before = state(ready)
     code, output = park(*options)
-    assert (code, output["output_state"], output["changed"]) == (0, output_state, True) and output["next"]
+    assert (code, output["output_state"], output["changed"]) == (0, output_state, True)
+    assert f"tmux kill-session -t ={helper}" in output["next"] and "Status to active" in output["next"]  # how to cancel it
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
 

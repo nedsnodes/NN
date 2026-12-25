@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.named_agents import check_named_agents_remote_control
 from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide, main, wake_named_agent
 
@@ -219,7 +220,8 @@ def test_over_remote_control_it_also_waits_for_the_bridge_within_the_same_180_se
 def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seconds(sender):
     sender.run_daemon()
     sender.box.at(100, sender.box.start_session)
-    assert sender.wake(over_remote_control=True).refusal and 180 <= sender.box.now <= 190
+    refusal = sender.wake(over_remote_control=True).refusal
+    assert check_named_agents_remote_control.COMMAND in refusal and 180 <= sender.box.now <= 190
 
 
 # --- the commands

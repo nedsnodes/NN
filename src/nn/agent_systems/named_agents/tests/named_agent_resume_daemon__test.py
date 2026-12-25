@@ -1199,6 +1199,21 @@ def test_a_start_for_a_message_also_serves_an_entry_that_waits_for_the_cooldown(
     assert daemon.names() == ["a", "a"] and 100 <= daemon.starts[1][0] <= 102
 
 
+def test_a_request_whose_agent_ends_again_at_once_is_refused_and_starts_it_only_once(daemon):
+    daemon.ask(5, "a")
+    daemon.park(8, "a")
+    daemon.box.at(20, lambda: setattr(daemon, "answered", daemon.reason()))
+    daemon.run(100)
+    assert daemon.names() == ["a"] and daemon.answered
+
+
+def test_a_request_for_an_agent_that_is_not_in_the_daemons_config_is_refused_at_once(daemon):
+    daemon.ask(5, "added_later")
+    daemon.box.at(8, lambda: setattr(daemon, "answered", daemon.reason()))
+    daemon.run(50)
+    assert daemon.starts == [] and "restart" in daemon.answered
+
+
 def test_a_request_that_its_sender_withdrew_starts_no_one(daemon):
     """Both senders give up while the daemon is busy with the first start."""
     start = daemon.start

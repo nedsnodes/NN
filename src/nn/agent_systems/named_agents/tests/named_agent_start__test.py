@@ -660,6 +660,7 @@ def test_claude_gets_its_name_instructions_and_session(box, launch, is_resume, f
     assert f"--name={NAME}" in command and flag in command
     assert command[command.index("--append-system-prompt-file") + 1] == str(box.instructions)
     assert sum(part.startswith(("--session-id", "--resume")) for part in command) == 1
+    assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest instructions
 
 
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
