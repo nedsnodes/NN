@@ -82,6 +82,12 @@ def _check_pull_request(pr: dict[str, Any]) -> None:
     )
 
 
+def test_gh_pr_fields_of_a_finished_pull_request() -> None:
+    pr = _gh("pr", "view", str(NUMBER), "--repo", REPO, "--json", PR_FIELDS)
+    _need(pr.get("commits") and pr.get("reviews"), "its commits and reviews")
+    _check_pull_request(pr)
+
+
 @pytest.mark.parametrize("repo", ["nedsnodes/NN", REPO])
 def test_gh_pr_list(repo: str) -> None:
     open_prs = _gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "45", "--json", PR_FIELDS)
@@ -99,7 +105,9 @@ def test_gh_repositories() -> None:
 
 def test_gh_activity() -> None:
     _paged(f"repos/{REPO}/activity?actor=nn-tools%5Bbot%5D&time_period=week")  # may be empty
-    activity = _paged(f"repos/{REPO}/activity?actor=nn-tools%5Bbot%5D&time_period=year")
+    activity = _paged(f"repos/{REPO}/activity?actor=nn-tools%5Bbot%5D")  # of all time
+    pushes = [(item.get("activity_type"), item.get("before"), item.get("after")) for item in activity]
+    _need(("push", BEFORE, AFTER) in pushes, "nn-tools' push of 2026-12-10, with activity_type push")
     for item in activity:
         _need(isinstance(item.get("id"), int) and isinstance(item.get("activity_type"), str) and isinstance(item.get("ref"), str), "id, activity_type and ref")
         _need(_is_sha(item.get("before")) and _is_sha(item.get("after")) and _is_time(item.get("timestamp")), "before, after and timestamp")
