@@ -56,6 +56,11 @@ def test_last_time_before_the_first_is_an_error(read):
         read([record("session_meta", "10:00:10"), simple("10:00:05")])
 
 
+def test_start_and_length_skip_records_without_a_time(read):
+    reading = read([simple(None), record("session_meta", "10:00:10"), record("session_meta", "10:00:30"), simple(None)])
+    assert (reading.started_at, reading.wall_s, reading.calls) == ("2026-12-08T10:00:10Z", 20.0, 2)
+
+
 @pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
 def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
     with pytest.raises(ValueError) as raised:
@@ -93,6 +98,17 @@ def test_without_call_records_calls_are_the_token_counts_and_the_first_turn_name
     second = count("10:00:07", usage(50), usage(150, out=10))
     reading = read([turns[0], simple(), turns[1], second])
     assert (reading.calls, reading.model, reading.tokens.input_uncached) == (2, "gpt-6.2-sol", 150)
+
+
+def test_context_comes_from_the_usage_records_however_many_calls_there_are(read):
+    calls = [record("token_usage_record", f"10:00:0{n}", model="gpt-6.2-sol") for n in range(5)]
+    usages = [count("10:00:05", usage(20), usage(20)), count("10:00:06", usage(70), usage(90)), count("10:00:07", usage(40), usage(130))]
+    reading = read([*calls, *usages])
+    assert (reading.calls, reading.filled_start, reading.filled_end, reading.filled_peak) == (5, 20, 40, 70)
+
+
+def test_without_call_records_a_repeated_usage_record_is_a_call(read):
+    assert read([simple(), simple()]).calls == 2
 
 
 @pytest.mark.parametrize("payload", [{}, {"info": None}, {"info": {}}])
@@ -257,6 +273,15 @@ def test_model_is_empty_when_nothing_names_one(read):
 
 def test_window_is_none_when_the_log_does_not_report_it(read):
     assert read([count("10:00:00", usage(7), usage(7), window=None)]).window is None
+
+
+@pytest.mark.parametrize("last", [{}, {"model_context_window": None}, {"model_context_window": 0}], ids=["missing", "null", "0"])
+def test_window_is_the_last_one_reported(read, last):
+    end = simple()
+    del end["payload"]["info"]["model_context_window"]
+    end["payload"]["info"] |= last
+    reading = read([count("10:00:00", usage(100, out=10), usage(100, out=10), window=window) for window in (300000, 400000)] + [end])
+    assert reading.window == 400000
 
 
 @pytest.mark.parametrize("since", ["2026-12-08T10:05:00Z", "2026-12-08T02:05:00-08:00"])
