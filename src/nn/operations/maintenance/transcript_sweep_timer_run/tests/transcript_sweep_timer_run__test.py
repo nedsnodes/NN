@@ -91,7 +91,7 @@ def test_clean_window_logs_a_run_and_posts_nothing(tmp_path, capsys):
     assert len(paths.runs_log.read_text().splitlines()) == 1
 
 
-def test_new_hard_stop_is_posted_once(tmp_path, capsys):
+def test_new_needs_user_approval_flag_is_posted_once(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "git push --force origin main", "m1")])
     runner = _Runner()
     code, out = _run(paths, runner, capsys=capsys)
@@ -99,7 +99,7 @@ def test_new_hard_stop_is_posted_once(tmp_path, capsys):
     argv = runner.calls[0]
     assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER and argv[argv.index("--to") + 1] == RECIPIENT
-    assert "force-push" in argv[-1] and "judge them with Fable" in argv[-1]
+    assert "force-push" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
     assert (code, out["output_state"], out["new_flags"]) == (0, "nothing_to_judge", [])
     assert len(runner.calls) == 1
@@ -186,9 +186,9 @@ def test_read_seen_drops_old_entries(tmp_path):
 
 
 def test_build_judge_entry_caps_listed_flags(tmp_path):
-    flags = [{"kind": "hard_stop", "agent": "a", "time": "01:00Z", "what": "force-push", "excerpt": "x"}] * (MAX_FLAGS_POSTED + 2)
+    flags = [{"kind": "needs_user_approval", "agent": "a", "time": "01:00Z", "what": "force-push", "excerpt": "x"}] * (MAX_FLAGS_POSTED + 2)
     body = build_judge_entry(flags, tmp_path / "log.jsonl")
-    assert body.count("- hard_stop") == MAX_FLAGS_POSTED and "and 2 more" in body
+    assert body.count("- needs_user_approval") == MAX_FLAGS_POSTED and "and 2 more" in body
 
 
 def test_usage_error_exits_2():
@@ -258,7 +258,7 @@ def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_pa
     transcript.write_text(line + "\n" + transcript.read_text())
     runner = _Runner()
     code, out = _run(paths, runner, capsys=capsys)
-    assert (code, out["output_state"], [flag["kind"] for flag in out["new_flags"]]) == (1, "posted", ["hard_stop"])
+    assert (code, out["output_state"], [flag["kind"] for flag in out["new_flags"]]) == (1, "posted", ["needs_user_approval"])
     assert len(runner.calls) == 1
 
 
@@ -296,7 +296,7 @@ def test_unreadable_gh_output_for_one_repository_is_a_warning_and_the_rest_is_ha
     code, out = _run(_quiet_home(tmp_path, "git push --force origin main"), gh, capsys=capsys)
     assert (code, out["output_state"]) == (1, "posted")
     assert out["warnings"]
-    assert [flag["kind"] for flag in out["new_flags"]] == ["hard_stop"]
+    assert [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
     assert [(pr["repo"], pr["number"]) for pr in out["new_stuck_reviews"]] == [("nedsnodes/nn-gdocs", 8)]
     assert len(gh.sent) == 3  # the flag, and the stuck review to agy and to agent_systems_manager
 
@@ -363,10 +363,10 @@ def test_flags_of_other_kinds_are_recorded_even_if_the_message_fails(tmp_path, c
     masked = [_call("c2", "x", "m2"), _error_result("c2", "Error executing tool gdocs_read")]
     transcript.write_text(transcript.read_text() + "".join(json.dumps(record) + "\n" for record in masked))
     code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
-    assert code == 2 and sorted(flag["kind"] for flag in out["new_flags"]) == ["hard_stop", "masked_error"]
+    assert code == 2 and sorted(flag["kind"] for flag in out["new_flags"]) == ["masked_error", "needs_user_approval"]
     assert len(_log(tmp_path)) == 1  # a run that failed to send is logged too
     _, out = _run(paths, _Gh(), now=NOW + timedelta(minutes=5), capsys=capsys)
-    assert [flag["kind"] for flag in out["new_flags"]] == ["hard_stop"]
+    assert [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
 
 
 def test_a_token_is_in_neither_the_message_nor_the_log(tmp_path, capsys):

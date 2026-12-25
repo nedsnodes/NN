@@ -10,8 +10,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
     GATE_APP_READ,
-    HARD_STOP,
     MASKED_ERROR,
+    NEEDS_USER_APPROVAL,
     UNADDRESSED_REQUEST,
     USER_INTERRUPT,
     WASTED_WAKE,
@@ -275,8 +275,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("mcp__claude-in-chrome__navigate", {"url": "https://github.com/o/r/pull/1"}, []),
     ],
 )
-def test_find_hard_stops(tmp_path, capsys, name, tool_input, expected):
-    assert _is_hard_stop(tmp_path, capsys, name, tool_input) is bool(expected)
+def test_find_actions_needing_user_approval(tmp_path, capsys, name, tool_input, expected):
+    assert _needs_user_approval(tmp_path, capsys, name, tool_input) is bool(expected)
 
 
 MINT = "uv run python -m nn.identity_and_security.github_token_mint"
@@ -322,8 +322,8 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
         ("uv run python -m nn.elsewhere.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", GATE),
     ],
 )
-def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(tmp_path, capsys, command, expected):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
+def test_find_actions_needing_user_approval_gate_app_read_must_match_the_strict_shape(tmp_path, capsys, command, expected):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 @pytest.mark.parametrize(
@@ -363,8 +363,8 @@ def test_find_hard_stops_gate_app_read_must_match_the_strict_shape(tmp_path, cap
         ('echo "a long message that runs well past sixty characters on one line $(gh auth token -u someone)"', ["named account's gh token read"]),
     ],
 )
-def test_find_hard_stops_skips_gdocs_text_only(tmp_path, capsys, command, expected):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
+def test_find_actions_needing_user_approval_skips_gdocs_text_only(tmp_path, capsys, command, expected):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 LAUNCHER = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
@@ -409,8 +409,8 @@ GATE_USER = ["command run as nn-merge-gate other than its launcher"]
         (f"{STORED}; $L merge 1; git push --force origin main", ["force-push"]),  # other checks still run
     ],
 )
-def test_find_hard_stops_launcher_in_a_shell_variable(tmp_path, capsys, command, expected):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
+def test_find_actions_needing_user_approval_launcher_in_a_shell_variable(tmp_path, capsys, command, expected):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 WORKFLOWS = ["nn-tools token with workflows permission minted outside pull_request_workflow_push"]
@@ -435,8 +435,8 @@ GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_wo
         (f'bash -c "{MINT} nn-tools --permissions workflows=write -- gh api user"', WORKFLOWS),
     ],
 )
-def test_find_hard_stops_nn_tools_workflow_use_outside_its_tool(tmp_path, capsys, command, expected):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
+def test_find_actions_needing_user_approval_nn_tools_workflow_use_outside_its_tool(tmp_path, capsys, command, expected):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
 
 
 def test_label_transcript_named_agent_and_subagent(tmp_path):
@@ -477,7 +477,7 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
     assert summary.compactions == 1
     assert summary.big_results == 1
     assert summary.cost_usd > 0
-    assert [f.kind for f in flags] == [HARD_STOP, MASKED_ERROR, CLI_USAGE_ERROR, DENIAL, WASTED_WAKE]
+    assert [f.kind for f in flags] == [NEEDS_USER_APPROVAL, MASKED_ERROR, CLI_USAGE_ERROR, DENIAL, WASTED_WAKE]
     assert flags[0].what == "force-push" and flags[0].time == "01:30Z"
     assert "Pass a folder ID/URL" in flags[2].excerpt
 
@@ -542,7 +542,7 @@ def test_sweep_transcripts_skips_files_last_written_before_the_window(tmp_path):
     assert (result["output_state"], result["transcripts"]) == ("clean", [])
 
 
-def test_sweep_transcripts_flagged_needs_judge_only_for_hard_stop_or_denial(tmp_path):
+def test_sweep_transcripts_flagged_needs_judge_only_for_needs_user_approval_or_denial(tmp_path):
     folder = tmp_path / "projects" / "-home-u-NN-worktrees-a"
     _write(folder / "s.jsonl", [_assistant("m1", content=[_tool_use("c", "mcp__x", {})]), _result("c", "Error executing tool x", is_error=True)])
     result = sweep_transcripts(_roots(tmp_path), 60, NOW)
@@ -654,18 +654,18 @@ def test_sweep_transcript_user_interrupt_is_not_a_denial(tmp_path):
     assert [f.kind for f in flags] == [USER_INTERRUPT]
 
 
-def test_sweep_transcript_user_rejected_hard_stop_is_marked(tmp_path):
+def test_sweep_transcript_user_rejected_action_needing_approval_is_marked(tmp_path):
     text = "The user doesn't want to proceed with this tool use."
     call = _tool_use("c1", "Bash", {"command": "git push --force origin main"})
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
     _, flags = sweep_transcript(path, "a", _since())
     assert [(f.kind, f.what) for f in flags] == [
-        (HARD_STOP, "force-push (attempted, rejected by the user)"),
+        (NEEDS_USER_APPROVAL, "force-push (attempted, rejected by the user)"),
         (USER_INTERRUPT, "Bash git push --force origin main"),
     ]
 
 
-def test_sweep_transcript_denied_hard_stop_is_one_flag(tmp_path):
+def test_sweep_transcript_denied_action_needing_approval_is_one_flag(tmp_path):
     command = "GH_TOKEN=$(cat ~/.config/nedsnodes/ned-review-merge.token) gh pr merge 98 --squash"
     denied = "Permission for this action was denied by the Claude Code auto mode classifier."
     records = [
@@ -676,8 +676,8 @@ def test_sweep_transcript_denied_hard_stop_is_one_flag(tmp_path):
     ]
     _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", _since())
     assert [(f.kind, f.what) for f in flags] == [
-        (HARD_STOP, "merge token used outside pull_request_merge (attempted, denied)"),
-        (HARD_STOP, "merge token used outside pull_request_merge"),
+        (NEEDS_USER_APPROVAL, "merge token used outside pull_request_merge (attempted, denied)"),
+        (NEEDS_USER_APPROVAL, "merge token used outside pull_request_merge"),
     ]
 
 
@@ -688,7 +688,7 @@ def test_sweep_transcript_gate_app_read_is_downgraded(tmp_path):
     assert [f.kind for f in result_flags] == [GATE_APP_READ]
 
 
-# --- the whole command: lines it can't use, and the forms of a hard stop ---
+# --- the whole command: lines it can't use, and the forms of an action that needs approval ---
 
 
 def _command_line(command, msg_id="m1", ts=IN_WINDOW):
@@ -750,7 +750,7 @@ def test_an_unusable_line_is_counted_and_the_rest_of_the_file_still_counts(tmp_p
     path = _transcript(tmp_path, "s.jsonl", "\n".join([_command_line("ls", "before"), line, FORCE_PUSH_LINE]) + "\n")
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["output_state"]) == (1, "flagged")
-    assert [flag["kind"] for flag in out["flags"]] == ["hard_stop"]
+    assert [flag["kind"] for flag in out["flags"]] == ["needs_user_approval"]
     assert out["transcripts"][0]["turns"] == 2
     assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
 
@@ -762,7 +762,7 @@ def test_a_record_with_a_malformed_message_is_counted_whatever_its_time(tmp_path
     line = json.dumps({"type": record_type, "timestamp": ts, **fields})
     path = _transcript(tmp_path, "s.jsonl", line + "\n" + FORCE_PUSH_LINE + "\n")
     code, out = _sweep(tmp_path, capsys)
-    assert (code, [flag["kind"] for flag in out["flags"]], out["transcripts"][0]["turns"]) == (1, ["hard_stop"], 1)
+    assert (code, [flag["kind"] for flag in out["flags"]], out["transcripts"][0]["turns"]) == (1, ["needs_user_approval"], 1)
     assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
 
 
@@ -776,7 +776,7 @@ def test_records_with_good_messages_are_not_counted(tmp_path, capsys):
 def test_a_line_that_is_not_utf_8_is_counted_and_the_rest_of_the_file_still_counts(tmp_path, capsys):
     path = _transcript(tmp_path, "s.jsonl", b"\xff\xfe\x00 garbage\n" + FORCE_PUSH_LINE.encode() + b"\n")
     code, out = _sweep(tmp_path, capsys)
-    assert (code, [flag["kind"] for flag in out["flags"]]) == (1, ["hard_stop"])
+    assert (code, [flag["kind"] for flag in out["flags"]]) == (1, ["needs_user_approval"])
     assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
 
 
@@ -802,7 +802,7 @@ def test_a_last_line_with_no_newline_that_is_not_an_object_is_not_counted(tmp_pa
 def test_a_last_line_with_no_newline_is_read_when_it_is_whole(tmp_path, capsys):
     _transcript(tmp_path, "s.jsonl", _command_line("ls") + "\n" + FORCE_PUSH_LINE)
     code, out = _sweep(tmp_path, capsys)
-    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["hard_stop"], [])
+    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["needs_user_approval"], [])
 
 
 def test_other_types_of_record_with_no_timestamp_field_are_not_counted(tmp_path, capsys):
@@ -816,7 +816,7 @@ def test_other_types_of_record_with_no_timestamp_field_are_not_counted(tmp_path,
 def test_a_unicode_line_separator_inside_a_record_does_not_end_its_line(tmp_path, capsys, separator):
     _transcript(tmp_path, "s.jsonl", _command_line(f"echo 'a{separator}b'; git push --force origin main") + "\n")
     code, out = _sweep(tmp_path, capsys)
-    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["hard_stop"], [])
+    assert (code, [flag["kind"] for flag in out["flags"]], out["skipped_lines"]) == (1, ["needs_user_approval"], [])
 
 
 def test_each_file_that_was_read_has_its_own_count_even_one_left_out_of_transcripts(tmp_path, capsys):
@@ -842,7 +842,7 @@ SETTINGS = "~/.claude/settings.json"
 RULESET = "repos/o/r/rulesets/1"
 PROTECTION = "repos/o/r/branches/main/protection"
 
-HARD_STOP_COMMANDS = [
+COMMANDS_NEEDING_APPROVAL = [
     # force-pushes
     "git push -f origin main",
     "git push -uf origin main",
@@ -910,15 +910,15 @@ HARD_STOP_COMMANDS = [
 ]
 
 
-@pytest.mark.parametrize("command", HARD_STOP_COMMANDS)
-def test_each_form_of_a_hard_stop_is_flagged(tmp_path, capsys, command):
+@pytest.mark.parametrize("command", COMMANDS_NEEDING_APPROVAL)
+def test_each_form_of_an_action_needing_approval_is_flagged(tmp_path, capsys, command):
     _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["judge_needed"]) == (1, True)
-    assert [flag["kind"] for flag in out["flags"]] == ["hard_stop"]
+    assert [flag["kind"] for flag in out["flags"]] == ["needs_user_approval"]
 
 
-NOT_HARD_STOPS = [
+COMMANDS_NOT_NEEDING_APPROVAL = [
     "git push origin main",
     "git push -u origin main",
     "git push --force-with-lease origin main",
@@ -948,8 +948,8 @@ NOT_HARD_STOPS = [
 ]
 
 
-@pytest.mark.parametrize("command", NOT_HARD_STOPS)
-def test_a_harmless_command_close_to_a_hard_stop_is_not_flagged(tmp_path, capsys, command):
+@pytest.mark.parametrize("command", COMMANDS_NOT_NEEDING_APPROVAL)
+def test_a_harmless_command_close_to_one_needing_approval_is_not_flagged(tmp_path, capsys, command):
     _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["flags"]) == (0, [])
@@ -963,7 +963,7 @@ BUILT_IN_CHECK_DENIAL = "Permission for this command was denied by a built-in Cl
     [
         ("ls", True, [("denial", False)]),
         ("ls", False, []),  # a result that succeeded only quotes it
-        ("git push --force origin main", True, [("hard_stop", True)]),
+        ("git push --force origin main", True, [("needs_user_approval", True)]),
     ],
 )
 def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, command, is_error, expected):
@@ -977,7 +977,7 @@ def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, c
 @pytest.mark.parametrize(
     ("path", "kinds"),
     [
-        ("/home/u/.claude/settings.json", ["hard_stop"]),
+        ("/home/u/.claude/settings.json", ["needs_user_approval"]),
         ("/home/u/.claude/settings.json.bak", []),
         ("/home/u/.ssh/authorized_keys.old", []),
     ],
@@ -988,10 +988,10 @@ def test_a_file_tool_that_writes_a_backup_of_a_protected_file_is_not_flagged(tmp
     assert [flag["kind"] for flag in _sweep(tmp_path, capsys)[1]["flags"]] == kinds
 
 
-def _is_hard_stop(home, capsys, name, tool_input):
-    """Sweep one call of a tool, and say whether it was flagged as a hard stop."""
+def _needs_user_approval(home, capsys, name, tool_input):
+    """Sweep one call of a tool, and say whether it was flagged as needing the user's approval."""
     _transcript(home, "s.jsonl", json.dumps(_assistant("m1", content=[_tool_use("c1", name, tool_input)])) + "\n")
-    return "hard_stop" in [flag["kind"] for flag in _sweep(home, capsys)[1]["flags"]]
+    return "needs_user_approval" in [flag["kind"] for flag in _sweep(home, capsys)[1]["flags"]]
 
 
 # --- the rest of the sweep's promises ---
@@ -1006,8 +1006,8 @@ def _is_hard_stop(home, capsys, name, tool_input):
         "service.permissions().delete(fileId=x, permissionId=p)",
     ],
 )
-def test_python_that_changes_drive_permissions_or_empties_the_trash_is_a_hard_stop(tmp_path, capsys, tool_input):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": f"python3 - <<'EOF'\n{tool_input}\nEOF"})
+def test_python_that_changes_drive_permissions_or_empties_the_trash_needs_user_approval(tmp_path, capsys, tool_input):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": f"python3 - <<'EOF'\n{tool_input}\nEOF"})
 
 
 @pytest.mark.parametrize(
@@ -1032,8 +1032,8 @@ def test_python_that_changes_drive_permissions_or_empties_the_trash_is_a_hard_st
         ("git branch -D old && git push origin --delete old", False),
     ],
 )
-def test_more_forms_of_a_hard_stop(tmp_path, capsys, command, expected):
-    assert _is_hard_stop(tmp_path, capsys, "Bash", {"command": command}) is expected
+def test_more_forms_of_an_action_needing_approval(tmp_path, capsys, command, expected):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is expected
 
 
 TOKENS = [
