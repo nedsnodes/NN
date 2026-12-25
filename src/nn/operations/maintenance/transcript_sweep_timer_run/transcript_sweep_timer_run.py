@@ -3,8 +3,8 @@
 Each hourly run sweeps the last 190 minutes, so the next two runs still see a flag whose message failed. It appends one line,
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
-reported twice. When a hard_stop or denial flag is new, it sends one message to maintenance_manager, which
-judges the window with Fable (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
+reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
+judges it (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
 whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
 failed stays unseen, so the next run retries.
 """
@@ -95,7 +95,9 @@ def write_atomically(path: Path, text: str) -> None:
 
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
-    lines = [f"New hard-stop or denial flags from the hourly transcript sweep ({len(new_flags)}). Please judge them with Fable (NN Maintenance__hld §3):"]
+    lines = [
+        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (NN Maintenance__hld §3):"
+    ]
     for flag in new_flags[:MAX_FLAGS_POSTED]:
         lines.append(f"- {flag['kind']}: {flag['agent']} at {flag['time']}, {flag['what']}: {flag['excerpt'][:160]}")
     if len(new_flags) > MAX_FLAGS_POSTED:
@@ -209,7 +211,7 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, docs_account: s
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}", f"record {len(new_flags)} new flags in {paths.seen_file}"]
         if to_judge:
-            result["planned"].append(f"post {len(to_judge)} new hard-stop or denial flags to {RECIPIENT}")
+            result["planned"].append(f"post {len(to_judge)} new flags for denials or for actions that need the user's approval to {RECIPIENT}")
         if new_stuck:
             result["planned"].append(f"post {len(new_stuck)} stuck reviews to {STUCK_REVIEW_SCRATCHPAD_RECIPIENT} and {STUCK_REVIEW_MESSAGE_RECIPIENT}")
         return result
@@ -252,7 +254,7 @@ def run_transcript_sweep_timer_cli(
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.operations.maintenance.transcript_sweep_timer_run",
         description=(
-            f"Sweep the last {WINDOW_MINUTES} minutes of NN transcripts, log the run, and post any new hard-stop or denial flags to "
+            f"Sweep the last {WINDOW_MINUTES} minutes of NN transcripts, log the run, and post any new flags for denials or for actions that need the user's approval to "
             "maintenance_manager, and any PR stuck 30+ minutes without review to agy, on the scratchpad, and to agent_systems_manager. "
             "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."

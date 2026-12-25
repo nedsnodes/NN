@@ -28,7 +28,7 @@ Directories, files, docs, branches, functions, classes, variables, commands, tag
 
 ## 4. A name is good, plain English
 
-Use the words you'd say aloud, in natural order. The name of an action starts with its verb: `start_named_agent`. The name of a thing ends with what it is: `named_agent_handoff`. Be specific: `helper`, `data`, `num` and `result` say nothing. Use enough words to be clear, then stop. Prefer a standard software development (SDLC) term to plain English when it has one clear meaning and we mean exactly that, as with mutation\_testing: people and AI models already know it. Otherwise, avoid the standard term and use plain English, because readers will assume a meaning we didn't intend. For example, integration\_test is a poor name, because people disagree about what it covers.
+Use the words you'd say aloud, in natural order. The name of an action starts with its verb: `start_named_agent`. A command may start with what it acts on instead, so that related commands are listed together: named\_agent\_start, named\_agent\_park. The name of a thing ends with what it is: `named_agent_handoff`. Be specific: `helper`, `data`, `num` and `result` say nothing. Use enough words to be clear, then stop. Prefer a standard software development (SDLC) term to plain English when it has one clear meaning and we mean exactly that, as with mutation\_testing: people and AI models already know it. Otherwise, avoid the standard term and use plain English, because readers will assume a meaning we didn't intend. For example, integration\_test is a poor name, because people disagree about what it covers.
 
 ## 5. A search finds only our term
 

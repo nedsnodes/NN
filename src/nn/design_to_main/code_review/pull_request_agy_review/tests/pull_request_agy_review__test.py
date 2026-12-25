@@ -17,6 +17,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     CODE_THAT_IS_NOT_MAINS,
     FakeGitHub,
     assert_reasons_say,
+    load_a_module_from,
     make_nn_checkout,
     run_command,
 )
@@ -65,11 +66,21 @@ def git_in(checkout):
 
 
 @pytest.mark.parametrize("how", CODE_THAT_IS_NOT_MAINS)
-def test_code_that_differs_from_origin_main_is_refused(tmp_path, how):
+def test_code_that_differs_from_origin_main_is_refused(tmp_path, capsys, how):
     checkout = make_nn_checkout(tmp_path)
     CODE_THAT_IS_NOT_MAINS[how](checkout)
-    with pytest.raises(SecondFamilyReviewError):
-        check_pull_request_agy_review_source_is_main(git_in(checkout))
+    code, result = run(capsys, FakeGitHub(login="nn-agy"), lambda: check_pull_request_agy_review_source_is_main(git_in(checkout)))
+    assert code == 2
+    assert_reasons_say(result, "pull --ff-only", "python -P")
+
+
+def test_a_module_from_the_current_folder_is_refused(tmp_path, capsys, monkeypatch):
+    checkout = make_nn_checkout(tmp_path)
+    load_a_module_from(tmp_path / "somewhere", monkeypatch)
+    monkeypatch.chdir(tmp_path / "somewhere")
+    code, result = run(capsys, FakeGitHub(login="nn-agy"), lambda: check_pull_request_agy_review_source_is_main(git_in(checkout)))
+    assert code == 2
+    assert_reasons_say(result, "python -P")
 
 
 def test_a_main_that_cannot_be_fetched_is_refused(tmp_path):

@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:01Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_user\_approval: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:28Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_user\_approval: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -97,4 +97,4 @@ Steps 1 and 2 can start together.
 
 ## Notes
 
-- "Judge" is a working name. It isn't in NN\_glossary yet, and a single word needs a clearer form, such as prose\_judge.
+- "Judge" is a working name. It isn't in NN\_glossary yet, and a single word needs a clearer form, such as prose\_judge. judge\_runner is a working name too, and goes into tools\_\_list once the user approves this page.

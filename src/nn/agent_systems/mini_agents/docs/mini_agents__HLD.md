@@ -1,6 +1,6 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:58Z · #last\_fast\_review: 2026-12-23T03:53Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
-Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [project\_and\_agent\_state\_\_HLD](../../agent_memory/docs/project_and_agent_state__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
+Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
 
 ---
 
@@ -27,7 +27,7 @@ Keeping other instruction files out: by default, Claude Code also loads the repo
 
 Where pack text comes from: every file in a pack has a master in Google Docs, so the user can review it. The pack is built from the files exported from those masters into the repo. Fixes go to the master, never to the pack or the exported file.
 
-Cold-read a changed pack before using it: join the new pack and a sample task brief in one file, and run the /cold-read skill's tool, cold\_read\_change\_list\_write, on that file with --zero-context. That reader knows exactly what the mini-agent will know, so a term it can't follow is a term the mini-agent can't follow. The kind's owner does this whenever the pack's sha256 changes, and settles the findings before the new pack is used.
+Cold-read a changed pack before using it: join the new pack and a sample task brief in one file, and run the /cold-read skill's tool, cold\_read\_change\_list\_write, on that file with --zero-context. That reader knows exactly what the mini-agent will know, so a term it can't follow is a term the mini-agent can't follow. The kind's owner does this whenever the pack's sha256 changes, and settles the findings before the new pack is used. Nothing enforces this yet: mini\_agent\_start builds the pack at each run from the files in the repo, so a merged export changes it at once, and nobody tells the owner. Open question (#open-question): how does the owner learn of the change in time? Recommendation: the docs export names, in its pull request, each setup whose files it changes.
 
 ## 3. Starting One on Each CLI
 
@@ -57,7 +57,7 @@ code-review: a replay of past PRs with known findings finds as many of them, wit
 
 ## 6. Open Questions
 
-A mini-agent setup lives beside each node as NODE\_\_mini\_agent\_setup.json, owned by the node's owner. It names a default model and effort, the ordered files the context pack is built from, the claude tools allowed and a timeout; mini\_agent\_start (src/nn/agent\_systems/mini\_agents/mini\_agent\_start/) builds the pack and runs the job. The setups so far are cold\_read, code\_review, public\_name\_vetting and failed\_calls\_digest, each in its own system’s directory under src/nn/ (NAME\_\_mini\_agent\_setup.json). Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).
+A mini-agent setup lives beside each node as NODE\_\_mini\_agent\_setup.json, owned by the node's owner. It names a default model and effort, the ordered files the context pack is built from, the claude tools allowed and a timeout; mini\_agent\_start (src/nn/agent\_systems/mini\_agents/mini\_agent\_start/) builds the pack and runs the job. The setups so far are cold\_read, code\_review and failed\_calls\_digest, each in its own system’s directory under src/nn/ (NAME\_\_mini\_agent\_setup.json). Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).
 
 Open question (#open-question): which instruction files codex and agy load when they start a mini-agent. Codex has a home file, \~/.codex/AGENTS.md, that an empty temp git repo may not keep out, so test this before mini\_agent\_start runs codex.
 

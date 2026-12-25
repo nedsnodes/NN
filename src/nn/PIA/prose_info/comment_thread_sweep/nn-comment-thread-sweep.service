@@ -1,0 +1,13 @@
+# Install on ned-box: copy this file and nn-comment-thread-sweep.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-comment-thread-sweep.timer
+[Unit]
+Description=NN docs: resolve the user's comment threads that agents have finished
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.comment_thread_sweep --apply --account claude --tz America/Los_Angeles
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle

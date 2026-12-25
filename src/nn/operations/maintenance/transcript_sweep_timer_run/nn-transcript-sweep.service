@@ -1,7 +1,7 @@
 # Install on ned-box: copy this file, nn-transcript-sweep.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-transcript-sweep.timer
 [Unit]
-Description=NN transcript sweep: flag hard-stop actions and denials in the last hour of NN transcripts (NN Maintenance__hld §3)
+Description=NN transcript sweep: flag actions that need the user's approval, and denials, in the last hour of NN transcripts (NN Maintenance__hld §3)
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]

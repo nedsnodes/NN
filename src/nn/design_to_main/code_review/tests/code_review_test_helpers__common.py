@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import threading
 from collections.abc import Callable
@@ -56,7 +58,16 @@ def run_command(cli: Callable[..., int], argv: list[str], capsys: pytest.Capture
 def assert_reasons_say(result: dict, *promised: str) -> None:
     """The reasons hold the words the contract promises, in any letter case."""
     said = " ".join(result["reasons"]).lower()
-    assert all(words in said for words in promised), said
+    assert all(words.lower() in said for words in promised), said
+
+
+def load_a_module_from(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Python has loaded a module from folder, a new one, until the test ends."""
+    folder.mkdir()
+    file = folder / "planted_module_of_this_test.py"
+    file.write_text("")
+    spec = importlib.util.spec_from_file_location(file.stem, file)
+    monkeypatch.setitem(sys.modules, file.stem, importlib.util.module_from_spec(spec))
 
 
 def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest.CaptureFixture[str], **fakes) -> None:
@@ -330,7 +341,8 @@ def markdown_outside_code(body: str) -> str:
             kept.append(line)
         elif mark and mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and not mark[2].strip():
             fence = None
-    return re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", "", "\n".join(kept), flags=re.DOTALL)
+    paragraphs = re.split(r"\n\s*\n", "\n".join(kept))  # inline code can't go on past a blank line
+    return "\n\n".join(re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", "", paragraph, flags=re.DOTALL) for paragraph in paragraphs)
 
 
 # A real NN checkout, for the check that the code is main's

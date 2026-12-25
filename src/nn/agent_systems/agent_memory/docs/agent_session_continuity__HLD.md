@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/project\_and\_agent\_state\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T01:43Z · #last\_fast\_review: 2026-12-24T00:19Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
 
@@ -56,19 +56,19 @@ The retiring agent writes the handoff doc from memory, so it can leave out or ch
 
 ## 4. Restoring an Agent
 
-A new session loads AGENTS.md and the onboarding bundle, then its handoff doc, then follows the pointers only when it needs the detail. Before acting on anything under Work in flight, it checks what's true now, read-only (gh pr list, git worktree list, the tail of the coordination doc), because another agent may have merged or changed that work while it was stopped. Each harness's own compaction summary is an agent-state snapshot too, but it is private to one harness and outside our control; the doc works across claude, codex and agy.
+A new session loads AGENTS.md and its instructions file, then its handoff doc and, after a hand-off, the previous session's dialog (section 3.2), then follows the pointers only when it needs the detail. Before acting on anything under Work in flight, it checks what's true now, read-only (gh pr list, git worktree list, the tail of the coordination doc), because another agent may have merged or changed that work while it was stopped. Each harness's own compaction summary is an agent-state snapshot too, but it is private to one harness and outside our control; the doc works across claude, codex and agy.
 
 ## 5. How We'll Know It Works
 
 A restore test in the A/B harness: a new session with the handoff doc answers questions about the in-flight work (scored against the original agent's answers), and the report compares its context cost with continuing the original long session. For scale: the claude session that wrote this held 519,000 tokens of context (52% of its window) after 429 calls.
 
-### 5.1 First Restore A/B Results (2026-12-08, 70/70 OK)
+### 5.1 First Restore A/B Results (2026-12-08, all 70 runs completed)
 
 Tested using NN's efficiency harness (seed=0, order=interleaved, tool\_mode=none, runs\_per\_cell=2, frozen deterministic scorer sha256=d6127beed0157460da10f1b06ed14ba962202748901e24015ebf35ce3a716da2; raw snapshots kept in scratch, not committed to public Git). Each handoff ran 7 tasks: 5 in-flight handoff questions plus 2 boundary/pointer tasks (project\_doc\_boundary testing #aspirational from AGENTS.md while requiring the agent NOT to guess NN-costly and instead point to NN\_glossary; pointer\_vs\_detail testing pointers to transcripts, Scratchpad, Review Queue, and HLD §8).
 
 Test 1 — Same-family Claude -\> Claude (28/28 OK; NN claude\_\_checkpoint = 4,509 B; prereq\_sha256: no-state=a67b76c0..., claude-state=6f05f20c...):
 
-\| Rank \| Variant \| Harness / model \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Context end (%) \| Wall s \| CWC (10) \| CWC (20) \|
+\| Rank \| Variant \| Harness / model \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Context end (%) \| Wall s \| Context-weighted cost (10) \| Context-weighted cost (20) \|
 
 \| 1 \| claude-B:claude-state \| claude-code / claude-sonnet-5-5 \| 14/0 \| 1.000 (1.000-1.000) \| 6,204 \| 0.0087 \| 5,913 (0.6%) \| 3.0 \| 65,333 \| 124,462 \|
 
@@ -76,7 +76,7 @@ Test 1 — Same-family Claude -\> Claude (28/28 OK; NN claude\_\_checkpoint = 4,
 
 Test 2 — Same-family agy -\> agy AND Cross-family Claude \<- agy (42/42 OK; NN agy\_\_checkpoint = 6,952 B; prereq\_sha256: no-state=a67b76c0..., agy-state=8ed20bf6...):
 
-\| Rank \| Variant \| Harness / model \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Context end (%) \| Wall s \| CWC (10) \| CWC (20) \|
+\| Rank \| Variant \| Harness / model \| OK/fail \| Quality (min-max) \| Tokens spent \| Cost USD \| Context end (%) \| Wall s \| Context-weighted cost (10) \| Context-weighted cost (20) \|
 
 \| 1 \| claude-C:cross-from-agy-state \| claude-code / claude-sonnet-5-5 \| 14/0 \| 1.000 (1.000-1.000) \| 7,607 \| 0.0085 \| 7,318 (0.7%) \| 3.2 \| 80,783 \| 153,959 \|
 
@@ -100,7 +100,7 @@ Mechanism (#aspirational): a memory-audit meta-tool compares each memory file wi
 
 The user, 2026-12-08: tasks "seem to work pretty well for Claude... let Claude plan out more complicated things efficiently", but they aren't set up for handoffs, aren't vetted or tested, and don't follow the citation rules.
 
-Rule: a harness task list is scratch work for one session. Whenever the agent updates its handoff doc, its open items go into the doc's Active threads, run through the bare-citation rewrite. A task that must outlive the agent goes into agent\_tasks\_\_list, which holds every cross-agent task and its gate state; a GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new agent starts from its handoff doc, never from another session's task list.
+Rule: a harness task list is scratch work for one session. Whenever the agent updates its handoff doc, its open items go into the doc's Active threads, run through the bare-citation rewrite. A task for another agent, or for whichever agent is free, goes into agent\_tasks\_\_list, which holds every cross-agent task and its gate state; a GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new agent starts from its handoff doc, never from another session's task list.
 
 Mechanism (#aspirational): a meta-tool that reads the harness task list when the agent updates its handoff doc, writes it into Active threads, and rewrites bare citations, so the copy is cited and readable by any agent.
 

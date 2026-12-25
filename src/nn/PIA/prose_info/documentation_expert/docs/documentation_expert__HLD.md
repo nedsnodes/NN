@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:01Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_full\_review: pending
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:22Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_full\_review: pending
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -87,7 +87,7 @@ When the docs don't answer a question, or conflict on it, the tool passes it on 
 
 ## 6. Staying Current
 
-documentation\_expert\_refresh runs whenever a commit on origin/main touches the corpus. A user systemd timer on ned-box checks every 10 minutes, and an ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock. The only ask that builds a session itself is one that finds no warm session at all. If a refresh fails, the old warm session stays in use, and the timer tries again within 10 minutes. Nobody is told: the failure shows only in refresh.log in the expert's home folder, and in answers that keep listing stale\_files.
+documentation\_expert\_refresh runs whenever a commit on origin/main touches the corpus. A user systemd timer on ned-box checks every 10 minutes, and an ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock. An ask builds a session itself only when there is none, or when the expert's prompt, answer schema or reading list has changed since it was built. Any other ask made during that build exits 2. If a refresh fails, the old warm session stays in use, and the timer tries again within 10 minutes. Nobody is told: the failure shows only in refresh.log in the expert's home folder, and in answers that keep listing stale\_files.
 
 There are two kinds of refresh. The user, 2026-12-08: past a set size, "we essentially reincarnate it ... and have it start by reading all the docs again", so the expert is not "polluted with old versions of docs".
 
