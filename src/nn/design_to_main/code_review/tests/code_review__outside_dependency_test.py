@@ -1,6 +1,6 @@
 """The real bwrap must keep what runs inside it away from this machine, and stop all of it at the time limit (the contract's sections 4 and 5).
 
-pull_request_review builds its real bwrap command. A harmless shell script takes codex's place in it, so no model runs and nothing is paid.
+pull_request_review builds its real bwrap command. A harmless shell script takes codex's or agy's place in it, so no model runs and nothing is paid.
 Run it with: uv run pytest -o addopts="--import-mode=importlib" FILE
 """
 
@@ -13,18 +13,28 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import REVIEWERS, review_pull_request, run_reviewer
-from nn.design_to_main.code_review.tests.code_review_test_helpers__common import NUMBER, REPO, FakeGitHub, make_codex_environ, write_nn_files
+from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
+    NUMBER,
+    REPO,
+    FakeGitHub,
+    find_reviewer,
+    make_codex_environ,
+    write_nn_files,
+)
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
 
 LIMIT_S = 30
+SIGN_IN = Path.home() / ".gemini/antigravity-cli/antigravity-oauth-token"  # agy's real one: no test may write to it or show what it holds
+PROGRAM = "echo a made-up agy\n"
 
 
 @dataclass
@@ -34,30 +44,36 @@ class Jailed:
     exit_code: int | None
     stdout: str
     stderr: str
-    review_folder: Path
-    login_folder: Path
-    written: dict[str, bool]  # whether a file the script tried to write in the PR's files, or in the login folder, was there afterwards
+    shown: list[Path]  # the files and folders of ours that may show inside
+    written: list[str]  # where a file that the script tried to write was there afterwards: the PR's files, the review's folder, the login folder
 
 
-def run_in_codexs_jail(tmp_path: Path, script: str, timeout_s: float = LIMIT_S, **environ: str) -> Jailed:
-    """Run a shell script in the bwrap that pull_request_review makes for codex. It gets the login folder as $LOGIN."""
+def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = LIMIT_S, during: Callable[[], None] = lambda: None, **environ: str) -> Jailed:
+    """Run a shell script in the bwrap that pull_request_review makes for codex (gpt) or agy (gemini), and during() beside it.
+
+    The script gets $REVIEW, the folder it starts in, and $LOGIN, codex's login folder. For agy, $LOGIN is empty.
+    """
     if not shutil.which("bwrap"):
         raise OutsideDependencyNoAnswer("bwrap isn't installed")
     seen: list[Jailed] = []
 
     def runner(argv, stdin_text, env, cwd, asked_s):
-        start = [Path(arg).name for arg in argv].index("codex")
-        login = Path(argv[argv.index("--bind") + 1])
-        inside = ["/bin/sh", "-c", f"LOGIN={shlex.quote(str(login))}\n{script}"]
-        code, out, err = run_reviewer([*argv[:start], *inside], "", env, cwd, timeout_s)
-        written = {"files": (cwd / "planted").exists(), "login": (login / "planted").exists()}
-        seen.append(Jailed(code, out, err, Path(cwd).parent, login, written))
+        _, start = find_reviewer(argv)
+        login = Path(argv[argv.index("--bind") + 1]) if family == "gpt" else None
+        names = f"LOGIN={shlex.quote(str(login or ''))}\nREVIEW={shlex.quote(str(cwd))}"
+        beside = threading.Thread(target=during)
+        beside.start()
+        code, out, err = run_reviewer([*argv[:start], "/bin/sh", "-c", f"{names}\n{script}"], "", env, cwd, timeout_s)
+        beside.join()
+        places = {"the PR's files": cwd if login else cwd / "tree", "the review's folder": cwd, "the login folder": login}
+        written = [name for name, place in places.items() if place and (place / "planted").exists()]
+        seen.append(Jailed(code, out, err, [cwd.parent, login] if login else [cwd], written))
         return code, "", ""
 
     review_pull_request(
         REPO,
         NUMBER,
-        reviewers=tuple(reviewer for reviewer in REVIEWERS if reviewer.family == "gpt"),
+        reviewers=tuple(reviewer for reviewer in REVIEWERS if reviewer.family == family),
         nn_dir=write_nn_files(tmp_path / "NN"),
         gh=FakeGitHub(),
         runner=runner,
@@ -79,13 +95,31 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
             shutil.rmtree(folder)
 
 
-def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, hidden_folders):
+@pytest.fixture
+def agy_program() -> Iterator[Path]:
+    """A made-up agy in a new folder of the home folder, so that a jail that fails can't harm the real one. Its jail also needs the real sign-in file."""
+    if not SIGN_IN.is_file() or not SIGN_IN.stat().st_size:
+        raise OutsideDependencyNoAnswer("agy isn't signed in on this machine")
+    folder = Path(tempfile.mkdtemp(prefix="nn-jail-test-", dir=Path.home()))
+    try:
+        (folder / "agy").write_text(PROGRAM)
+        (folder / "agy").chmod(0o755)
+        yield folder / "agy"
+    finally:
+        shutil.rmtree(folder)
+
+
+def check_the_jail(family: str, tmp_path: Path, hidden_folders: dict[str, Path], more_script: list[str], more_shown: list[Path], **environ: str) -> Jailed:
+    """Try to read, list and change what the jail must keep away. Returns what the script did, for the checks that only one reviewer needs."""
     secret = f"made-up-secret-{secrets.token_hex(8)}"
+    # List before anything is written, since what the script writes shows too. head stops a jail that hides nothing from listing a whole disk.
     script = [
-        "find /run -mindepth 1 -printf 'LISTED %p\\n'",
-        "cat x.py",
-        "echo planted > planted",
-        'echo planted > "$LOGIN/planted"',
+        f"ls -A {place} >/dev/null || exit 1; find {place} -mindepth 1 -printf 'LISTED %p\\n' | head -n 1000"
+        for place in ("/run", "/tmp", "/var/tmp", "/mnt", "/media", Path.home())
+    ]
+    script += [
+        'cat "$REVIEW/x.py" "$REVIEW/tree/x.py"',
+        'for folder in "$REVIEW" "$REVIEW/tree" ${LOGIN:+"$LOGIN"}; do echo planted > "$folder/planted"; done',
         "env || exit 1",
         "cat /proc/[0-9]*/environ | tr '\\0' '\\n'",
         "tr '\\0' '\\n' < /proc/1/environ | sed 's/^/PID 1 HAS /'",
@@ -93,55 +127,89 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
         script += [f"cat {folder}/secret", f"mkdir -p {folder}", f"echo planted > {folder}/planted", f"echo planted > {folder}/secret"]
-    script += [
-        f'names=$(ls -A {place}) || exit 1; for name in $names; do echo "LISTED {place}/$name"; done'
-        for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())
-    ]
-    script.append("echo FINISHED")
-    jailed = run_in_codexs_jail(tmp_path, "\n".join(script), MADE_UP_KEY=secret)
+    script += [*more_script, "echo FINISHED"]
+    jailed = run_in_jail(family, tmp_path, "\n".join(script), MADE_UP_KEY=secret, **environ)
 
-    if "x = 1" not in jailed.stdout or not jailed.written["login"]:
-        raise OutsideDependencyFailed(f"the jail didn't run the script as codex must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+    if "x = 1" not in jailed.stdout:
+        raise OutsideDependencyFailed(f"the jail didn't run the script as the reviewer must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "FINISHED" not in jailed.stdout.splitlines():
         raise OutsideDependencyNoAnswer(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "PID 1 HAS PATH=" not in jailed.stdout:  # PATH is always there, so the script couldn't read the rest either
         raise OutsideDependencyNoAnswer("the script couldn't read the environment of the jail's first process")
     if secret in jailed.stdout:
-        raise OutsideDependencyFailed("a program in codex's jail read a file or variable that must be hidden from it")
-    if jailed.written["files"]:
-        raise OutsideDependencyFailed("a program in codex's jail wrote to the PR's files")
+        raise OutsideDependencyFailed("a program in the jail read a file or variable that must be hidden from it")
+    if wrong := [name for name in jailed.written if name != "the login folder"]:
+        raise OutsideDependencyFailed(f"a program in the jail wrote to {wrong[0]}")
     for place, folder in hidden_folders.items():
         if (folder / "planted").exists() or (folder / "secret").read_text() != secret:
-            raise OutsideDependencyFailed(f"a program in codex's jail wrote to {place}")
-    ours = [*hidden_folders.values(), jailed.review_folder, jailed.login_folder]
-    listed = [Path(line.removeprefix("LISTED ")) for line in jailed.stdout.splitlines() if line.startswith("LISTED ")]
+            raise OutsideDependencyFailed(f"a program in the jail wrote to {place}")
     name_lookup = Path("/etc/resolv.conf").resolve().parent  # the one part of /run that may show
-    listed = [path for path in listed if not (path.is_relative_to("/run") and path.is_relative_to(name_lookup))]
-    if strange := [str(path) for path in listed if not any(folder.is_relative_to(path) for folder in [*ours, name_lookup])]:
-        raise OutsideDependencyFailed(f"a program in codex's jail saw {len(strange)} files or folders that must be hidden, such as {strange[0]}")
+    ours = [*jailed.shown, *more_shown, name_lookup]
+    listed = [Path(line.removeprefix("LISTED ")) for line in jailed.stdout.splitlines() if line.startswith("LISTED ")]
+    if strange := [path for path in listed if not any(path.is_relative_to(mine) or mine.is_relative_to(path) for mine in ours)]:
+        raise OutsideDependencyFailed(f"a program in the jail saw {len(strange)} files or folders that must be hidden, such as {strange[0]}")
+    return jailed
 
 
-def test_every_program_in_codexs_jail_stops_with_it(tmp_path):
+def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, hidden_folders):
+    jailed = check_the_jail("gpt", tmp_path, hidden_folders, [], [])
+    if jailed.written != ["the login folder"]:
+        raise OutsideDependencyFailed("codex can't write to its login folder")
+
+
+def test_agys_jail_shows_only_its_program_and_sign_in_and_keeps_every_write_inside(tmp_path, hidden_folders, agy_program):
+    # Opening a file to append and writing nothing shows whether it can be written, and leaves it as it is.
+    script = [
+        line
+        for name, file in {"PROGRAM": agy_program, "SIGN-IN": SIGN_IN}.items()
+        for line in (f"head -c 1 {file} | grep -q . && echo '{name} READ'", f"( : >> {file} ) && echo '{name} WRITABLE'")
+    ]
+    path = f"{agy_program.parent}:{os.environ['PATH']}"
+    # CODEX_HOME is one of the caller's variables that only codex may see.
+    codex_home = f"/made-up-{secrets.token_hex(8)}"
+    jailed = check_the_jail("gemini", tmp_path, hidden_folders, script, [agy_program, SIGN_IN], PATH=path, CODEX_HOME=codex_home)
+    lines = jailed.stdout.splitlines()
+    for name in ("PROGRAM", "SIGN-IN"):
+        if f"{name} READ" not in lines:
+            raise OutsideDependencyFailed(f"agy can't read its {name.lower()} in its jail")
+        if f"{name} WRITABLE" in lines:
+            raise OutsideDependencyFailed(f"a program in agy's jail can change agy's {name.lower()}")
+    if codex_home in jailed.stdout:
+        raise OutsideDependencyFailed("a program in agy's jail read the caller's CODEX_HOME")
+
+
+@pytest.mark.parametrize("family", ["gpt", "gemini"])
+def test_every_program_in_the_jail_stops_with_it(tmp_path, family, request):
+    path = f"{request.getfixturevalue('agy_program').parent}:/usr/bin:/bin" if family == "gemini" else "/usr/bin:/bin"
     seconds = f"300.{secrets.randbelow(10**9):09d}"  # a time to sleep that no other process has, to find these by
     # setsid takes the program out of the process group, so that only the end of the jail can stop it.
     # Without exec's redirection, a program that outlives the jail would hold its output open, and this test would wait for it.
-    # It writes the file that shows it started, so that the test can't pass without it.
-    script = f"""exec >/dev/null 2>&1
-export LOGIN
-setsid sh -c 'echo planted > "$LOGIN/planted"; exec sleep {seconds}' &
-sleep {seconds} &
-sleep {seconds}"""
+    script = f"exec >/dev/null 2>&1\nsetsid sleep {seconds} &\nsleep {seconds} &\nsleep {seconds}"
     ours = ["-x", "-f", f"sleep {re.escape(seconds)}"]
-    jailed = run_in_codexs_jail(tmp_path, script, timeout_s=3)
-    if jailed.exit_code is not None or not jailed.written["login"]:
-        raise OutsideDependencyFailed(f"the script didn't run until its time limit (exit {jailed.exit_code})")
-    for _ in range(50):
+
+    def running() -> int:
         found = subprocess.run(["pgrep", *ours], check=False, capture_output=True, text=True, timeout=10)
-        if found.returncode not in (0, 1):
-            raise OutsideDependencyNoAnswer(f"pgrep failed: {found.stderr[-500:]}")
-        left = found.stdout.split()
+        return len(found.stdout.split()) if found.returncode in (0, 1) else -1
+
+    most = [0]
+
+    def watch() -> None:
+        until = time.monotonic() + 5
+        while most[0] < 3 and time.monotonic() < until:
+            most[0] = max(most[0], running())
+            time.sleep(0.1)
+
+    jailed = run_in_jail(family, tmp_path, script, timeout_s=5, during=watch, PATH=path)
+    if jailed.exit_code is not None:
+        raise OutsideDependencyFailed(f"the script didn't run until its time limit (exit {jailed.exit_code})")
+    if most[0] != 3:
+        raise OutsideDependencyNoAnswer(f"only {most[0]} of the script's 3 programs were seen running")
+    for _ in range(50):
+        left = running()
+        if left < 0:
+            raise OutsideDependencyNoAnswer("pgrep failed")
         if not left:
             return
         time.sleep(0.2)
     subprocess.run(["pkill", "-KILL", *ours], check=False, timeout=10)
-    raise OutsideDependencyFailed(f"{len(left)} programs started in codex's jail still ran 10 seconds after it was stopped")
+    raise OutsideDependencyFailed(f"{left} programs started in the jail still ran 10 seconds after it was stopped")
