@@ -683,3 +683,9 @@ def test_a_broken_prompt_file_is_an_expert_error_naming_it(tmp_path):
 def test_refresh_prompt_names_deleted_files_only_when_there_are_some():
     assert " These files were deleted, so never cite them again: a.md, b.md. Reply" in build_refresh_prompt("0123456789abcdef", {}, ["a.md", "b.md"])
     assert "cite it. Reply" in build_refresh_prompt("0123456789abcdef", {}, [])
+
+
+def test_search_yourself_names_only_paths_in_the_repo():
+    repo_root = next(folder for folder in Path(__file__).parents if (folder / "pyproject.toml").is_file())
+    paths = [word.strip("()").removeprefix("~/NN/") for word in documentation_expert_ask.SEARCH_YOURSELF.split() if word.startswith("~/NN/")]
+    assert paths == ["*.md", "src/nn"] and all(any(repo_root.glob(path)) for path in paths)

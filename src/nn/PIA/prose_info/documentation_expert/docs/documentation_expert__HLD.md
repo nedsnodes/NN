@@ -53,7 +53,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/docs \~/NN/src/nn) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/src/nn) and go on.
 
 ## 5. The Answer
 
@@ -115,7 +115,7 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 - Unit tests: every output\_state and error path, with claude, git and the clock injected.
 - A live check on ned-box before merge: a rebuild, three asks at once, a diff refresh and an ask after it.
-- A comparison on 20 to 30 real questions mined from recent transcripts. The miners are maintenance-manager's and efficiency-manager's extractors. Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches \~/NN/docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
+- A comparison on 20 to 30 real questions mined from recent transcripts. The miners are maintenance-manager's and efficiency-manager's extractors. Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches the docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
 - Results (2026-12-08, 30 questions; the judge failed on 4, which went ungraded):
 - Expert on Opus 5.5: 27 of 27 graded correct. $0.065 a question on average, 12 s median, 18 s at most.
 - Expert on Sonnet 5.5: 25 correct and 2 partial. $0.031, 7 s median.
