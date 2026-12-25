@@ -1,18 +1,19 @@
-"""Open a Google Doc in the default browser on the user's Mac.
+"""Open a Google Doc in Brave on the user's Mac.
 
 Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.mac_doc_open URL
 
-where URL is https://docs.google.com/document/d/ID, optionally with /edit, then
-?tab=t.TAB, then #heading=h.HEADING. Quote it, since the shell reads ? and #.
-Use it when the user asks to see a doc: it puts a tab on their screen.
+where URL is a Google Docs document link, quoted since the shell reads ? and #,
+or a bare document ID. The doc opens at its top: a tab or heading in the link is
+dropped. Use it when the user asks to see a doc, since it puts a page on their
+screen. The Mac opens at most MAXIMUM_OPENS_PER_HOUR (10) an hour.
 
-The request `open URL` goes to the Mac the way mac_agent_wake's does, and the
-Mac's ssh forced command, mac_request_from_ned_box_forced_command.py, checks,
-logs and opens it. Its check runs here first, so a link the Mac would refuse is
-refused before any connection is made.
+Only the document ID is sent, as `open ID`, the way mac_agent_wake sends a wake.
+The Mac's ssh forced command, mac_request_from_ned_box_forced_command.py, checks
+and logs it, builds the link from it and opens that. Its check of the ID runs here
+first, so an ID the Mac would refuse is refused before any connection is made.
 
 It prints one JSON object whose output_state is opened (exit 0: the Mac
-acknowledged opening that link), refused (exit 1: ned-box or the Mac refused
+acknowledged opening that doc), refused (exit 1: ned-box or the Mac refused
 it), not_opened (exit 2: the Mac couldn't be reached, didn't answer in time or
 couldn't open it) or error (exit 2), with the reasons in a reasons list.
 """
@@ -20,6 +21,7 @@ couldn't open it) or error (exit 2), with the reasons in a reasons list.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Sequence
 from typing import TextIO
@@ -32,15 +34,21 @@ _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}
 
 
 def open_doc_on_mac(url: str) -> dict[str, object]:
-    """Send one link; return the JSON result, whose output_state is opened, refused, not_opened or error."""
-    request = f"{forced_command.OPEN_VERB} {url}"
+    """Send the document ID in one link; return the JSON result, whose output_state is opened, refused, not_opened or error."""
+    # What follows the ID in a link is dropped; anything that isn't a Docs link is left for the check to refuse.
+    doc_id = re.sub(rf"^{re.escape(forced_command.GOOGLE_DOC_URL_START)}([^/?#]+)([/?#].*)?", r"\1", url)
+    request = f"{forced_command.OPEN_VERB} {doc_id}"
     result: dict[str, object] = {"output_state": "not_opened", "url": url, "request": request, "reasons": []}
     try:
-        forced_command.google_doc_url(request)
+        forced_command.google_doc_id(request)
     except forced_command.RequestRefused as refusal:
-        return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}.", "Give the user the link instead."]}
+        return {
+            **result,
+            "output_state": "refused",
+            "reasons": [f"No request was sent, because {refusal}.", "Give the user the link instead, if it is a Google Doc."],
+        }
     return send_checked_request(
-        result, "opened", ack=f"{forced_command.OPEN_ACK} {url}", not_done="the doc was not opened", maybe_not_done="the doc may not have opened"
+        result, "opened", ack=f"{forced_command.OPEN_ACK} {doc_id}", not_done="the doc was not opened", maybe_not_done="the doc may not have opened"
     )
 
 

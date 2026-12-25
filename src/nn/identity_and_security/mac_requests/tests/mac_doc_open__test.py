@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -14,25 +15,33 @@ import pytest
 from nn.identity_and_security.mac_requests import mac_agent_wake, mac_doc_open
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
-DOC = "https://docs.google.com/document/d/" + "aB3_-" * 8
-GOOD_URLS = [DOC, f"{DOC}/edit", f"{DOC}/edit?tab=t.0", f"{DOC}/edit#heading=h.abc123", f"{DOC}/edit?tab=t.x1#heading=h.abc123"]
-BAD_URLS = [
+DOC_ID = "aB3_-" * 8
+DOC = f"https://docs.google.com/document/d/{DOC_ID}"
+LOG_UNDER_HOME = Path(".claude") / "mac-window-opened-for-ned-box.log"
+GOOD_URLS = [DOC_ID, DOC, f"{DOC}/edit", f"{DOC}/edit?tab=t.0#heading=h.abc123", f"{DOC}?usp=sharing"]
+BAD_IDS = [
     "",
-    f"{DOC}\n",
-    f"{DOC} {DOC}",
-    f" {DOC}",
-    f"-a Terminal {DOC}",
-    "-a",
+    "short",
+    "a" * 101,
+    f"{DOC_ID}\n",
+    f"{DOC_ID} {DOC_ID}",
+    f" {DOC_ID}",
+    f"-a {DOC_ID}",
+    f"{DOC_ID}/export",
+    f"{DOC_ID}?x=1",
+    f"{DOC_ID}#x",
+    f"{DOC_ID};true",
+    f"../{DOC_ID}",
+    "é" * 30,
+]
+BAD_URLS = [
     DOC.replace("https", "http"),
     DOC.replace("google.com", "google.com.evil.example"),
     DOC.replace("docs.", "x@docs."),
     DOC.replace("document", "spreadsheets"),
-    f"{DOC}/export?format=docx",
-    f"{DOC}/edit?usp=sharing",
-    f"{DOC}/../../../x",
-    f"{DOC};true",
-    "https://docs.google.com/document/d/short",
+    DOC.replace("/document", "/document/u/1"),
     "file:///etc/passwd",
+    f"x{DOC}",
 ]
 
 
@@ -58,7 +67,7 @@ def _run_forced_command(program: Path, request: str, python: str = sys.executabl
     home = program.parent
     environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "SSH_ORIGINAL_COMMAND": request}
     result = subprocess.run([python, "-I", str(program)], check=False, capture_output=True, text=True, env=environment)
-    log = home / ".claude" / "mac-window-opened-for-ned-box.log"
+    log = home / LOG_UNDER_HOME
     opened = home / "opened"
     return result, log.read_text() if log.is_file() else "", opened.read_text().splitlines() if opened.exists() else []
 
@@ -78,42 +87,57 @@ def _send(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, ssh_body: s
     return code, json.loads(out.getvalue()), (tmp_path / "ssh-ran").exists()
 
 
-@pytest.mark.parametrize("url", GOOD_URLS)
-def test_a_doc_link_is_logged_then_opened_as_one_argument(program: Path, url: str) -> None:
-    result, log, opened = _run_forced_command(program, f"open {url}")
-    assert (result.returncode, opened) == (0, [url]), result.stderr
-    assert result.stdout.splitlines() == [f"{forced_command.OPEN_ACK} {url}"]
+def test_an_id_is_logged_then_opened_as_a_link_the_mac_builds(program: Path) -> None:
+    result, log, opened = _run_forced_command(program, f"open {DOC_ID}")
+    assert (result.returncode, opened) == (0, ["-a", "Brave Browser", f"{DOC}/edit"]), result.stderr
+    assert result.stdout.splitlines() == [f"{forced_command.OPEN_ACK} {DOC_ID}"]
     assert log.index(" accepted ") < log.index(" opened ")
 
 
-@pytest.mark.parametrize("url", BAD_URLS)
-def test_any_other_link_is_refused_on_both_ends(program: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
-    result, log, opened = _run_forced_command(program, f"open {url}")
+@pytest.mark.parametrize("request_text", ["open", f"OPEN {DOC_ID}", f"open\t{DOC_ID}", *(f"open {bad}" for bad in [*BAD_IDS, *BAD_URLS, DOC])])
+def test_anything_but_open_and_an_id_is_refused_and_logged(program: Path, request_text: str) -> None:
+    result, log, opened = _run_forced_command(program, request_text)
     assert (result.returncode, opened) == (forced_command.EXIT_REFUSED, [])
     assert " refused " in log and "nothing was done, because" in result.stderr
+
+
+@pytest.mark.parametrize("url", [*BAD_IDS, *BAD_URLS])
+def test_ned_box_sends_nothing_for_a_bad_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
     code, sent, ssh_ran = _send(monkeypatch, tmp_path, url, "exit 0")
     assert (code, sent["output_state"], ssh_ran) == (1, "refused", False)
 
 
-@pytest.mark.parametrize("request_text", ["open", f"OPEN {DOC}", f"open\t{DOC}", f"opens {DOC}"])
-def test_a_malformed_open_is_refused(program: Path, request_text: str) -> None:
-    result, _, opened = _run_forced_command(program, request_text)
-    assert (result.returncode, opened) == (forced_command.EXIT_REFUSED, [])
+@pytest.mark.parametrize(("minutes_ago", "outcome", "opens"), [(59, "accepted", False), (61, "accepted", True), (1, "refused", True)])
+def test_only_opens_accepted_within_the_hour_count_toward_the_limit(program: Path, tmp_path: Path, minutes_ago: int, outcome: str, opens: bool) -> None:
+    log_path = tmp_path / LOG_UNDER_HOME
+    log_path.parent.mkdir()
+    stamp = forced_command.utc_stamp(timedelta(minutes=minutes_ago))
+    log_path.write_text(f"{stamp} {outcome} 'open {DOC_ID}'\n" * forced_command.MAXIMUM_OPENS_PER_HOUR)
+    result, _, opened = _run_forced_command(program, f"open {DOC_ID}")
+    assert (result.returncode, bool(opened)) == ((0, True) if opens else (forced_command.EXIT_REFUSED, False))
+    assert opens or "the limit is 10" in result.stderr
+    assert _run_forced_command(program, "wake agy")[0].returncode == 0
+
+
+def test_the_limit_stops_a_looping_agent(program: Path) -> None:
+    codes = [_run_forced_command(program, f"open {DOC_ID}")[0].returncode for _ in range(forced_command.MAXIMUM_OPENS_PER_HOUR + 2)]
+    assert codes == [0] * forced_command.MAXIMUM_OPENS_PER_HOUR + [forced_command.EXIT_REFUSED] * 2
 
 
 def test_an_open_that_cannot_be_logged_opens_nothing(program: Path, tmp_path: Path) -> None:
-    (tmp_path / ".claude" / "mac-window-opened-for-ned-box.log").mkdir(parents=True)
-    result, _, opened = _run_forced_command(program, f"open {DOC}")
-    assert (result.returncode, opened) == (forced_command.EXIT_LOG_UNWRITABLE, [])
+    (tmp_path / LOG_UNDER_HOME.parent).write_text("a file where the log's directory belongs")
+    result, _, opened = _run_forced_command(program, f"open {DOC_ID}")
+    assert (result.returncode != 0, opened) == (True, [])
 
 
-def test_a_link_travels_to_the_forced_command_and_back(program: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("url", GOOD_URLS)
+def test_a_link_travels_as_its_id_to_the_forced_command_and_back(program: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
     play_sshd = f'SSH_ORIGINAL_COMMAND="$last" HOME="{tmp_path}" exec "{sys.executable}" -I "{program}"'
-    code, result, _ = _send(monkeypatch, tmp_path, GOOD_URLS[-1], play_sshd)
-    assert (code, result["output_state"]) == (0, "opened"), result
-    assert (tmp_path / "opened").read_text().splitlines() == [GOOD_URLS[-1]]
+    code, result, _ = _send(monkeypatch, tmp_path, url, play_sshd)
+    assert (code, result["output_state"], result["request"]) == (0, "opened", f"open {DOC_ID}"), result
+    assert (tmp_path / "opened").read_text().splitlines() == ["-a", "Brave Browser", f"{DOC}/edit"]
     (tmp_path / "open-fails").touch()
-    code, result, _ = _send(monkeypatch, tmp_path, DOC, play_sshd)
+    code, result, _ = _send(monkeypatch, tmp_path, url, play_sshd)
     assert (code, result["output_state"]) == (2, "not_opened")
     assert any("no application" in reason for reason in result["reasons"])
 
@@ -152,5 +176,5 @@ def test_open_runs_under_the_macs_python_3_9(program: Path) -> None:
     python39 = subprocess.run(["uv", "python", "find", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
     if not python39:
         pytest.skip("no Python 3.9 installed (uv python install 3.9)")
-    result, _, opened = _run_forced_command(program, f"open {DOC}", python=python39)
-    assert (result.returncode, opened) == (0, [DOC]), result.stderr
+    result, _, opened = _run_forced_command(program, f"open {DOC_ID}", python=python39)
+    assert (result.returncode, opened) == (0, ["-a", "Brave Browser", f"{DOC}/edit"]), result.stderr

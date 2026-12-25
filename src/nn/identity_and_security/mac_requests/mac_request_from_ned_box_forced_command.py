@@ -31,15 +31,15 @@ THE TWO ACCEPTED SHAPES. The first:
 
 The second:
 
-    open <url>
+    open <document ID>
 
 - The verb is exactly `open`, followed by exactly one word, a Google Docs
-  document link that matches GOOGLE_DOC_URL_PATTERN in full:
-  https://docs.google.com/document/d/ID, optionally with /edit, then ?tab=t.TAB,
-  then #heading=h.HEADING. Export links, other hosts and other Google file types
-  are refused.
-- The link is given to OPEN_PROGRAM as its one argument, with no shell, and opens
-  in the Mac's default browser. When it exits 0, stdout carries `OPEN_ACK <url>`.
+  document ID that matches GOOGLE_DOC_ID_PATTERN in full. This program builds the
+  link itself, GOOGLE_DOC_URL_START + ID + /edit, so ned-box chooses nothing else in it.
+- OPEN_PROGRAM gets an argument list, with no shell, and opens the link in BROWSER,
+  which isn't the Mac's default browser. When it exits 0, stdout carries `OPEN_ACK <ID>`.
+- After MAXIMUM_OPENS_PER_HOUR accepted opens within an hour, counted in the
+  request log, further ones are refused, so a looping agent can't fill the screen.
 
 So the most this program can do is rewrite one of two fixed files under the
 Mac's home with the time, and show any Google Doc, whoever wrote it, in the
@@ -56,7 +56,7 @@ and its callers, mac_agent_wake and mac_doc_open in nn.identity_and_security.mac
 
 Exit status: 0 woken or opened; 2 refused (even when the refusal could not be logged,
 which stderr then says); 3 an accepted request could not be logged, so nothing
-was done; 6 the wake file could not be written; 7 the link could not be opened.
+was done; 6 the wake file could not be written; 7 the doc could not be opened.
 """
 
 import os
@@ -64,7 +64,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PROGRAM = "mac-request-from-ned-box-forced-command"
@@ -74,10 +74,11 @@ WAKE_AGENT_NAMES = ("agy", "nn-leader")
 WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
 WAKE_ACK = "nn-wake-ack"
 OPEN_VERB = "open"
-GOOGLE_DOC_URL_PATTERN = re.compile(
-    r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]{20,100}(?:/edit(?:\?tab=t\.[a-z0-9]{1,40})?(?:#heading=h\.[a-z0-9]{1,40})?)?"
-)
+GOOGLE_DOC_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,100}")
+GOOGLE_DOC_URL_START = "https://docs.google.com/document/d/"
+MAXIMUM_OPENS_PER_HOUR = 10
 OPEN_PROGRAM = "/usr/bin/open"
+BROWSER = "Brave Browser"
 OPEN_TIMEOUT_SECONDS = 30
 OPEN_ACK = "nn-open-ack"
 
@@ -92,9 +93,9 @@ class RequestRefused(Exception):
     pass
 
 
-def utc_stamp():
+def utc_stamp(age=timedelta(0)):
     # Microseconds, so two wakes within one second still change a wake file's content.
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return (datetime.now(timezone.utc) - age).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def wake_agent_name(request):
@@ -109,14 +110,28 @@ def wake_agent_name(request):
     return words[1]
 
 
-def google_doc_url(request):
-    """The link an open request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
-    verb, _, url = request.partition(" ")
-    if verb != OPEN_VERB or not GOOGLE_DOC_URL_PATTERN.fullmatch(url):
-        raise RequestRefused(
-            f"{OPEN_VERB} takes exactly one Google Docs link: https://docs.google.com/document/d/ID, optionally with /edit, then ?tab=t.TAB, then #heading=h.HEADING"
-        )
-    return url
+def google_doc_id(request):
+    """The document ID an open request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
+    verb, _, doc_id = request.partition(" ")
+    if verb != OPEN_VERB or not GOOGLE_DOC_ID_PATTERN.fullmatch(doc_id):
+        raise RequestRefused(f"{OPEN_VERB} takes exactly one Google Docs document ID: 20 to 100 letters, digits, - and _")
+    return doc_id
+
+
+def refuse_open_over_hourly_limit():
+    """Raise RequestRefused when the request log holds MAXIMUM_OPENS_PER_HOUR opens accepted within the last hour."""
+    try:
+        lines = REQUEST_LOG_PATH.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise RequestRefused(f"the request log {REQUEST_LOG_PATH}, which limits how often a doc opens, could not be read: {error}")
+    # append_to_request_log writes STAMP OUTCOME REQUEST; the stamps sort as text.
+    entries = [line.split(" ", 2) for line in lines]
+    hour_ago = utc_stamp(timedelta(hours=1))
+    opens = [e for e in entries if len(e) == 3 and e[0] > hour_ago and e[1] == "accepted" and e[2].startswith(f"'{OPEN_VERB} ")]
+    if len(opens) >= MAXIMUM_OPENS_PER_HOUR:
+        raise RequestRefused(f"ned-box has opened {len(opens)} docs within the last hour, and the limit is {MAXIMUM_OPENS_PER_HOUR}")
 
 
 def append_to_request_log(outcome, request):
@@ -146,10 +161,13 @@ def replace_wake_file(wake_file, text):
         raise
 
 
-def open_google_doc(request, url):
-    """Open a checked, logged link in the default browser; return the exit status."""
+def open_google_doc(request, doc_id):
+    """Open a checked, logged document in BROWSER; return the exit status."""
+    url = f"{GOOGLE_DOC_URL_START}{doc_id}/edit"
     try:
-        done = subprocess.run([OPEN_PROGRAM, url], check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=OPEN_TIMEOUT_SECONDS)
+        done = subprocess.run(
+            [OPEN_PROGRAM, "-a", BROWSER, url], check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=OPEN_TIMEOUT_SECONDS
+        )
         failure = None if done.returncode == 0 else f"{OPEN_PROGRAM} exited {done.returncode}: {done.stderr.strip()}"
     except (OSError, subprocess.TimeoutExpired) as error:
         failure = str(error)
@@ -158,7 +176,7 @@ def open_google_doc(request, url):
         print(f"{PROGRAM}: {url} may not have opened on the Mac: {failure}", file=sys.stderr)
         print("Give the user the link, so they can open it themselves.", file=sys.stderr)
     else:
-        print(f"{OPEN_ACK} {url}")
+        print(f"{OPEN_ACK} {doc_id}")
     if log_error:
         print(f"{PROGRAM}: the outcome could not be added to the request log {REQUEST_LOG_PATH}: {log_error}. Tell the user this error.", file=sys.stderr)
     return EXIT_OPEN_FAILED if failure else 0
@@ -170,17 +188,18 @@ def main():
         print(__doc__)
         return 0
     request = os.environ.get("SSH_ORIGINAL_COMMAND")
-    url = agent = None
+    doc_id = agent = None
     try:
         if request is not None and request.split(" ")[0] == OPEN_VERB:
-            url = google_doc_url(request)
+            doc_id = google_doc_id(request)
+            refuse_open_over_hourly_limit()
         else:
             agent = wake_agent_name(request)
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: nothing was done, because {refusal}.", file=sys.stderr)
         print(
-            f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs link>; "
+            f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs document ID>; "
             "on ned-box, mac_agent_wake and mac_doc_open in nn.identity_and_security.mac_requests send them.",
             file=sys.stderr,
         )
@@ -192,8 +211,8 @@ def main():
         print(f"{PROGRAM}: nothing was done, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
         print("Every request ned-box makes of the Mac is logged first. Tell the user this error.", file=sys.stderr)
         return EXIT_LOG_UNWRITABLE
-    if url:
-        return open_google_doc(request, url)
+    if doc_id:
+        return open_google_doc(request, doc_id)
     wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
     try:
         wake_file.parent.mkdir(parents=True, exist_ok=True)
