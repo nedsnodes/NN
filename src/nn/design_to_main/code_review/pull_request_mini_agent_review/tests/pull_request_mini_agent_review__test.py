@@ -730,11 +730,12 @@ def test_a_replay_whose_first_run_fails_holds_that_runs_record_without_an_answer
 
 @pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary=" "), answer("approve", finding("huge"))], ids=str)
 @pytest.mark.parametrize("which", [1, 2])
-def test_a_replay_whose_reviewer_fails_is_an_error_that_says_what_to_do(world, failure, which):
+def test_a_replay_whose_reviewer_gives_no_usable_answer_is_an_error(world, failure, which):
     world.claude = [failure, answer()] if which == 1 else [answer(), failure]
     code, result = world.run("--replay-head", world.head)
-    assert (code, result["output_state"], len(world.reviews)) == (2, "error", which)
-    assert_reasons_say(result, "run this again once", "code_review_manager")
+    assert (code, result["output_state"], result["changed"], len(world.reviews)) == (2, "error", False, which) and result["reasons"]
+    if which == 2 and isinstance(failure, dict):
+        assert result["replay"]["answer"] == failure  # it stays visible to whoever measures the reviewer
 
 
 @pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
