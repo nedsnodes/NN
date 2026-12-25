@@ -122,7 +122,7 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
         completed = run(["gh", "api", "-i", "user"], env=environment, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise OutsideDependencyNoAnswer(f"gh api user for {account} failed to run: {type(error).__name__}") from None
-    status, headers, body = parse_gh_include_output(completed.stdout)
+    status, headers, body = parse_gh_include_output(completed.stdout.replace(token, "[token]"))
     if status is None:
         stderr = completed.stderr.replace(token, "[token]").strip()[-200:]
         raise OutsideDependencyNoAnswer(f"gh api user for {account} exited {completed.returncode} with no HTTP response: {stderr}")
@@ -179,7 +179,7 @@ OUTSIDE_DEPENDENCY_MCP_TIMEOUT_S = 60
 OUTSIDE_DEPENDENCY_DOCS_SENDER = "outside-dependency-tests-run"
 # An outage, not a verdict: a Google 5xx or 429, or a network failure.
 OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN = re.compile(
-    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known", re.IGNORECASE
+    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error", re.IGNORECASE
 )
 
 
@@ -197,7 +197,7 @@ def run_nn_gdocs_for_outside_dependency_test(nn_gdocs: Path, account: str, argum
         output = None
     if completed.returncode == 0 and isinstance(output, dict) and output.get("output_state") == "ok":
         return output
-    kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(detail) else OutsideDependencyFailed
+    kind = OutsideDependencyNoAnswer if OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN.search(completed.stderr + completed.stdout) else OutsideDependencyFailed
     raise kind(f"{what} exited {completed.returncode}: {detail}")
 
 
