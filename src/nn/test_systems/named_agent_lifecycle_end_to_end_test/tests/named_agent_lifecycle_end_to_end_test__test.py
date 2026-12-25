@@ -683,7 +683,7 @@ def test_a_crashed_session_that_is_not_resumed_fails_the_crash_step(paths, capsy
     assert code == 1 and out["failed_step"] == "crash" and out["reasons"]
 
 
-# --- Added from the contract, sections 2 and 4
+# --- Contract, sections 2 and 4
 
 
 @pytest.mark.parametrize(("arguments", "code"), [([], 2), (["--config"], 2), (["--config", "x", "--unknown"], 2), (["--help"], 0)])
@@ -790,11 +790,12 @@ def test_each_run_adds_a_line_and_the_stamp_holds_its_start(paths, capsys) -> No
     assert "named_agent_lifecycle" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "no_answer" and code == 2
 
 
-def test_the_message_names_the_suite_the_results_and_how_to_run_it_again(paths, capsys) -> None:
+def test_the_message_names_the_suite_what_happened_the_results_and_how_to_run_it_again(paths, capsys) -> None:
     world = FakeLifecycle(no_turn_at_starts=(1,))
-    _run(paths, world, capsys)
+    _, out = _run(paths, world, capsys)
     (message,) = world.alerts
     assert "named_agent_lifecycle" in message and str(paths.results_folder) in message and "nn.test_systems.named_agent_lifecycle_end_to_end_test" in message
+    assert out["failed_step"] in message and out["reasons"][0] in message, "it says what happened"
 
 
 def test_a_run_that_doesnt_pass_says_why_in_one_stderr_line(paths, capsys) -> None:

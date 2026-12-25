@@ -143,7 +143,7 @@ def test_the_real_outside_dependency_test_files_exist() -> None:
     assert all(path.is_file() for path in OutsideDependencyPaths().outside_dependency_test_files())
 
 
-# --- Added from the contract, sections 3 and 4
+# --- Contract, sections 3 and 4
 
 
 @pytest.mark.parametrize(("arguments", "code"), [(["--unknown"], 2), (["--dry-run", "--no_record"], 2), (["--help"], 0)])

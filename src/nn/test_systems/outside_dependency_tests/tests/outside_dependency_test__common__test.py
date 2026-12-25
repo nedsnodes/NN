@@ -463,7 +463,7 @@ def test_merge_gate_app_mint_maps_the_launcher_answer(run, raised, text):
         validate_merge_gate_app_mint("nn-merge", run)
 
 
-# --- Added from the contract, section 3
+# --- Contract, section 3
 
 
 @pytest.mark.parametrize(("left", "fails"), [(timedelta(days=14, minutes=-5), True), (timedelta(days=14, minutes=5), False)])

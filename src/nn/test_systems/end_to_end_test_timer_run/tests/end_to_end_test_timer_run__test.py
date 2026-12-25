@@ -163,7 +163,7 @@ def test_an_unexpected_crash_is_an_error_json_not_exit_1(paths, capsys) -> None:
     assert code == 2 and out["output_state"] == "error" and out["reasons"]
 
 
-# --- Added from the contract, section 1
+# --- Contract, section 1
 
 
 @pytest.mark.parametrize(("arguments", "code"), [(["--unknown"], 2), (["extra"], 2), (["--help"], 0)])
