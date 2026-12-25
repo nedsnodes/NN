@@ -20,11 +20,11 @@ Different things get different names, and the same thing has the same name every
 
 When a second thing of the same kind appears, check whether the first one's name is still specific enough. For example, review was clear while we only reviewed code. Once we also review prose, we need two names: code\_review and prose\_review.
 
-When a system has its own agent, the system's page, the agent, and the agent's worktree and branches are all named after the system: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
+When a subsystem has its own agent, the subsystem's page, the agent, and the agent's worktree and branches are all named after the subsystem: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
 
 ## 3. This covers every name
 
-Directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, systems, and the parts we divide things into. Public or private makes no difference.
+Directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, subsystems, and the parts we divide things into. Public or private makes no difference.
 
 ## 4. A name is good, plain English
 
@@ -44,4 +44,4 @@ There are four exceptions: a name that a language or outside tool requires, such
 
 ## 7. Existing names change too
 
-Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere it's used, code and docs, in one step. We bring names up to these rules one system at a time, and a system's old names stay valid until its turn comes.
+Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere it's used, code and docs, in one step. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes.
