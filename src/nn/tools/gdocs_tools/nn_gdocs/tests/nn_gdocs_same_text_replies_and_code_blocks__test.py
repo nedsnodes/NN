@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+from itertools import permutations
 from pathlib import Path
 
 import httpx
@@ -142,6 +143,24 @@ def test_dropping_the_link_of_a_title_does_not_move_a_header_change_to_another_m
     assert out["output_state"] == "applied" and {c["status"] for c in out["changes"]} == {"applied"}, out
     assert doc.view(accepted=True) == "NN Tools\nParent: X · Owner: Tools · #suggest\nText.\n", (out, doc.view())
     assert "Owner: Tools ·" in doc.view(accepted=False), doc.view(accepted=False)
+
+
+CHANGES_AT_A_TITLE_AND_A_HEADER = {
+    "comment": {"op": "comment", "find": "NN", "text": "Why?"},
+    "same": {"op": "replace", "find": "NN Tools", "text": "NN Tools"},
+    "title": {"op": "replace", "find": "Tools", "text": "Other", "occurrence": 1},
+    "header": {"op": "replace", "find": "Tools", "text": "X", "occurrence": 2},
+}
+
+
+@pytest.mark.parametrize("order", list(permutations(CHANGES_AT_A_TITLE_AND_A_HEADER)), ids="-".join)
+def test_a_header_change_keeps_its_match_whatever_else_the_list_does_above_it(google, run_mcp_tool, order) -> None:
+    doc = google.add(google.text("NN Tools\nParent: Tools · Owner: Tools · #suggest\nText.\n"))
+    out = _apply(run_mcp_tool, google, *(CHANGES_AT_A_TITLE_AND_A_HEADER[name] for name in order))
+    assert out["changes"][order.index("header")]["status"] == "applied", out
+    title, rest = doc.text(accepted=True).split("\n", 1)
+    assert title in ("NN Tools", "NN Other") and rest == "Parent: X · Owner: Tools · #suggest\nText.\n", (out, doc.text(accepted=True))
+    assert "Owner: Tools ·" in doc.text(accepted=False), doc.text(accepted=False)
 
 
 # Section 5: an empty reply.
