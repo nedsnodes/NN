@@ -16,6 +16,7 @@ def comments_with_text_gone(raw: dict[str, Any]) -> list[dict[str, Any]]:
 
     ``raw`` is the whole doc, read with comments and with suggestions inline. Both tests are needed: an edit
     can change the quoted text and leave the comment attached, or detach the comment and leave the text.
+    The text is looked for as the doc shows it, with all pending suggestions accepted, and with all rejected.
     """
     comments = raw.get("comments") or []
     tabs = list(_document_tabs(raw.get("tabs") or []))
@@ -27,7 +28,8 @@ def comments_with_text_gone(raw: dict[str, Any]) -> list[dict[str, Any]]:
         for anchor_id, anchor in (tab.get("commentAnchors") or {}).items()
         if any(int(span.get("endIndex", 0)) > int(span.get("startIndex", 0)) for span in anchor.get("ranges") or [])
     }
-    tab_texts = [_comparable("".join(_texts(tab))) for tab in tabs]
+    left_out = (None, "suggestedDeletionIds", "suggestedInsertionIds")
+    tab_texts = [_comparable("".join(_texts(tab, skip))) for tab in tabs for skip in left_out]
 
     def is_gone(comment: dict[str, Any]) -> bool:
         # Google gives the quote as HTML, so it has one more level of entities than the doc's own text.
@@ -44,13 +46,15 @@ def _document_tabs(tabs: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         yield from _document_tabs(tab.get("childTabs") or [])
 
 
-def _texts(node: Any) -> Iterator[str]:
-    """Yield all text in ``node`` in doc order: tables, headers, footnotes, pending suggestions and smart chips included."""
+def _texts(node: Any, skip: str | None) -> Iterator[str]:
+    """Yield the text in ``node`` in doc order, with tables, headers, footnotes and smart chips, without what has the ``skip`` key."""
     if isinstance(node, list):
         for item in node:
-            yield from _texts(item)
+            yield from _texts(item, skip)
     elif isinstance(node, dict):
         for key, value in node.items():
+            if skip and isinstance(value, dict) and value.get(skip):
+                continue
             if key == "textRun":
                 yield str(value.get("content") or "")
             elif key == "person":
@@ -61,7 +65,7 @@ def _texts(node: Any) -> Iterator[str]:
             elif key == "dateElement":
                 yield str((value.get("dateElementProperties") or {}).get("displayText") or "")
             else:
-                yield from _texts(value)
+                yield from _texts(value, skip)
 
 
 def _comparable(text: str) -> str:
