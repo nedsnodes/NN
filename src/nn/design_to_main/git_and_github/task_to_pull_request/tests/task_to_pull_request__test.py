@@ -30,10 +30,9 @@ class Machine:
     """GitHub's repo, the shared checkout, ME's worktree on a detached HEAD, and a clone through which others push."""
 
     def __init__(self, home: Path, monkeypatch, capsys):
-        for key in [key for key in os.environ if key.startswith("GIT_")]:
+        for key in [key for key in os.environ if key.startswith("GIT_") and key != "GIT_CONFIG_SYSTEM"]:
             monkeypatch.delenv(key)
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "gitconfig"))
-        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
         (home / "gitconfig").write_text("[user]\n\tname = nn-claude\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
         self.home, self.capsys = home, capsys
         self.nn, self.worktree, self.others, self.origin = home / "NN", home / "NN-worktrees" / ME, home / "others", home / "origin.git"

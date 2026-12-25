@@ -10,6 +10,7 @@ import pytest
 
 SOURCE = Path(__file__).parents[4]  # the folder that holds nn
 COMMANDS = [
+    "disk_space_check",
     "failed_calls_digest",
     "github_workflow_push_audit",
     "instructions_export_drift_check",

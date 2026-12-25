@@ -60,8 +60,8 @@ class PullRequest:
 
     def git(self, *arguments: str, cwd: Path | None = None) -> str:
         """Run git as the PR's author, whatever GIT_ variables the test sets for the tool."""
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        environment |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") or key == "GIT_CONFIG_SYSTEM"}
+        environment["GIT_CONFIG_GLOBAL"] = os.devnull
         name, _, email = AUTHOR.partition(" <")
         for role in ("AUTHOR", "COMMITTER"):
             environment |= {f"GIT_{role}_NAME": name, f"GIT_{role}_EMAIL": email.rstrip(">")}

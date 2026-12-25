@@ -137,8 +137,8 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
     except (ValueError, AttributeError):
         raise OutsideDependencyNoAnswer(f"GET /user with {account}'s token answered 200 with a body that isn't a JSON object") from None
     if login != account:
-        raise OutsideDependencyFailed(f"{token_file} holds a token for {login!r}, not {account!r}")
-    expiration = headers.get("github-authentication-token-expiration")
+        raise OutsideDependencyFailed(f"{token_file} holds a token for {str(login).replace(token, '[token]')!r}, not {account!r}")
+    expiration = headers.get("github-authentication-token-expiration", "").replace(token, "[token]")
     if not expiration:
         return
     try:
@@ -179,7 +179,7 @@ OUTSIDE_DEPENDENCY_MCP_TIMEOUT_S = 60
 OUTSIDE_DEPENDENCY_DOCS_SENDER = "outside-dependency-tests-run"
 # An outage, not a verdict: a Google 5xx or 429, or a network failure.
 OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN = re.compile(
-    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known", re.IGNORECASE
+    r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error", re.IGNORECASE
 )
 
 

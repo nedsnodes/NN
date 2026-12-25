@@ -66,7 +66,7 @@ MERGE_GATE_COMMAND = f"sudo -n -u {MERGE_GATE_USER} {MERGE_GATE_LAUNCHER_PATH}"
 MERGE_GATE_REPOS = {"nedsnodes/NN": "NN", "nedsnodes/nn-gdocs": "nn-gdocs"}
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
 MERGE_GATE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
-MERGE_GATE_TIMEOUT_S = {"review": 3600, "review-replay": 3600, "merge": 600, "codex-review": 3600, "validate-app-keys": 300}
+MERGE_GATE_TIMEOUT_S = {"review": 3600, "review-replay": 3600, "merge": 2700, "codex-review": 3600, "validate-app-keys": 300}
 MERGE_GATE_SETUP_TIMEOUT_S = 600
 # The gate's claude logins, relative to its home; review needs one, merge doesn't. claude itself owns the sign-in file.
 MERGE_GATE_CLAUDE_SIGN_IN_FILE = Path(".claude") / ".credentials.json"

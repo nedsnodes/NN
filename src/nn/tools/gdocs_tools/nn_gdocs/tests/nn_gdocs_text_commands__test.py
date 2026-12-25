@@ -9,6 +9,7 @@ import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
+TIME_HEADER = "Owner: x · #edit · #last_edit: 2020-01-01\n"
 URL = "https://example.com/"
 RESULT_FIELDS = {"output_state", "changed", "dry_run", "document_id", "url", "write_mode", "revision_id"}
 
@@ -39,7 +40,7 @@ COMMANDS = {
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize("name", [name for name in COMMANDS if name != "entry-post"])
+@pytest.mark.parametrize("name", COMMANDS)
 def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command, name, header) -> None:
     doc = google.add(google.text(header + "Some beta.\n"))
     before = doc.snapshot()
@@ -207,13 +208,23 @@ def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, r
     assert doc.snapshot() == before
 
 
+@pytest.mark.parametrize("name", COMMANDS)
+def test_a_dry_run_on_a_doc_that_is_not_there_is_not_found(google, run_command, name) -> None:
+    result = run_command(name, google.doc_id, *COMMANDS[name], "--dry-run")
+    assert (result.state, result.exit_code) == ("not_found", 1), result
+
+
 # edit-append and entry-post.
 
 
-@pytest.mark.parametrize("name", ["edit-append", "entry-post"])
+@pytest.mark.parametrize(
+    ("name", "header"),
+    [("edit-append", HEADER), ("edit-append", TIME_HEADER), ("entry-post", TIME_HEADER)],
+    ids=["edit_append", "edit_append_with_a_time", "entry_post_with_a_time"],
+)
 @pytest.mark.parametrize("others", [1, 2, 3])
-def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others) -> None:
-    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nStart.\n"))
+def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others, header) -> None:
+    doc = google.add(google.text(header + "Start.\n"))
 
     def another_agent_appends() -> None:
         if google.writes_received <= others:
@@ -228,6 +239,21 @@ def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, o
         assert f"Other{others}." in doc.view()
     else:
         assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.view(), result
+
+
+@pytest.mark.parametrize("others", [1, 3])
+def test_an_entry_goes_at_the_end_while_others_append(google, run_command, others) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+
+    def another_agent_appends() -> None:
+        if google.writes_received <= others:
+            doc.tokens[-1:-1] = google.text(f" Other{google.writes_received}.")
+            doc.revision += 1
+
+    google.before_write = another_agent_appends
+    result = run_command("entry-post", google.doc_id, *COMMANDS["entry-post"])
+    assert result.state == "ok" and "Start. Other1." in doc.view(), result
+    assert doc.view().count("NEW") == 1 and doc.view().endswith("NEW\n")
 
 
 def test_an_append_adds_no_line_break_of_its_own(google, run_command) -> None:
@@ -270,29 +296,71 @@ def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> N
     assert "→ a, b, c, d] Hi" in doc.view()
 
 
-# edit-replace-all.
+# edit-replace-all, whose MCP tool is gdocs_overwrite_body_below_rule.
 
 
-def test_replace_all_keeps_what_is_above_the_line(google, run_command) -> None:
+@pytest.fixture(params=["command", "mcp"])
+def overwrite(request, google, run_command, run_mcp_tool):
+    """Run edit-replace-all as the command or as the MCP tool, and give its result."""
+
+    def run(text: str, revision_id: str, **more) -> dict:
+        if request.param == "mcp":
+            return run_mcp_tool("gdocs_overwrite_body_below_rule", doc_id_or_url=google.doc_id, text=text, expected_revision_id=revision_id, **more)
+        names = {"tab_id": "--tab", "mode": "--mode", "dry_run": "--dry-run"}
+        options = [part for key, value in more.items() for part in ([names[key]] if value is True else [names[key], value])]
+        return run_command("edit-replace-all", google.doc_id, "--text", text, "--expected-revision-id", revision_id, *options).out
+
+    return run
+
+
+def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("Old text.\n"))
-    result = run_command("edit-replace-all", google.doc_id, "--text", f"# Title\n- one\nSee [x]({URL}).", "--expected-revision-id", "rev-1")
-    assert result.state == "ok" and doc.view().startswith(HEADER) and "Old" not in doc.view(), (result, doc.view())
+    out = overwrite(f"# Title\n- one\nSee [x]({URL}).", "rev-1")
+    assert out.get("output_state") == "ok" and doc.view().startswith(HEADER) and "Old" not in doc.view(), (out, doc.view())
     assert doc.view().split() == [*HEADER.split(), "Title", "one", "See", f"[x]({URL})."]
     assert _bullets(doc) == ["one"] and any(t["kind"] == "line" for t in doc.tokens)
     headings = [e["paragraph"]["paragraphStyle"]["namedStyleType"] for e in doc.tabs[0].content() if "paragraph" in e]
     assert "HEADING_1" in headings
 
 
-def test_replace_all_needs_the_live_version_and_no_other_editor(google, run_command) -> None:
+def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
     doc = google.add(google.text(HEADER + "Old text.\n"))
     doc.revision = 5
     before = doc.snapshot()
-    argv = ["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id"]
-    result = run_command(*argv, "rev-4")
-    assert (result.state, result.exit_code) == ("conflict", 1), result
+    out = overwrite("NEW", "rev-4")
+    assert out.get("output_state") == "conflict", out
     doc.editors.append("user@example.com")
-    result = run_command(*argv, "rev-5")
-    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+    out = overwrite("NEW", "rev-5")
+    assert out.get("output_state") == "refused" and doc.snapshot() == before, out
+
+
+def test_overwriting_takes_a_tab_a_mode_and_a_dry_run(google, overwrite) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "First.\n"))
+    google.add_tab(doc, google.text("Old text.\n"))
+    before = doc.snapshot()
+    assert overwrite("NEW", "rev-1", tab_id="t.second").get("output_state") == "refused"
+    out = overwrite("NEW", "rev-1", tab_id="t.second", mode="edit", dry_run=True)
+    assert (out.get("output_state"), out["dry_run"]) == ("ok", True) and doc.snapshot() == before, out
+    out = overwrite("NEW", "rev-1", tab_id="t.second", mode="edit")
+    assert out.get("output_state") == "ok" and "NEW" in doc.text(1) and "Old" not in doc.text(1), out
+    assert doc.text(0) == SUGGEST_HEADER + "First.\n"
+
+
+OLD_ARGUMENTS = {"text": "NEW", "expected_revision_id": "rev-1", "tab_id": "t.0", "mode": "edit", "dry_run": True}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, *({name: value} for name, value in OLD_ARGUMENTS.items()), {"text": "NEW", "expected_revision_id": "rev-1"}, OLD_ARGUMENTS],
+    ids=["only_the_doc", *OLD_ARGUMENTS, "the_usual_ones", "all"],
+)
+def test_the_old_name_of_the_overwriting_tool_only_names_the_new_ones(google, run_mcp_tool, arguments) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\n"))
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_replace_all", doc_id_or_url=google.doc_id, **arguments)
+    assert out.get("output_state") == "refused", out
+    assert all(name in "\n".join(out["reasons"]) for name in ("gdocs_overwrite_body_below_rule", "gdocs_edit_replace")), out
+    assert google.requests_received == 0 and doc.snapshot() == before
 
 
 # change-list-apply.
@@ -359,6 +427,14 @@ def test_a_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_tool
     assert doc.view().count("More. ") == others
 
 
+def test_each_doc_in_the_result_is_named_by_its_bare_id(google, run_mcp_tool) -> None:
+    google.add(google.text(HEADER + "A beta.\n"))
+    ids = [google.doc_id, "MissingDoc_abcdefghijklmnopqrstuvwxyz"]
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    out = run_mcp_tool("gdocs_change_list_apply", changes=[change | {"doc": f"https://docs.google.com/document/d/{doc_id}/edit"} for doc_id in ids])
+    assert {d["document_id"]: d["output_state"] for d in out["docs"]} == dict(zip(ids, ("applied", "not_found"), strict=True)), out
+
+
 def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None:
     first = google.add(google.text(HEADER + "A beta.\n"))
     second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
@@ -369,3 +445,7 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     out = _apply(run_mcp_tool, google, change, *others)
     assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
     assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out
+    assert sorted(d["output_state"] for d in out["docs"]) == ["applied", "applied", "not_found"], out
+    assert out["output_state"] == "partly_applied", out
+    out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
+    assert out["output_state"] == "refused", out

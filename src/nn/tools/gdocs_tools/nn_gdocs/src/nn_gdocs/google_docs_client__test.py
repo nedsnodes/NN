@@ -1401,8 +1401,21 @@ def test_client_replace_all_enforces_sole_editor_preserves_hr_and_checks_revisio
                                             "endIndex": 15,
                                             "paragraph": {"elements": [{"startIndex": 1, "endIndex": 15, "textRun": {"content": "Header block.\n"}}]},
                                         },
-                                        {"startIndex": 15, "endIndex": 17, "paragraph": {"elements": [{"horizontalRule": {}}, {"textRun": {"content": "\n"}}]}},
-                                        {"startIndex": 17, "endIndex": 40, "paragraph": {"elements": [{"textRun": {"content": "Old body text below HR\n"}}]}},
+                                        {
+                                            "startIndex": 15,
+                                            "endIndex": 17,
+                                            "paragraph": {
+                                                "elements": [
+                                                    {"startIndex": 15, "endIndex": 16, "horizontalRule": {}},
+                                                    {"startIndex": 16, "endIndex": 17, "textRun": {"content": "\n"}},
+                                                ]
+                                            },
+                                        },
+                                        {
+                                            "startIndex": 17,
+                                            "endIndex": 40,
+                                            "paragraph": {"elements": [{"startIndex": 17, "endIndex": 40, "textRun": {"content": "Old body text below HR\n"}}]},
+                                        },
                                     ]
                                 }
                             },

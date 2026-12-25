@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
+from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
@@ -2099,6 +2100,7 @@ class GoogleDocsClient:
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=True)
         out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
         if line := cold_read_line(raw):
@@ -2457,16 +2459,17 @@ class GoogleDocsClient:
     ) -> WriteResult:
         """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links)."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        raw = self.get_raw_doc(doc_id, include_comments=False)
-        write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
-        payload, stamp_info = self._build_append_payload(
-            raw,
-            text=text,
-            write_mode=write_mode,
-            effective_tab=effective_tab,
-            tab_id_only=tab_id_only,
-            dry_run=dry_run,
-        )
+        requested = write_mode
+
+        def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any], LastEditStamp | None]:
+            raw = self.get_raw_doc(doc_id, include_comments=False)
+            mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
+            payload, stamp = self._build_append_payload(raw, text=text, write_mode=mode, effective_tab=effective_tab, tab_id_only=tab_id_only, dry_run=dry_run)
+            if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
+                payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
+            return raw, mode, reason, payload, stamp
+
+        raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -2478,9 +2481,9 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
             )
-        # An append pins requiredRevisionId whenever it needs indices (links, list lines, a
+        # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, a
         # last list item, the #last_edit stamp). Appends from several agents must not block
-        # one another, so a revision conflict re-reads, rebuilds at the new end and retries.
+        # one another, so a revision conflict re-reads, picks the mode again, rebuilds at the new end and retries.
         for attempt in range(APPEND_REVISION_CONFLICT_ATTEMPTS):
             try:
                 result = self.batch_update(doc_id, payload)
@@ -2498,15 +2501,7 @@ class GoogleDocsClient:
             except RevisionConflictError:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:
                     raise
-                raw = self.get_raw_doc(doc_id, include_comments=False)
-                payload, stamp_info = self._build_append_payload(
-                    raw,
-                    text=text,
-                    write_mode=write_mode,
-                    effective_tab=effective_tab,
-                    tab_id_only=tab_id_only,
-                    dry_run=False,
-                )
+                raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
         return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def _verify_sole_editor(self, doc_id: str, *, action: str = "replace_all") -> None:

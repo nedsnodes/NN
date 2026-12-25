@@ -23,10 +23,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.56yp7lo8lmwr",
-        "suggest.875ue7nwt1tr"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -39,6 +36,7 @@
     },
     "src/nn/PIA/naming/naming__AA.md": {
       "applied_suggestion_ids": [
+        "suggest.eolnm1b7a36m",
         "suggest.ohk2ykvg7mfm",
         "suggest.ojuwbohh258l"
       ]
@@ -67,7 +65,7 @@
     "src/nn/agent_systems/agent_instructions/agent_instructions__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/agent_systems/agent_instructions/docs/wcrc_and_gbir__best_practices.md": {
+    "src/nn/agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_memory/docs/agent_memory_to_docs__HLD.md": {
@@ -109,6 +107,7 @@
         "suggest.e8ia37g324vp",
         "suggest.p78xkmaxykr1",
         "suggest.t3j6rucguguc",
+        "suggest.uf0dzwr1mzdl",
         "suggest.vmgd2q8dkyt9",
         "suggest.vof0lg1x7m3z"
       ]
@@ -139,7 +138,6 @@
     "src/nn/design_to_main/code_review/code_review__AA.md": {
       "applied_suggestion_ids": [
         "suggest.iq3m2vemhj65",
-        "suggest.jgam4kz1k5u7",
         "suggest.w8upy672bkdj"
       ]
     },
@@ -182,6 +180,9 @@
     "src/nn/operations/setup/setup__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/test_systems__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/test_systems__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -194,7 +195,7 @@
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.6ns1ic1zt14w",
-        "suggest.aw3vv1gwsm5p",
+        "suggest.89kxci225z6k",
         "suggest.f4uf9af2kc4x",
         "suggest.o66jg6ozx2ti",
         "suggest.yqj29usdp7p0"

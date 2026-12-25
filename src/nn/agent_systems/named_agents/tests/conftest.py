@@ -264,7 +264,6 @@ def done(command, returncode, stdout="", stderr=""):
 
 def set_git_environment(monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 @pytest.fixture(scope="session")

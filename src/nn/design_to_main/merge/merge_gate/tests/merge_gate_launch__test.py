@@ -93,7 +93,7 @@ def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
     assert run(tmp_path, ["merge", "7"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == ["nn.design_to_main.merge.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
-    assert kwargs["timeout"] == 600
+    assert kwargs["timeout"] == 2700
 
 
 def test_environment_is_clean(tmp_path, monkeypatch):
@@ -486,7 +486,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
 
 
 @pytest.mark.parametrize(
-    ("subcommand", "limit_s"), [("merge", 600), ("review", 3600), ("codex-review", 3600), ("review-replay", 3600), ("validate-app-keys", 300)]
+    ("subcommand", "limit_s"), [("merge", 2700), ("review", 3600), ("codex-review", 3600), ("review-replay", 3600), ("validate-app-keys", 300)]
 )
 def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_path, subcommand, limit_s):
     give_the_gate_codex_credentials(tmp_path)
