@@ -80,13 +80,14 @@ def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
     return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
 
 
-def table(*rows: list[str]) -> list[Token]:
-    tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]]}]
+def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
+    by = {"inserted_by": [inserted_by]} if inserted_by else {}
+    tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
     for row in rows:
-        tokens.append({"kind": "row"})
+        tokens.append({"kind": "row", **by})
         for cell in row:
-            tokens += [{"kind": "cell"}, *text(f"{cell}\n")]
-    return [*tokens, {"kind": "table_end"}]
+            tokens += [{"kind": "cell", **by}, *text(f"{cell}\n", inserted_by=inserted_by)]
+    return [*tokens, {"kind": "table_end", **by}]
 
 
 @dataclass
@@ -157,6 +158,7 @@ class FakeTab:
             rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._inserted_by(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         body = {"rows": len(rows), "columns": len(columns), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
+        body |= self._inserted_by(start)
         return {"startIndex": start, "endIndex": position + 1, "table": body}, position + 1
 
 
@@ -408,8 +410,9 @@ class FakeDoc:
         for tab in self.tabs:
             tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
             for token in tab.tokens:
-                if token["kind"] == "char":
+                if cleared in token:
                     token[cleared] = []
+                if token["kind"] == "char":
                     if accept and token["style_changes"]:
                         token["text_style"] = next(iter(token["style_changes"].values()))
                     token["style_changes"] = {}
