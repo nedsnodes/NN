@@ -9,6 +9,7 @@ import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
+TIME_HEADER = "Owner: x · #edit · #last_edit: 2020-01-01\n"
 URL = "https://example.com/"
 RESULT_FIELDS = {"output_state", "changed", "dry_run", "document_id", "url", "write_mode", "revision_id"}
 
@@ -207,13 +208,23 @@ def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, r
     assert doc.snapshot() == before
 
 
+@pytest.mark.parametrize("name", COMMANDS)
+def test_a_dry_run_on_a_doc_that_is_not_there_is_not_found(google, run_command, name) -> None:
+    result = run_command(name, google.doc_id, *COMMANDS[name], "--dry-run")
+    assert (result.state, result.exit_code) == ("not_found", 1), result
+
+
 # edit-append and entry-post.
 
 
-@pytest.mark.parametrize("name", ["edit-append", "entry-post"])
+@pytest.mark.parametrize(
+    ("name", "header"),
+    [("edit-append", HEADER), ("edit-append", TIME_HEADER), ("entry-post", TIME_HEADER)],
+    ids=["edit_append", "edit_append_with_a_time", "entry_post_with_a_time"],
+)
 @pytest.mark.parametrize("others", [1, 2, 3])
-def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others) -> None:
-    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nStart.\n"))
+def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others, header) -> None:
+    doc = google.add(google.text(header + "Start.\n"))
 
     def another_agent_appends() -> None:
         if google.writes_received <= others:
@@ -228,6 +239,22 @@ def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, o
         assert f"Other{others}." in doc.view()
     else:
         assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.view(), result
+
+
+@pytest.mark.parametrize("others", [1, 3])
+def test_an_entry_goes_at_the_end_while_others_append(google, run_command, others) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+
+    def another_agent_appends() -> None:
+        if google.writes_received <= others:
+            doc.tokens[-1:-1] = google.text(f" Other{google.writes_received}.")
+            doc.revision += 1
+
+    google.before_write = another_agent_appends
+    result = run_command("entry-post", google.doc_id, *COMMANDS["entry-post"])
+    assert result.state in ("ok", "conflict") and "Start. Other1." in doc.view(), result
+    assert doc.view().count("NEW") == (1 if result.state == "ok" else 0)
+    assert result.state == "conflict" or doc.view().endswith("NEW\n")
 
 
 def test_an_append_adds_no_line_break_of_its_own(google, run_command) -> None:
