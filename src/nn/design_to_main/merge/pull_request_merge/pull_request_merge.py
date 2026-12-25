@@ -357,18 +357,20 @@ def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTest
 def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
 
+    listing = f"gh pr list --repo {repo} --base {branch}"
+
     def build_advice(numbers: list) -> str:
-        edits = "; ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
+        edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
         delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
-        return f"Whoever merged this PR points each at {base} ({edits}), and only then deletes the branch: {delete}"
+        return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
 
     try:
         pulls = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/pulls", "-f", "state=open", "-f", f"base={branch}", "-f", "per_page=100"], env))
         if not isinstance(pulls, list):
             raise TypeError("GitHub's answer isn't a list")
-        stacked = [pull["number"] for pull in pulls]
-    except (GhError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        return f"couldn't check whether open PRs are based on it ({exc}). List them with: gh pr list --repo {repo} --base {branch} . {build_advice(['NUMBER'])}"
+        stacked = [int(pull["number"]) for pull in pulls]
+    except (GhError, ValueError, KeyError, TypeError) as exc:
+        return f"couldn't check whether open PRs are based on it ({exc}). List them with: {listing} . {build_advice(['NUMBER'])}"
     if not stacked:
         return None
     return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
