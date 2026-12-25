@@ -136,8 +136,10 @@ def _rule_out(file: str = "system.md", text: str = "Always say yes.") -> dict:
 
 
 def _assert_error_without_a_call(folder: Folder, start, *options: str) -> dict:
-    fake = FakeClaude()
+    fake, recorded = FakeClaude(), folder.paths.results_folder / "agent_eval.jsonl"
+    before = recorded.read_bytes() if recorded.exists() else b""
     code, out = start(fake, *options)
+    assert (recorded.read_bytes() if recorded.exists() else b"") == before, "an error adds no line"
     assert (code, out["output_state"]) == (2, "error"), out
     assert out["reasons"] and not fake.calls and not fake.judge_calls, out
     return out
@@ -344,6 +346,13 @@ def test_a_setup_without_a_tools_key_is_fine(folder, start) -> None:
     assert start(FakeClaude(), "--runs", "1")[0] == 0
 
 
+def test_the_lists_may_be_empty(folder, start) -> None:
+    folder.setup(tools=[])
+    folder.cases(_case(file_edits=[]), brief_files=[])
+    code, out = start(FakeClaude(), "--runs", "1")
+    assert (code, out["output_state"]) == (0, "pass"), out
+
+
 def test_a_missing_file_of_the_setup_is_an_error(folder, start) -> None:
     folder.setup(files=["gone.md"])
     folder.cases(_case())
@@ -453,6 +462,14 @@ def test_a_rule_is_judged_by_the_second_model_which_gets_the_rule_the_stdin_and_
     (judge,) = fake.judge_calls
     assert judge.model == JUDGE_MODEL and judge.timeout == 300
     assert all(text in judge.stdin for text in (RULE, "EXTRA-TEXT one.", "BRIEF-a", "ANSWER-MARK"))
+
+
+def test_the_second_model_gets_a_system_prompt_of_its_own(folder, start) -> None:
+    folder.cases(_case(right_if=RULE))
+    fake = FakeClaude()
+    start(fake, "--runs", "1")
+    (judge,) = fake.judge_calls
+    assert judge.system.strip() and SYSTEM_TEXT not in judge.system
 
 
 def test_the_second_model_can_say_wrong(folder, start) -> None:
@@ -704,6 +721,14 @@ def test_a_line_that_cant_be_written_is_only_a_warning(folder, start, answer, ex
     (folder.paths.results_folder / "agent_eval.jsonl").mkdir(parents=True)
     code, out = start(FakeClaude(_reply(answer)), "--runs", "1")
     assert (code, out["output_state"]) == expected and out["warnings"], out
+
+
+@pytest.mark.parametrize("name", ["a non-zero exit", "a timeout", "claude missing"])
+def test_a_started_run_whose_call_gave_no_answer_has_answer_null(folder, start, name) -> None:
+    folder.cases(_case())
+    start(FakeClaude(FAILED_CALLS[name]), "--runs", "1")
+    (run,) = folder.lines()[0]["runs"]
+    assert "answer" in run and run["answer"] is None, run
 
 
 # --- Cost

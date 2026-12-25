@@ -738,6 +738,15 @@ def test_a_wrong_input_stops_before_the_first_step_and_kills_nothing(paths, caps
     assert (paths.results_folder / "named_agent_lifecycle.jsonl").exists() is not bool(options)
 
 
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real run", "dry run"])
+def test_a_test_folder_that_nn_gdocs_cant_find_is_a_failure_before_any_session(paths, capsys, options) -> None:
+    not_found = _answer(1, json.dumps({"output_state": "error", "reasons": ["folder not found"]}), "folder not found")
+    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, not_found))
+    code, out = _run(paths, world, capsys, *options)
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "preflight") and out["reasons"], out
+    assert not any(c[:2] == ["uv", "run"] and "--dry-run" not in c for c in world.calls) and not _kills(world)
+
+
 def test_a_dry_run_leaves_only_the_results_folder_and_an_empty_lock_file(paths, capsys) -> None:
     world = FakeLifecycle()
     _run(paths, world, capsys, "--dry-run")
