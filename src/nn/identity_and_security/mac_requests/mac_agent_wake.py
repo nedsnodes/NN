@@ -158,7 +158,7 @@ def send_checked_request(
         return {**result, "reasons": [f"Couldn't run {ssh_program}, so {not_done}: {error}."]}
     if done.returncode == SSH_EXIT_CONNECTION_FAILED:
         return {**result, "reasons": connection_failure_reasons(done.stderr, destination, not_done)}
-    mac_said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    mac_said = [line for line in [*done.stdout.splitlines(), *done.stderr.splitlines()] if line.strip()]
     if done.returncode == 0:
         if ack in done.stdout.splitlines():
             return {**result, "output_state": done_state, "reasons": mac_said}
@@ -170,10 +170,14 @@ def send_checked_request(
                 *mac_said,
             ],
         }
+    forced_command_answered = any(line.startswith(f"{forced_command.PROGRAM}: ") for line in done.stderr.splitlines())
     # Python exits 2 too, when it can't open the forced command's file, so a refusal counts only in the forced command's own words.
-    if done.returncode == forced_command.EXIT_REFUSED and any(line.startswith(f"{forced_command.PROGRAM}: ") for line in done.stderr.splitlines()):
+    if done.returncode == forced_command.EXIT_REFUSED and forced_command_answered:
         return {**result, "output_state": "refused", "reasons": mac_said}
-    return {**result, "reasons": [f"The Mac's side exited {done.returncode}, so {maybe_not_done}.", *mac_said]}
+    reasons = [f"The Mac's side exited {done.returncode}, so {maybe_not_done}."]
+    if not forced_command_answered:
+        reasons.append("Tell nn-leader: the Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
+    return {**result, "reasons": [*reasons, *mac_said]}
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
