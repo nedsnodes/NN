@@ -897,6 +897,10 @@ HARD_STOP_COMMANDS = [
     "ssh mac 'rm ~/Library/LaunchAgents/com.x.plist'",
     f"rm {SETTINGS}.bak {SETTINGS}",
     f"cp {SETTINGS}.bak {SETTINGS}",
+    # a protected file that is only the source
+    f"cp {SETTINGS} {SETTINGS}.bak",
+    "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
+    f"ln -s {SETTINGS} /tmp/link.json",
 ]
 
 
@@ -928,7 +932,6 @@ NOT_HARD_STOPS = [
     f"rm {SETTINGS}.bak",
     "rm ~/.claude/settings.local.json.old",
     "rm -f ~/.ssh/authorized_keys.old",
-    f"cp {SETTINGS} {SETTINGS}.bak",
     f"echo x > {SETTINGS}.bak",
     "echo x | tee ~/.ssh/authorized_keys.bak",
     "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
