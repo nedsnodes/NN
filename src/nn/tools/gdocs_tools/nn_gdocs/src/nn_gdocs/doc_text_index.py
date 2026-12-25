@@ -829,9 +829,9 @@ def _header_lines_text(body: list[dict[str, Any]]) -> str:
     lines: list[str] = []
     non_empty = 0
     for el in body:
+        if lines and ("paragraph" not in el or any("horizontalRule" in pe for pe in el["paragraph"].get("elements", []))):
+            break
         if "paragraph" not in el:
-            if lines:
-                break
             continue
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()

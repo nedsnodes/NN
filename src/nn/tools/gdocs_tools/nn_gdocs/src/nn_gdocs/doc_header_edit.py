@@ -54,14 +54,15 @@ def header_lines(body: list[dict[str, Any]]) -> list[dict[str, Any]]:
         text = _accepted_chars(el)[0].strip()
         if not text:
             continue
-        non_empty += 1
-        if non_empty > _MAX_HEADER_PARAGRAPHS:
-            break
         if lines:
             if not _FIELD_LINE_RE.match(text):
                 break
             lines.append(el)
-        elif _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
+            continue
+        non_empty += 1
+        if non_empty > _MAX_HEADER_PARAGRAPHS:
+            break
+        if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
             lines.append(el)
     return lines
 
