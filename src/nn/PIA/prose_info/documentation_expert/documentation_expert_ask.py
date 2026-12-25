@@ -337,7 +337,7 @@ def main(
     environment = {**environment, **EXPERT_ENVIRONMENT}
     config = SYSTEM_EXPERTS[args.expert]
     paths = paths or DocumentationExpertPaths(home=args.home or config.home)
-    output: dict = {"output_state": "error", "passed_on": False, "reasons": [], "warnings": []}
+    output: dict = {"output_state": "error", "passed_on": False, "refresh_started": False, "reasons": [], "warnings": []}
     started = time.monotonic()
     try:
         question = stdin() if args.question == "-" else args.question
