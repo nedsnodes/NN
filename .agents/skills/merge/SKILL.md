@@ -20,6 +20,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - Tool: CI is green on the head. A repo with no workflows on main needs no checks, and the launcher sees to that.
 - If the PR drops a command from pull_request_combined_test__commands.json, the list of commands that every PR is tested with, its description says why. A `--dry-run` merge warns about each command dropped for the PR's own repo.
 - If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
+- If the PR changes one of the merge or cold-read skill's rules listed in prose_review__AA (src/nn/PIA/prose_review/prose_review__AA.md), test_systems_manager has tested the skill again with real agents. Ask it, and wait for the result.
 
 ## Get the approvals
 
@@ -29,9 +30,9 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER --repo OWNER/REPO
 ```
 
-It posts APPROVE or REQUEST_CHANGES on the PR and prints its findings as JSON. Exit 2 means there was no review: do what its reasons say.
+It posts APPROVE or REQUEST_CHANGES on the PR and prints its findings as JSON. If its output_state is too_large, split the PR. Exit 2 means there was no review: do what its reasons say.
 
-2. Then one agent of a second model family: agy or codex, or the other one if one of them wrote the PR. For codex, which posts as nn-codex:
+2. Once nn-review1 approves, one agent of a second model family: agy or codex, or the other one if one of them wrote the PR. For codex, which posts as nn-codex:
 
 ```
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER --repo OWNER/REPO
@@ -45,18 +46,18 @@ No person approves by hand (the user, 2026-12-10).
 
 3. Fix only the findings whose failure is likely and costs more than the fix, with the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them.
 
-4. Every new commit needs new approvals, because an approval counts only for the commit it was given on. If nn-review1 requested changes and you declined everything it raised, put the declines in the PR description, push a commit (an empty one will do: `git commit --allow-empty`) and run its review again: it reads the description, but doesn't review an unchanged head twice. If the second family still withholds its approval over findings you declined, follow code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) before you push anything, because a new commit cancels the approvals you have.
+4. Every new commit needs new approvals, because an approval counts only for the commit it was given on. If nn-review1 requested changes and you declined everything it raised, put the declines in the PR description, push a commit (an empty one will do: `git commit --allow-empty -m "Decline the review's findings"`) and run its review again: it reads the description, but doesn't review an unchanged head twice. If the second family still withholds its approval over findings you declined, follow code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) before you push anything, because a new commit cancels the approvals you have.
 
 ## Protected files
 
 A change to one of these always needs the second family's approval, because it could weaken the review or merge checks:
 - .github/, AGENTS.md, pyproject.toml and uv.lock
 - this skill, the merge tool and the merge gate
-- the review tools (nn-review1's, codex's and agy's) and pull_request_workflow_push
+- the review tools (nn-review1's, codex's and agy's), their setup code_review__mini_agent_setup.json, and pull_request_workflow_push
 - mini_agent_start, github_token_mint and mac_requests (what ned-box may make the user's Mac do)
 - the NN modules that these import
 
-The tools' output and code still call them gate files. The full list is GATE_FILE_PREFIXES in src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py. If you're unsure, a `--dry-run` merge names the protected files that still need an approval.
+The tools' output, their code and some docs, code_review__runbook included, still call them gate files. The full list is GATE_FILE_PREFIXES in src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py. If you're unsure, a `--dry-run` merge names the protected files that still need an approval.
 
 ## Merge
 
@@ -70,7 +71,7 @@ Add `--dry-run` to check without merging. Just before merging, the tool tests th
 
 Exit 0 means merged, 1 blocked, 2 error. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
-- The reasons name pull_request_combined_test__commands.json: fix that list and get the new head reviewed. Running the merge again won't help. The list is in NN, also for nn-gdocs, so fixing nn-gdocs' entry takes an NN PR. Once that has merged, run the nn-gdocs merge again.
+- "the combined test didn't run: pull_request_combined_test__commands.json", followed by what is wrong with that list: fix the list and get the new head reviewed. Running the merge again won't help. The list is in NN, also for nn-gdocs, so fixing nn-gdocs' entry takes an NN PR. Once that has merged, run the nn-gdocs merge again.
 - uv sync failed, and not because of a failed download: merge origin/main into the branch, fix the dependencies there, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If that repeats, tell design_to_main_manager.
 - `changed` is null: the PR may have merged. Find out with `gh pr view NUMBER --repo OWNER/REPO --json state` before you run the merge again. If it has merged, go on to "After merging".
@@ -79,6 +80,6 @@ Exit 0 means merged, 1 blocked, 2 error. Do what its reasons and warnings say:
 ## After merging
 
 - For NN, run `git -C ~/NN pull --ff-only` on each machine that runs the code (the Mac and ned-box).
-- In your own named-agent worktree, run `git fetch origin && git switch --detach origin/main`, or your next session starts on old code. Remove a worktree only if you made it for this PR; never another agent's.
+- If the merged branch is checked out in your own named-agent worktree, run `git fetch origin && git switch --detach origin/main` there, or your next session starts on old code. If you made a separate worktree for this PR, remove it: `git -C ~/NN worktree remove PATH`. Leave every other worktree alone, above all another agent's.
 
 Details: merge__HLD (src/nn/design_to_main/merge/docs/merge__HLD.md).
