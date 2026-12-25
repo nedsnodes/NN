@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import shutil
+import socket
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 ACCOUNT = "claude"
 AGENT = "Agent"  # the display name that the fake HOME's human-edits-watch.json lists as an agent account
-DOC_ID = "DocForTests_abcdefghijklmnopqrstuvwxyz"
+DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
@@ -333,6 +334,19 @@ class FakeDoc:
     def _do_deleteParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         self._set_bullets(arguments, suggestion, False)
 
+    def _do_insertTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
+        cell = arguments["tableCellLocation"]
+        tokens = self._tab(cell["tableStartLocation"]).tokens
+        start = cell["tableStartLocation"]["index"]
+        end = next(i for i in range(start, len(tokens)) if tokens[i]["kind"] == "table_end")
+        rows = [i for i in range(start, end) if tokens[i]["kind"] == "row"]
+        row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
+        position = rows[row] if row < len(rows) else end
+        new = [{"kind": "row"}]
+        for _ in tokens[start]["columns"]:
+            new += [{"kind": "cell"}, _char("\n", inserted_by=suggestion)]
+        tokens[position:position] = new
+
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         place = arguments["tableStartLocation"]
         token = self._tab(place).tokens[place["index"]]
@@ -465,6 +479,9 @@ class FakeGoogle:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        sign_in = request.headers.get("Authorization", "")
+        if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
+            raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
         try:
             return self._answer(request)
         except AssertionError as error:
@@ -493,6 +510,9 @@ class FakeGoogle:
             return _error(self.write_failure, "Something about the request.", names[self.write_failure])
         raise self.write_failure("the fake Google gave no answer", request=request)
 
+    def _folder(self, folder_id: str) -> dict[str, Any]:
+        return {"id": folder_id, "name": folder_id, "mimeType": "application/vnd.google-apps.folder", "parents": self.folders[folder_id]}
+
     def _unexpected(self, request: httpx.Request) -> httpx.Response:
         self.unexpected.append(f"{request.method} {request.url}")
         return _error(404, "The fake Google doesn't know this address.", "NOT_FOUND")
@@ -507,13 +527,13 @@ class FakeGoogle:
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             query = request.url.params.get("q", "")
-            files = [f for f in (d.drive_file() for d in self.docs.values()) if any(f"'{parent}' in parents" in query for parent in f["parents"])]
+            folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
+            files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
             return httpx.Response(200, json={"files": [f for f in files if not f["trashed"]]})
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")
             if parts[0] in self.folders and len(parts) == 1:
-                folder = {"id": parts[0], "name": parts[0], "mimeType": "application/vnd.google-apps.folder", "parents": self.folders[parts[0]]}
-                return httpx.Response(200, json=folder)
+                return httpx.Response(200, json=self._folder(parts[0]))
             doc = self.docs.get(parts[0])
             if not doc:
                 return _error(404, "File not found.", "NOT_FOUND")
@@ -611,6 +631,16 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 
     for name in MODULES_WITH_A_CLIENT:
         monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+
+    look_up = socket.getaddrinfo
+
+    def look_up_this_machine_only(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in ("127.0.0.1", "localhost"):
+            fake.unexpected.append(f"a connection to {host}")
+            raise OSError("tests may not use the network")
+        return look_up(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up_this_machine_only)
 
     already_imported = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "nn_gdocs"}
     sys.modules.update(modules)

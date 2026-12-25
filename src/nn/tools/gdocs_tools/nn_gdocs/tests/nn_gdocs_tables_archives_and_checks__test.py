@@ -1,0 +1,245 @@
+"""tools__contract, sections 4, 7 and 8: table changes in a change list, archive-entries, and the commands that look things up."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+HEADER = "Owner: x · #edit\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+
+
+def _apply(run_mcp_tool, google, *changes):
+    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
+
+
+def _rows(doc, accepted: bool = True) -> list[list[str]]:
+    """The words in each cell of the first tab's tables."""
+    rows, dropped = [], "deleted_by" if accepted else "inserted_by"
+    for token in doc.tokens:
+        if token["kind"] == "row":
+            rows.append([])
+        elif token["kind"] == "cell":
+            rows[-1].append("")
+        elif token["kind"] == "table_end":
+            break
+        elif rows and token["kind"] == "char" and not token[dropped]:
+            rows[-1][-1] += token["unit"]
+    return [[cell.removesuffix("\n") for cell in row] for row in rows]
+
+
+@pytest.fixture
+def table_doc(google):
+    return google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "old"], ["two", ""], ["same", "a"], ["same", "b"]), google.text("End.\n"))
+
+
+# Table changes in a change list (section 4).
+
+
+@pytest.mark.parametrize(("find", "position"), [("Name", 1), ("two", 3)])
+def test_a_row_is_added_below_the_row_that_holds_the_text(google, run_mcp_tool, table_doc, find, position) -> None:
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": find, "cells": ["new", "- fresh"]})
+    assert out["output_state"] == "applied", out
+    rows = _rows(table_doc)
+    assert rows.pop(position) == ["new", "- fresh"]
+    assert rows == [["Name", "State"], ["one", "old"], ["two", ""], ["same", "a"], ["same", "b"]]
+
+
+@pytest.mark.parametrize(("row", "old"), [("one", "old"), ("two", "")])
+def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, run_mcp_tool, table_doc, row, old) -> None:
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": row, "column": "sTATE", "text": "new", "expect": old})
+    assert out["output_state"] == "applied", out
+    assert dict(_rows(table_doc)[1:3]) == {"one": "old", "two": ""} | {row: "new"}
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ({"op": "table_row_insert", "find": "one", "cells": ["only one"]}, "invalid"),
+        ({"op": "table_row_insert", "find": "absent", "cells": ["a", "b"]}, "not_found"),
+        ({"op": "table_cell_set", "row_key": "absent", "column": "State", "text": "x"}, "not_found"),
+        ({"op": "table_cell_set", "row_key": "one", "column": "Absent", "text": "x"}, "not_found"),
+        ({"op": "table_cell_set", "row_key": "same", "column": "State", "text": "x"}, "ambiguous"),
+        ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "x", "expect": "other"}, "expect_mismatch"),
+    ],
+    ids=["cells_missing", "no_row", "no_key", "no_column", "two_rows", "expect"],
+)
+def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, table_doc, change, status) -> None:
+    before = table_doc.snapshot()
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "refused" and out["changes"][0]["status"] == status, out
+    assert status != "expect_mismatch" or out["changes"][0]["current"] == "old"
+    assert table_doc.snapshot() == before
+
+
+def test_a_table_change_on_a_suggest_doc_is_a_suggestion(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["Name", "State"], ["one", "old"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST"), out
+    assert _rows(doc, accepted=False)[1] == ["one", "old"] and _rows(doc)[1] == ["one", "new"]
+
+
+# archive-entries (section 7).
+
+
+def _entry(hours_ago: float, words: str) -> str:
+    time = datetime.now().astimezone() - timedelta(hours=hours_ago)
+    return f"[{time:%Y-%m-%d %H:%M} {time.tzname()} — agy → claude] {words}\n"
+
+
+OLD = [_entry(100 - n, f"Entry {n}.") for n in range(4)]
+
+
+def _archive(run_command, google, *options: str, apply: bool = True):
+    argv = ["--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, *(["--apply"] if apply else []), *options]
+    return run_command("archive-entries", google.doc_id, *argv)
+
+
+def _archives(google) -> list:
+    return [doc for doc_id, doc in google.docs.items() if doc_id != google.doc_id]
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_old_entries_move_and_the_newest_stays(google, run_command, header) -> None:
+    doc = google.add(google.text(header + "Intro.\n" + "".join(OLD)))
+    before = doc.snapshot()
+    assert _archive(run_command, google, apply=False).state == "ok" and doc.snapshot() == before and not _archives(google)
+    assert _archive(run_command, google).state == "ok"
+    assert doc.view(accepted=False) == header + "Intro.\n" + OLD[3]
+    (archive,) = _archives(google)
+    assert archive.title == f"Archive {OLD[0][1:11]}" and all(entry.strip() in archive.view() for entry in OLD[:3]) and OLD[3].strip() not in archive.view()
+    assert _archive(run_command, google).state == "ok" and len(_archives(google)) == 1
+
+
+@pytest.mark.parametrize("why", ["young", "held", "suggestion"])
+def test_moving_stops_at_the_first_entry_that_must_stay(google, run_command, why) -> None:
+    entries = [*OLD]
+    options = []
+    if why == "young":
+        entries = [OLD[0], *(_entry(3 - n, f"Young {n}.") for n in range(3))]
+    if why == "held":
+        options = ["--hold-header", OLD[1].split("]")[0] + "]"]
+    parts = [google.text(HEADER + entries[0] + entries[1].rstrip("\n"))]
+    if why == "suggestion":
+        parts.append(google.text(" more", inserted_by="suggest.a"))
+    doc = google.add(*parts, google.text("\n" + "".join(entries[2:])))
+    if why == "suggestion":
+        doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _archive(run_command, google, *options).state == "ok"
+    assert doc.view(accepted=False) == HEADER + "".join(entries[1:])
+
+
+@pytest.mark.parametrize("writes_before", [0, 1, 2, 3])
+@pytest.mark.parametrize("lands", [False, True])
+def test_a_stopped_archive_run_loses_nothing_and_the_next_run_makes_no_second_copy(google, run_command, writes_before, lands) -> None:
+    doc = google.add(google.text(HEADER + "".join(OLD)))
+
+    def fail_from_that_write_on() -> None:
+        if google.writes_received > writes_before:
+            google.write_failure, google.write_lands = 503, lands
+
+    google.before_write = fail_from_that_write_on
+    assert _archive(run_command, google).state == "error"
+    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
+    assert all(entry.strip() in everything for entry in OLD)
+    google.before_write = google.write_failure = None
+    assert _archive(run_command, google).state == "ok"
+    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
+    assert [everything.count(entry.strip()) for entry in OLD] == [1] * 4 and doc.view() == HEADER + OLD[3]
+
+
+# Commands that look things up (section 8).
+
+
+@pytest.fixture
+def folder(google, monkeypatch):
+    """The NN folder, with a doc in it, one in a folder below it, and a trashed one."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.folders["Below"] = [google.nn_folder_id]
+    for number, (title, parent) in enumerate({"Top doc": google.nn_folder_id, "Deep doc": "Below", "Gone doc": google.nn_folder_id}.items()):
+        doc = google.add(google.text(HEADER + f"Text of {title}.\n"), doc_id=f"FolderDoc{number}_abcdefghijklmnopqrstuvwx", title=title)
+        doc.drive = {"parents": [parent], "trashed": title == "Gone doc"}
+    return google
+
+
+def test_list_folder_gives_every_file_below_except_trashed_ones(folder, run_command) -> None:
+    files = run_command("list-folder").out["files"]
+    assert {"Top doc", "Deep doc"} <= {f["name"] for f in files} and "Gone doc" not in {f["name"] for f in files}
+    assert all({"id", "name", "folder"} <= f.keys() for f in files)
+    assert "Below" in next(f["folder"] for f in files if f["name"] == "Deep doc")
+
+
+def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkeypatch) -> None:
+    assert "Text of Deep doc." in run_command("read", "Deep doc").out["text"]
+    result = run_command("read", "Deep")
+    assert (result.state, result.exit_code) == ("not_found", 1), result
+    ids = [doc.doc_id for doc in folder.docs.values() if doc.title != "Gone doc"]
+    for doc_id in ids:
+        folder.docs[doc_id].title = "Same title"
+    result = run_command("read", "Same title")
+    assert (result.state, result.exit_code) == ("error", 2) and all(doc_id in result.reasons for doc_id in ids), result
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    assert run_command("read", "Same title").exit_code != 0
+
+
+@pytest.mark.parametrize(("width", "state", "exit_code"), [(324.4, "ok", 0), (330, "wide_tables_found", 1)])
+def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, state, exit_code) -> None:
+    doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
+    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    for token in doc.tokens:
+        if token["kind"] == "table":
+            token["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 2
+    result = run_command("check-table-widths")
+    assert (result.state, result.exit_code) == (state, exit_code), result
+    assert (doc.doc_id in json.dumps(result.out)) == (state != "ok")
+
+
+OLD_TEXT = "Some words that were read before. " * 5
+MORE = "And here is another sentence that nobody has read yet. " * 4
+
+
+@pytest.mark.parametrize(
+    ("header", "title", "saved", "state", "exit_code"),
+    [
+        (HEADER, "Page", True, "current", 0),
+        (HEADER, "Page", False, "never", 1),
+        (HEADER, "Page__candidate", False, "exempt", 0),
+        ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
+        ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+    ],
+    ids=["current", "never", "candidate", "placeholder", "dynamic"],
+)
+def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
+    doc = folder.add(folder.text(header + OLD_TEXT + "\n"), title=title)
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id if saved else "Another", run_command("read", folder.doc_id).out["text"])
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == (state, exit_code), result
+
+
+def _save_cold_read(doc_id: str, words: str) -> None:
+    records = Path(os.environ["HOME"]) / ".local/state/nn-agents/cold_reads"
+    records.mkdir(parents=True, exist_ok=True)
+    (records / f"{doc_id}.json").write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": words}))
+
+
+def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> None:
+    doc = folder.add(folder.text(HEADER + OLD_TEXT + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == ("unknown", 2), result  # no folder of records yet
+    _save_cold_read(folder.doc_id, run_command("read", folder.doc_id).out["text"])
+    doc.someone_inserts("\nSome", " Few new words.")
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == ("changed", 1), result
+
+
+def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:
+    out = run_command("auth", "whoami").out
+    assert (out["account"], out["email"]) == ("claude", "agent@example.com") == tuple(run_mcp_tool("gdocs_whoami")[k] for k in ("account", "email"))
