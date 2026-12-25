@@ -172,6 +172,58 @@ def test_an_entry_with_a_closed_comment_moves(google, run_command) -> None:
     assert _archive(run_command, google).state == "ok" and doc.view(accepted=False) == HEADER + OLD[3]
 
 
+def test_the_newest_entry_stays_however_old_it_is_and_its_zone_counts(google, run_command) -> None:
+    # 20 hours old, but it would look 28 hours old if PST were taken for UTC.
+    pst = datetime.now(UTC) - timedelta(hours=28)
+    young = f"[{pst:%Y-%m-%d %H:%M} PST — agy → claude] Young.\n"
+    doc = google.add(google.text(HEADER + OLD[0] + young + _entry(1, "Newest.")))
+    assert _archive(run_command, google).state == "ok" and OLD[0] not in doc.view() and young in doc.view()
+    doc = google.add(google.text(HEADER + OLD[0]))
+    assert _archive(run_command, google).state == "ok" and doc.view() == HEADER + OLD[0]
+
+
+def test_a_copy_that_reads_back_differently_deletes_nothing(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "".join(OLD)))
+
+    def someone_changes_the_copy() -> None:
+        for archive in _archives(google):
+            if "Entry 1" in archive.view():
+                archive.someone_deletes("Entry 1")
+
+    google.after_write = someone_changes_the_copy
+    result = _archive(run_command, google)
+    assert (result.state, result.exit_code) == ("error", 2) and doc.view() == HEADER + "".join(OLD), result
+
+
+def test_an_entry_posted_during_the_move_is_kept(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "".join(OLD)))
+    posted = _entry(0, "Posted meanwhile.")
+
+    def another_agent_posts() -> None:
+        if any("Entry 2" in archive.view() for archive in _archives(google)) and posted not in doc.view():
+            doc.tokens += google.text(posted)
+            doc.revision += 1
+
+    google.before_write = another_agent_posts
+    _archive(run_command, google)
+    google.before_write = None
+    assert _archive(run_command, google).state == "ok"
+    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
+    assert [everything.count(entry.strip()) for entry in (*OLD, posted)] == [1] * 5 and doc.view().endswith(posted)
+
+
+def test_the_newest_archive_is_filled_first(google, run_command) -> None:
+    google.add(google.text(HEADER + "".join(OLD)))
+    for number, date in enumerate(("2020-01-02", "2020-01-01")):
+        archive = google.add(
+            google.text(f"[{date} 09:00 UTC — agy → claude] Earlier.\n"), doc_id=f"Archive{number}_abcdefghijklmnopqrstuvwxyz", title=f"Archive {date}"
+        )
+        archive.drive = {"parents": [google.nn_folder_id]}
+    assert _archive(run_command, google).state == "ok"
+    newest, older = _archives(google)
+    assert all(entry.strip() in newest.view() for entry in OLD[:3]) and "Entry" not in older.view()
+
+
 def test_a_full_archive_is_followed_by_a_new_one(google, run_command) -> None:
     entries = [_entry(24 * (9 - n), f"Entry {n}.") for n in range(6)]
     doc = google.add(google.text(HEADER + "".join(entries)))
@@ -248,16 +300,40 @@ def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkey
     assert run_command("read", "Same title").exit_code != 0
 
 
-@pytest.mark.parametrize(("width", "state", "exit_code"), [(324.4, "ok", 0), (330, "wide_tables_found", 1)])
-def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, state, exit_code) -> None:
+@pytest.mark.parametrize(
+    ("width", "options", "mode", "state", "exit_code"),
+    [
+        (324.4, [], "PAGELESS", "ok", 0),
+        (325, [], "PAGELESS", "wide_tables_found", 1),
+        (330, [], "PAGES", "ok", 0),
+        (330, ["--max-width", "700"], "PAGELESS", "ok", 0),
+        (150, ["--max-width", "200"], "PAGELESS", "wide_tables_found", 1),
+    ],
+    ids=["within_a_point", "too_wide", "in_a_tab_with_pages", "within_max_width", "over_max_width"],
+)
+@pytest.mark.parametrize("below", [False, True], ids=["top_tab", "tab_under_another"])
+def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, options, mode, state, exit_code, below) -> None:
     doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
-    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
-    for token in doc.tokens:
+    if below:
+        folder.add_tab(doc, folder.text("Text.\n"), parent="t.0")
+    tab = doc.tabs[-1]
+    tab.document_style = {"documentFormat": {"documentMode": mode}}
+    tab.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    for token in tab.tokens:
         if token["kind"] == "table":
             token["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 2
-    result = run_command("check-table-widths")
+    result = run_command("check-table-widths", *options)
     assert (result.state, result.exit_code) == (state, exit_code), result
     assert (doc.doc_id in json.dumps(result.out)) == (state != "ok")
+
+
+def test_check_table_widths_needs_a_real_limit_and_an_answer(folder, run_command) -> None:
+    for limit in ("0", "-5", "nan"):
+        result = run_command("check-table-widths", f"--max-width={limit}")
+        assert (result.state, result.exit_code) == ("error", 2), result
+    folder.read_failure = 503
+    result = run_command("check-table-widths")
+    assert (result.state, result.exit_code) == ("error", 2), result
 
 
 OLD_TEXT = "Some words that were read before. " * 5
@@ -272,8 +348,12 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+        (HEADER, "Page__cold_read", False, "exempt", 0),
+        ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
+        (HEADER, "Page__candidate__AA", False, "never", 1),
+        (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
-    ids=["current", "never", "candidate", "placeholder", "dynamic"],
+    ids=["current", "never", "candidate", "placeholder", "dynamic", "cold_read", "self_readable", "candidate_inside_the_title", "tag_in_the_text"],
 )
 def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
     doc = folder.add(folder.text(header + OLD_TEXT + "\n"), title=title)
@@ -287,6 +367,48 @@ def _save_cold_read(doc_id: str, words: str) -> None:
     records = Path(os.environ["HOME"]) / ".local/state/nn-agents/cold_reads"
     records.mkdir(parents=True, exist_ok=True)
     (records / f"{doc_id}.json").write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": words}))
+
+
+@pytest.mark.parametrize(("changed", "state"), [(30, "current"), (31, "changed")])
+@pytest.mark.parametrize("how", ["added", "removed", "replaced"])
+def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, run_command, how, changed, state) -> None:
+    words = [f"w{i}" for i in range(100)]
+    now = {
+        "added": [*words, *(f"x{i}" for i in range(changed))],
+        "removed": words[changed:],
+        "replaced": [*(f"x{i}" for i in range(changed)), *words[changed:]],
+    }
+    doc = folder.add(folder.text("Owner: a changed header · #edit\n" + " ".join(now[how]) + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, " ".join(words) + "\n")
+    assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+@pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
+def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
+    folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, "Text.\n")
+    (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{folder.doc_id}.json").write_text(record)
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == ("unknown", 2), result
+
+
+def test_a_doc_outside_the_nn_folder_is_exempt_and_without_the_setting_unknown(folder, run_command, monkeypatch) -> None:
+    folder.add(folder.text(HEADER + "Text.\n"))
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "exempt"
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == ("unknown", 2), result
+
+
+def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_command) -> None:
+    doc = folder.add(folder.text(HEADER + "Kept. "), folder.text(MORE, deleted_by="suggest.a"), folder.text("\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, "Kept.\n")
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    _save_cold_read(folder.doc_id, "Kept. " + MORE + "\n")
+    assert run_command("check_cold_read", folder.doc_id).state == "changed"
 
 
 def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> None:

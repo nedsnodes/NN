@@ -103,6 +103,7 @@ class FakeTab:
     title: str
     tokens: list[Token]
     document_style: dict[str, Any] = field(default_factory=lambda: {"documentFormat": {"documentMode": "PAGELESS"}})
+    parent: str | None = None  # the ID of the tab that this one is under
 
     def content(self) -> list[dict[str, Any]]:
         elements, position = self._content_from(1)
@@ -484,7 +485,11 @@ class FakeDoc:
                 body["commentAnchors"] = self._comment_anchors(tab)
             tabs.append({"tabProperties": {"tabId": tab.tab_id, "title": tab.title, "index": index}, "documentTab": body})
         if parameters.get("includeTabsContent") == "true":
-            out["tabs"] = tabs
+            by_id = {tab["tabProperties"]["tabId"]: tab for tab in tabs}
+            for tab in self.tabs:
+                if tab.parent:
+                    by_id[tab.parent].setdefault("childTabs", []).append(by_id[tab.tab_id])
+            out["tabs"] = [by_id[tab.tab_id] for tab in self.tabs if not tab.parent]
         else:
             out |= tabs[0]["documentTab"]
         if parameters.get("commentsViewMode"):
@@ -532,8 +537,8 @@ class FakeGoogle:
         self.docs[doc_id] = doc
         return doc
 
-    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second") -> None:
-        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
+    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second", parent: str | None = None) -> None:
+        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)], parent=parent))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         sign_in = request.headers.get("Authorization", "")

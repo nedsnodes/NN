@@ -124,9 +124,10 @@ def _sweep(google, run_sweep_resolve, text: str = SWEEP_TEXT):
     return run_sweep_resolve(google.doc_id, "--comment_id", "comment.user", "--last_reply_post_id", "post.last", "--text", text)
 
 
-def _reply(author: str = AGENT, content: str = "Done: fixed.", hours_ago: float = 49, post_id: str = "post.last", **more):
+def _reply(author: str | None = AGENT, content: str = "Done: fixed.", hours_ago: float = 49, post_id: str = "post.last", **more):
     time = (datetime.now(UTC) - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"author": {"displayName": author, "me": author == AGENT}, "content": content, "createTime": time, "postId": post_id, **more}
+    who = {"displayName": author, "me": author == AGENT} if author else {}
+    return {"author": who, "content": content, "createTime": time, "postId": post_id, **more}
 
 
 @pytest.mark.parametrize("content", ["Done: fixed.", "Suggested: suggest.a"])
@@ -149,8 +150,10 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
         [{"post_id": "post.other"}],
         [{}, {"author": USER, "post_id": "post.newer"}],
         [{"commentAction": "REOPEN"}],
+        [{"author": None}],
+        [{"createTime": "soon"}],
     ],
-    ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread"],
+    ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread", "no_author", "no_time"],
 )
 def test_the_sweep_is_refused_unless_the_thread_is_settled(google, run_sweep_resolve, doc, replies) -> None:
     _thread(doc, "comment.user")["replies"].extend(_reply(**reply) for reply in replies)
@@ -167,6 +170,8 @@ def test_the_sweep_needs_an_open_thread_and_its_own_opening_words(google, run_sw
     assert wrong_usage.value.code == 2 and thread["status"] == "OPEN"
     thread["status"] = "RESOLVED"
     assert _sweep(google, run_sweep_resolve).state == "refused" and len(thread["replies"]) == 1
+    doc.comments.remove(thread)
+    assert _sweep(google, run_sweep_resolve).state == "refused" and google.writes_received == 0
 
 
 # Section 6: settling suggestions.
@@ -412,6 +417,44 @@ def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> Non
     assert run_command("read", google.doc_id, "--tail-chars", "6").out["text"].strip().endswith("Three.")
     outline = json.dumps(run_command("read", google.doc_id, "--outline-only").out["outline"])
     assert all(f"{n} Part" in outline for n in ("One", "Two", "Three")) and "Text of" not in outline
+
+
+def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) -> None:
+    parts = [("Purpose", 1), ("Detail", 2), ("Format", 1)]
+    google.add(google.text(HEADER), *(google.text(f"{name}\n", style=f"HEADING_{level}") + google.text(f"Text of {name}.\n") for name, level in parts))
+    section = run_command("read", google.doc_id, "--section", "purpose").out["text"]
+    assert "Text of Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
+    section = run_command("read", google.doc_id, "--section", "detail").out["text"]
+    assert "Text of Detail." in section and "Text of Purpose." not in section and "Text of Format." not in section
+
+
+@pytest.mark.parametrize("options", [["--section", "x", "--outline-only"], ["--outline-only", "--tail-chars", "5"], ["--section", "x", "--tail-chars", "5"]])
+def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, doc, options, capsys) -> None:
+    try:
+        exit_code = run_command("read", google.doc_id, *options).exit_code
+    except SystemExit as wrong_usage:
+        exit_code = wrong_usage.code
+    assert exit_code == 2
+
+
+def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_command, run_mcp_tool, doc) -> None:
+    doc.add_thread("comment", "comment.closed", USER, status="RESOLVED")
+    google.add_tab(doc, google.text("Other tab.\n"))
+    waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
+    narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
+    for out in narrowed:
+        assert out["counts"] == {"open_comments": 2, "open_suggestion_threads": 2, "inline_suggestion_ranges": 2}, out
+        assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
+    asked = json.dumps(run_command("read", google.doc_id, "--tail-chars", "3", "--include-comments").out["comments"])
+    assert "comment.agent" in asked and "comment.user" in asked and "comment.closed" not in asked
+    everything = json.dumps(run_command("read", google.doc_id).out)
+    assert all(thread in everything for thread in ("comment.agent", "suggest.agent"))
+
+
+def test_a_tab_under_another_can_be_read(google, run_command, doc) -> None:
+    google.add_tab(doc, google.text("Below.\n"), tab_id="t.below", title="Below", parent="t.0")
+    out = run_command("read", google.doc_id, "--tab", "Below").out
+    assert "Below." in out["text"] and "t.below" in json.dumps(out["tabs"]), out
 
 
 def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when_asked(google, run_command, run_mcp_tool, doc, tmp_path, monkeypatch) -> None:
