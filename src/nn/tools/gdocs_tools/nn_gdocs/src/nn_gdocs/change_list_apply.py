@@ -677,7 +677,8 @@ def apply_doc_changes(
     if not direct:
         return run(everything, header_only=False, first=True)
     rest = [i for i in everything if i not in direct]
-    if any(changes[i].get("op") not in ("reply", "comment") for i in rest):
+    unchanged = {i for i in rest if changes[i].get("op") == "replace" and changes[i].get("text") == changes[i].get("find")}
+    if any(changes[i].get("op") not in ("reply", "comment") for i in rest if i not in unchanged):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if all(changes[i]["op"] == "comment" for i in direct):

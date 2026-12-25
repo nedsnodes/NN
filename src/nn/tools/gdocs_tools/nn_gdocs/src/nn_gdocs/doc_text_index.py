@@ -1649,6 +1649,7 @@ def render_document_markdown(
         }
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
+    code_blocks = [(max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map)]
 
     return {
         "document_id": doc.get("documentId"),
@@ -1658,11 +1659,7 @@ def render_document_markdown(
         "tabs": available_tabs,
         "text": full_text,
         "header_before_first_hr": header_before_first_hr,
-        "code_blocks": [
-            [max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)]
-            for start, end in _code_block_spans(body_content, lists_map)
-            if end > lead_stripped
-        ],
+        "code_blocks": [[start, end] for start, end in code_blocks if start < end],
         "links": links,
         "suggestions": suggestions,
         "suggestion_threads": doc.get("suggestions", []),
