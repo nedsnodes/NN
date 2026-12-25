@@ -22,13 +22,18 @@ from pathlib import Path
 
 OUTPUT_TAIL_CHARACTERS = 3000
 FAILED_TESTS_LISTED = 20
+# Where other accounts keep files, temporary ones and mounted disks included.
+HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # nn-merge-test's own uv, which merge_gate_install puts there.
 UV_PATH = Path.home() / ".local" / "bin" / "uv"
 
 
 def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]:
-    jail = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/home", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    jail = ["bwrap", "--ro-bind", "/", "/"]
+    for hidden in HIDDEN_FOLDERS:
+        if Path(hidden).is_dir():
+            jail += ["--tmpfs", hidden]
     if RESOLVER_FOLDER.is_dir():
         jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
     jail += ["--dev", "/dev", "--proc", "/proc", "--ro-bind", str(UV_PATH), "/tmp/bin/uv"]
@@ -58,7 +63,7 @@ def run_commands(run_folder: Path, commands: list[list[str]], deadline: float) -
             process.wait()
             returncode = None
         text = log.read_text(encoding="utf-8", errors="replace")
-        failed = re.findall(r"^(?:FAILED|ERROR) (\S+)", text, flags=re.MULTILINE)[:FAILED_TESTS_LISTED]
+        failed = re.findall(r"^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$", text, flags=re.MULTILINE)[:FAILED_TESTS_LISTED]
         name = f"{command} (in {folder})" if folder else command
         results.append({"command": name, "returncode": returncode, "failed_tests": failed, "output_tail": text[-OUTPUT_TAIL_CHARACTERS:]})
     return results
@@ -76,12 +81,15 @@ def run_combined_test(spec: dict, run_folder: Path) -> dict:
             return {"state": "not_run", "reason": f"{sync['command']} {ended}: {sync['output_tail'].strip()}"}
     results = run_commands(run_folder, spec["commands"], deadline)
     late = [result["command"] for result in results if result["returncode"] is None]
-    if late:
+    if late and all(result["returncode"] in (0, None) for result in results):
         return {"state": "not_run", "reason": f"time ran out while these were running: {', '.join(late)}"}
     return {"state": "ran", "results": results}
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.stderr.write("pull_request_combined_test_run: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
+        sys.exit(2)
     with tempfile.TemporaryDirectory(prefix="run-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
         try:
             report = run_combined_test(json.loads(sys.argv[1]), Path(folder))

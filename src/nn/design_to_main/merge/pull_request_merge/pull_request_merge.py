@@ -51,7 +51,12 @@ from typing import NoReturn
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult, run_pull_request_combined_test
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
+    CombinedTestNotRunError,
+    CombinedTestResult,
+    find_newer_nn_files,
+    run_pull_request_combined_test,
+)
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -267,8 +272,14 @@ def merge_pull_request(
                 result.output_state = "blocked"
                 result.reasons = [f"another merge into {repo} is still running; run this again"]
                 return result
+            # An earlier merge in the queue may have changed the rules, and this process still has the old ones.
+            newer = find_newer_nn_files(Path(__file__).parent, GATE_FILE_PREFIXES)
+            if newer:
+                result.output_state = "blocked"
+                result.reasons = [f"the merge gate's own files changed on NN's main since this run started ({', '.join(newer)}); run this again"]
+                return result
             return merge_tested_pull_request(result, pr, env, gh, test_deadline, checks_required=checks_required)
-    except (GhError, json.JSONDecodeError, KeyError) as exc:
+    except (GhError, CombinedTestNotRunError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
@@ -321,9 +332,9 @@ def run_combined_test_on_latest_base(repo: str, pr: dict, env: dict[str, str], g
         if left_s < PULL_REQUEST_MERGE_TEST_MINIMUM_S:
             break
         tested = run_pull_request_combined_test(repo, pr["number"], pr["head"]["sha"], base, left_s)
-        if tested.output_state != "passed" or read_branch_commit(repo, base, env, gh) == tested.base_sha:
+        if tested.output_state == "not_run" or read_branch_commit(repo, base, env, gh) == tested.base_sha:
             return tested
-    return CombinedTestResult("not_run", reasons=[f"{base} moved while the PR was being tested with it; run this again"])
+    return CombinedTestResult("not_run", reasons=[f"{base} moved during the test, or waiting for another merge left too little time to test; run this again"])
 
 
 def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner) -> str:
@@ -381,9 +392,6 @@ def merge_tested_pull_request(
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
-        warning = find_untested_merge_warning(repo, merged["sha"], tested, env, gh)
-        if warning:
-            result.warnings.append(warning)
         if deletes_branch:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
@@ -392,6 +400,9 @@ def merge_tested_pull_request(
                 result.warnings.append(
                     f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
+        warning = find_untested_merge_warning(repo, merged["sha"], tested, env, gh)
+        if warning:
+            result.warnings.append(warning)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))

@@ -13,6 +13,8 @@ from nn.design_to_main.merge.pull_request_merge import pull_request_combined_tes
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
 
 REPO = "nedsnodes/NN"
+COMMANDS = json.loads(node.COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8"))
+COMMANDS_IN_REPO = "src/nn/design_to_main/merge/pull_request_merge/pull_request_combined_test__commands.json"
 
 
 def git(folder, *args):
@@ -45,7 +47,8 @@ def origin(tmp_path):
 class FakeMachine:
     """Runs git for real, against the local origin, and answers for nn-merge-test with a prepared report."""
 
-    def __init__(self, origin, report=None, returncode=0):
+    def __init__(self, origin, report=None, returncode=0, repo=REPO):
+        self.url = f"https://github.com/{repo}.git"
         self.origin, self.report, self.returncode = origin, report, returncode
         self.files, self.spec, self.envs = None, None, []
 
@@ -53,7 +56,7 @@ class FakeMachine:
         self.envs.append(options["env"])
         if cmd[0] != "sudo":
             del options["check"]
-            return subprocess.run([str(self.origin.folder) if part == f"https://github.com/{REPO}.git" else part for part in cmd], check=False, **options)
+            return subprocess.run([str(self.origin.folder) if part == self.url else part for part in cmd], check=False, **options)
         assert cmd[:5] == ["sudo", "-n", "-H", "-u", "nn-merge-test"]
         self.spec = json.loads(cmd[-1])
         with tarfile.open(fileobj=io.BytesIO(options["input"])) as archive:
@@ -76,7 +79,7 @@ def test_the_pr_is_tested_together_with_what_main_gained_since(origin, monkeypat
     result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert machine.files == ["from_main.txt", "from_pr.txt", "shared.txt"]
-    assert machine.spec["sync"][0] == ["", "uv sync"] and [tuple(command) for command in machine.spec["commands"]] == list(node.COMBINED_TEST_COMMANDS[REPO])
+    assert {key: machine.spec[key] for key in ("sync", "commands")} == COMMANDS[REPO]
     assert all("GH_TOKEN" not in env for env in machine.envs)
     # The tree is the one the squash merge makes, so pull_request_merge can compare them afterwards.
     git(origin.folder, "merge", "--quiet", "--squash", "topic")
@@ -86,7 +89,7 @@ def test_the_pr_is_tested_together_with_what_main_gained_since(origin, monkeypat
 
 def test_a_failure_names_main_the_command_and_the_tests(origin):
     failed = {"command": "uv run pytest", "returncode": 1, "failed_tests": ["src/a__test.py::test_b"], "output_tail": "1 failed"}
-    others = [passed(command) for _, command in node.COMBINED_TEST_COMMANDS[REPO][1:]]
+    others = [passed(command) for _, command in COMMANDS[REPO]["commands"][1:]]
     result = run(origin, FakeMachine(origin, {"state": "ran", "results": [failed, *others]}))
     assert result.output_state == "failed" and len(result.reasons) == 1
     assert result.reasons[0].startswith(f"failed when combined with main at {origin.main[:7]}: uv run pytest exited 1; failed tests: src/a__test.py::test_b")
@@ -105,14 +108,30 @@ def test_tests_that_could_not_run_are_not_reported_as_failed(origin, machine, ex
     assert result.output_state == "not_run" and "didn't run" in result.reasons[0] and expected in result.reasons[0]
 
 
-def test_a_missing_result_never_passes(origin):
-    result = run(origin, FakeMachine(origin, {"state": "ran", "results": []}))
-    assert result.output_state == "failed"
+def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
+    git(origin.folder, "switch", "--quiet", "topic")
+    own = {"sync": [["", "uv sync"]], "commands": [["", "a new check"]]}
+    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
+    (origin.folder / COMMANDS_IN_REPO).write_text(json.dumps({REPO: own}))
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", "change ci")
+    head = git(origin.folder, "rev-parse", "HEAD")
+    git(origin.folder, "update-ref", "refs/pull/7/head", head)
+    machine = FakeMachine(origin)
+    assert run(origin, machine, head=head).output_state == "passed"
+    assert {key: machine.spec[key] for key in own} == own
+
+
+def test_only_the_watched_files_that_main_changed_since_are_newer(origin):
+    git(origin.folder, "switch", "--quiet", "--detach", "main~1")
+    machine = FakeMachine(origin)
+    assert node.find_newer_nn_files(origin.folder, ("from_main", "shared"), runner=machine) == ["from_main.txt"]
+    assert node.find_newer_nn_files(origin.folder, ("shared",), runner=machine) == []
 
 
 def test_a_stale_head_and_an_unknown_repo_do_not_run(origin):
     assert "served head" in run(origin, FakeMachine(origin), head="f" * 40).reasons[0]
-    assert "COMBINED_TEST_COMMANDS" in run(origin, FakeMachine(origin), repo="nedsnodes/other").reasons[0]
+    assert "has no commands" in run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other").reasons[0]
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -128,8 +147,8 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     github = Path(__file__).resolve().parents[6] / ".github"
     staged = github / "workflows-staged" / "ci.yml"
     ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    steps = re.findall(r"- run: (.+)(?:\n\s+working-directory: (.+))?", ci)
-    assert [(folder, command) for command, folder in steps] == [("", "uv sync"), *node.COMBINED_TEST_COMMANDS[REPO]]
+    steps = re.findall(r"^\s+(?:- )?run: (.+)(?:\n\s+working-directory: (.+))?", ci, re.MULTILINE)
+    assert [[folder, command] for command, folder in steps] == [["", "uv sync"], *COMMANDS[REPO]["commands"]]
 
 
 @pytest.fixture
@@ -159,6 +178,12 @@ def test_the_runner_reports_each_command_and_its_failed_tests(run_folder):
     good, bad = report["results"]
     assert (good["command"], good["returncode"], good["output_tail"]) == ("cat marker.txt (in inner)", 0, "hello")
     assert (bad["returncode"], bad["failed_tests"]) == (1, ["src/a__test.py::test_b"])
+
+
+def test_a_failure_is_kept_when_another_command_runs_out_of_time(run_folder):
+    spec = {"limit_s": 1, "sync": [["", "true"]], "commands": [["", "exit 1"], ["", "sleep 60"]]}
+    report = run_node.run_combined_test(spec, run_folder)
+    assert report["state"] == "ran" and [result["returncode"] for result in report["results"]] == [1, None]
 
 
 @pytest.mark.parametrize(

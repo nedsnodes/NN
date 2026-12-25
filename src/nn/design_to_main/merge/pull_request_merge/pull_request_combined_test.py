@@ -24,21 +24,11 @@ COMBINED_TEST_GIT_TIMEOUT_S = 60
 # shorter time, timeout ends it as that user, since the merge gate can't kill another user's process.
 COMBINED_TEST_STOP_GRACE_S = 8
 COMBINED_TEST_REPORT_GRACE_S = 15
-# What downloads each repo's packages. It runs first: when a download fails, the tests didn't run.
-COMBINED_TEST_SYNC_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
-    "nedsnodes/NN": (("", "uv sync"), ("src/nn/tools/gdocs_tools/nn_gdocs", "uv sync --frozen")),
-    "nedsnodes/nn-gdocs": (("", "uv sync"),),
-}
-# Each repo's CI commands after uv sync, with the folder each runs in. A test keeps NN's the same as ci.yml's.
-COMBINED_TEST_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
-    "nedsnodes/NN": (
-        ("", "uv run ruff check ."),
-        ("", "uv run pytest"),
-        ("src/nn/tools/gdocs_tools/nn_gdocs", "uv run --frozen pytest"),
-        ("", "uv run python -m nn.PIA.prose_info.docs_export --verify-gate"),
-    ),
-    "nedsnodes/nn-gdocs": (("", "uv run ruff check ."), ("", "uv run pytest")),
-}
+# Each repo's commands, as [folder, command] pairs: sync downloads the packages and runs first, so a failed download means
+# that the tests didn't run; commands are the rest of its CI, run at the same time. A test keeps NN's the same as ci.yml's.
+# NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
+COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test__commands.json")
+COMBINED_TEST_NN_REPO = "nedsnodes/NN"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -75,37 +65,50 @@ def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: b
     return done.stdout
 
 
+def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> dict:
+    """The repo's entry in COMBINED_TEST_COMMANDS_PATH: for NN, as the combined files have it, unless the PR moves the list."""
+    text = COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8")
+    if repo == COMBINED_TEST_NN_REPO:
+        path = COMBINED_TEST_COMMANDS_PATH.relative_to(COMBINED_TEST_COMMANDS_PATH.parents[5]).as_posix()
+        try:
+            text = run_step(runner, [*git, "show", f"{tree_sha}:{path}"], "read the PR's own test commands", COMBINED_TEST_GIT_TIMEOUT_S).decode()
+        except CombinedTestNotRunError:
+            pass  # The PR moves the list, so the running copy's stands.
+    commands = json.loads(text).get(repo)
+    if not commands:
+        raise CombinedTestNotRunError(f"{repo} has no commands in {COMBINED_TEST_COMMANDS_PATH.name}")
+    return commands
+
+
 def describe_failure(result: dict) -> str:
+    ended = "ran out of time" if result["returncode"] is None else f"exited {result['returncode']}"
     tests = f"; failed tests: {', '.join(result['failed_tests'])}" if result["failed_tests"] else ""
-    return f"{result['command']} exited {result['returncode']}{tests}. The end of its output:\n{result['output_tail'].strip()}"
+    return f"{result['command']} {ended}{tests}. The end of its output:\n{result['output_tail'].strip()}"
 
 
 def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = subprocess.run) -> CombinedTestResult:
     """Combine the PR's head with the latest base and run the repo's CI commands on the result, within limit_s seconds."""
     deadline = time.monotonic() + limit_s
     result = CombinedTestResult("not_run")
+
+    def run_git(args: list[str], what: str, **options: int) -> bytes:
+        return run_step(runner, ["git", *args], what, max(1.0, min(COMBINED_TEST_GIT_TIMEOUT_S, deadline - time.monotonic())), **options)
+
     try:
-        commands = COMBINED_TEST_COMMANDS.get(repo)
-        if commands is None:
-            raise CombinedTestNotRunError(f"{repo} has no commands in COMBINED_TEST_COMMANDS")
         with tempfile.TemporaryDirectory(prefix="combined-test-") as folder:
-            clone = f"{folder}/clone"
-            url = f"https://github.com/{repo}.git"
-            run_step(runner, ["git", "clone", "--quiet", "--bare", url, clone], f"clone {repo}", COMBINED_TEST_GIT_TIMEOUT_S)
-            git = ["git", "-C", clone]
-            run_step(
-                runner, [*git, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/head"], "fetch the PR", COMBINED_TEST_GIT_TIMEOUT_S
-            )
-            fetched = run_step(runner, [*git, "rev-parse", "refs/combined-test/head"], "read the PR's head", COMBINED_TEST_GIT_TIMEOUT_S).decode().strip()
+            at = ["-C", f"{folder}/clone"]
+            run_git(["clone", "--quiet", "--bare", f"https://github.com/{repo}.git", f"{folder}/clone"], f"clone {repo}")
+            run_git([*at, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/head"], "fetch the PR")
+            fetched = run_git([*at, "rev-parse", "refs/combined-test/head"], "read the PR's head").decode().strip()
             if fetched != head:
                 raise CombinedTestNotRunError(f"GitHub served head {fetched[:7]}, not {head[:7]}; right after a push this clears in under a minute")
-            result.base_sha = run_step(runner, [*git, "rev-parse", f"refs/heads/{base}"], f"read {base}", COMBINED_TEST_GIT_TIMEOUT_S).decode().strip()
-            merge = [*git, "merge-tree", "--write-tree", "--name-only", "--no-messages", result.base_sha, head]
-            merged = run_step(runner, merge, f"combine the PR with {base}", COMBINED_TEST_GIT_TIMEOUT_S, conflict_exit=1)
-            result.tree_sha = merged.decode().strip()
-            files = run_step(runner, [*git, "archive", "--format=tar", result.tree_sha], "pack the combined files", COMBINED_TEST_GIT_TIMEOUT_S)
+            result.base_sha = run_git([*at, "rev-parse", f"refs/heads/{base}"], f"read {base}").decode().strip()
+            merge = [*at, "merge-tree", "--write-tree", "--name-only", "--no-messages", result.base_sha, head]
+            result.tree_sha = run_git(merge, f"combine the PR with {base}", conflict_exit=1).decode().strip()
+            commands = read_commands(repo, runner, ["git", *at], result.tree_sha)
+            files = run_git([*at, "archive", "--format=tar", result.tree_sha], "pack the combined files")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
-        spec = json.dumps({"limit_s": left_s, "sync": COMBINED_TEST_SYNC_COMMANDS[repo], "commands": commands})
+        spec = json.dumps({"limit_s": left_s, "sync": commands["sync"], "commands": commands["commands"]})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
         script = COMBINED_TEST_RUN_PATH.read_text(encoding="utf-8")
         report = json.loads(
@@ -120,7 +123,6 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
         if report["state"] != "ran":
             raise CombinedTestNotRunError(report["reason"])
         failures = [describe_failure(command) for command in report["results"] if command["returncode"] != 0]
-        ran_all = len(report["results"]) == len(commands)
     except CombinedTestConflictError as exc:
         result.output_state = "conflict"
         result.reasons = [
@@ -132,12 +134,24 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
             f"the combined test didn't run, so nothing is known about the PR's tests: {exc}. Run the merge again; if this repeats, tell design_to_main_manager"
         ]
         return result
-    if failures or not ran_all:
+    if failures:
         result.output_state = "failed"
-        result.reasons = [f"failed when combined with {base} at {result.base_sha[:7]}: {failure}" for failure in failures] or ["a command gave no result"]
+        result.reasons = [f"failed when combined with {base} at {result.base_sha[:7]}: {failure}" for failure in failures]
         return result
     result.output_state = "passed"
     return result
+
+
+def find_newer_nn_files(running_from: Path, prefixes: tuple[str, ...], runner: Runner = subprocess.run) -> list[str]:
+    """The files under prefixes that differ between the NN commit checked out at running_from and NN's main now."""
+    running = run_step(runner, ["git", "-C", str(running_from), "rev-parse", "HEAD"], "read the running commit", COMBINED_TEST_GIT_TIMEOUT_S).decode().strip()
+    with tempfile.TemporaryDirectory(prefix="combined-test-") as folder:
+        clone = f"{folder}/clone"
+        url = f"https://github.com/{COMBINED_TEST_NN_REPO}.git"
+        run_step(runner, ["git", "clone", "--quiet", "--bare", url, clone], "clone NN", COMBINED_TEST_GIT_TIMEOUT_S)
+        diff = ["git", "-C", clone, "diff", "--name-only", "--no-renames", running, "refs/heads/main"]
+        changed = run_step(runner, diff, "compare the running commit with NN's main", COMBINED_TEST_GIT_TIMEOUT_S)
+    return [path for path in changed.decode().splitlines() if path.startswith(prefixes)]
 
 
 if __name__ == "__main__":

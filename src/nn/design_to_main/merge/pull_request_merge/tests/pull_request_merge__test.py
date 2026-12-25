@@ -30,6 +30,7 @@ def combined_tests(monkeypatch, tmp_path):
         return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN, TREE)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", run)
+    monkeypatch.setattr(node, "find_newer_nn_files", lambda _folder, _prefixes: [])
     monkeypatch.setenv("HOME", str(tmp_path))
     return calls_and_results
 
@@ -202,7 +203,7 @@ def test_main_moving_during_the_test_means_one_more_test_then_blocked(combined_t
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     combined_tests["results"] = [old, old]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
-    assert result.output_state == "blocked" and "main moved" in result.reasons[0]
+    assert result.output_state == "blocked" and "main moved during the test" in result.reasons[0]
     assert not is_merge_called(gh)
 
 
@@ -224,6 +225,14 @@ def test_a_change_while_the_tests_run_blocks_the_merge(monkeypatch, changed, exp
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "blocked" and any(expected in reason for reason in result.reasons)
     assert not is_merge_called(gh)
+
+
+def test_a_run_whose_gate_rules_are_out_of_date_is_blocked(monkeypatch, combined_tests):
+    monkeypatch.setattr(node, "find_newer_nn_files", lambda _folder, prefixes: ["AGENTS.md"] if "AGENTS.md" in prefixes else [])
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and "own files changed on NN's main since this run started (AGENTS.md)" in result.reasons[0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
 
 
 def test_a_second_merge_into_the_same_repo_waits_then_is_blocked(monkeypatch, combined_tests):
