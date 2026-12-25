@@ -33,6 +33,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_bad_argument,
     assert_posted_review_holds,
+    assert_reasons_say,
     assert_stands_in_a_block,
     finding,
     git,
@@ -93,6 +94,7 @@ def test_a_standing_review_is_the_answer_and_nothing_runs(world, verdict):
     code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, False)
     assert "scratchpad_entry" not in result
+    assert_reasons_say(result, "push a new commit")
     world.assert_nothing_ran_or_was_posted()
 
 
@@ -135,6 +137,7 @@ def test_a_post_that_fails_may_have_been_saved(world, problem):
     world.claude = SERIOUS
     code, result = world.run()
     assert (code, result["changed"], world.entries) == (2, None, [])
+    assert_reasons_say(result, "may have saved it", "run this again")
 
 
 def test_a_second_run_after_a_failed_post_that_was_saved_posts_nothing(world):
@@ -354,6 +357,21 @@ def test_it_refuses_to_run_when_its_code_differs_from_origin_main(world, how):
     CODE_THAT_IS_NOT_MAINS[how](world.nn_dir)
     assert world.run()[0] == 2
     world.assert_nothing_ran_or_was_posted()
+
+
+def test_it_refuses_to_run_when_main_cannot_be_fetched(world):
+    (world.folder / "nn-origin").rename(world.folder / "gone")
+    assert world.run()[0] == 2
+    world.assert_nothing_ran_or_was_posted()
+
+
+def test_a_failure_that_nobody_foresaw_is_an_error(world):
+    def fail(call):
+        raise ZeroDivisionError("unforeseen")
+
+    world.during = fail
+    code, result = world.run()
+    assert (code, result["changed"], world.github.posts) == (2, None, [])
 
 
 @pytest.mark.parametrize("how", CODE_THAT_IS_MAINS)
