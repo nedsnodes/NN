@@ -1,6 +1,6 @@
-Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T17:14Z
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:49Z
 
-Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [NN Documentation Overview](../../../PIA/PIA_prose_information_architecture__AA.md)
+Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
 # NN Second Opinions
 
@@ -23,7 +23,7 @@ The advisor sees only this folder, so leave nothing out.
 ## 3. The Commands
 
 - To choose a model, and for the command to run it and to follow up, see models\_\_AA (Drive only). Its folder D is the folder you made in section 2.
-- Claude, from code: python -m nn.agent\_systems.mini\_agents.mini\_agent\_start RECIPE --brief-file BRIEF --answer-file ANSWER runs a read-only, isolated claude (mini\_agents\_\_HLD).
+- Claude, from code: uv run python -m nn.agent\_systems.mini\_agents.mini\_agent\_start SETUP --cwd "$D" --brief-file "$D/brief.md" --answer-file ANSWER.json, run from your worktree, starts a read-only, isolated claude (mini\_agents\_\_HLD). Without --cwd it can't read the folder. The call-agent skill says what goes in SETUP, whose tools must include Read, and how the brief must ask for its answer.
 - For a review of a pull request, follow the merge skill instead.
 
 Run them in the background, and work on something else until each one finishes.

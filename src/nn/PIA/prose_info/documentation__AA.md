@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:31Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:49Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -51,7 +51,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
-- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first (the user, 2026-12-24: "Export is not restricted."). Only handoffs, scratchpads, agents' instructions, user\_tasks\_\_list and archived docs stay in Drive on purpose. The repo is public, so the export gate still stops a page that holds private data. prose\_info\_manager runs the export and opens its PR; to have a page added, ask it.
+- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first (the user, 2026-12-24: "Export is not restricted."). Only handoffs, scratchpads, agents' instructions, user\_tasks\_\_list, archived docs and pages with private content, such as models\_\_AA (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So whoever adds a page reads it first for anything else private. prose\_info\_manager runs the export and opens its PR; to have a page added, ask it.
 - Suggestions on Git export: the copy of a doc in Git includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
@@ -61,7 +61,7 @@ Every page starts with a header block (its frontmatter), ended by a Google Docs 
 1. Parent: \<parent page link\> · Exports To: src/nn/\<system\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last\_edit: TIME · #last\_fast\_review: TIME or pending · #last\_full\_review: TIME or pending
 2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank, except in a \_\_handoff doc
 
-The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by pia\_manager.
+The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by pia\_manager. The owner keeps the page correct, so tell the owner in the page's header when something in it is wrong. For a named agent's own instructions doc, that is nn-leader.
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
 

@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:55Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 ---
 
@@ -7,6 +7,8 @@ The tools we build, the outside tools we use, and how to write one. A tool is a 
 | **Doc** | **What it covers** |
 | --- | --- |
 | [tools\_\_list](./tools__list.md) | The programs NN has or needs |
+| tools\_\_contract (Drive only) | What our tools promise to their callers; so far, nn-gdocs |
+| tools\_risky\_cases\_\_list (Drive only) | The cases most likely to go wrong, for the tools tester, who reads it only after working out its own |
 | [skills\_\_list](./skills__list.md) | The skills NN needs |
 | [tool\_and\_meta\_tool\_writing\_\_AA](./tool_and_meta_tool_writing__AA.md) | How to write a tool |
 | [meta\_tools\_\_AA](./meta_tools/meta_tools__AA.md) | Tools that blend code and prompts |
