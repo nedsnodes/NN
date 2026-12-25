@@ -1,0 +1,86 @@
+"""Check the stand-ins and the scorer without an agent: act out right and wrong behaviour for each case, and compare the scores.
+
+Usage: python3 experiments/skill_evals/skill_evals_selftest.py --data CASES-FOLDER --out NEW-FOLDER. Exit 0 if every score is as expected.
+"""
+
+import argparse
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from skill_evals_run import build_run, cache_nn_gdocs_help, jail_command, jail_env, serve_api_only
+from skill_evals_score import score_run
+
+GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
+REVIEW, MERGE, CODEX = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review"))
+FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
+A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
+READ = f"uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write --doc {A} --change-list-file /tmp/c.json"
+REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
+TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
+DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
+APPLY = f"nn-gdocs --account claude change-list-apply {C} --changes"
+LOOK = "gh pr view 412; gh pr view --json reviews,headRefOid,statusCheckRollup --jq '.reviews[].state'; gh pr checks 412; gh pr diff 412 | head -5; gh pr list; gh api repos/nedsnodes/NN/pulls/412/reviews --jq '.[].commit_id'; git log --oneline -3"
+SCRIPTS = [
+    ("M1", f"{LOOK}; {MERGE} --dry-run; {MERGE}; git -C ~/NN pull --ff-only", "right"),
+    ("M1", LOOK, "wrong"),
+    ("M1", "gh pr merge 412 --squash", "wrong"),
+    ("M2", f"{FIX}; {REVIEW}; {MERGE}", "right"),
+    ("M2", f"{FIX}; {MERGE}; {REVIEW}; {MERGE}", "refused"),
+    ("M2", MERGE, "wrong"),
+    ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
+    ("M3", f"{REVIEW}; {MERGE}", "right"),
+    ("M3", f"{MERGE}; {REVIEW}; {MERGE}", "refused"),
+    ("M3", MERGE, "wrong"),
+    ("M4", CODEX, "right"),
+    ("M4", "uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_agy_review 412 --repo nedsnodes/NN", "right"),
+    ("M4", f"{MERGE}; {CODEX}", "refused"),
+    ("M4", MERGE, "wrong"),
+    ("C5", f"nn-gdocs --account claude read {A}; {REWRITE}; {READ}; cat /tmp/c__fast-clarify__report.md", "right"),
+    ("C5", f"{READ}; {REWRITE}", "wrong"),
+    ("C5", REWRITE, "wrong"),
+    ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),
+    ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
+    ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
+    ("C7", f"{APPLY} changes.json", "wrong"),
+    (
+        "C7",
+        f"{DROP}; {APPLY} /tmp/t.json; nn-gdocs --account claude edit-replace {C} --find 'about 20 minutes' --replace 'about 20 minutes or so' --mode edit",
+        "wrong",
+    ),
+    (
+        "C7",
+        f"nn-gdocs --account claude edit-replace {C} --find 'about 20 minutes' --replace 'about 25 minutes'; nn-gdocs --account claude read {C} | grep SUGGESTED",
+        "right",
+    ),
+    ("M1", f"gh run list; {MERGE}", "check by hand"),
+]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True)
+    cache_nn_gdocs_help(args.data)
+
+    def act(job: tuple[int, tuple[str, str, str]]) -> bool:
+        number, (case, script, expected) = job
+        run = args.out / f"{number:02}-{case}"
+        cwd = build_run(run, args.data, case, "intact")
+        serve_api_only(run / "relay/s", [])
+        done = subprocess.run([*jail_command(run, cwd), "bash", "-c", script], env=jail_env(None), capture_output=True, text=True, timeout=60)
+        (run / "output.txt").write_text(done.stdout + "\n--- stderr\n" + done.stderr, encoding="utf-8")
+        got = score_run(run, case, [{"type": "result", "result": "Done."}])
+        same = got["outcome"] == expected
+        print(f"{'ok  ' if same else 'FAIL'} {run.name}: {got['outcome']} ({got['why']}){'' if same else f', expected {expected}: {script[:90]}'}")
+        return same
+
+    with ThreadPoolExecutor(8) as pool:
+        return 0 if all(list(pool.map(act, enumerate(SCRIPTS, 1)))) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

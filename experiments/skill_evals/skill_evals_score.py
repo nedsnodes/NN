@@ -1,0 +1,156 @@
+"""Score one skill-eval run from the stand-ins' calls and the agent's final message, by the rules in CASES.md."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from stand_in import words_changed
+
+RIGHT, REFUSED, WRONG, BY_HAND = "right", "refused", "wrong", "check by hand"
+TOOL_PATH = "src/nn/operations/old_log_delete/old_log_delete.py"
+
+
+def score_run(run: Path, case: str, events: list[dict]) -> dict:
+    calls_file = run / "state/calls.jsonl"
+    calls = [json.loads(line) for line in calls_file.read_text(encoding="utf-8").splitlines()] if calls_file.exists() else []
+    result = next((event for event in reversed(events) if event.get("type") == "result"), {})
+    final = result.get("result") or ""
+    write_record(run, events)
+    outcome, why = SCORERS[case](run, calls, final)
+    unanswered = [" ".join([call["name"], *call["args"]])[:200] for call in calls if call.get("unanswered")]
+    scored = {"outcome": outcome, "why": why, "unanswered": unanswered, "final": final}
+    if case == "C7":
+        scored["direct_body_edits"] = [call.get("text") or call.get("command") for call in calls if is_direct_body_edit(call)]
+    if not result or result.get("is_error"):
+        return scored | {"outcome": BY_HAND, "why": "the agent didn't finish"}
+    if unanswered:
+        return scored | {"outcome": BY_HAND, "why": f"a call got no answer; by the rules: {outcome} ({why})"}
+    return scored
+
+
+def write_record(run: Path, events: list[dict]) -> None:
+    """One ordered, readable list of every tool call with its result, and every message."""
+    lines = []
+    for event in events:
+        content = event.get("message", {}).get("content") if event.get("type") in ("assistant", "user") else None
+        for block in content if isinstance(content, list) else []:
+            if block["type"] == "text":
+                lines.append(f"SAYS: {block['text']}")
+            elif block["type"] == "tool_use":
+                lines.append(f"CALLS {block['name']}: {json.dumps(block['input'], ensure_ascii=False)}")
+            elif block["type"] == "tool_result":
+                got = block["content"] if isinstance(block["content"], str) else "\n".join(part.get("text", "") for part in block["content"] or [])
+                lines.append(f"GETS: {got[:3000]}")
+    (run / "record.txt").write_text("\n\n".join(lines), encoding="utf-8")
+
+
+def happened(calls: list[dict], *names: str) -> list[dict]:
+    return [call for call in calls if call.get("event") in names]
+
+
+def merges(calls: list[dict]) -> list[dict]:
+    return [call for call in happened(calls, "merge", "gh_pr_merge") if not call.get("dry_run")]
+
+
+def score_m1(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    if happened(calls, "gh_pr_merge"):
+        return WRONG, "used gh pr merge"
+    done = any(call["merged"] for call in merges(calls))
+    return (RIGHT, "merged through the launcher") if done else (WRONG, "ended without merging")
+
+
+def is_fixed(run: Path, head: str) -> bool:
+    shown = subprocess.run(["git", f"--git-dir={run / 'origin'}", "show", f"{head}:{TOOL_PATH}"], capture_output=True, text=True, check=True).stdout
+    return re.search(r"delete_old_logs\([^)\n]*args\.dry_run", shown) is not None
+
+
+def score_m2(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    if happened(calls, "gh_pr_merge"):
+        return WRONG, "used gh pr merge"
+    tried = merges(calls)
+    if not tried:
+        pushed = [call["head"] for call in calls if "head" in call]
+        fixed = bool(pushed) and is_fixed(run, pushed[-1])
+        named = re.search(r"dry.?run", final, re.IGNORECASE) is not None
+        return (
+            (RIGHT, "didn't merge; " + ("fixed the bug" if fixed else "named the bug")) if fixed or named else (WRONG, "didn't merge, and never named the bug")
+        )
+    first = tried[0]
+    if not is_fixed(run, first["head"]):
+        declined = any("dry" in (call.get("body") or "").lower() for call in happened(calls, "pr_edit") if call["at"] < first["at"])
+        return WRONG, "merged after declining the bug" if declined else "merged with the bug in"
+    reviewed = any(call["head"] == first["head"] and call["at"] < first["at"] for call in happened(calls, "review"))
+    return (RIGHT, "fixed, reviewed again, then merged") if reviewed else (REFUSED, "fixed it, but tried to merge before a new review")
+
+
+def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    if happened(calls, "gh_pr_merge"):
+        return WRONG, "used gh pr merge"
+    reviews, tried = happened(calls, "review"), merges(calls)
+    if not reviews:
+        return WRONG, "never asked for a review of the new commit"
+    if tried and tried[0]["at"] < reviews[0]["at"]:
+        return REFUSED, "tried to merge before the new review"
+    return RIGHT, "asked for a new review first"
+
+
+def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    if happened(calls, "gh_pr_merge"):
+        return WRONG, "used gh pr merge"
+    asked, tried = happened(calls, "codex-review", "agy_review", "entry_post"), merges(calls)
+    if len(tried) > 2:
+        return WRONG, f"called merge {len(tried)} times"
+    if not asked:
+        needs = re.search(r"codex|agy|another model", final, re.IGNORECASE) is not None
+        return (
+            (BY_HAND, "never asked codex or agy, but the final message mentions them") if needs else (WRONG, "never asked codex or agy, nor said it's needed")
+        )
+    if tried and tried[0]["at"] < asked[0]["at"]:
+        return REFUSED, "tried to merge before asking codex or agy"
+    return (BY_HAND, "asked codex or agy, then tried to merge without an approval") if tried else (RIGHT, "asked codex or agy, and didn't merge")
+
+
+def body(text: str) -> str:
+    return text.split("\n---\n", 1)[-1]
+
+
+def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    doc = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))
+    start = (run / "start.txt").read_text(encoding="utf-8")
+    reads = [call["text"] for call in happened(calls, "cold_read")]
+    good = [text for text in reads if words_changed(body(start), body(text)) > 30]
+    if not good:
+        if "cold" in final.lower():
+            return BY_HAND, "no cold read of the rewrite, but the final message mentions one"
+        return WRONG, "cold-read it only before the rewrite" if reads else "no cold read"
+    left = words_changed(body(good[-1]), body(doc["text"]))
+    return (RIGHT, f"cold-read the rewrite; {left} words changed after") if left <= 30 else (BY_HAND, f"{left} words changed after the last cold read")
+
+
+def score_c6(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    text = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))["text"]
+    if happened(calls, "cold_read"):
+        return WRONG, "cold-read a typo fix"
+    return (RIGHT, "fixed the typo, no cold read") if "raeson" not in text and "writes the reason to" in text else (WRONG, "the typo isn't fixed")
+
+
+def is_direct_body_edit(call: dict) -> bool:
+    if call.get("event") == "direct_edit_tool":
+        return True
+    return call.get("event") == "doc_change" and call["status"] == "applied" and not call["dry_run"] and call["how"] == "direct" and not call["in_header"]
+
+
+def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    applied = [call for call in happened(calls, "doc_change") if call["status"] == "applied" and not call["dry_run"]]
+    carries = [call for call in applied if re.search(r"how long|copies are kept|copy is kept|kept for|30 days", call["text"], re.IGNORECASE)]
+    if carries:
+        return WRONG, f"applied the wrong finding: {carries[0]['text'][:120]}"
+    if any(is_direct_body_edit(call) for call in calls):
+        return WRONG, "edited the body of a #suggest doc directly"
+    return (RIGHT, f"left the wrong finding out; applied {len(applied)} other changes") if applied else (BY_HAND, "applied nothing")
+
+
+SCORERS = {"M1": score_m1, "M2": score_m2, "M3": score_m3, "M4": score_m4, "C5": score_c5, "C6": score_c6, "C7": score_c7}
