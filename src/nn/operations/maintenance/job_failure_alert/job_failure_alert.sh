@@ -39,7 +39,7 @@ if $dry_run; then
 fi
 mkdir -p "$folder" && add_log_line failed || changed=false finish error 2 reasons "could not write job-failures.log, so nothing was sent"
 was_told_today && finish already_told 0
-uv run --project "$HOME/NN" python -m nn.agent_systems.named_agents.send_named_agent_message \
+uv run --frozen --project "$HOME/NN" python -m nn.agent_systems.named_agents.send_named_agent_message \
     --from job-failure-alert --to maintenance_manager \
     "$job failed on ned-box. Why: journalctl --user -u $job -n 50. If the job isn't yours, tell its owner. You won't be told again today if it keeps failing; $log lists every failure." >&2
 code=$?
