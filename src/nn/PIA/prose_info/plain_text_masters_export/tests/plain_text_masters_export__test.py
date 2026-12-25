@@ -45,7 +45,7 @@ class Setup:
         for path in FILES:
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text(OLD)
-        self.docs = {path: doc(OLD) for path in FILES}
+        self.docs = {path: doc(OLD.rstrip("\n")) for path in FILES}  # nn-gdocs drops a doc's last newline
         self.folder = [{"id": f"id of {path}", "name": TITLES[path], "folder": "x"} for path in FILES]
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
@@ -98,6 +98,7 @@ def test_nothing_differs(setup: Setup, arguments: list[str], state: str) -> None
 
 def test_export_rewrites_only_the_differing_files(setup: Setup) -> None:
     setup.docs[ONE], setup.docs[TWO] = doc("one\n"), doc("two\n")
+    setup.folder.reverse()  # Drive lists docs in no promised order
     expected = {**setup.snapshot(), ONE: b"one\n", TWO: b"two\n"}
     code, output = setup.run()
     assert (code, output["output_state"], output["changed"], output["dry_run"]) == (0, "exported", True, False)
@@ -153,6 +154,7 @@ def test_a_newline_is_added_only_if_the_text_does_not_end_in_one(setup: Setup) -
     setup.docs[ONE] = doc("no newline")
     assert setup.run()[0] == 0
     assert (setup.repo / ONE).read_bytes() == b"no newline\n"
+    assert setup.run("--check")[0] == 0
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o640])
@@ -175,7 +177,8 @@ def missing_doc(setup: Setup, path: str) -> None:
 
 
 def second_doc_with_the_title(setup: Setup, path: str) -> None:
-    setup.folder.append({"id": f"id of {path}", "name": TITLES[path], "folder": "elsewhere"})
+    setup.docs["a second doc"] = doc("another text\n")
+    setup.folder.append({"id": "id of a second doc", "name": TITLES[path], "folder": "elsewhere"})
 
 
 def no_line(setup: Setup, path: str) -> None:
@@ -211,7 +214,7 @@ PROBLEMS = [
 ]
 
 
-@pytest.mark.parametrize("path", [FILES[0], FILES[-1], next(reversed(PLAIN_TEXT_MASTERS.values()))])
+@pytest.mark.parametrize("path", [FILES[0], FILES[len(FILES) // 2], FILES[-1]])
 @pytest.mark.parametrize("problem", PROBLEMS)
 @pytest.mark.parametrize("arguments", [[], ["--check"]])
 def test_one_bad_master_is_an_error_and_no_file_changes(setup: Setup, problem: Callable[[Setup, str], None], path: str, arguments: list[str]) -> None:
