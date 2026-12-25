@@ -727,6 +727,7 @@ for part in reply["stdout"].splitlines() if reply["gap"] else [reply["stdout"]]:
     print(part, flush=True)
     time.sleep(reply["gap"])
 print(reply["partial"], end="", flush=True)
+(folder / "sleeping").touch()
 stop = time.monotonic() + reply["sleep"]
 while time.monotonic() < stop:
     if reply["repeats"]:
@@ -734,6 +735,7 @@ while time.monotonic() < stop:
     time.sleep(0.01)
 sys.exit(reply["exit"])
 """
+TIME_LIMIT = 0.5  # seconds: short, but several times what a fake needs to start and reach its sleep
 MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon"}
 
 
@@ -1066,13 +1068,13 @@ def test_claude_base_session_that_prints_no_id_fails_and_keeps_its_cost(program,
     assert len(calls()) == 1
 
 
-def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, run_variant):
+def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, run_variant, tmp_path):
     calls = program("claude", [reply(sleep=25)])
     started = time.monotonic()
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=1)
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=TIME_LIMIT)
     assert time.monotonic() - started < 15
     assert record.status == "error" and record.error
-    assert len(calls()) == 1
+    assert len(calls()) == 1 and (tmp_path / "fake-claude" / "sleeping").exists()
 
 
 def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(program, run_variant):
@@ -1153,13 +1155,13 @@ def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):
     assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
 
 
-def test_codex_base_session_over_the_time_limit_makes_the_run_timed_out(program, run_variant):
+def test_codex_base_session_over_the_time_limit_makes_the_run_timed_out(program, run_variant, tmp_path):
     calls = program("codex", [reply(sleep=25)])
     started = time.monotonic()
-    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork", timeout_s=1)
+    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork", timeout_s=TIME_LIMIT)
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
-    assert len(calls()) == 1
+    assert len(calls()) == 1 and (tmp_path / "fake-codex" / "sleeping").exists()
 
 
 def test_codex_base_session_that_prints_no_id_fails(program, run_variant):
@@ -1266,12 +1268,13 @@ STEP = json.dumps({"event": "step_update", "step_update": {"step_type": "tool", 
     [({}, "hi"), ({"reads": False}, LARGE), ({"partial": STEP[:20]}, "hi"), ({"repeats": STEP}, "hi")],
     ids=["silent", "large prompt never read", "stops partway through a line", "never stops printing"],
 )
-def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant, behavior, prompt):
+def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant, tmp_path, behavior, prompt):
     program("agy", [reply(agy_answer()[:1], sleep=25, **behavior)])
     started = time.monotonic()
-    (record,) = run_variant("agy", prompt=prompt, timeout_s=1)
-    assert 1 <= time.monotonic() - started < 15
+    (record,) = run_variant("agy", prompt=prompt, timeout_s=TIME_LIMIT)
+    assert TIME_LIMIT <= time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+    assert (tmp_path / "fake-agy" / "sleeping").exists()
 
 
 AGY_LIMIT = 190_000  # bytes of UTF-8
@@ -1368,12 +1371,13 @@ def test_raw_logs_are_never_overwritten(program, run_variant, tmp_path):
 
 
 @pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
-def test_run_over_its_time_limit_is_stopped(program, run_variant, harness, name):
+def test_run_over_its_time_limit_is_stopped(program, run_variant, tmp_path, harness, name):
     program(name, [reply(sleep=25)])
     started = time.monotonic()
-    (record,) = run_variant(harness, timeout_s=1)
+    (record,) = run_variant(harness, timeout_s=TIME_LIMIT)
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+    assert (tmp_path / f"fake-{name}" / "sleeping").exists()
 
 
 @pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
@@ -1393,6 +1397,15 @@ def test_very_large_time_limit_works_for_a_fork_and_its_base_session(program, ru
     calls = program(name, replies[name])
     (record,) = run_variant(harness, prefix_text="x", warm_mode="fork", timeout_s=1e10)
     assert (record.status, record.error or None, len(calls())) == ("ok", None, 2)
+
+
+def test_command_exits_1_when_only_some_runs_fail(program, tmp_path, capsys):
+    program("agy", [reply(agy_answer())])  # claude and codex are missing
+    output = tmp_path / "out" / "runs.jsonl"
+    assert run_ab_benchmark_cli(["--plan", str(write_plan(tmp_path)), "--output", str(output)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["plan"], result["total_runs"], result["ok_runs"], result["output"]) == ("demo", 3, 1, str(output))
+    assert [(r.variant, r.status) for r in read_run_records(output)] == [("A", "error"), ("B", "error"), ("C", "ok")]
 
 
 def test_command_exits_0_when_every_run_is_ok(program, tmp_path, capsys):
