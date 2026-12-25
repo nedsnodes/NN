@@ -45,8 +45,6 @@ def public_href(attribute):
     # Google Docs made this link by itself, and it doesn't open.
     if urlsplit(href).hostname == "x.py":
         raise ValueError("Remove the link on blah.py in the Google Doc, then save a new export")
-    if urlsplit(href).scheme not in ("https", "http"):
-        raise ValueError("Expected an HTTP or HTTPS link in the Google Docs export")
     return f'href="{escape(href, quote=True)}"'
 
 
