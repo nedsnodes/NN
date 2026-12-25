@@ -214,7 +214,7 @@ def open_google_doc(request, doc_id):
 def read_nn_leader_answer(asked_at):
     """The newest answer of the job, or None if it was given before asked_at or isn't whole yet."""
     try:
-        last = (Path.home() / OPEN_NN_LEADER_ANSWERS_UNDER_HOME).read_text().splitlines()[-1]
+        last = (Path.home() / OPEN_NN_LEADER_ANSWERS_UNDER_HOME).read_text(errors="replace").splitlines()[-1]
         answer = json.loads(last)
         # Both times are UTC with microseconds, so their first 26 characters sort as text.
         return answer if answer["time"][:26] > asked_at[:26] else None

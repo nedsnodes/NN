@@ -54,7 +54,8 @@ def open_nn_leader(dry_run: bool = False) -> dict[str, object]:
             return {**sent, "output_state": "not_opened", "reasons": ["The Mac's answer can't be read, so nn-leader may or may not be open.", *sent["reasons"]]}
         if not bridge and not reasons:
             reasons = ["nn-leader is open on the Mac, but the Mac named no Remote Control session for it"]
-        sent.update(output_state=state, bridge_session_id=bridge, reasons=reasons)
+        log_problems = [line for line in sent["reasons"] if line.startswith(forced_command.PROGRAM)]
+        sent.update(output_state=state, bridge_session_id=bridge, reasons=[*reasons, *log_problems])
     return sent
 
 

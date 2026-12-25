@@ -128,7 +128,7 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
     while now() < deadline:
         try:
             session = find_open_session(home, run)
-        except CannotTell:  # a record that is being written
+        except (CannotTell, subprocess.TimeoutExpired):  # a record that is being written, or a slow ps
             session = None
         if session and session.get("bridgeSessionId"):
             return {**answer, "output_state": "opened", "bridge_session_id": str(session["bridgeSessionId"])}
@@ -179,7 +179,10 @@ def run_nn_leader_open_job(
 
 
 if __name__ == "__main__":
-    if sys.argv[1:]:
+    if sys.argv[1:] in (["--help"], ["-h"]):
         print(__doc__)
-        sys.exit(0 if sys.argv[1:] in (["--help"], ["-h"]) else 2)
+        sys.exit(0)
+    if sys.argv[1:]:
+        print("nn_leader_open_job: usage: nn_leader_open_job, with no arguments", file=sys.stderr)
+        sys.exit(2)
     sys.exit(run_nn_leader_open_job())
