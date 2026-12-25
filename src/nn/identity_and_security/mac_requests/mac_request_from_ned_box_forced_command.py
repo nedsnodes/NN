@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wake an NN agent on this Mac, or open a Google Doc in its browser, at ned-box's request.
+"""Wake agy, open nn-leader, or open a Google Doc in the browser on this Mac, at ned-box's request.
 
 Usage: SSH_ORIGINAL_COMMAND='<request>' /usr/bin/python3 -I ~/NN/src/nn/identity_and_security/mac_requests/mac_request_from_ned_box_forced_command.py
 
@@ -11,12 +11,12 @@ SSH_ORIGINAL_COMMAND. The request is never handed to a shell. sshd runs it with
 the Mac's /usr/bin/python3 (3.9), outside uv, so it imports only the standard
 library and uses no syntax newer than 3.9.
 
-THE TWO ACCEPTED SHAPES. The first:
+THE THREE ACCEPTED SHAPES. The first:
 
-    wake <agent>
+    wake agy
 
-- The verb is exactly `wake`, followed by exactly one word, which must be one
-  of WAKE_AGENT_NAMES: `agy` or `nn-leader`. Anything else is refused.
+- The verb is exactly `wake`, followed by exactly one word. Any name but agy's, in
+  WAKE_AGENT_NAMES, and nn-leader's (the third shape) is refused.
 - The agent's wake file, WAKE_DIRECTORY_UNDER_HOME/<agent> under the Mac's
   home, is replaced with one holding the current UTC time: written to a temp
   file in the same folder, then moved over it with os.replace, so a failed
@@ -41,8 +41,17 @@ The second:
 - After MAXIMUM_OPENS_PER_HOUR accepted opens within an hour, counted in the
   request log, further ones are refused, so a looping agent can't fill the screen.
 
-So the most this program can do is rewrite one of two fixed files under the
-Mac's home with the time, and show any Google Doc, whoever wrote it, in the
+The third:
+
+    wake nn-leader
+
+- It starts the launchd job OPEN_NN_LEADER_JOB, always the same and with nothing from the
+  request, which opens nn-leader if it is closed (nn_leader_open_job.py). This
+  program waits for the answer that the job adds to its file. When nn-leader is
+  open, stdout carries that answer, a JSON line, and then OPEN_NN_LEADER_ACK.
+
+So the most this program can do is rewrite one fixed file under the
+Mac's home with the time, start that one job, and show any Google Doc, whoever wrote it, in the
 browser where the user is signed in, which may come to the front.
 
 Every request, accepted or refused, is appended to REQUEST_LOG_PATH, so the
@@ -52,25 +61,27 @@ nothing.
 
 Output is plain text and the exit status below, not NN's usual JSON and 0/1/2
 (NN Tool Writing__runbook §3): this runs under sshd on the Mac's Python 3.9,
-and its callers, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
+and its callers, mac_agent_wake, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
 
-Exit status: 0 woken or opened; 2 refused (even when the refusal could not be logged,
+Exit status: 0 woken, opened or already open; 2 refused (even when the refusal could not be logged,
 which stderr then says); 3 the request could not be logged, or the log could not be read to
-count the opens, so nothing was done; 6 the wake file could not be written; 7 the doc could not be opened.
+count the opens, so nothing was done; 6 the wake file could not be written; 7 the doc could not be opened; 8 nn-leader is not known to be open.
 """
 
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PROGRAM = "mac-request-from-ned-box-forced-command"
 REQUEST_LOG_PATH = Path.home() / ".claude" / "mac-window-opened-for-ned-box.log"
 WAKE_VERB = "wake"
-WAKE_AGENT_NAMES = ("agy", "nn-leader")
+WAKE_AGENT_NAMES = ("agy",)
 WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
 WAKE_ACK = "nn-wake-ack"
 OPEN_VERB = "open"
@@ -81,6 +92,12 @@ OPEN_PROGRAM = "/usr/bin/open"
 BROWSER = "Brave Browser"
 OPEN_TIMEOUT_SECONDS = 30
 OPEN_ACK = "nn-open-ack"
+OPEN_NN_LEADER_REQUEST = "wake nn-leader"
+OPEN_NN_LEADER_ACK = "nn-leader-open-ack"
+OPEN_NN_LEADER_JOB = "com.nedsnodes.nn-leader-open"
+OPEN_NN_LEADER_ANSWERS_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "nn-leader-open.jsonl"
+OPEN_NN_LEADER_TIMEOUT_SECONDS = 100
+LAUNCHCTL_PROGRAM = "/bin/launchctl"
 UTC_STAMP_PATTERN = re.compile(r"[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}\.[0-9]{6}Z")  # the form utc_stamp writes
 
 EXIT_WOKEN = 0
@@ -88,6 +105,7 @@ EXIT_REFUSED = 2
 EXIT_LOG_UNUSABLE = 3
 EXIT_WAKE_FAILED = 6
 EXIT_OPEN_FAILED = 7
+EXIT_NN_LEADER_NOT_OPEN = 8
 
 
 class RequestRefused(Exception):
@@ -193,6 +211,56 @@ def open_google_doc(request, doc_id):
     return EXIT_OPEN_FAILED if failure else 0
 
 
+def read_nn_leader_answer(asked_at):
+    """The newest answer of the job, or None if it was given before asked_at or isn't whole yet."""
+    try:
+        last = (Path.home() / OPEN_NN_LEADER_ANSWERS_UNDER_HOME).read_text().splitlines()[-1]
+        answer = json.loads(last)
+        # Both times are UTC with microseconds, so their first 26 characters sort as text.
+        return answer if answer["time"][:26] > asked_at[:26] else None
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def open_nn_leader(request):
+    """Have launchd's job open nn-leader, wait for its answer, and return the exit status."""
+    asked_at = utc_stamp()
+    deadline = time.monotonic() + OPEN_NN_LEADER_TIMEOUT_SECONDS
+    answer = None
+    failure = f"the job {OPEN_NN_LEADER_JOB} gave no answer within {OPEN_NN_LEADER_TIMEOUT_SECONDS} seconds; nn-leader may still open"
+    try:
+        done = subprocess.run(
+            [LAUNCHCTL_PROGRAM, "kickstart", f"gui/{os.getuid()}/{OPEN_NN_LEADER_JOB}"],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=OPEN_TIMEOUT_SECONDS,
+        )
+        if done.returncode != 0:
+            failure = f"launchctl couldn't start the job {OPEN_NN_LEADER_JOB} (exit {done.returncode}: {done.stderr.strip()})"
+            deadline = 0
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failure = str(error)
+        deadline = 0
+    while answer is None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        answer = read_nn_leader_answer(asked_at)
+    state = answer.get("output_state") if answer else None
+    is_open = state in ("opened", "already_open")
+    if answer and not is_open:
+        failure = "; ".join(str(reason) for reason in answer.get("reasons", []))
+    log_error = append_to_request_log(state.replace("_", "-") if is_open else "open-failed", request)
+    if is_open:
+        print(json.dumps(answer))
+        print(OPEN_NN_LEADER_ACK)
+    else:
+        print(f"{PROGRAM}: nn-leader isn't known to be open: {failure}.", file=sys.stderr)
+    if log_error:
+        print(f"{PROGRAM}: the outcome could not be added to the request log {REQUEST_LOG_PATH}: {log_error}. Tell the user this error.", file=sys.stderr)
+    return 0 if is_open else EXIT_NN_LEADER_NOT_OPEN
+
+
 def main():
     # sshd passes a forced command no arguments, so only a person running it by hand reaches this.
     if sys.argv[1:] in (["--help"], ["-h"]):
@@ -204,15 +272,15 @@ def main():
         if request is not None and request.split(" ")[0] == OPEN_VERB:
             doc_id = google_doc_id(request)
             refuse_open_over_hourly_limit()
-        else:
+        elif request != OPEN_NN_LEADER_REQUEST:
             agent = wake_agent_name(request)
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: nothing was done, because {refusal}.", file=sys.stderr)
         if doc_id is None:  # else the request was well formed, and only the hourly limit refused it
             print(
-                f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs document ID>; "
-                "on ned-box, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
+                f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, {OPEN_NN_LEADER_REQUEST}, or {OPEN_VERB} <Google Docs document ID>; "
+                "on ned-box, mac_agent_wake, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
                 file=sys.stderr,
             )
         if log_error:
@@ -232,6 +300,8 @@ def main():
         return EXIT_LOG_UNUSABLE
     if doc_id:
         return open_google_doc(request, doc_id)
+    if request == OPEN_NN_LEADER_REQUEST:
+        return open_nn_leader(request)
     wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
     try:
         wake_file.parent.mkdir(parents=True, exist_ok=True)
