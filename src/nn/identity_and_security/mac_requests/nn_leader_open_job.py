@@ -128,14 +128,18 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
     while now() < deadline:
         try:
             session = find_open_session(home, run)
-        except (CannotTell, subprocess.TimeoutExpired):  # a record that is being written, or a slow ps
+        except (CannotTell, OSError, subprocess.TimeoutExpired):  # a record that is being written, or a slow ps
             session = None
         if session and session.get("bridgeSessionId"):
             return {**answer, "output_state": "opened", "bridge_session_id": str(session["bridgeSessionId"])}
         sleep(1)
     if session:
         return {**answer, "output_state": "opened", "reasons": [f"{AGENT} opened, but wasn't on Remote Control after {RECORD_WAIT_S} seconds"]}
-    if find_open_tmux_session(run):
+    try:
+        tmux_session = find_open_tmux_session(run)
+    except (OSError, subprocess.TimeoutExpired) as error:  # the start was tried all the same, and counts
+        return {**answer, "reasons": [f"{AGENT} was started, but whether it is open can't be told ({type(error).__name__})"]}
+    if tmux_session:
         reason = f"{AGENT}'s tmux session started, but Claude wasn't running in it after {RECORD_WAIT_S} seconds. See it with: tmux attach -t {AGENT}"
     else:
         reason = f"{AGENT} started and ended again within {RECORD_WAIT_S} seconds. Claude may not be signed in"
