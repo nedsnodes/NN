@@ -72,3 +72,4 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 | [glossaries\_\_AA](./glossaries/glossaries__AA.md) | How terms are defined and kept consistent |
 | [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) | The directory tree that Google Drive and the repo share |
 | [prose\_review\_\_AA](./prose_review/prose_review__AA.md) | Cold reads and other reviews of prose |
+| [PIA\_\_HLD](./docs/PIA__HLD.md) | The plan for finding and fixing problems in prose automatically. Not built or approved yet |
