@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import threading
 from collections.abc import Callable
@@ -56,7 +58,16 @@ def run_command(cli: Callable[..., int], argv: list[str], capsys: pytest.Capture
 def assert_reasons_say(result: dict, *promised: str) -> None:
     """The reasons hold the words the contract promises, in any letter case."""
     said = " ".join(result["reasons"]).lower()
-    assert all(words in said for words in promised), said
+    assert all(words.lower() in said for words in promised), said
+
+
+def load_a_module_from(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Python has loaded a module from folder, a new one, until the test ends."""
+    folder.mkdir()
+    file = folder / "planted_module_of_this_test.py"
+    file.write_text("")
+    spec = importlib.util.spec_from_file_location(file.stem, file)
+    monkeypatch.setitem(sys.modules, file.stem, importlib.util.module_from_spec(spec))
 
 
 def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest.CaptureFixture[str], **fakes) -> None:

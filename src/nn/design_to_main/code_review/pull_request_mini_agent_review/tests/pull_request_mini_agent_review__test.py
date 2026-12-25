@@ -38,6 +38,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     finding,
     git,
     github_review,
+    load_a_module_from,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
 
@@ -109,6 +110,7 @@ def test_a_diff_of_200000_bytes_is_reviewed_and_one_more_is_too_large(world):
     make_diff_of(world, DIFF_LIMIT_BYTES + 1)
     code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (1, "too_large", False)
+    assert_reasons_say(result, "split the PR")
     world.assert_nothing_ran_or_was_posted()
     make_diff_of(world, DIFF_LIMIT_BYTES)
     assert world.run()[0] == 0
@@ -368,13 +370,17 @@ def test_a_link_inside_the_repo_is_no_problem(world):
 @pytest.mark.parametrize("how", CODE_THAT_IS_NOT_MAINS)
 def test_it_refuses_to_run_when_its_code_differs_from_origin_main(world, how):
     CODE_THAT_IS_NOT_MAINS[how](world.nn_dir)
-    assert world.run()[0] == 2
+    code, result = world.run()
+    assert code == 2
+    assert_reasons_say(result, "pull --ff-only", "python -P")
     world.assert_nothing_ran_or_was_posted()
 
 
 def test_it_refuses_to_run_when_main_cannot_be_fetched(world):
     (world.folder / "nn-origin").rename(world.folder / "gone")
-    assert world.run()[0] == 2
+    code, result = world.run()
+    assert code == 2
+    assert_reasons_say(result, "remote get-url origin")
     world.assert_nothing_ran_or_was_posted()
 
 
@@ -385,6 +391,7 @@ def test_a_failure_that_nobody_foresaw_is_an_error(world):
     world.during = fail
     code, result = world.run()
     assert (code, result["changed"], world.github.posts) == (2, None, [])
+    assert_reasons_say(result, f"gh pr view {NUMBER}")
 
 
 @pytest.mark.parametrize("how", CODE_THAT_IS_MAINS)
@@ -396,16 +403,12 @@ def test_it_runs_when_its_code_is_mains(world, how):
 @pytest.mark.parametrize("from_current_folder", [True, False])
 def test_it_refuses_to_run_when_a_module_came_from_the_current_folder(world, monkeypatch, from_current_folder):
     folder = world.folder / "somewhere"
-    folder.mkdir()
-    (folder / "planted_module_of_this_test.py").write_text("")
-    monkeypatch.syspath_prepend(str(folder))
+    load_a_module_from(folder, monkeypatch)
     monkeypatch.chdir(folder if from_current_folder else world.folder / "clone")
-    __import__("planted_module_of_this_test")
-    try:
-        assert world.run()[0] == (2 if from_current_folder else 0)
-    finally:
-        del sys.modules["planted_module_of_this_test"]
+    code, result = world.run()
+    assert code == (2 if from_current_folder else 0)
     if from_current_folder:
+        assert_reasons_say(result, "python -P")
         world.assert_nothing_ran_or_was_posted()
 
 
