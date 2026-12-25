@@ -37,8 +37,16 @@ def open_nn_leader() -> dict[str, object]:
         timeout=TIMEOUT_SECONDS,
     )
     if sent["output_state"] == "opened":  # the Mac's answer is the JSON line beside the acknowledgement
-        answer = json.loads(next(line for line in sent["reasons"] if line.startswith("{")))
-        sent.update({key: answer[key] for key in ("output_state", "bridge_session_id", "reasons")})
+        try:
+            answer = json.loads(next(line for line in sent["reasons"] if line.startswith("{")))
+            state, bridge, reasons = answer["output_state"], str(answer["bridge_session_id"]), [str(reason) for reason in answer["reasons"]]
+            if state not in ("opened", "already_open"):
+                raise ValueError(state)
+        except (StopIteration, ValueError, KeyError, TypeError):
+            return {**sent, "output_state": "not_opened", "reasons": ["The Mac's answer can't be read, so nn-leader may or may not be open.", *sent["reasons"]]}
+        if not bridge and not reasons:
+            reasons = ["nn-leader is open on the Mac, but the Mac named no Remote Control session for it"]
+        sent.update(output_state=state, bridge_session_id=bridge, reasons=reasons)
     return sent
 
 

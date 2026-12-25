@@ -50,8 +50,14 @@ def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
     """Claude Code's record of a running nn-leader; one that is on Remote Control before one that isn't."""
     worktree = (home / "NN-worktrees" / AGENT).resolve()
     found: list[dict[str, Any]] = []
-    for file in sorted((home / ".claude" / "sessions").glob("*.json")):
-        if not file.stem.isdigit() or not is_running_claude(file.stem, run):
+    try:
+        files = sorted((home / ".claude" / "sessions").iterdir())  # not glob, which shows an unreadable folder as an empty one
+    except FileNotFoundError:
+        files = []
+    except OSError as error:
+        raise CannotTell(f"Claude's session records can't be listed ({type(error).__name__})") from None
+    for file in files:
+        if file.suffix != ".json" or not file.stem.isdigit() or not is_running_claude(file.stem, run):
             continue  # a crashed session leaves its record behind
         try:
             record = json.loads(file.read_text(encoding="utf-8"))
