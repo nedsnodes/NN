@@ -1,0 +1,739 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import stat
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.mac_files_push.mac_files_push import MacFilesPushPaths, run_mac_files_push_cli
+
+NOW = datetime(2026, 12, 25, 20, 30, tzinfo=UTC)
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+STATE = ".local/state/nn-agents"
+OUTBOX = f"{STATE}/mac-files-push-outbox"
+COPIED_FOLDERS = ("mac-transcripts", "mac-codex-sessions", "mac-state")
+LOGS = [
+    "instructions-drift-check.log",
+    "mac-transcripts-push.log",
+    "nn-follow-agent-tabs.log",
+    "nn-leader-park.log",
+    "nn-leader-reincarnate.log",
+]
+PROGRAM_FILES = {
+    ".claude/CLAUDE.md": "claude-CLAUDE.md",
+    ".gemini/config/GEMINI.md": "gemini-GEMINI.md",
+    ".codex/AGENTS.md": "codex-AGENTS.md",
+}
+KEPT = "2026/12/25/rollout-keptprivate.jsonl"  # the session that a test expects to stay on the Mac
+CHOSEN = "2026/12/25/rollout-chosen.jsonl"
+CONTENT = "contentmarker"  # in every file, and never in the output
+Failure = int | Exception
+
+
+def _tree(folder: Path) -> dict[str, tuple[str, int, bytes]]:
+    """Every path below the folder, with its kind, mode and content. Links aren't followed."""
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        if path.is_symlink():
+            entry = ("link", mode, os.readlink(path).encode())
+        elif path.is_dir():
+            entry = ("folder", mode, b"")
+        else:
+            entry = ("file", mode, path.read_bytes())
+        found[str(path.relative_to(folder))] = entry
+    return found
+
+
+class Mac:
+    """A temporary home folder for the Mac, and a local folder in place of ned-box's home."""
+
+    def __init__(self, root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home = root / "mac"
+        self.box = root / "box"
+        self.capsys = capsys
+        self.commands: list[list[str]] = []
+        self.failures: dict[str, Failure] = {}  # program, or "delete" for an ssh that is given paths
+        self.failure_stderr = ""
+        self.before_rsync: Callable[[], None] | None = None
+        self.box_path = os.environ["PATH"]
+        self.platform = "darwin"
+        self.stderr = ""
+        self.raw = ""
+        (self.box / STATE).mkdir(parents=True)
+        self.shell = root / "ned-box-shell"
+        for folder in ("NN", "NN-worktrees/tester", "NN-other", "private", ".codex/sessions", ".claude/projects"):
+            (self.home / folder).mkdir(parents=True)
+        for log in LOGS:
+            self.write(f"{STATE}/{log}", f"{CONTENT} {log}\n")
+        self.write(".claude/mac-window-opened-for-ned-box.log", f"{CONTENT} window\n")
+        self.write(f"{STATE}/agent_tool_call_check.jsonl", "")
+        for source in PROGRAM_FILES:
+            self.write(source, f"{CONTENT} {source}\n")
+        self.write(".config/nn-agents/a_tester__instructions.md", f"{CONTENT} a_tester\n")
+        self.write(".claude/settings.json", '{"secret": "settingssecret"}')
+
+    def write(self, name: str, text: str | bytes) -> Path:
+        path = self.home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
+        return path
+
+    def session(self, name: str, *records: Any, cwd: Any = "HOME/NN") -> Path:
+        """Write a codex session. A record is a payload, or a whole line as text or bytes."""
+        lines = [self._line({"type": "session_meta", "payload": {"id": CONTENT, "cwd": cwd}})]
+        lines += [self._line(record if isinstance(record, str | bytes) else {"type": "response_item", "payload": record}) for record in records]
+        return self.write(f".codex/sessions/{name}", b"\n".join(lines) + b"\n")
+
+    def _line(self, record: Any) -> bytes:
+        line = record if isinstance(record, bytes) else (record if isinstance(record, str) else json.dumps(record)).encode()
+        return line.replace(b"HOME", str(self.home).encode())
+
+    def on_box(self, folder: str = "") -> set[str]:
+        top = self.box / STATE / folder
+        return {str(path.relative_to(top)) for path in top.rglob("*") if path.is_symlink() or not path.is_dir()}
+
+    def _box_environment(self) -> dict[str, str]:
+        return {"HOME": str(self.box), "PATH": self.box_path}
+
+    def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        command = [str(part) for part in command]
+        self.commands.append(command)
+        program = Path(command[0]).name
+        paths = options.get("input") or ""
+        failure = self.failures.get("delete" if program == "ssh" and paths and "delete" in self.failures else program, 0)
+        if isinstance(failure, subprocess.TimeoutExpired):
+            assert options.get("timeout"), f"{program} hung, and the command gave it no time limit"
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            return subprocess.CompletedProcess(command, failure, "", self.failure_stderr)
+        if program == "git":
+            assert command[1:] == ["-C", str(self.home / "NN"), "rev-parse", "HEAD"]
+            return subprocess.CompletedProcess(command, 0, COMMIT + "\n", "")
+        if program == "launchctl":
+            assert command[1:] == ["list"]
+            jobs = "PID\tStatus\tLabel\n-\t0\tcom.nedsnodes.mac-files\n812\t0\tcom.apple.otherjob\n77\t1\tcom.nedsnodes.tabs\n"
+            return subprocess.CompletedProcess(command, 0, jobs, "")
+        if program == "ssh":
+            remote = " ".join(command[command.index("ned-box") + 1 :])
+            assert remote
+            shell = ["sh", "-c", remote]
+            as_text = not isinstance(paths, bytes)
+            return subprocess.run(shell, check=False, cwd=self.box, env=self._box_environment(), input=paths, capture_output=True, text=as_text, timeout=60)
+        assert program == "rsync", f"a program that the contract doesn't name: {command}"
+        return self._rsync(command)
+
+    def _rsync(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        assert command[-1] == "ned-box:.local/state/nn-agents/"
+        if self.before_rsync:
+            self.before_rsync()
+        rest = command[1:]
+        for option in ("-e", "--rsh"):
+            if option in rest:
+                place = rest.index(option)
+                del rest[place : place + 2]
+        rest = [part for part in rest if not part.startswith("--rsh=")]
+        variables = " ".join(f"{name}={shlex.quote(value)}" for name, value in self._box_environment().items())
+        # rsync calls this as SCRIPT OPTIONS ned-box COMMAND. It never opens a connection.
+        self.shell.write_text(
+            f'#!/bin/sh\nwhile [ "$1" != ned-box ]; do [ $# -gt 0 ] || exit 99; shift; done\nshift\n'
+            f'cd {shlex.quote(str(self.box))} || exit 99\nexec env {variables} sh -c "$*"\n'
+        )
+        self.shell.chmod(0o700)
+        return subprocess.run(["rsync", "-e", str(self.shell), *rest], check=False, capture_output=True, text=True, timeout=60)
+
+    def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
+        self.commands = []
+        code = run_mac_files_push_cli(list(argv), paths=MacFilesPushPaths(home=self.home), run=self._run, now=lambda: NOW, platform=lambda: self.platform)
+        captured = self.capsys.readouterr()
+        self.stderr, self.raw = captured.err, captured.out + captured.err
+        assert CONTENT not in self.raw
+        assert "settingssecret" not in self.raw
+        assert "Traceback" not in self.stderr
+        return code, json.loads(captured.out)
+
+    def push(self) -> dict[str, Any]:
+        code, output = self.run("--apply")
+        assert (code, output["output_state"]) == (0, "pushed"), output
+        assert output["dry_run"] is False
+        return output
+
+    def fail(self, *argv: str) -> dict[str, Any]:
+        code, output = self.run(*argv)
+        assert (code, output["output_state"]) == (2, "error")
+        assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
+        assert self.stderr and all(line.startswith("mac_files_push") for line in self.stderr.splitlines())
+        return output
+
+
+@pytest.fixture
+def mac(tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> Mac:
+    # Not tmp_path: its name has underscores, and the contract says only how / is written in the name of a transcript folder.
+    return Mac(tmp_path_factory.mktemp("push"), capsys)
+
+
+def _call(text: str, key: str = "arguments") -> dict[str, Any]:
+    return {"type": "function_call", "name": "exec", key: text}
+
+
+# ---- Which codex sessions stay on the Mac
+
+DEEP = '{"type": "response_item", "payload": ' + '{"a": ' * 200_000 + '{"cwd": "/tmp/x"}' + "}" * 200_000 + "}"
+
+OUTSIDE: dict[str, list[Any]] = {
+    "cwd": [{"cwd": "/tmp/x"}],
+    "workdir": [{"workdir": "/tmp/x"}],
+    "working_directory": [{"working_directory": "/tmp/x"}],
+    "runtime_workspace_roots": [{"runtime_workspace_roots": ["HOME/NN", "/tmp/x"]}],
+    "a root that isn't a list": [{"runtime_workspace_roots": "/tmp/x"}],
+    "a list under cwd": [{"cwd": ["HOME/NN", "/tmp/x"]}],
+    "deep in the payload": [{"a": [{"b": {"c": [1, {"workdir": "/tmp/x"}]}}]}],
+    "a payload that is a list": [[{"cwd": "/tmp/x"}]],
+    "below a value that counts": [{"cwd": "HOME/NN", "more": {"cwd": "/tmp/x"}}],
+    "after many good records": [*[{"cwd": "HOME/NN"}] * 500, {"cwd": "/tmp/x"}],
+    "before a good record": [{"cwd": "/tmp/x"}, {"cwd": "HOME/NN"}],
+    "a second session_meta": ['{"type": "session_meta", "payload": {"cwd": "/tmp/x"}}'],
+    "a record with no type": ['{"payload": {"cwd": "/tmp/x"}}'],
+    "arguments": [_call('{"cmd": "ls", "workdir": "/tmp/x"}')],
+    "input": [_call('{"cmd": "ls", "workdir": "/tmp/x"}', "input")],
+    "deep in arguments": [_call('{"calls": [{"cmd": "ls", "at": {"workdir": "/tmp/x"}}]}')],
+    "arguments that are a list": [_call('[{"workdir": "/tmp/x"}]')],
+    "arguments in arguments": [_call(json.dumps({"arguments": json.dumps({"workdir": "/tmp/x"})}))],
+    "arguments that are an object": [{"type": "function_call", "arguments": {"workdir": "/tmp/x"}}],
+    "arguments deep in the payload": [{"item": {"calls": [_call('{"workdir": "/tmp/x"}')]}}],
+    "a name written with an escape": ['{"type": "x", "payload": {"c\\u0077d": "/tmp/x"}}'],
+    "a name written with an escape in arguments": [_call('{"work\\u0064ir": "/tmp/x"}')],
+    "the same name twice, outside first": ['{"type": "x", "payload": {"cwd": "/tmp/x", "cwd": "HOME/NN"}}'],
+    "the same name twice in arguments": [_call('{"workdir": "/tmp/x", "workdir": "HOME/NN"}')],
+    "payload twice": ['{"type": "x", "payload": {"cwd": "/tmp/x"}, "payload": {}}'],
+    "a line separator in the record": ['{"type": "x", "payload": {"text": "a\u2028b\u0085c", "cwd": "/tmp/x"}}'],
+    "a carriage return at the end": ['{"type": "x", "payload": {"cwd": "/tmp/x"}}\r'],
+    "HOME": [{"cwd": "HOME"}],
+    "the root folder": [{"cwd": "/"}],
+    "a name that begins with NN": [{"cwd": "HOME/NN-other"}],
+    "a name that begins with NN-worktrees": [{"cwd": "HOME/NN-worktrees2/a"}],
+    "NN elsewhere": [{"cwd": "/tmp/x/NN"}],
+    "up with ..": [{"cwd": "HOME/NN/../private"}],
+    "up from a folder that is gone": [{"cwd": "HOME/NN/gone/../../private"}],
+    "up from a relative path": [{"cwd": "../private"}],
+    "up from a relative path in arguments": [_call('{"workdir": "a/../../private"}')],
+    "a link that leads out": [{"cwd": "HOME/NN/way-out"}],
+    "below a link that leads out": [{"cwd": "HOME/NN/way-out/a/b"}],
+    "a relative link that leads out": [{"cwd": "way-out"}],
+    "up from a link that leads out": [{"cwd": "HOME/NN/way-out/../a"}],  # the folder above the link's target
+    "a file URI": [{"cwd": "file:///tmp/x"}],
+    "a file URI with an escaped ..": [{"cwd": "file://HOME/NN/%2e%2e/private"}],
+    "a file URI with an escaped slash": [{"cwd": "file://HOME/NN/..%2Fprivate"}],
+    "a file URI in capitals": [{"cwd": "FILE:///tmp/x"}],
+    "a file URI in a list": [{"runtime_workspace_roots": ["file://HOME/NN", "file:///tmp/x"]}],
+}
+UNREADABLE: dict[str, list[Any]] = {
+    "home by ~": [{"cwd": "~/private"}],
+    "NN by ~": [{"cwd": "~/NN"}],
+    "another user's home": [{"cwd": "~root"}],
+    "a variable": [{"cwd": "$HOME/private"}],
+    "a variable in arguments": [_call('{"workdir": "$OLDPWD"}')],
+    "a number": [{"cwd": 5}],
+    "true": [{"cwd": True}],
+    "an object": [{"cwd": {"path": "/tmp/x"}}],
+    "a number in a list": [{"runtime_workspace_roots": ["HOME/NN", 5]}],
+    "a null character": [{"cwd": "HOME/NN/a\0b"}],
+    "a line cut short": ['{"type": "x", "payload": {"cwd": "/tmp/x"'],
+    "a line cut short, inside NN": ['{"type": "x", "payload": {"cwd": "HOME/NN"'],
+    "two records on one line": ['{"payload": {}} {"payload": {"cwd": "/tmp/x"}}'],
+    "arguments cut short": [_call('{"workdir": "/tmp/x"')],
+    "arguments that are a command": [_call("cd /tmp/x # workdir")],
+    "code with a folder outside": [{"type": "custom_tool_call", "name": "exec", "input": 'tools.exec_command({cmd:"ls", workdir:"/tmp/x"})'}],
+    "code with a folder inside": [{"type": "custom_tool_call", "name": "exec", "input": 'tools.exec_command({cmd:"ls", workdir:"HOME/NN"})'}],
+    "code with cwd": [{"type": "custom_tool_call", "input": "run({cwd: here})"}],
+}
+
+
+def _assert_stays(mac: Mac, reason: str | None) -> None:
+    mac.session(CHOSEN)
+    code, planned = mac.run()
+    assert code == 0
+    assert "keptprivate" not in mac.raw
+    output = mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+    assert not [name for name in _tree(mac.home / OUTBOX) if "keptprivate" in name]
+    assert "keptprivate" not in mac.raw
+    for result in (planned, output):
+        assert result["sources"]["codex"]["files"] == 1
+        if reason:
+            assert result["sources"]["codex"]["kept_on_mac"] == {reason: 1}
+
+
+def _link_out(mac: Mac) -> None:
+    (mac.home / "private/inner").mkdir()
+    (mac.home / "NN/way-out").symlink_to(mac.home / "private/inner")
+
+
+@pytest.mark.parametrize("records", OUTSIDE.values(), ids=OUTSIDE.keys())
+def test_session_that_worked_outside_nn_stays(mac: Mac, records: list[Any]) -> None:
+    _link_out(mac)
+    mac.session(KEPT, *records)
+    _assert_stays(mac, "outside_nn")
+    assert "/tmp/x" not in mac.raw and "private" not in mac.raw
+
+
+@pytest.mark.parametrize("records", UNREADABLE.values(), ids=UNREADABLE.keys())
+def test_session_with_a_folder_that_cannot_be_read_stays(mac: Mac, records: list[Any]) -> None:
+    mac.session(KEPT, *records)
+    _assert_stays(mac, "folder_unreadable")
+
+
+def test_folder_on_a_last_line_without_a_newline_counts(mac: Mac) -> None:
+    path = mac.session(KEPT, {"cwd": "/tmp/x"})
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    _assert_stays(mac, "outside_nn")
+
+
+def test_line_that_is_not_utf_8_and_names_a_folder_keeps_the_session(mac: Mac) -> None:
+    mac.session(KEPT, b'{"type": "x", "payload": {"text": "\xff\xfe", "cwd": "/tmp/x"}}')
+    _assert_stays(mac, None)
+
+
+def test_list_in_a_list_does_not_hide_a_folder(mac: Mac) -> None:
+    mac.session(KEPT, {"runtime_workspace_roots": [["HOME/NN"], ["HOME/NN", "/tmp/x"]]})
+    _assert_stays(mac, None)
+
+
+def test_record_nested_too_deep_to_read_keeps_only_its_own_session(mac: Mac) -> None:
+    mac.session(KEPT, DEEP)
+    _assert_stays(mac, None)
+
+
+@pytest.mark.parametrize("cwd", ["HOME", "HOME/NN-other", "HOME/NN/../private", "HOME/NN/way-out", "/tmp/x", "file:///tmp/x", "~/NN", "$HOME/NN", 5])
+def test_first_folder_outside_nn(mac: Mac, cwd: Any) -> None:
+    _link_out(mac)
+    mac.session(KEPT, {"cwd": "HOME/NN"}, cwd=cwd)
+    _assert_stays(mac, None if cwd == 5 else "folder_unreadable" if str(cwd)[0] in "~$" else "outside_nn")
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        '{"type": "session_meta", "payload": {}}',
+        '{"type": "session_meta", "payload": {"cwd": ""}}',
+        '{"type": "session_meta", "payload": {"cwd": null}}',
+        '{"type": "session_meta"}',
+        '{"type": "turn_context", "payload": {"cwd": "HOME/NN"}}',
+        '{"payload": {"cwd": "HOME/NN"}}',
+        '["session_meta"]',
+        "",
+    ],
+)
+def test_session_whose_first_line_records_no_folder_stays(mac: Mac, first: str) -> None:
+    good = '{"type": "session_meta", "payload": {"cwd": "HOME/NN"}}'
+    mac.write(f".codex/sessions/{KEPT}", b"\n".join([mac._line(first), mac._line(good)]) + b"\n")
+    _assert_stays(mac, None)  # the contract doesn't say which reason each of these has
+
+
+def test_empty_session_stays(mac: Mac) -> None:
+    mac.write(f".codex/sessions/{KEPT}", "")
+    _assert_stays(mac, None)
+
+
+def test_compressed_session_stays(mac: Mac) -> None:
+    mac.write(f".codex/sessions/{KEPT}.zst", CONTENT)
+    _assert_stays(mac, "compressed")
+
+
+def test_links_to_sessions_are_not_followed(mac: Mac) -> None:
+    elsewhere = mac.session("../../elsewhere/rollout-keptprivate.jsonl")
+    (mac.home / ".codex/sessions/2026/12/25").mkdir(parents=True)
+    (mac.home / f".codex/sessions/{KEPT}").symlink_to(elsewhere)
+    (mac.home / ".codex/sessions/2027").symlink_to(elsewhere.parent)
+    _assert_stays(mac, None)
+
+
+def test_reasons_are_counted_apart(mac: Mac) -> None:
+    mac.session("a/1.jsonl", {"cwd": "/tmp/x"})
+    mac.session("a/2.jsonl", {"cwd": "/tmp/y"})
+    mac.session("a/3.jsonl", {"cwd": "~"})
+    mac.session("a/4.jsonl", cwd="")
+    mac.write(".codex/sessions/a/5.jsonl.zst", "")
+    kept = {"outside_nn": 2, "folder_unreadable": 1, "no_folder_recorded": 1, "compressed": 1}
+    assert mac.push()["sources"]["codex"] == {"files": 0, "kept_on_mac": kept}
+
+
+# ---- Which codex sessions are copied
+
+INSIDE: dict[str, list[Any]] = {
+    "no other folder": [],
+    "each name": [
+        {"cwd": "HOME/NN", "workdir": "HOME/NN/src"},
+        {"working_directory": "HOME/NN-worktrees", "runtime_workspace_roots": ["HOME/NN-worktrees/tester"]},
+    ],
+    "null": [{"cwd": None, "runtime_workspace_roots": [None, "HOME/NN"]}, _call('{"workdir": null}')],
+    "relative paths": [{"cwd": "."}, {"workdir": "src/nn"}, _call('{"workdir": "a/.."}')],
+    "a relative path from NN to a worktree": [{"cwd": "../NN-worktrees/tester"}],
+    "a worktree that is gone": [{"cwd": "HOME/NN-worktrees/gone/src"}],
+    "file URIs": [{"cwd": "file://HOME/NN"}, {"cwd": "file://HOME/NN/a%20b"}],
+    "a link from outside into NN": [{"cwd": "HOME/private/way-in"}],
+    "a path with a percent sign": [{"cwd": "HOME/NN/%2e%2e/a"}],
+    "arguments and input": [_call('{"workdir": "HOME/NN"}'), _call('{"workdir": "HOME/NN"}', "input")],
+    "a tool call's text that isn't JSON and names no folder": [_call("*** Begin Patch\n+x = {1: 2}\n", "input")],
+    "a broken line that names no folder": ['{"type": "x", "payl'],
+    "text about a folder that isn't a tool call's": [
+        {"type": "message", "content": [{"text": "my cwd: /tmp/x"}]},
+        {"type": "function_call_output", "output": "workdir=/tmp/x {"},
+    ],
+    "a line separator": ['{"type": "x", "payload": {"text": "a\u2028b\u0085c", "cwd": "HOME/NN"}}'],
+}
+
+
+@pytest.mark.parametrize("records", INSIDE.values(), ids=INSIDE.keys())
+def test_session_that_worked_only_in_nn_is_copied(mac: Mac, records: list[Any]) -> None:
+    (mac.home / "private/way-in").symlink_to(mac.home / "NN")
+    path = mac.session(CHOSEN, *records)
+    assert mac.push()["sources"]["codex"] == {"files": 1, "kept_on_mac": {}}
+    assert (mac.box / STATE / "mac-codex-sessions" / CHOSEN).read_bytes() == path.read_bytes()
+
+
+def test_only_jsonl_files_are_sessions(mac: Mac) -> None:
+    for name in ("top.jsonl", "2026/a b'\"c.jsonl", CHOSEN):
+        mac.session(name)
+    for name in ("notes.txt", "a.json", "a.jsonl.bak"):
+        mac.session(name)
+    mac.session("../history.jsonl")
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {"top.jsonl", "2026/a b'\"c.jsonl", CHOSEN}
+
+
+# ---- What happens to a codex session copied before
+
+
+@pytest.mark.parametrize("name", [KEPT, '2026/keptprivate it\'s "$(x)" *.jsonl', "2026/keptprivate\nCHOSEN.jsonl", "-keptprivate.jsonl"])
+@pytest.mark.parametrize("record", [{"cwd": "/tmp/x"}, {"cwd": "~"}], ids=["outside", "unreadable"])
+def test_copy_is_deleted_when_the_session_leaves_nn(mac: Mac, name: str, record: Any) -> None:
+    mac.session(CHOSEN)
+    mac.session("2026/other.jsonl")
+    mac.session(name)
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN, "2026/other.jsonl", name}
+    mac.session(name, record)
+    before = _tree(mac.box)
+    assert mac.run()[0] == 0
+    assert _tree(mac.box) == before
+    assert "keptprivate" not in mac.raw
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN, "2026/other.jsonl"}
+    assert not [path for path in _tree(mac.home / OUTBOX) if "keptprivate" in path]
+    assert "keptprivate" not in mac.raw
+    assert (mac.home / ".codex/sessions" / name).exists()
+
+
+@pytest.mark.parametrize("compressed", [True, False])
+def test_copy_stays_when_the_session_is_compressed_or_deleted(mac: Mac, compressed: bool) -> None:
+    mac.session(CHOSEN)
+    path = mac.session("2026/old.jsonl")
+    mac.push()
+    path.unlink()
+    if compressed:
+        mac.write(".codex/sessions/2026/old.jsonl.zst", "x")
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN, "2026/old.jsonl"}
+
+
+def test_failed_deletion_is_an_error_that_does_not_name_the_session(mac: Mac) -> None:
+    mac.session(KEPT)
+    mac.push()
+    mac.session(KEPT, {"cwd": "/tmp/x"})
+    mac.failures["delete"] = 1
+    mac.failure_stderr = f"rm: cannot remove '{KEPT}': Permission denied"
+    mac.fail("--apply")
+    assert "keptprivate" not in mac.raw
+    mac.failures.clear()
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == set()
+
+
+# ---- Claude's transcripts, logs, instructions and the status file
+
+
+def test_claude_transcripts(mac: Mac) -> None:
+    prefix = str(mac.home).replace("/", "-")
+    chosen = {
+        f"{prefix}-NN/a.jsonl",
+        f"{prefix}-NN/a/subagents/b.jsonl",
+        f"{prefix}-NN-worktrees/a.jsonl",
+        f"{prefix}-NN-worktrees-tester/a.jsonl",
+    }
+    others = [prefix, "-tmp-x", *(prefix + end for end in ("-NN-notes", "-NN-src", "-NNother", "-NN-worktrees2", "-nn", "-private", "-private-NN"))]
+    for name in chosen | {f"{folder}/keptprivate.jsonl" for folder in others}:
+        mac.write(f".claude/projects/{name}", CONTENT + name)
+    for name in ("keptprivate.txt", "a.jsonl.keptprivate", "memory/keptprivate.md"):
+        mac.write(f".claude/projects/{prefix}-NN/{name}", CONTENT)
+    outside = mac.write("private/keptprivate.jsonl", CONTENT)
+    (mac.home / f".claude/projects/{prefix}-NN/link.jsonl").symlink_to(outside)
+    (mac.home / f".claude/projects/{prefix}-NN/folder").symlink_to(outside.parent)
+    (mac.home / f".claude/projects/{prefix}-NN-worktrees-link").symlink_to(outside.parent)
+    output = mac.push()
+    assert mac.on_box("mac-transcripts") == chosen
+    assert output["sources"]["claude"]["files"] == 4
+    for name in chosen:
+        assert (mac.box / STATE / "mac-transcripts" / name).read_text() == CONTENT + name
+
+
+def test_logs_instructions_and_status(mac: Mac) -> None:
+    mac.write(f"{STATE}/other.log", CONTENT)
+    mac.write(f"{STATE}/nn-leader-park.log.1", CONTENT)
+    mac.write(".claude/other.log", CONTENT)
+    mac.write(".config/nn-agents/nn-agents.json", CONTENT)
+    mac.write(".config/nn-agents/notes.md", CONTENT)
+    mac.push()
+    logs = {f"logs/{name}" for name in (*LOGS, "mac-window-opened-for-ned-box.log")}
+    instructions = {f"instructions/{name}" for name in (*PROGRAM_FILES.values(), "a_tester__instructions.md")}
+    copied = mac.on_box("mac-state")
+    assert copied - {"logs/agent_tool_call_check.jsonl"} == logs | instructions | {"mac-status.txt"}
+    top = mac.box / STATE / "mac-state"
+    for source, copy in PROGRAM_FILES.items():
+        assert (top / "instructions" / copy).read_text() == f"{CONTENT} {source}\n"
+    for name in LOGS:
+        assert (top / "logs" / name).read_text() == f"{CONTENT} {name}\n"
+    status = (top / "mac-status.txt").read_text()
+    assert COMMIT in status
+    assert "com.nedsnodes.mac-files" in status and "com.nedsnodes.tabs" in status
+    assert "com.apple" not in status
+    assert hashlib.sha256((mac.home / ".claude/settings.json").read_bytes()).hexdigest() in status
+    assert "settingssecret" not in status
+    assert "2026-12-25" in status
+
+
+@pytest.mark.parametrize("failure", [1, OSError("missing"), subprocess.TimeoutExpired("x", 1)], ids=["exit 1", "missing", "hangs"])
+@pytest.mark.parametrize("program", ["git", "launchctl"])
+def test_status_says_unknown(mac: Mac, program: str, failure: Failure) -> None:
+    mac.failures[program] = failure
+    mac.session(CHOSEN)
+    mac.push()
+    status = (mac.box / STATE / "mac-state/mac-status.txt").read_text()
+    assert "unknown" in status
+    assert (COMMIT in status) == (program != "git")
+    assert ("com.nedsnodes.tabs" in status) == (program != "launchctl")
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+
+
+def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:
+    target = mac.write("private/target.md", CONTENT + "linked")
+    for source in PROGRAM_FILES:
+        (mac.home / source).unlink()
+        (mac.home / source).symlink_to(target)
+    (mac.home / ".config/nn-agents/link__instructions.md").symlink_to(target)
+    (mac.home / STATE / LOGS[0]).unlink()
+    (mac.home / STATE / LOGS[0]).symlink_to(target)
+    mac.push()
+    top = mac.box / STATE / "mac-state"
+    for copy in PROGRAM_FILES.values():
+        assert not (top / "instructions" / copy).is_symlink()
+        assert (top / "instructions" / copy).read_text() == CONTENT + "linked"
+    copied = mac.on_box("mac-state")
+    assert "instructions/link__instructions.md" not in copied
+    assert f"logs/{LOGS[0]}" not in copied
+
+
+@pytest.mark.parametrize("missing", [f"{STATE}/{LOGS[2]}", ".codex/AGENTS.md", ".claude/mac-window-opened-for-ned-box.log"])
+def test_missing_file_is_a_warning(mac: Mac, missing: str) -> None:
+    before = len(mac.push()["warnings"])
+    (mac.home / missing).unlink()
+    mac.session(CHOSEN)
+    warnings = mac.push()["warnings"]
+    assert len(warnings) == before + 1
+    assert any(Path(missing).name in str(warning) for warning in warnings)
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+
+
+def test_tool_call_lines(mac: Mac) -> None:
+    _link_out(mac)
+    inside = ["HOME/NN", "HOME/NN/src", "HOME/NN-worktrees", "HOME/NN-worktrees/gone"]
+    outside = ["HOME", "/", "/tmp/x", "HOME/NN-other", "HOME/NN-worktrees2", "HOME/NN/../private", "HOME/NN/way-out", "HOME/NN/way-out/../a"]
+    good = [mac._line({"cwd": cwd, "command": f"{CONTENT} \u2028"}) for cwd in inside]
+    bad = [mac._line({"cwd": cwd, "command": "keptprivate"}) for cwd in outside]
+    lines = [bad[0], good[0], *bad[1:], *good[1:]]
+    mac.write(f"{STATE}/agent_tool_call_check.jsonl", b"\n".join(lines) + b"\n")
+    output = mac.push()
+    copy = (mac.box / STATE / "mac-state/logs/agent_tool_call_check.jsonl").read_bytes()
+    assert copy.splitlines() == good
+    assert output["sources"]["logs"]["kept_on_mac"] == {"tool_call_lines_not_in_nn": len(bad)}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"command": "keptprivate"}',
+        '{"cwd": null, "command": "keptprivate"}',
+        '{"cwd": 5, "command": "keptprivate"}',
+        '{"cwd": "HOME/NN", "command": "keptprivate"',
+        '["HOME/NN", "keptprivate"]',
+        "keptprivate",
+        b'{"cwd": "/tmp/x", "command": "keptprivate \xff"}',
+        '{"cwd": "/tmp/x", "command": "keptprivate \u2028"}',
+    ],
+)
+def test_tool_call_line_not_known_to_be_in_nn_is_not_copied(mac: Mac, line: str | bytes) -> None:
+    good = mac._line({"cwd": "HOME/NN", "command": CONTENT})
+    mac.write(f"{STATE}/agent_tool_call_check.jsonl", b"\n".join([good, mac._line(line), good]) + b"\n")
+    mac.push()
+    copy = (mac.box / STATE / "mac-state/logs/agent_tool_call_check.jsonl").read_bytes()
+    assert copy.splitlines() == [good, good]
+
+
+# ---- Modes, the outbox, and what a run leaves alone
+
+
+def _fill(mac: Mac) -> None:
+    mac.session(CHOSEN)
+    mac.write(f".claude/projects/{str(mac.home).replace('/', '-')}-NN/a.jsonl", CONTENT)
+
+
+def _assert_private(mac: Mac) -> None:
+    for folder in COPIED_FOLDERS:
+        top = mac.box / STATE / folder
+        assert stat.S_IMODE(top.stat().st_mode) == 0o700
+        modes = {kind: {mode for found, mode, _ in _tree(top).values() if found == kind} for kind in ("folder", "file")}
+        assert modes == {"folder": {0o700}, "file": {0o600}}, folder
+
+
+def test_modes_on_ned_box(mac: Mac) -> None:
+    _fill(mac)
+    for folder in COPIED_FOLDERS:
+        old = mac.box / STATE / folder / "old"
+        old.mkdir(parents=True)
+        (old / "it's old.jsonl").write_text("old")
+        (old / "it's old.jsonl").chmod(0o644)
+        old.chmod(0o755)
+        old.parent.chmod(0o755)
+    beside = mac.box / STATE / "beside.txt"
+    beside.write_text("x")
+    beside.chmod(0o644)
+    mac.push()
+    _assert_private(mac)
+    assert stat.S_IMODE(beside.stat().st_mode) == 0o644
+    mac.push()
+    _assert_private(mac)
+
+
+def test_nothing_is_copied_when_modes_cannot_be_set(mac: Mac, tmp_path: Path) -> None:
+    _fill(mac)
+    old = mac.box / STATE / "mac-transcripts/old.jsonl"
+    old.parent.mkdir()
+    old.write_text("old")
+    chmod = tmp_path / "chmod"
+    chmod.write_text("#!/bin/sh\necho 'chmod: Operation not permitted' >&2\nexit 1\n")
+    chmod.chmod(0o700)
+    mac.box_path = f"{tmp_path}:{mac.box_path}"
+    mac.fail("--apply")
+    assert mac.on_box() == {"mac-transcripts/old.jsonl"}
+
+
+def _mac_files(mac: Mac) -> dict[str, tuple[str, int, bytes]]:
+    ours = (OUTBOX, f"{STATE}/maintenance_manager")
+    return {name: entry for name, entry in _tree(mac.home).items() if not name.startswith(ours)}
+
+
+def test_files_on_the_mac_are_not_changed(mac: Mac) -> None:
+    _fill(mac)
+    mac.session(KEPT, {"cwd": "/tmp/x"}).chmod(0o644)
+    (mac.home / ".codex/sessions" / CHOSEN).chmod(0o640)
+    (mac.home / ".claude/CLAUDE.md").chmod(0o444)
+    before = _mac_files(mac)
+    mac.push()
+    mac.push()
+    assert _mac_files(mac) == before
+
+
+def test_outbox_is_rebuilt_from_hard_links(mac: Mac) -> None:
+    _fill(mac)
+    stale = [mac.write(f"{OUTBOX}/{folder}/stale.jsonl", "stale") for folder in COPIED_FOLDERS]
+    mac.push()
+    assert not [path for path in stale if path.exists()]
+    assert not [name for name in mac.on_box() if "stale" in name]
+    inodes = {path.stat().st_ino for path in (mac.home / OUTBOX).rglob("*") if path.is_file()}
+    assert (mac.home / ".codex/sessions" / CHOSEN).stat().st_ino in inodes
+    (mac.home / ".codex/sessions" / CHOSEN).unlink()
+    mac.push()
+    assert not [name for name in _tree(mac.home / OUTBOX) if name.endswith("rollout-chosen.jsonl")]
+
+
+# ---- Runs that copy nothing, and failures
+
+
+def test_without_apply_nothing_changes(mac: Mac) -> None:
+    _fill(mac)
+    mac.session("2026/tree.jsonl", cwd="HOME/NN-worktrees/tester")
+    mac.write(f"{OUTBOX}/mac-transcripts/earlier.jsonl", "x")
+    before = _tree(mac.home), _tree(mac.box)
+    code, output = mac.run()
+    assert (code, output["output_state"], output["dry_run"]) == (0, "pushed", True)
+    assert (_tree(mac.home), _tree(mac.box)) == before
+    assert not [command for command in mac.commands if Path(command[0]).name == "rsync"]
+    assert output["planned_actions"]
+    sources = output["sources"]
+    assert set(sources) == {"claude", "codex", "instructions_and_status", "logs"}
+    assert sources["codex"]["folders"] == {"~/NN": 1, "~/NN-worktrees/tester": 1}
+    assert sum(sources["claude"]["folders"].values()) == sources["claude"]["files"] == 1
+    assert any("claude-CLAUDE.md" in path for path in sources["instructions_and_status"]["copies"])
+    assert any("nn-leader-park.log" in path for path in sources["logs"]["copies"])
+    pushed = mac.push()
+    assert {name: source["files"] for name, source in pushed["sources"].items()} == {name: source["files"] for name, source in sources.items()}
+
+
+def test_output_of_a_push(mac: Mac) -> None:
+    _fill(mac)
+    output = mac.push()
+    assert output["changed"] is True
+    assert datetime.fromisoformat(output["time"]) == NOW
+    assert output["warnings"] == []
+    assert "reasons" not in output or output["reasons"] == []
+    for source in output["sources"].values():
+        assert set(source) == {"files", "kept_on_mac"}
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_anywhere_but_on_the_mac_it_does_nothing(mac: Mac, argv: list[str]) -> None:
+    _fill(mac)
+    mac.platform = "linux"
+    before = _tree(mac.home), _tree(mac.box)
+    assert set(mac.fail(*argv)) == {"output_state", "reasons"}
+    assert mac.commands == []
+    assert (_tree(mac.home), _tree(mac.box)) == before
+
+
+@pytest.mark.parametrize("failure", [1, 255, OSError("missing"), subprocess.TimeoutExpired("x", 1)], ids=["exit 1", "exit 255", "missing", "hangs"])
+@pytest.mark.parametrize("program", ["ssh", "rsync"])
+def test_failed_copy_is_an_error_and_the_next_run_tries_again(mac: Mac, program: str, failure: Failure) -> None:
+    _fill(mac)
+    mac.failures[program] = failure
+    mac.fail("--apply")
+    assert mac.on_box() == set()
+    mac.failures.clear()
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+    _assert_private(mac)
+
+
+@pytest.mark.parametrize("argv", [["--unknown"], ["--appl"], ["extra"], ["--apply=yes"]])
+def test_usage_error(mac: Mac, argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        mac.run(*argv)
+    captured = mac.capsys.readouterr()
+    assert stopped.value.code == 2
+    assert captured.out == "" and "usage" in captured.err.lower()
+    assert mac.commands == []
+
+
+def test_help(mac: Mac) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        mac.run("--help")
+    assert stopped.value.code == 0
+    assert mac.commands == []
