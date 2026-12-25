@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -489,6 +491,22 @@ def test_a_second_model_that_says_neither_gives_no_verdict(folder, start, judge)
     assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
 
 
+@pytest.mark.parametrize(
+    ("judge", "raw"),
+    [
+        (_reply("I think so: RAW-REPLY"), "RAW-REPLY"),
+        (_judge_reply("perhaps"), "perhaps"),
+        (_reply("RAW-ERROR usage limit", is_error=True), "RAW-ERROR"),
+        (subprocess.CompletedProcess(["claude"], 1, "", "RAW-STDERR"), "RAW-STDERR"),
+    ],
+    ids=["prose", "another verdict", "is_error", "a non-zero exit"],
+)
+def test_the_reason_holds_what_the_second_model_said_when_it_gave_no_verdict(folder, start, judge, raw) -> None:
+    folder.cases(_case(right_if=RULE))
+    _, out = start(FakeClaude(judge=judge), "--runs", "1")
+    assert out["cases"]["a"]["no_verdict"] == 1 and len(out["reasons"]) == 1 and raw in out["reasons"][0], out
+
+
 # --- When a case passes
 
 LOST = subprocess.CompletedProcess(["claude"], 1, "", "boom")
@@ -640,6 +658,36 @@ def test_a_run_that_doesnt_fit_yet_waits_for_cheaper_ones(folder, start) -> None
     fake = FakeClaude(_reply(YES, 0.5), _reply(YES, 0.1))
     code, out = start(fake, "--max_usd", "1.40")
     assert code == 0 and len(fake.calls) == 5 and out["cost_usd"] == pytest.approx(0.9), out
+
+
+SLOW_CALLS = {
+    "none": lambda number, call: False,
+    "case a": lambda number, call: "BRIEF-a" in call.stdin,
+    "case b": lambda number, call: "BRIEF-b" in call.stdin,
+    "every other call": lambda number, call: number % 2 == 0,
+    "the early calls": lambda number, call: number < 4,
+}
+
+
+@pytest.mark.parametrize("is_slow", SLOW_CALLS.values(), ids=SLOW_CALLS.keys())
+def test_the_runs_that_fit_are_spread_evenly_however_long_each_call_takes(folder, start, is_slow) -> None:
+    folder.cases(_case("a"), _case("b"))
+    numbers = itertools.count()
+    fake = FakeClaude(_reply(YES, 0.3), _reply(YES, 0.23), on_call=lambda call: time.sleep(0.06 if is_slow(next(numbers), call) else 0.005))
+    code, out = start(fake)  # eight runs cost 1.91, and a ninth would pass 2
+    assert {name: (case["right"], case["no_verdict"], case["outcome"]) for name, case in out["cases"].items()} == {"a": (4, 1, "pass"), "b": (4, 1, "pass")}, (
+        out
+    )
+    assert (code, out["output_state"], len(fake.calls)) == (0, "pass", 8)
+
+
+@pytest.mark.parametrize("slow", ["BRIEF-a", "BRIEF-b", "BRIEF-c"])
+@pytest.mark.parametrize(("limit", "rights"), [("0.20", [1, 1, 0]), ("0.40", [2, 1, 1]), ("0.80", [3, 3, 2])])
+def test_a_case_earlier_in_the_file_gets_the_run_that_is_left_over(folder, start, limit, rights, slow) -> None:
+    folder.cases(_case("c"), _case("a"), _case("b"))
+    fake = FakeClaude(_reply(YES, 0.1), on_call=lambda call: time.sleep(0.03 if slow in call.stdin else 0))
+    _, out = start(fake, "--max_usd", limit)
+    assert [out["cases"][name]["right"] for name in ("c", "a", "b")] == rights, out
 
 
 @pytest.mark.parametrize(("limit", "calls"), [("0.30", 3), ("0.29", 2)])
