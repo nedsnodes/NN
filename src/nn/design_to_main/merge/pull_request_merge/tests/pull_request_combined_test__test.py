@@ -398,6 +398,15 @@ def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
 
 
 @needs_timeout
+def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(origin, tmp_path):
+    marker, sync = tmp_path / "the-test-ran", "echo still downloading; exec sleep 60"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {marker}"]], sync=[["", sync]], limit_s=17)
+    assert result.output_state == "not_run" and not marker.exists()
+    said = without_command(result, sync)
+    assert "into the PR's branch" not in said and "exited" not in said
+
+
+@needs_timeout
 @pytest.mark.parametrize(
     ("other", "expected"),
     [("true", "not_run"), ("echo it broke; exit 1", "failed")],
