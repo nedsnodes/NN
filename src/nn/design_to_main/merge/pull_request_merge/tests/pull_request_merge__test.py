@@ -149,7 +149,7 @@ class FakeGh:
         self.calls = []
         self.envs = []
         self.fail_on = fail_on
-        self.error = error or GhError("HTTP 405")
+        self.error = error or GhError("(HTTP 405)")
 
     def __call__(self, args, env):
         self.envs.append(env)
@@ -357,7 +357,7 @@ def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_f
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2
     assert output["changed"] is None
-    assert "may already have happened" in output["reasons"][0]
+    assert "may have merged" in output["reasons"][0]
     assert "gh pr view 7 --repo nedsnodes/NN --json state" in output["reasons"][0]
     assert not any("DELETE" in args for args, _ in gh.calls)
 
@@ -366,7 +366,7 @@ def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(token_f
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and output["changed"] is False
-    assert "may already have happened" not in output["reasons"][0]
+    assert "may have merged" not in output["reasons"][0]
 
 
 def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(token_file, capsys):
@@ -420,6 +420,77 @@ def test_unexpected_exception_in_a_dry_run_says_nothing_changed(token_file, caps
     assert code == 2 and output["changed"] is False and output["reasons"] == ["unexpected RuntimeError: boom"]
 
 
+class MergeAnswerGh(FakeGh):
+    """Gives answer to the merge call: a GhError is raised, and text is returned as it is."""
+
+    def __init__(self, answer):
+        super().__init__(pr(), [review(BOT, "APPROVED")], [check()])
+        self.answer = answer
+
+    def __call__(self, args, env):
+        if "PUT" not in args:
+            return super().__call__(args, env)
+        self.calls.append((args, env.get("GH_TOKEN")))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GhTimeoutError("gh api timed out"),
+        GhError("gh: Server Error (HTTP 500)"),
+        GhError("gh: Bad Gateway (HTTP 502)"),
+        GhError("gh: pull request 405 couldn't be merged now (HTTP 504)"),
+        GhError("error connecting to api.github.com"),
+        "",
+        "<html>Unicorn!</html>",
+        "null",
+        "[]",
+        '"merged"',
+        "true",
+        '{"merged": false, "message": "not merged"}',
+        '{"merged": false, "sha": "cccccccccccccccccccccccccccccccccccccccc"}',
+    ],
+)
+def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(token_file, capsys, answer):
+    gh = MergeAnswerGh(answer)
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is None
+    assert output["merged_sha"] is None and output["branch_deleted"] is False
+    assert any("may have merged" in reason for reason in output["reasons"])
+    assert any("gh pr view 7 --repo nedsnodes/NN --json state" in reason for reason in output["reasons"])
+    assert not any("DELETE" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("status", [403, 404, 405, 409, 422])
+def test_a_merge_call_that_github_refused_changed_nothing(token_file, capsys, status):
+    gh = MergeAnswerGh(GhError(f"gh: Base branch was modified, 502 (HTTP {status})"))
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is False and output["reasons"]
+    assert not any("DELETE" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("answer", ["{}", '{"merged": true, "message": "Pull Request successfully merged"}', '{"sha": null}'])
+def test_an_accepted_merge_whose_answer_has_no_sha_is_merged_with_a_warning(token_file, capsys, answer):
+    gh = MergeAnswerGh(answer)
+    code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 0 and output["output_state"] == "merged" and output["changed"] is True and output["reasons"] == []
+    assert output["merged_sha"] is None and output["branch_deleted"] is True
+    assert len(output["warnings"]) == 1 and len(err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(("state", "expected"), [("passed", "merged"), ("failed", "blocked"), ("not_run", "blocked")])
+def test_a_warning_of_the_combined_test_is_passed_on(combined_tests, state, expected, dry_run):
+    reasons = [] if state == "passed" else ["why it did not pass"]
+    combined_tests["results"] = [CombinedTestResult(state, MAIN, TREE, reasons, ["the list lacks: uv run mypy"])]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(), [review(BOT, "APPROVED")], [check()]), dry_run=dry_run)
+    assert result.output_state == expected
+    assert any("the list lacks: uv run mypy" in warning for warning in result.warnings)
+
+
 def test_run_gh_turns_a_timeout_into_gh_timeout_error(monkeypatch):
     def timing_out_run(command, **options):
         raise subprocess.TimeoutExpired(command, 60)
@@ -441,7 +512,7 @@ def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypa
     monkeypatch.setattr(node.subprocess, "run", fake_run)
     result = merge_pull_request(REPO, 7, "merge-token")
     assert result.output_state == "error" and result.changed is None
-    assert "may already have happened" in result.reasons[0]
+    assert "may have merged" in result.reasons[0]
     assert "gh pr view 7 --repo nedsnodes/NN --json state" in result.reasons[0]
 
 
