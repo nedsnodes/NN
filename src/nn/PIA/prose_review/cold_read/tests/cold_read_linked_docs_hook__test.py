@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -211,10 +212,17 @@ def test_only_the_docs_that_are_due_are_named_by_title_and_id(home):
     assert not [part for part in ("DOC3", "Third page", "DOC4", "some__list") if part in text]
 
 
-def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home):
-    never = home.stop(link("DOC1"))
-    home.docs["DOC1"] = due("changed", revision="R2")
-    assert never != home.stop(link("DOC1"))
+@pytest.mark.parametrize(("state", "why", "not_why"), [("never", "never|no cold read", "changed"), ("changed", "changed", "never|no cold read")])
+def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state, why, not_why):
+    home.docs["DOC1"] = due(state)
+    beside_the_id = re.search(r"DOC1([^)\n]*)", home.stop(link("DOC1")))[1]
+    assert re.search(why, beside_the_id) and not re.search(not_why, beside_the_id)
+
+
+def test_the_text_asks_for_one_of_three_answers(home):
+    text = home.stop(link("DOC1"))
+    assert "/cold-read" in text or "cold-read skill" in text
+    assert "isn't ready" in text and "no need to read" in text and "suggestion" in text
 
 
 @pytest.mark.parametrize(("title", "stops"), [("prose_review_risky_cases__list", False), ("a__list of things", True), ("shopping list", True), (None, True)])
@@ -255,6 +263,19 @@ def test_a_doc_without_a_revision_id_counts_as_a_new_version(home, answer):
     home.docs["DOC1"] = answer
     assert home.stop(link("DOC1")) and home.stop(link("DOC1"))
     assert home.blocks()[0]["revisions"] == {"DOC1": None}
+
+
+def test_a_block_logged_without_revisions_does_not_count_as_a_stop(home):
+    """The hook once logged no revisions."""
+    home.stop(link("DOC1"))
+    log = home.logs / "blocks.jsonl"
+    (block,) = home.blocks()
+    del block["revisions"]
+    log.write_text(json.dumps(block) + "\n", encoding="utf-8")
+    assert home.stop("It isn't ready.", active=True) is None
+    assert home.blocks()[1]["event"] == "ending"
+    assert home.stop(link("DOC1"))
+    assert home.stop(link("DOC1")) is None and home.errors() == ""
 
 
 # Failing open
