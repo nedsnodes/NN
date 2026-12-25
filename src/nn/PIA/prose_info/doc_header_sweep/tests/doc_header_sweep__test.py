@@ -97,8 +97,7 @@ class Drive:
                 self.modified[title] += timedelta(hours=1)
             if self.write_lands_but_fails:
                 raise DocsExportError("nn-gdocs ran past 120 seconds")
-        stamp = None if command == "dry run" else {"action": "skipped_header_only"}
-        answer = {"write_mode": self.write_mode.get(title, "EDIT"), "changes": lines, "last_edit": stamp}
+        answer = {"write_mode": self.write_mode.get(title, "EDIT"), "changes": lines, "last_edit": {"action": "skipped_header_only"}}
         return {**answer, **self.dry_run_answers.get(title, {})} if command == "dry run" else answer
 
     def _fail_if_told(self, command: str, title: str) -> None:
@@ -611,13 +610,13 @@ def test_the_time_moves_forward_by_two_minutes_or_more(sweep: Sweep, minutes_lat
 
 
 @pytest.mark.parametrize("review", ["#last_fast_review", "#last_full_review", "#last_user_approval"])
-def test_an_edit_then_reviewed_is_not_dated_after_the_review(sweep: Sweep, review: str) -> None:
+def test_an_edit_then_reviewed_has_the_time_of_the_review(sweep: Sweep, review: str) -> None:
     sweep.run(*LAST_EDIT)
     reviewed = START + timedelta(hours=5)
     sweep.drive.edit("a__HLD", page(text="New.", more=f" · {review}: {tag(reviewed)}"))
     sweep.run(*LAST_EDIT)
     (last_edit,) = [part for part in sweep.drive.texts["a__HLD"].split("\n")[0].split(" · ") if part.startswith("#last_edit: ")]
-    assert last_edit <= f"#last_edit: {tag(reviewed)}"
+    assert last_edit == f"#last_edit: {tag(reviewed)}"
 
 
 @pytest.mark.parametrize("review", [tag(START - timedelta(hours=5)), tag(START + timedelta(days=2)), "2026-12-21", "pending", "2026-13-45T15:00Z"])
@@ -813,7 +812,7 @@ def test_a_write_that_may_have_landed_counts_toward_the_20(sweep: Sweep) -> None
     names = [f"doc_{number}__HLD" for number in range(21)]
     for name in names:
         sweep.drive.add(name, page("tools-manager"))
-    sweep.drive.failures["write", names[0]] = ["nn-gdocs ran past 120 seconds"]
+    sweep.drive.failures["write", names[0]] = ["nn-gdocs exited 1 for x: unverified"]
     code, output = sweep.run(*BOTH)
     assert (code, len(output["written"]), len(output["left_over"]), len(sweep.drive.called("write"))) == (2, 19, 1, 20)
 
@@ -889,6 +888,7 @@ def test_a_dry_run_changes_nothing_and_the_real_run_does_what_it_said(sweep: Swe
     sweep.drive.edit("a__HLD", page("tools-manager", text="New."))
     before, state = dict(sweep.drive.texts), sweep.state.read_bytes()
     code, planned = sweep.run(*BOTH, "--dry_run", "--post_problems")
+    assert planned["changed"] is True and len(planned["written"][0]["changes"]) == 2
     assert (code, planned["output_state"], planned["dry_run"], titles(planned["written"])) == (0, "done", True, ["a__HLD"])
     assert (sweep.drive.texts, sweep.state.read_bytes(), sweep.drive.called("write"), sweep.messages) == (before, state, [], [])
     code, done = sweep.run(*BOTH)
@@ -922,7 +922,8 @@ def test_a_damaged_state_file_is_kept_and_nothing_is_written(sweep: Sweep, damag
 
 
 def test_reasons_are_sent_to_the_manager_but_a_refusal_is_not_a_reason(sweep: Sweep) -> None:
-    sweep.run(*LAST_EDIT)
+    assert sweep.run(*LAST_EDIT, "--post_problems")[0] == 0
+    assert sweep.messages == []
     sweep.drive.edit("a__HLD", page(text="New."))
     sweep.drive.write_mode["a__HLD"] = "SUGGEST"
     assert sweep.run(*LAST_EDIT, "--post_problems")[0] == 1
@@ -972,12 +973,14 @@ def test_apply_names_a_doc_it_could_not_read_and_says_it_is_tried_again(sweep: S
     assert "The next run tries again" in reason_with(sweep.run(*LAST_EDIT)[1], "Not read: a__HLD")
 
 
-def test_a_write_that_may_have_landed_is_named_as_not_confirmed(sweep: Sweep) -> None:
+@pytest.mark.parametrize("error", ["nn-gdocs ran past 120 seconds", "nn-gdocs exited 1 for x: unverified"])
+def test_a_write_that_may_have_landed_is_named_as_not_confirmed(sweep: Sweep, error: str) -> None:
     sweep.run(*LAST_EDIT)
     sweep.drive.edit("a__HLD", page(text="New."))
     sweep.drive.edit("tools__AA", page(parent="NN__AA", text="New."))
-    sweep.drive.failures["write", "a__HLD"] = ["nn-gdocs ran past 120 seconds"]
-    output = sweep.run(*LAST_EDIT)[1]
+    sweep.drive.failures["write", "a__HLD"] = [error]
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, output["refused"]) == (2, [])
     reason_with(output, "Not confirmed as written: a__HLD")
     assert not any("Not confirmed as written: tools__AA" in reason for reason in output["reasons"])
 
