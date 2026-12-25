@@ -744,6 +744,58 @@ def test_a_pr_that_github_does_not_say_conflicts_goes_on_to_the_combined_test(co
     assert len(combined_tests["calls"]) == 1
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("base", ["main", "release"])
+def test_without_checks_a_pr_that_may_conflict_is_told_so(combined_tests, base, dry_run):
+    """GitHub starts no checks for a PR that conflicts, and may not know yet that it does."""
+    the_pr = pr() | {"mergeable": None}
+    the_pr["base"]["ref"] = base
+    gh = FakeGh(the_pr, [review(BOT, "APPROVED", body=marker(base=base))], [])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "blocked" and result.changed is False
+    assert any("check" in reason for reason in result.reasons)
+    assert any("conflict" in reason and base in reason for reason in result.reasons)
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_pr_that_needs_no_checks_and_may_conflict_goes_on_to_the_combined_test(combined_tests):
+    gh = FakeGh(pr() | {"mergeable": None}, [review(BOT, "APPROVED")], [])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh, checks_required=False).output_state == "merged"
+    assert len(combined_tests["calls"]) == 1
+
+
+@pytest.mark.parametrize("checks", [[check()], []])
+@pytest.mark.parametrize(("first", "second", "conflicts"), [(None, False, True), (True, False, True), (False, True, False)])
+def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_tests, first, second, conflicts, checks):
+    """GitHub often works out whether a PR conflicts only after the first question."""
+
+    class TwoReadingsGh(FakeGh):
+        def __call__(self, args, env):
+            answer = super().__call__(args, env)
+            if f"repos/{REPO}/pulls/7" in args:
+                self.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": second}
+            return answer
+
+    gh = TwoReadingsGh(pr() | {"mergeable": first}, [review(BOT, "APPROVED")], checks)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, checks_required=False)
+    assert result.output_state == ("blocked" if conflicts else "merged")
+    assert any("main" in reason and "into the branch" in reason for reason in result.reasons) is conflicts
+    assert len(combined_tests["calls"]) == (0 if conflicts else 1)
+
+
+def test_a_failed_run_that_was_repeated_and_passed_does_not_block():
+    """GitHub leaves out the earlier run, unless it is asked for all runs with filter=all."""
+
+    class RepeatedRunGh(PagingGh):
+        def __call__(self, args, env):
+            self.checks = [check(), check(conclusion="failure")] if "filter=all" in " ".join(args) else [check()]
+            self.total_count = len(self.checks)
+            return super().__call__(args, env)
+
+    gh = RepeatedRunGh(pr(), [review(BOT, "APPROVED")], [])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+
+
 def test_a_conflict_that_appears_while_the_tests_run_blocks_the_merge(monkeypatch):
     gh = FakeGh(pr() | {"mergeable": True}, [review(BOT, "APPROVED")], [check()])
 
