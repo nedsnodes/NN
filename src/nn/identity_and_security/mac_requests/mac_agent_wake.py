@@ -16,8 +16,8 @@ refuse is refused here, with the same reason, before any connection is made.
 It prints one JSON object whose output_state is woken (exit 0: the Mac printed
 its wake acknowledgement for that agent), refused (exit 1: ned-box or the Mac
 refused the request), not_woken (exit 2: the Mac couldn't be reached, didn't
-answer in time, couldn't write the file, or exited 0 without the
-acknowledgement) or error (exit 2),
+answer in time, couldn't write the file, exited 0 without the
+acknowledgement, or failed without the forced command's own refusal) or error (exit 2),
 with the reasons in a reasons list.
 
 The Mac's ssh destination (LOGIN@HOST) is the key "mac_ssh_destination" in
@@ -102,7 +102,7 @@ def read_mac_ssh_destination(config_path: Path) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise MacSshDestinationMissing(f"can't read {config_path} ({error})") from error
     destination = config.get(MAC_SSH_DESTINATION_KEY) if isinstance(config, dict) else None
-    if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+", destination):
+    if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-]\S*@[^\s@]+", destination):
         raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
     return destination
 

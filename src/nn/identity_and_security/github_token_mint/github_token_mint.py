@@ -66,7 +66,7 @@ class GitHubTokenMintError(Exception):
 
 
 class GitHubUnavailableError(GitHubTokenMintError):
-    """GitHub couldn't be reached, timed out, rate-limited (429) or failed (5xx): nothing is known to be wrong with the App."""
+    """GitHub couldn't be reached, timed out, broke off its answer, rate-limited (429) or failed (5xx): nothing is known to be wrong with the App."""
 
 
 @dataclass(frozen=True)
@@ -166,9 +166,9 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
     return f"{header}.{payload}.{encode_base64url(completed.stdout)}"
 
 
-def remove_jwt(text: str, jwt: str) -> str:
-    """Remove the JWT, or its signature alone, from text that came from outside."""
-    return text.replace(jwt, "[JWT removed]").replace(jwt.rpartition(".")[2], "[JWT signature removed]")
+def withhold_text_with_jwt(text: str, jwt: str) -> str:
+    """Return text that came from outside, unless it holds the JWT's signature, even split over lines."""
+    return "text withheld, because it repeats the JWT" if jwt.rpartition(".")[2] in "".join(text.split()) else text
 
 
 def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
@@ -176,7 +176,7 @@ def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
         message = json.loads(error.read()).get("message")
     except (ValueError, AttributeError, OSError, http.client.HTTPException):
         message = None
-    return remove_jwt(message, jwt) if isinstance(message, str) and message else "no message"
+    return withhold_text_with_jwt(message, jwt) if isinstance(message, str) and message else "no message"
 
 
 def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body: dict[str, Any] | None, slug: str) -> dict[str, Any]:
@@ -219,8 +219,8 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
     except (OSError, http.client.HTTPException) as error:  # OSError covers URLError and TimeoutError
-        reason = remove_jwt(str(getattr(error, "reason", None) or type(error).__name__), jwt)
-        raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
+        reason = withhold_text_with_jwt(str(getattr(error, "reason", None) or type(error).__name__), jwt)
+        raise GitHubUnavailableError(f"didn't get a complete answer from GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
         parsed = json.loads(response_body)
     except ValueError:
