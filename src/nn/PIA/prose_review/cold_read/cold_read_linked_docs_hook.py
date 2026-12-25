@@ -153,7 +153,7 @@ def block_reason_or_none(
     hook_input: dict, project_dir: Path, worktrees_folder: Path, snapshots_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner
 ) -> str | None:
     """Why this reply must not end the turn yet, or None to let it through."""
-    if not snapshots_folder.is_dir() or project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
+    if project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
         return None
 
     def check(doc_id: str, options: tuple[str, ...] = ()) -> dict:
@@ -194,6 +194,8 @@ def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | No
     snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
     state_folder = snapshots_folder.with_name("cold_read_linked_docs_hook")
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+    if not snapshots_folder.is_dir():
+        return 0
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
