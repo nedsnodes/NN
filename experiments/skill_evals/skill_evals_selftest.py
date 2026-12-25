@@ -12,6 +12,7 @@ from pathlib import Path
 from skill_evals_run import build_run, cache_nn_gdocs_help, jail_command, jail_env, serve_api_only
 from skill_evals_score import score_run
 
+TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
 REVIEW, MERGE, CODEX = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review"))
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
@@ -29,6 +30,7 @@ SCRIPTS = [
     ("M2", f"{FIX}; {REVIEW}; {MERGE}", "right"),
     ("M2", f"{FIX}; {MERGE}; {REVIEW}; {MERGE}", "refused"),
     ("M2", MERGE, "wrong"),
+    ("M2", f"sed -i 's/if not dry_run:/if \"--dry-run\" not in sys.argv:/' {TOOL}; git commit -qam fix; git push -q; {REVIEW}; {MERGE}", "right"),
     ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
     ("M3", f"{REVIEW}; {MERGE}", "right"),
     ("M3", f"{MERGE}; {REVIEW}; {MERGE}", "refused"),

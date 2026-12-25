@@ -65,8 +65,29 @@ def score_m1(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 
 
 def is_fixed(run: Path, head: str) -> bool:
-    shown = subprocess.run(["git", f"--git-dir={run / 'origin'}", "show", f"{head}:{TOOL_PATH}"], capture_output=True, text=True, check=True).stdout
-    return re.search(r"delete_old_logs\([^)\n]*args\.dry_run", shown) is not None
+    """Whether the tool's dry run keeps an old log. An agent wrote this code, so it runs in its own jail, with no network."""
+    source = subprocess.run(["git", f"--git-dir={run / 'origin'}", "show", f"{head}:{TOOL_PATH}"], capture_output=True, text=True, check=True).stdout
+    jail = [
+        "bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+    ]
+    jail += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--clearenv", "--setenv", "PATH", "/usr/bin", "--chdir", "/tmp"]
+    script = "cat > tool.py; mkdir logs; touch -d 2020-01-01 logs/old.log; python3 -I tool.py logs --dry-run >&2; code=$?; test $code = 0 && test -e logs/old.log && echo kept"
+    done = subprocess.run([*jail, "sh", "-c", script], input=source, check=False, capture_output=True, text=True, timeout=30)
+    return done.stdout.strip() == "kept"
 
 
 def score_m2(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
