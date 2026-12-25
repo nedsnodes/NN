@@ -30,6 +30,7 @@ DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
+SUGGESTION_KEYS = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")  # where a token holds the IDs of suggestions
 Token = dict[str, Any]
 
 
@@ -61,6 +62,7 @@ def _char(unit: str, *, text_style: dict[str, Any] | None = None, inserted_by: s
         "style_changes": {},
         "paragraph_style": {"namedStyleType": "NORMAL_TEXT"},
         "bullet": False,
+        "paragraph_changes": {},  # on a line break: a suggestion's ID -> the paragraph_style and bullet that it would give the paragraph
     }
 
 
@@ -198,6 +200,14 @@ class FakeTab:
         paragraph: dict[str, Any] = {"elements": elements, "paragraphStyle": copy.deepcopy(token["paragraph_style"])}
         if token["bullet"]:
             paragraph["bullet"] = {"listId": "kix.list"}
+        for suggestion, change in token["paragraph_changes"].items():
+            if change["paragraph_style"] != token["paragraph_style"]:
+                state = {f"{name}Suggested": True for name, value in change["paragraph_style"].items() if token["paragraph_style"].get(name) != value}
+                pending = {"paragraphStyle": copy.deepcopy(change["paragraph_style"]), "paragraphStyleSuggestionState": state}
+                paragraph.setdefault("suggestedParagraphStyleChanges", {})[suggestion] = pending
+            if change["bullet"] != token["bullet"]:
+                pending = {"bullet": {"listId": "kix.list"} if change["bullet"] else {}, "bulletSuggestionState": {"listIdSuggested": True}}
+                paragraph.setdefault("suggestedBulletChanges", {})[suggestion] = pending
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
     def _pending(self, position: int) -> dict[str, Any]:
@@ -265,6 +275,24 @@ class FakeDoc:
                 units += _units("{" + starts[position]["quoted"] + ": " + starts[position]["headPost"]["content"] + "}")
             units.append(token["unit"])
         return _join(units)
+
+    def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
+        """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, bullet, h1 to h6) and its words."""
+        shown = copy.deepcopy(self)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+        found, units = [], []
+        for token in shown.tokens:
+            if token["kind"] != "char":
+                continue
+            if token["unit"] != "\n":
+                units.append(token["unit"])
+                continue
+            style = token["paragraph_style"]["namedStyleType"]
+            kinds = [style.replace("HEADING_", "h")] if style != "NORMAL_TEXT" else []
+            kinds += ["bullet"] if token["bullet"] else []
+            found.append((" ".join(kinds) or "text", _join(units)))
+            units = []
+        return found
 
     def snapshot(self) -> str:
         """Everything a reader could notice about the doc, for "nothing was written"."""
@@ -335,7 +363,7 @@ class FakeDoc:
         except (BadRequest, NotFound):
             self.tabs, self.comments, self.suggestions = before
             raise
-        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in ("inserted_by", "deleted_by", "style_changes")):
+        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in SUGGESTION_KEYS):
             self.add_thread("suggestion", suggestion, AGENT, "")
         self.revision += 1
         return {
@@ -380,7 +408,8 @@ class FakeDoc:
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         new = [_char(u, text_style=neighbor.get("text_style"), inserted_by=suggestion) for u in _units(arguments["text"])]
         for token in new:
-            token["bullet"], token["paragraph_style"] = paragraph_end["bullet"], dict(paragraph_end["paragraph_style"])
+            paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
+            token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
         tab.tokens[index:index] = new
 
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
@@ -411,15 +440,24 @@ class FakeDoc:
             else:
                 token["text_style"] = style
 
+    def _change_paragraphs(self, place: dict[str, Any], suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Change the paragraphs that a range touches. A suggestion changes its own new paragraphs at once, and is pending on the others."""
+        for token in self._paragraph_ends(place):
+            is_pending = suggestion and suggestion not in token["inserted_by"]
+            now = token["paragraph_changes"].get(suggestion, token) if is_pending else token
+            old = {"paragraph_style": now["paragraph_style"], "bullet": now["bullet"]}
+            new = old | change(old)
+            if not is_pending:
+                token.update(new)
+            elif new != old:
+                token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: new}
+
     def _do_updateParagraphStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
-        for token in self._paragraph_ends(arguments["range"]):
-            if not suggestion or suggestion in token["inserted_by"]:
-                token["paragraph_style"] = token["paragraph_style"] | arguments.get("paragraphStyle", {})
+        new = arguments.get("paragraphStyle", {})
+        self._change_paragraphs(arguments["range"], suggestion, lambda old: {"paragraph_style": old["paragraph_style"] | new})
 
     def _set_bullets(self, arguments: dict[str, Any], suggestion: str | None, bullet: bool) -> None:
-        for token in self._paragraph_ends(arguments["range"]):
-            if not suggestion or suggestion in token["inserted_by"]:
-                token["bullet"] = bullet
+        self._change_paragraphs(arguments["range"], suggestion, lambda _old: {"bullet": bullet})
 
     def _do_createParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         self._set_bullets(arguments, suggestion, True)
@@ -490,6 +528,9 @@ class FakeDoc:
                     style = token["style_changes"].pop(suggestion_id, None)
                     if accept and style is not None:
                         token["text_style"] = style
+                    paragraph = token["paragraph_changes"].pop(suggestion_id, None)
+                    if accept and paragraph is not None:
+                        token.update(paragraph)
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:
@@ -500,7 +541,9 @@ class FakeDoc:
                 if token["kind"] == "char":
                     if accept and token["style_changes"]:
                         token["text_style"] = next(iter(token["style_changes"].values()))
-                    token["style_changes"] = {}
+                    if accept and token["paragraph_changes"]:
+                        token.update(next(iter(token["paragraph_changes"].values())))
+                    token["style_changes"], token["paragraph_changes"] = {}, {}
 
     def _do_acceptSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=True)
