@@ -513,6 +513,12 @@ def test_no_list_of_docs_or_no_live_leader_is_an_error(sweep: Sweep, arguments: 
     assert not sweep.drive.called("write")
 
 
+def test_help_exits_0_and_prints_no_json(sweep: Sweep) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_doc_header_sweep_cli(["--help"])
+    assert stopped.value.code == 0 and not sweep.capsys.readouterr().out.startswith("{")
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -575,6 +581,23 @@ def test_only_accepted_text_below_the_header_counts_as_an_edit(sweep: Sweep, cha
     code, output = sweep.run(*LAST_EDIT)
     assert (code, output["changed"], output["written"]) == (0, False, [])
     assert sweep.drive.texts == before
+
+
+def test_without_a_line_only_text_below_the_header_lines_counts_as_an_edit(sweep: Sweep) -> None:
+    doc = page(text="Text.\n\nOwner: quoted").replace("\n\n---", "")
+    sweep.drive.add("a__HLD", doc)
+    sweep.run(*LAST_EDIT)
+    for header_edit in ("#placeholder", "#live · #last_user_approval: 2026-12-20"):
+        edited = doc.replace("#raw", header_edit)
+        sweep.drive.edit("a__HLD", edited)
+        assert sweep.run(*LAST_EDIT)[1]["changed"] is False
+        assert sweep.drive.texts["a__HLD"] == edited
+    for days, (old, new) in enumerate([("Text.", "New."), ("Owner: quoted", "Owner: changed")], start=2):
+        edited = sweep.drive.texts["a__HLD"].replace(old, new)
+        before = edited.partition("#last_edit: ")[2][:17]
+        time = sweep.drive.edit("a__HLD", edited, timedelta(days=days))
+        assert sweep.run(*LAST_EDIT)[1]["changed"] is True
+        assert sweep.drive.texts["a__HLD"] == edited.replace(before, tag(time))
 
 
 @pytest.mark.parametrize("minutes_later, moves", [(-60, False), (0, False), (1, False), (2, True), (3, True)])
@@ -998,8 +1021,31 @@ def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> 
 FAKE_NN_GDOCS = """#!{python}
 import json, sys
 assert sys.argv[1:3] == ["-a", "codex"]
+if sys.argv[3] == "change-list-apply":
+    sys.exit(print('{{"output_state": "refused", "reasons": ["change 0: overlaps_pending_suggestion"]}}') or 1)
 print(json.dumps({outputs!r}[sys.argv[3] if sys.argv[3] == "list-folder" else sys.argv[4]]))
 """
+
+
+def write_fake_program(program: Path, drive: Drive) -> None:
+    """An nn-gdocs that shows the drive as it is now, and refuses every change."""
+    outputs = {"list-folder": drive(["list-folder", "F"])}
+    for title in drive.texts:
+        outputs[f"id-{title}"] = {**drive(["read", f"id-{title}"]), **drive(["export", f"id-{title}", "--pending-suggestions", "apply"])}
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, outputs=outputs))
+    program.chmod(0o755)
+
+
+def test_a_refused_write_has_the_reason_that_nn_gdocs_gave(sweep: Sweep, tmp_path: Path) -> None:
+    sweep.paths["export_config"].write_text(sweep.paths["export_config"].read_text().replace('"claude"', '"codex"'))
+    sweep.drive.add("a__HLD", page("tools-manager"))
+    write_fake_program(tmp_path / "nn-gdocs", sweep.drive)
+    options = [part for name, path in sweep.paths.items() for part in (f"--{name}", str(path))]
+    code = run_doc_header_sweep_cli(["--apply", "--field", "owner", "--nn-gdocs-bin", str(tmp_path / "nn-gdocs"), *options])
+    output = json.loads(sweep.capsys.readouterr().out)
+    assert (code, titles(output["refused"])) == (1, ["a__HLD"])
+    assert "overlaps_pending_suggestion" in output["refused"][0]["why"]
 
 
 def test_the_command_as_a_real_process_uses_the_promised_default_paths(sweep: Sweep, tmp_path: Path) -> None:
@@ -1007,13 +1053,7 @@ def test_the_command_as_a_real_process_uses_the_promised_default_paths(sweep: Sw
     for name, place in (("agents_config", ".config/nn-agents/nn-agents.json"), ("export_config", ".config/nedsnodes/docs-export.json")):
         (home / place).parent.mkdir(parents=True)
         (home / place).write_text(sweep.paths[name].read_text().replace('"claude"', '"codex"'))
-    outputs = {"list-folder": sweep.drive(["list-folder", "F"])}
-    for title in sweep.drive.texts:
-        outputs[f"id-{title}"] = {**sweep.drive(["read", f"id-{title}"]), **sweep.drive(["export", f"id-{title}", "--pending-suggestions", "apply"])}
-    program = home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
-    program.parent.mkdir(parents=True)
-    program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, outputs=outputs))
-    program.chmod(0o755)
+    write_fake_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", sweep.drive)
     environment = {name: value for name, value in os.environ.items() if name != "NN_GDOCS_BIN"}
     repo = Path(__file__).resolve().parents[6]
     command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", *LAST_EDIT]
