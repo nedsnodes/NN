@@ -584,6 +584,18 @@ def test_dry_run_calls_no_model_and_writes_nothing(folder, start, options) -> No
     assert not fake.calls and not folder.paths.results_folder.exists() and not folder.paths.spend_folder.exists() and folder.contents() == before
 
 
+@pytest.mark.parametrize(
+    ("options", "judged"),
+    [([], True), (["--case", "words"], True), (["--case", "fields"], False), (["--rule_out"], False)],
+    ids=["all cases", "a rule in words", "answer fields", "only the cases with a rule_out"],
+)
+def test_a_dry_run_names_every_model_that_a_real_run_would_call(folder, start, options, judged) -> None:
+    folder.cases(_case("words", right_if=RULE), _case("fields", rule_out=_rule_out()))
+    code, out = start(FakeClaude(), "--dry-run", *options)
+    planned = "\n".join(out["planned_actions"])
+    assert code == 0 and MODEL in planned and (JUDGE_MODEL in planned) is judged, out
+
+
 @pytest.mark.parametrize(("answer", "expected"), [(YES, (0, "pass")), (NO, (1, "fail"))])
 def test_a_line_that_cant_be_written_is_only_a_warning(folder, start, answer, expected) -> None:
     folder.cases(_case())
