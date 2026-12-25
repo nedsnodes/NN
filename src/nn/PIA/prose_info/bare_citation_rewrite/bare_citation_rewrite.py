@@ -29,7 +29,8 @@ own output changes nothing.
 Output is JSON on stdout. output_state is "pass" when the text had no bare
 citations, "fixed" when every bare citation was rewritten (callers such as
 hooks replace the text), and "needs_human" when something was reported. The
-exit code is 0 for pass and fixed, and 1 for needs_human. Not handled yet:
+exit code is 0 for pass and fixed, and 1 for needs_human. Input that isn't UTF-8
+text gives output_state "error" with reasons, and exit code 2. Not handled yet:
 Drive lookups, the judgment prompt, and the CLI hooks that would run this
 before an agent publishes text.
 """
@@ -37,6 +38,7 @@ before an agent publishes text.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import subprocess
@@ -79,7 +81,7 @@ class BareCitationRewriteResult:
 
 
 class GitHubLookupError(Exception):
-    """A GitHub lookup failed: not found, not authenticated, or gh missing."""
+    """A GitHub lookup failed: not found, not authenticated, gh missing, or an answer that isn't usable."""
 
 
 # lookup(repo, ref, ref_kind) where ref_kind is "number" (a PR or issue) or "commit".
@@ -125,26 +127,45 @@ BARE_LINK_TEXT = re.compile(r"\s*(?:(?:PR|GHI|issue|pull request|commit)\s*)?#?[
 
 def fetch_github_item(repo: str, ref: str, ref_kind: str) -> GitHubItem:
     """Look up a PR or issue (ref_kind "number") or a commit (ref_kind "commit") through gh."""
+    path = f"repos/{repo}/{'issues' if ref_kind == 'number' else 'commits'}/{ref}"
+    data = _run_gh_api(path)
     if ref_kind == "number":
-        data = _run_gh_api(f"repos/{repo}/issues/{ref}")
         kind = "pr" if data.get("pull_request") else "issue"
-        return GitHubItem(kind=kind, title=data["title"], url=data["html_url"])
-    data = _run_gh_api(f"repos/{repo}/commits/{ref}")
-    subject = (data["commit"]["message"].splitlines() or [""])[0]
-    return GitHubItem(kind="commit", title=subject, url=data["html_url"], short_sha=data["sha"][:7])
+        return GitHubItem(kind=kind, title=_text_field(data, "title", path), url=_text_field(data, "html_url", path))
+    commit = data.get("commit")
+    message = _text_field(commit if isinstance(commit, dict) else {}, "message", path)
+    subject = (message.splitlines() or [""])[0]
+    return GitHubItem(kind="commit", title=subject, url=_text_field(data, "html_url", path), short_sha=_text_field(data, "sha", path)[:7])
+
+
+def _text_field(data: dict, name: str, path: str) -> str:
+    value = data.get(name)
+    if not isinstance(value, str):
+        raise GitHubLookupError(f"gh api {path} gave no usable {name}")
+    return value
 
 
 def _run_gh_api(path: str) -> dict:
     try:
-        done = subprocess.run(["gh", "api", path], check=False, capture_output=True, text=True, timeout=30)
+        done = subprocess.run(["gh", "api", path], check=False, capture_output=True, encoding="utf-8", timeout=30)
     except FileNotFoundError as exc:
         raise GitHubLookupError("gh CLI not found") from exc
     except subprocess.TimeoutExpired as exc:
         raise GitHubLookupError(f"gh api {path} timed out") from exc
+    except OSError as exc:
+        raise GitHubLookupError(f"gh could not be run: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise GitHubLookupError(f"gh api {path} gave output that isn't UTF-8") from exc
     if done.returncode != 0:
         reason = (done.stderr or done.stdout).strip().splitlines()
         raise GitHubLookupError(f"gh api {path} failed: {reason[-1] if reason else 'no output'}")
-    return json.loads(done.stdout)
+    try:
+        data = json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        raise GitHubLookupError(f"gh api {path} gave output that isn't JSON") from exc
+    if not isinstance(data, dict):
+        raise GitHubLookupError(f"gh api {path} gave JSON that isn't an object")
+    return data
 
 
 def format_nn_citation(item: GitHubItem, url: str | None = None) -> str:
@@ -315,7 +336,16 @@ def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
         "(a PR body or commit message in that repo): in text spanning repos, 'PR 9' could be another repo's PR 9.",
     )
     args = parser.parse_args(argv)
-    result = rewrite_bare_citations(sys.stdin.read(), args.default_repo, lookup=fetch_github_item)
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8", errors="strict")  # in the C locale Python would let bad bytes through
+    try:
+        text = sys.stdin.read()
+    except UnicodeDecodeError as exc:
+        reason = f"The text on stdin isn't UTF-8: {exc}"
+        print(f"bare_citation_rewrite: {reason}", file=sys.stderr)
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
+        return 2
+    result = rewrite_bare_citations(text, args.default_repo, lookup=fetch_github_item)
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 1 if result.output_state == "needs_human" else 0
