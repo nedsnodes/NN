@@ -1,975 +1,671 @@
+"""Tests of comment_thread_sweep against section 4 of prose_info__contract.
+
+run_gdocs is a fake. The tests of the command use fake nn-gdocs and python programs, and one runs it as a real process.
+"""
+
 from __future__ import annotations
 
+import copy
 import json
+import re
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 
-from nn.PIA.prose_info.comment_thread_sweep import comment_thread_sweep as mod
 from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import (
-    SweepConfig,
     SweepError,
-    SweepNotFoundError,
-    evaluate_thread,
-    format_wall_timestamp,
     load_sweep_config,
-    make_gdocs_runner,
-    resolve_nn_gdocs_bin,
-    resolve_now,
+    run_comment_thread_sweep_cli,
     sweep_comment_threads,
 )
 
-HUMAN_ID = "users/100000000000000000001"
-CLAUDE_ID = "users/200000000000000000002"
-AGY_ID = "users/300000000000000000003"
-UNKNOWN_ID = "users/999999999999999999999"
-MANIFESTO_ID = "DOC_MANIFESTO_ID"
-
-PST_NOW = datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
-PDT_NOW = datetime(2026, 7, 8, 12, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
-
-# Sanitized fixture matching the exact Google Docs API v1 / Drive payload returned by `nn-gdocs read`
-# (real field names verified against live `nn-gdocs read`: commentId, anchorId, headPost.author.user,
-# headPost.createTime/updateTime, commentAction, suggestionId, suggestionAction, status, plainTextQuote).
-REAL_READ_FIXTURE: dict[str, Any] = {
-    "document_id": "DOC_FIXTURE_1",
-    "title": "Sample Doc",
-    "comments": [
-        {
-            "commentId": "doco.fixture_eligible",
-            "anchorId": "kix.abc123",
-            "headPost": {
-                "postId": "doco.fixture_eligible",
-                "content": "Rename Purpose to Summary.",
-                "contentHtml": "Rename Purpose to Summary.",
-                "author": {"displayName": "Human Reviewer", "user": HUMAN_ID},
-                "createTime": "2026-12-05T18:00:00.000Z",
-                # Google Docs updates headPost.updateTime to match the latest reply's createTime!
-                "updateTime": "2026-12-05T19:00:00.000Z",
-                "commentAction": "NO_COMMENT_ACTION_CHANGE",
-            },
-            "replies": [
-                {
-                    "postId": "doco.fixture_reply_1",
-                    "content": "Done: accepted suggest.r68ob6ioj93d.",
-                    "contentHtml": "Done: accepted suggest.r68ob6ioj93d.",
-                    "author": {"displayName": "Agent One", "user": CLAUDE_ID},
-                    "createTime": "2026-12-05T19:00:00.000Z",
-                    "updateTime": "2026-12-05T19:00:00.000Z",
-                    "commentAction": "NO_COMMENT_ACTION_CHANGE",
-                }
-            ],
-            "status": "OPEN",
-            "plainTextQuote": "Purpose",
-        }
-    ],
-    "suggestions": [],
-    "suggestion_threads": [
-        {
-            "suggestionId": "suggest.r68ob6ioj93d",
-            "headPost": {
-                "postId": "doco.shead1",
-                "author": {"displayName": "Agent One", "user": CLAUDE_ID},
-                "createTime": "2026-12-05T18:30:00.000Z",
-                "updateTime": "2026-12-06T00:00:00.000Z",
-                "suggestionAction": "NO_SUGGESTION_ACTION_CHANGE",
-            },
-            "replies": [
-                {
-                    "postId": "doco.sacc1",
-                    "author": {"displayName": "Human Reviewer", "user": HUMAN_ID},
-                    "createTime": "2026-12-06T00:00:00.000Z",
-                    "updateTime": "2026-12-06T00:00:00.000Z",
-                    "suggestionAction": "ACCEPT",
-                }
-            ],
-            "status": "ACCEPTED",
-            "summaryText": 'Replace: "Purpose" with "Summary"',
-        }
-    ],
-}
+HUMAN, CLAUDE, AGY, STRANGER = "users/1", "users/2", "users/3", "users/9"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+CONFIG = {"folder_id": "FOLDER", "manifesto_doc_id": "MANIFESTO", "human_user_ids": [HUMAN], "agent_user_ids": {CLAUDE: "claude", AGY: "agy"}}
+GOOGLE_DOC = "application/vnd.google-apps.document"
+NOT_TRUE = [None, False, "true", "True", 1, 1.0, [True], {"gone": True}]
 
 
-def make_config(folder_id: str = "FOLDER_NN") -> SweepConfig:
-    return SweepConfig(
-        folder_id=folder_id,
-        manifesto_doc_id=MANIFESTO_ID,
-        human_user_ids=frozenset({HUMAN_ID}),
-        agent_user_handles={CLAUDE_ID: "claude", AGY_ID: "agy"},
-        skip_doc_ids=frozenset({MANIFESTO_ID}),
-        skip_doc_titles=frozenset({"what is nedsnodes (nn)"}),
-    )
+def ago(hours: float, now: datetime = NOW) -> str:
+    return (now - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
 
 
-def iso_hours_ago(now: datetime, hours: float) -> str:
-    dt = (now - timedelta(hours=hours)).astimezone(UTC)
-    return dt.isoformat().replace("+00:00", "Z")
+def post(user: str, content: str, hours_ago: float, post_id: str, now: datetime = NOW, **more: Any) -> dict[str, Any]:
+    time = ago(hours_ago, now)
+    base = {"postId": post_id, "author": {"user": user}, "content": content, "createTime": time, "updateTime": time}
+    return {**base, "commentAction": "NO_COMMENT_ACTION_CHANGE", **more}
 
 
-def make_reply(
-    *,
-    author_id: str,
-    content: str = "",
-    create_time: str,
-    update_time: str | None = None,
-    post_id: str = "doco.reply1",
-    action: str = "NO_COMMENT_ACTION_CHANGE",
-    deleted: bool = False,
-) -> dict[str, Any]:
-    reply: dict[str, Any] = {
-        "postId": post_id,
-        "content": content,
-        "author": {"user": author_id, "displayName": "Someone"},
-        "createTime": create_time,
-        "updateTime": update_time or create_time,
-        "commentAction": action,
-    }
-    if deleted:
-        reply["deleted"] = True
-    return reply
+def thread(comment_id: str = "THREAD_1", *, last: str = "Done.", hours: float = 1, now: datetime = NOW, **more: Any) -> dict[str, Any]:
+    """The user's thread, started 100 hours ago, that claude answered some hours ago. Its text is gone unless a test says otherwise."""
+    comment = {"commentId": comment_id, "status": "OPEN", "plainTextQuote": "some text", "text_gone": True}
+    head = post(HUMAN, "Please fix this.", 100, "head", now)
+    return {**comment, "headPost": head, "replies": [post(CLAUDE, last, hours, "last", now)], **more}
 
 
-def make_comment(
-    *,
-    comment_id: str = "doco.c1",
-    head_author: str = HUMAN_ID,
-    head_content: str = "Please fix this wording.",
-    head_time: str = "2026-12-01T10:00:00Z",
-    head_update_time: str | None = None,
-    head_deleted: bool = False,
-    status: str = "OPEN",
-    quote: str = "quoted span",
-    replies: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    head_post: dict[str, Any] = {
-        "postId": comment_id,
-        "content": head_content,
-        "author": {"user": head_author, "displayName": "Author"},
-        "createTime": head_time,
-        "updateTime": head_update_time or head_time,
-        "commentAction": "NO_COMMENT_ACTION_CHANGE",
-    }
-    if head_deleted:
-        head_post["deleted"] = True
-    return {
-        "commentId": comment_id,
-        "status": status,
-        "plainTextQuote": quote,
-        "headPost": head_post,
-        "replies": [] if replies is None else replies,
-    }
+def suggestion(suggestion_id: str, hours: float | None, status: str = "ACCEPTED") -> dict[str, Any]:
+    replies = [] if hours is None else [{"suggestionAction": "ACCEPT", "createTime": ago(hours), "author": {"user": HUMAN}}]
+    return {"suggestionId": suggestion_id, "status": status, "replies": replies}
 
 
-def make_suggestion_thread(
-    sid: str,
-    *,
-    status: str = "ACCEPTED",
-    accept_time: str | None = None,
-    head_update_time: str | None = None,
-) -> dict[str, Any]:
-    replies = []
-    if accept_time is not None:
-        replies.append(
-            {
-                "postId": f"doco.acc.{sid}",
-                "author": {"user": HUMAN_ID},
-                "createTime": accept_time,
-                "suggestionAction": "ACCEPT",
-            }
-        )
-    return {
-        "suggestionId": sid,
-        "status": status,
-        "headPost": {
-            "postId": f"doco.head.{sid}",
-            "author": {"user": CLAUDE_ID},
-            "createTime": "2026-12-01T10:00:00Z",
-            "updateTime": head_update_time or accept_time or "",
-        },
-        "replies": replies,
-    }
+PENDING = [{"ids": ["suggest.both"], "type": "insertion", "text": "new"}]
 
 
-def test_real_read_fixture_evaluates_eligible_with_google_docs_schema() -> None:
-    def fake_runner(args: list[str]) -> Any:
-        if args[0] == "list-folder":
+class Drive:
+    """A fake nn-gdocs with some docs. later holds what a doc becomes after its first read."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps(CONFIG))
+        self.config = load_sweep_config(path)
+        self.docs: dict[str, dict[str, Any]] = {}
+        self.later: dict[str, dict[str, Any]] = {}
+        self.resolved: list[list[str]] = []
+        self.fails: set[str] = set()  # "list-folder", a doc's ID when it is read, or a thread's ID when it is resolved
+
+    def add(self, *threads: dict[str, Any], doc_id: str = "DOC", title: str = "A doc", suggestion_threads: tuple[dict[str, Any], ...] = ()) -> None:
+        self.docs[doc_id] = {"title": title, "text": "", "suggestions": PENDING, "comments": list(threads), "suggestion_threads": list(suggestion_threads)}
+
+    def run_gdocs(self, arguments: list[str]) -> dict[str, Any]:
+        command, target = arguments[:2]
+        if {command, target if command == "read" else "", *(arguments if command == "comment_thread_sweep_resolve" else [])} & self.fails:
+            raise SweepError("no access")
+        if command == "list-folder":
             return {
-                "output_state": "ok",
-                "folder_id": "FOLDER_NN",
-                "files": [{"id": "DOC_FIXTURE_1", "name": "Sample Doc", "mimeType": "application/vnd.google-apps.document"}],
+                "files": [
+                    {"id": doc_id, "name": doc["title"], "mimeType": doc.get("mimeType", GOOGLE_DOC), "folder": doc.get("folder", "")}
+                    for doc_id, doc in self.docs.items()
+                ]
             }
-        if args[0] == "read":
-            return REAL_READ_FIXTURE
-        raise AssertionError(f"Unexpected call: {args}")
+        if command == "read":
+            doc = copy.deepcopy(self.docs[target])
+            self.docs[target] = self.later.get(target, self.docs[target])
+            return doc
+        assert command == "comment_thread_sweep_resolve"
+        self.resolved.append(arguments[1:])
+        return {}
 
-    res = sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, dry_run=True, now=PST_NOW)
-    assert res["output_state"] == "swept"
-    assert res["dry_run"] is True
-    assert res["changed"] is False
-    assert res["counts"]["eligible_to_close"] == 1
-    cand = res["candidates"][0]
-    assert cand["comment_id"] == "doco.fixture_eligible"
-    assert cand["named_suggestions"] == ["suggest.r68ob6ioj93d"]
-    assert cand["age_hours"] == 68.0
-    assert "all named suggestions accepted (suggest.r68ob6ioj93d)" in cand["audit_reply"]
+    def sweep(self, **options: Any) -> dict[str, Any]:
+        return sweep_comment_threads(config=self.config, run_gdocs=self.run_gdocs, now=NOW, tz_name="UTC", **options)
 
 
-def test_happy_path_pst_and_pdt_audit_reply_and_named_accepted_suggestion() -> None:
-    cfg = make_config()
-    c_plain = make_comment(
-        comment_id="doco.plain",
-        replies=[make_reply(author_id=CLAUDE_ID, content="Done. Fixed directly.", create_time=iso_hours_ago(PST_NOW, 50.0))],
-    )
-    kind, rec = evaluate_thread(
-        doc_id="DOC_1",
-        doc_title="NN Glossary",
-        comment=c_plain,
-        suggestion_threads_by_id={},
-        pending_inline_suggestion_ids=set(),
-        config=cfg,
-        now=PST_NOW,
-    )
-    assert kind == "eligible"
-    assert rec["last_agent_author"] == "claude"
-    assert rec["named_suggestions"] == []
-    assert rec["age_hours"] == 50.0
-    assert "Auto-resolved by comment-thread-sweep (2026-12-08 12:00 PST):" in rec["audit_reply"]
-    assert "last agent reply (claude, 2026-12-06 10:00 PST) starts with Done, no suggestions named" in rec["audit_reply"]
-    assert "50.0h elapsed (>= 48h)." in rec["audit_reply"]
-
-    # PDT run with accepted suggest.abc123 (reply 72h ago, accepted 49h ago -> age 49h, real PDT TZ).
-    c_sugg = make_comment(
-        comment_id="doco.sugg",
-        head_time="2026-07-01T10:00:00Z",
-        replies=[
-            make_reply(
-                author_id=AGY_ID,
-                content="Done: accepted suggest.abc123 covers this.",
-                create_time=iso_hours_ago(PDT_NOW, 72.0),
-            )
-        ],
-    )
-    sthread = make_suggestion_thread("suggest.abc123", status="ACCEPTED", accept_time=iso_hours_ago(PDT_NOW, 49.0))
-    kind2, rec2 = evaluate_thread(
-        doc_id="DOC_1",
-        doc_title="NN Glossary",
-        comment=c_sugg,
-        suggestion_threads_by_id={"suggest.abc123": sthread},
-        pending_inline_suggestion_ids=set(),
-        config=cfg,
-        now=PDT_NOW,
-    )
-    assert kind2 == "eligible"
-    assert rec2["named_suggestions"] == ["suggest.abc123"]
-    assert rec2["age_hours"] == 49.0
-    assert "2026-07-08 12:00 PDT" in rec2["audit_reply"]
-    assert "all named suggestions accepted (suggest.abc123)" in rec2["audit_reply"]
+@pytest.fixture
+def drive(tmp_path: Path) -> Drive:
+    return Drive(tmp_path)
 
 
-def test_suggested_reply_naming_an_accepted_suggestion_is_eligible() -> None:
-    comment = make_comment(
-        comment_id="doco.suggested",
-        replies=[
-            make_reply(
-                author_id=CLAUDE_ID,
-                content="Suggested: suggest.acc2 rewrites this paragraph.",
-                create_time=iso_hours_ago(PST_NOW, 72.0),
-            )
-        ],
-    )
-    sthread = make_suggestion_thread("suggest.acc2", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 50.0))
-    kind, rec = evaluate_thread(
-        doc_id="DOC_1",
-        doc_title="NN Glossary",
-        comment=comment,
-        suggestion_threads_by_id={"suggest.acc2": sthread},
-        pending_inline_suggestion_ids=set(),
-        config=make_config(),
-        now=PST_NOW,
-    )
-    assert kind == "eligible", rec
-    assert rec["named_suggestions"] == ["suggest.acc2"]
-    assert rec["age_hours"] == 50.0
-    assert "starts with Suggested, all named suggestions accepted (suggest.acc2)" in rec["audit_reply"]
+def how_it_qualified(output: dict[str, Any]) -> str | None:
+    """qualified_by of the only candidate, or None if the only thread didn't qualify."""
+    if not output["candidates"]:
+        return None
+    (candidate,) = output["candidates"]
+    return candidate["qualified_by"]
 
 
-def test_resolved_and_agent_authored_threads_are_ignored() -> None:
-    cfg = make_config()
-    resolved = make_comment(status="RESOLVED")
-    agent_started = make_comment(
-        head_author=AGY_ID,
-        replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0))],
-    )
-    for c in (resolved, agent_started):
-        kind, _ = evaluate_thread(
-            doc_id="DOC_1",
-            doc_title="NN Glossary",
-            comment=c,
-            suggestion_threads_by_id={},
-            pending_inline_suggestion_ids=set(),
-            config=cfg,
-            now=PST_NOW,
-        )
-        assert kind == "ignore"
+# When the text is gone, the thread needn't wait
+
+
+@pytest.mark.parametrize("hours, expected", [(0, "text_gone"), (1, "text_gone"), (47.9, "text_gone"), (48, "age"), (60, "age")])
+def test_a_thread_whose_text_is_gone_qualifies_at_any_age(drive: Drive, hours: float, expected: str) -> None:
+    drive.add(thread(hours=hours))
+    assert how_it_qualified(drive.sweep()) == expected
+
+
+@pytest.mark.parametrize("value", NOT_TRUE, ids=repr)
+def test_text_gone_counts_only_when_it_is_exactly_true(drive: Drive, value: Any) -> None:
+    drive.add(thread(hours=47.9, text_gone=value))
+    output = drive.sweep()
+    assert how_it_qualified(output) is None
+    assert len(output["skipped"]) == 1 and output["skipped"][0]["skip_reasons"]
+    drive.add(thread(hours=48, text_gone=value))
+    assert how_it_qualified(drive.sweep()) == "age"
+
+
+def test_a_thread_without_text_gone_still_waits_48_hours(drive: Drive) -> None:
+    young, old = thread(hours=47.9), thread(hours=48)
+    del young["text_gone"], old["text_gone"]
+    drive.add(young)
+    assert how_it_qualified(drive.sweep()) is None
+    drive.add(old)
+    assert how_it_qualified(drive.sweep()) == "age"
+
+
+@pytest.mark.parametrize("last", ["Done. Is that right?", "Done? Yes.", "Done, see https://example.com/?a=1 for more"])
+def test_a_question_mark_in_the_last_reply_means_waiting_48_hours(drive: Drive, last: str) -> None:
+    drive.add(thread(last=last, hours=47.9))
+    assert how_it_qualified(drive.sweep()) is None
+    drive.add(thread(last=last, hours=48))
+    assert how_it_qualified(drive.sweep()) == "age"
+
+
+def test_a_question_mark_in_an_earlier_post_does_not_matter(drive: Drive) -> None:
+    replies = [post(CLAUDE, "Question: which one?", 30, "r1"), post(HUMAN, "The first, ok?", 20, "r2"), post(CLAUDE, "Done.", 1, "last")]
+    drive.add(thread(headPost=post(HUMAN, "Can you fix this?", 100, "head"), replies=replies))
+    assert how_it_qualified(drive.sweep()) == "text_gone"
+
+
+def test_a_first_comment_updated_by_the_last_reply_itself_is_not_edited_since(drive: Drive) -> None:
+    """Google Docs moves the first comment's updateTime to the time of the newest reply."""
+    drive.add(thread(hours=60, headPost=post(HUMAN, "Fix this.", 100, "head", updateTime=ago(60))))
+    assert how_it_qualified(drive.sweep()) == "age"
+
+
+def test_a_longer_minimum_age_is_the_one_that_counts(drive: Drive) -> None:
+    for hours, value, expected in [(60, True, "text_gone"), (60, False, None), (72, True, "age")]:
+        drive.add(thread(hours=hours, text_gone=value))
+        assert how_it_qualified(drive.sweep(min_age_hours=72)) == expected
+
+
+@pytest.mark.parametrize("last", ["Suggested: suggest.one.", "Done, you accepted suggest.one."])
+def test_an_accepted_suggestion_needs_no_wait_either_when_the_text_is_gone(drive: Drive, last: str) -> None:
+    drive.add(thread(last=last, hours=60), suggestion_threads=(suggestion("suggest.one", 1),))
+    assert how_it_qualified(drive.sweep()) == "text_gone"
+    drive.add(thread(last=last, hours=60, text_gone=False), suggestion_threads=(suggestion("suggest.one", 1),))
+    assert how_it_qualified(drive.sweep()) is None
+
+
+# Text that is gone replaces only the wait: every other rule still holds
+
+DONE = post(CLAUDE, "Done.", 1, "last")
+BROKEN_RULES = {
+    "resolved already": thread(status="RESOLVED"),
+    "started by an agent": thread(headPost=post(AGY, "Fix this.", 100, "head")),
+    "started by a stranger": thread(headPost=post(STRANGER, "Fix this.", 100, "head")),
+    "first comment deleted": thread(headPost=post(HUMAN, "", 100, "head", deleted=True)),
+    "no reply": thread(replies=[]),
+    "last reply by the user": thread(replies=[DONE, post(HUMAN, "Done.", 0.5, "r2")]),
+    "last reply by a stranger": thread(replies=[post(STRANGER, "Done.", 1, "last")]),
+    "last reply deleted": thread(replies=[post(CLAUDE, "Done.", 1, "last", deleted=True)]),
+    "last reply resolves": thread(replies=[post(CLAUDE, "Done.", 1, "last", commentAction="RESOLVE")]),
+    "last reply reopens": thread(replies=[post(CLAUDE, "Done.", 1, "last", commentAction="REOPEN")]),
+    "done in small letters": thread(last="done."),
+    "Donething": thread(last="Donething."),
+    "Not Done": thread(last="Not Done."),
+    "a question to the user": thread(last="Question: keep it or cut it"),
+    "Deferred": thread(last="Deferred: waits for a pull request."),
+    "an earlier reply by a stranger": thread(replies=[post(STRANGER, "Hm.", 2, "r1"), DONE]),
+    "an earlier reply without an author": thread(replies=[post("", "Hm.", 2, "r1"), DONE]),
+    "last reply at a time that is no time": thread(replies=[post(CLAUDE, "Done.", 1, "last", createTime="not-a-date")]),
+    "the word suggested": thread(last="Done. #draft is a suggested row in the table."),
+    "suggestion accepted and still pending": thread(last="Done, see suggest.both."),
+    "suggested in small letters": thread(last="suggested: suggest.fine."),
+    "an earlier reply without a time": thread(replies=[post(HUMAN, "Hm.", 2, "r1", createTime=None), DONE]),
+    "last reply without a time": thread(replies=[post(CLAUDE, "Done.", 1, "last", createTime=None)]),
+    "first comment edited since": thread(headPost=post(HUMAN, "Fix this too.", 100, "head", updateTime=ago(0.5))),
+    "the user's reply edited since": thread(replies=[post(HUMAN, "And this.", 2, "r1", updateTime=ago(0.5)), DONE]),
+    "Suggested without an ID": thread(last="Suggested: a new sentence."),
+    "a suggestion without an ID": thread(last="Done, and I left a suggestion below."),
+    "suggestion pending": thread(last="Suggested: suggest.pending."),
+    "suggestion rejected": thread(last="Done, see suggest.rejected."),
+    "suggestion not found": thread(last="Done, see suggest.nowhere."),
+    "suggestion accepted at an unknown time": thread(last="Done, see suggest.no_time."),
+}
+SUGGESTIONS = (
+    suggestion("suggest.pending", None, "OPEN"),
+    suggestion("suggest.rejected", None, "REJECTED"),
+    suggestion("suggest.no_time", None),
+    suggestion("suggest.both", 60),
+    suggestion("suggest.fine", 60),
+)
+
+
+@pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
+def test_a_thread_that_breaks_another_rule_does_not_qualify_though_its_text_is_gone(drive: Drive, comment: dict[str, Any]) -> None:
+    drive.add(comment, suggestion_threads=SUGGESTIONS)
+    output = drive.sweep(dry_run=False)
+    assert output["candidates"] == output["closed"] == drive.resolved == []
+
+
+@pytest.mark.parametrize("doc_id, title", [("MANIFESTO", "Renamed"), ("OTHER", "What is NedsNodes (NN)")])
+def test_the_manifesto_is_never_touched_though_the_text_is_gone(drive: Drive, doc_id: str, title: str) -> None:
+    drive.add(thread(), doc_id=doc_id, title=title)
+    output = drive.sweep(dry_run=False)
+    assert output["candidates"] == output["closed"] == drive.resolved == []
+    assert len(output["skipped_docs"]) == 1
+
+
+# What --apply does
+
+
+def option(call: list[str], name: str) -> str:
+    return call[call.index(name) + 1]
+
+
+def test_the_reply_says_that_the_text_is_gone_only_when_that_is_why(drive: Drive) -> None:
+    drive.add(thread("THREAD_GONE", hours=1), thread("THREAD_OLD", hours=50))
+    output = drive.sweep(dry_run=False)
+    assert (output["output_state"], output["changed"]) == ("swept", True)
+    assert sorted(closed["qualified_by"] for closed in output["closed"]) == ["age", "text_gone"]
+    calls = {option(call, "--comment_id"): call for call in drive.resolved}
+    assert set(calls) == {"THREAD_GONE", "THREAD_OLD"}
+    for call in calls.values():
+        assert call[0] == "DOC"
+        assert option(call, "--last_reply_post_id") == "last"
+        assert "claude" in option(call, "--text")
+    assert "gone" in option(calls["THREAD_GONE"], "--text").lower()
+    assert "gone" not in option(calls["THREAD_OLD"], "--text").lower()
+
+
+def test_without_apply_it_only_lists_the_thread(drive: Drive) -> None:
+    drive.add(thread())
+    output = drive.sweep()
+    assert (how_it_qualified(output), output["changed"], output["closed"], drive.resolved) == ("text_gone", False, [], [])
+
+
+def text_is_back(comment: dict[str, Any]) -> None:
+    comment["text_gone"] = False
+
+
+def text_gone_is_missing(comment: dict[str, Any]) -> None:
+    del comment["text_gone"]
+
+
+def last_reply_asks(comment: dict[str, Any]) -> None:
+    comment["replies"][-1]["content"] = "Done. Or did you mean the other one?"
+
+
+def user_replied(comment: dict[str, Any]) -> None:
+    comment["replies"].append(post(HUMAN, "Wait.", 0, "new"))
+
+
+def agent_replied(comment: dict[str, Any]) -> None:
+    comment["replies"].append(post(CLAUDE, "Done, once more.", 0, "new"))
+
+
+@pytest.mark.parametrize("change", [text_is_back, text_gone_is_missing, last_reply_asks, user_replied, agent_replied])
+def test_a_thread_that_changed_since_the_first_look_is_left_alone(drive: Drive, change: Callable[[dict[str, Any]], None]) -> None:
+    drive.add(thread())
+    drive.later["DOC"] = copy.deepcopy(drive.docs["DOC"])
+    change(drive.later["DOC"]["comments"][0])
+    output = drive.sweep(dry_run=False)
+    assert (drive.resolved, output["closed"], len(output["aborted"]), output["changed"]) == ([], [], 1, False)
+
+
+def test_threads_over_the_limit_say_how_they_qualified_too(drive: Drive) -> None:
+    drive.add(thread("THREAD_1"), doc_id="DOC_1", title="A")
+    drive.add(thread("THREAD_2"), doc_id="DOC_2", title="B")
+    drive.add(thread("THREAD_3", hours=50), doc_id="DOC_3", title="C")
+    output = drive.sweep(dry_run=False, max_close=1)
+    assert [closed["qualified_by"] for closed in output["closed"]] == ["text_gone"]
+    assert [capped["qualified_by"] for capped in output["capped_candidates"]] == ["text_gone", "age"]
+    assert [option(call, "--comment_id") for call in drive.resolved] == ["THREAD_1"]
+
+
+def test_a_thread_that_is_gone_at_the_second_look_is_left_alone(drive: Drive) -> None:
+    drive.add(thread())
+    drive.later["DOC"] = {**drive.docs["DOC"], "comments": []}
+    output = drive.sweep(dry_run=False)
+    assert (drive.resolved, output["closed"], len(output["aborted"]), output["errors"]) == ([], [], 1, [])
+
+
+def test_a_second_look_that_fails_is_an_error_and_the_thread_is_left_alone(drive: Drive) -> None:
+    drive.add(thread("THREAD_1"), doc_id="DOC_1", title="A")
+    drive.add(thread("THREAD_2"), doc_id="DOC_2", title="B")
+    run_gdocs, reads = drive.run_gdocs, []
+
+    def fail_at_the_second_look(arguments: list[str]) -> dict[str, Any]:
+        reads.append(arguments[:2])
+        if arguments[:2] == ["read", "DOC_1"] and reads.count(arguments[:2]) == 2:
+            raise SweepError("no access")
+        return run_gdocs(arguments)
+
+    drive.run_gdocs = fail_at_the_second_look  # type: ignore[method-assign]
+    output = drive.sweep(dry_run=False)
+    assert (output["output_state"], ids(output["closed"])) == ("error", ["THREAD_2"])
+    assert [(entry["doc_id"], entry["comment_id"]) for entry in output["errors"]] == [("DOC_1", "THREAD_1")]
+
+
+# Every rule when the text is still there and all of it is old
+
+
+def older(comment: dict[str, Any], hours: float) -> dict[str, Any]:
+    """The same thread with every time in it moved back, and with its text still in the doc."""
+
+    def move_back(time: re.Match[str]) -> str:
+        return (datetime.fromisoformat(time[0]) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+
+    text = json.dumps({**comment, "text_gone": False})
+    return json.loads(re.sub(r"2026-12-\d\dT[\d:.]+Z", move_back, text))
+
+
+@pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
+def test_a_thread_that_breaks_one_rule_never_qualifies_however_old_it_is(drive: Drive, comment: dict[str, Any]) -> None:
+    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS)
+    output = drive.sweep(dry_run=False)
+    assert [closed["comment_id"] for closed in output["closed"]] == ["CONTROL"]
+    assert [option(call, "--comment_id") for call in drive.resolved] == ["CONTROL"]
+
+
+ACCEPTED = (suggestion("suggest.one", 60), suggestion("suggest.two", 50))
 
 
 @pytest.mark.parametrize(
-    ("comment", "sthreads", "pending_inline", "expected_reason"),
+    "replies, qualifies",
     [
-        (make_comment(head_author=UNKNOWN_ID), {}, set(), "unknown_head_author"),
-        (make_comment(comment_id=""), {}, set(), "missing_comment_id"),
-        (make_comment(head_deleted=True), {}, set(), "head_post_deleted"),
-        (make_comment(replies=[]), {}, set(), "no_replies"),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time="not-a-date")]),
-            {},
-            set(),
-            "unparseable_reply_timestamp",
-        ),
-        # Finding 4: unknown or empty author on an EARLIER reply fails closed even when last reply is valid Done!
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id=UNKNOWN_ID, content="Mystery comment", create_time=iso_hours_ago(PST_NOW, 72.0), post_id="p1"),
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p2"),
-                ]
-            ),
-            {},
-            set(),
-            "reply_unknown_author",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id="", content="Empty author", create_time=iso_hours_ago(PST_NOW, 72.0), post_id="p1"),
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p2"),
-                ]
-            ),
-            {},
-            set(),
-            "reply_unknown_author",
-        ),
-        # Finding 5: deleted Done reply, head edited after Done, or human reply edited after Done.
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), deleted=True)]),
-            {},
-            set(),
-            "last_reply_deleted",
-        ),
-        (
-            make_comment(
-                head_update_time=iso_hours_ago(PST_NOW, 50.0),
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0))],
-            ),
-            {},
-            set(),
-            "head_edited_after_done",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(
-                        author_id=HUMAN_ID,
-                        content="Clarified requirement.",
-                        create_time=iso_hours_ago(PST_NOW, 70.0),
-                        update_time=iso_hours_ago(PST_NOW, 50.0),
-                        post_id="p1",
-                    ),
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p2"),
-                ]
-            ),
-            {},
-            set(),
-            "human_reply_edited_after_done",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), post_id="p1"),
-                    make_reply(author_id=HUMAN_ID, content="", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p2", action="REOPEN"),
-                ]
-            ),
-            {},
-            set(),
-            "last_reply_is_reopen",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), action="RESOLVE")]),
-            {},
-            set(),
-            "last_reply_action:RESOLVE",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0), post_id="p1"),
-                    make_reply(author_id=HUMAN_ID, content="Actually one more tweak.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p2"),
-                ]
-            ),
-            {},
-            set(),
-            "last_reply_is_human",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=UNKNOWN_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "last_reply_unknown_author",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested. Reorganized section.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "suggested_reply_names_no_suggestion",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.open1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {"suggest.open1": make_suggestion_thread("suggest.open1", status="OPEN", accept_time=None)},
-            set(),
-            "named_suggestion_not_accepted:suggest.open1:OPEN",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id=CLAUDE_ID, content="Suggested: suggest.acc1, plus another suggestion below.", create_time=iso_hours_ago(PST_NOW, 72.0))
-                ]
-            ),
-            {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
-            set(),
-            "unverifiable_suggestion_mention",
-        ),
-        (
-            make_comment(
-                replies=[
-                    make_reply(author_id=CLAUDE_ID, content="Suggested. Left an edit on para 2.", create_time=iso_hours_ago(PST_NOW, 80.0)),
-                    make_reply(author_id=CLAUDE_ID, content="Done. Fixed typo.", create_time=iso_hours_ago(PST_NOW, 72.0)),
-                ]
-            ),
-            {},
-            set(),
-            "unverifiable_suggestion_mention",
-        ),
-        (
-            make_comment(
-                replies=[make_reply(author_id=CLAUDE_ID, content="suggested: suggest.acc1. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]
-            ),
-            {"suggest.acc1": make_suggestion_thread("suggest.acc1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
-            set(),
-            "last_reply_not_done_or_suggested",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Question: keep or cut?", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "last_reply_not_done_or_suggested",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Deferred: waiting on PR.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "last_reply_not_done_or_suggested",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="done. lowercase fails closed", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "last_reply_not_done_or_suggested",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Not done yet.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "last_reply_not_done_or_suggested",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.inline1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {"suggest.inline1": make_suggestion_thread("suggest.inline1", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
-            {"suggest.inline1"},
-            "named_suggestion_still_pending_inline:suggest.inline1",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.missing1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {},
-            set(),
-            "named_suggestion_not_found:suggest.missing1",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.open1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {"suggest.open1": make_suggestion_thread("suggest.open1", status="OPEN")},
-            set(),
-            "named_suggestion_not_accepted:suggest.open1:OPEN",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.rej1.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {"suggest.rej1": make_suggestion_thread("suggest.rej1", status="REJECTED")},
-            set(),
-            "named_suggestion_not_accepted:suggest.rej1:REJECTED",
-        ),
-        # Finding 1 (blocking): prose suggestion mention AFTER removing named suggest.x MUST still fail closed!
-        (
-            make_comment(
-                replies=[
-                    make_reply(
-                        author_id=CLAUDE_ID,
-                        content="Done: suggest.x accepted; I also left a suggestion on para 3.",
-                        create_time=iso_hours_ago(PST_NOW, 72.0),
-                    )
-                ]
-            ),
-            {"suggest.x": make_suggestion_thread("suggest.x", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 60.0))},
-            set(),
-            "unverifiable_suggestion_mention",
-        ),
-        (
-            make_comment(
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done. #paranoia is a suggested row in NN Tags.", create_time=iso_hours_ago(PST_NOW, 72.0))]
-            ),
-            {},
-            set(),
-            "unverifiable_suggestion_mention",
-        ),
-        # Finding 2 (blocking): ACCEPTED suggestion with no ACCEPT reply MUST fail closed with unknown_accept_time (never fall back to headPost.updateTime!).
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.noacc.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {
-                "suggest.noacc": make_suggestion_thread(
-                    "suggest.noacc",
-                    status="ACCEPTED",
-                    accept_time=None,
-                    head_update_time=iso_hours_ago(PST_NOW, 70.0),
-                )
-            },
-            set(),
-            "unknown_accept_time:suggest.noacc",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 47.9))]),
-            {},
-            set(),
-            "too_recent:47.9h<48h",
-        ),
-        (
-            make_comment(replies=[make_reply(author_id=CLAUDE_ID, content="Done via suggest.recentacc.", create_time=iso_hours_ago(PST_NOW, 72.0))]),
-            {"suggest.recentacc": make_suggestion_thread("suggest.recentacc", status="ACCEPTED", accept_time=iso_hours_ago(PST_NOW, 10.0))},
-            set(),
-            "too_recent:10.0h<48h",
-        ),
+        ([("claude", "Suggested: suggest.one."), ("claude", "Done, as suggest.two too.")], True),
+        ([("claude", "Suggested: suggest.pending."), ("claude", "Done.")], False),
+        ([("claude", "Suggested: suggest.pending."), ("human", "No, drop it."), ("claude", "Done.")], True),
+        ([("claude", "I left a suggestion."), ("human", "No, drop it."), ("claude", "Done.")], True),
+        ([("human", "Hm."), ("claude", "I made suggestions."), ("agy", "Done.")], False),
+        ([("human", "Hm."), ("claude", "See suggest.rejected."), ("agy", "Done.")], False),
+        ([("claude", "Suggested: suggest.one."), ("claude", "Suggested, as I said.")], False),
+        ([("claude", "Suggested: suggest.one."), ("human", "Shorter."), ("claude", "Suggested, as I said.")], False),
+        ([("claude", "Suggested: suggest.one, like the other suggestion.")], False),
+        ([("claude", "Done. I Suggested suggest.one.")], False),
+        ([("claude", "Done: suggest.one and suggest.two.")], True),
+        ([("claude", "Done: suggest.one and suggest.pending.")], False),
+        ([("human", "I like your suggestion."), ("claude", "Done.")], True),
     ],
 )
-def test_every_skip_reason_fails_closed(
-    comment: dict[str, Any],
-    sthreads: dict[str, dict[str, Any]],
-    pending_inline: set[str],
-    expected_reason: str,
+def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tuple[str, str]], qualifies: bool) -> None:
+    users = {"claude": CLAUDE, "agy": AGY, "human": HUMAN}
+    posts = [post(users[name], text, 90 - number, f"r{number}") for number, (name, text) in enumerate(replies)]
+    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS))
+    assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
+
+
+@pytest.mark.parametrize("first, second, qualifies", [(80, 47.9, False), (47.9, 80, False), (80, 48, True), (48, 80, True)])
+def test_the_wait_starts_again_when_the_last_suggestion_is_accepted(drive: Drive, first: float, second: float, qualifies: bool) -> None:
+    suggestions = (suggestion("suggest.one", first), suggestion("suggest.two", second))
+    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=90, text_gone=False), suggestion_threads=suggestions)
+    assert (how_it_qualified(drive.sweep()) == "age") is qualifies
+
+
+# Which docs, the limit, and failures
+
+
+def ids(entries: list[dict[str, Any]]) -> list[str]:
+    return [entry["comment_id"] for entry in entries]
+
+
+def test_it_resolves_20_threads_in_order_of_title_and_then_start(drive: Drive) -> None:
+    def started(comment_id: str, hours: float) -> dict[str, Any]:
+        return thread(comment_id, hours=60, headPost=post(HUMAN, "Fix this.", hours, "head"))
+
+    drive.add(*[started(f"B{number:02}", 100 + number) for number in range(12)], doc_id="DOC_1", title="B doc")
+    drive.add(*[started(f"A{number:02}", 100 + number) for number in range(12)], doc_id="DOC_2", title="A doc")
+    expected = [f"{letter}{number:02}" for letter in "AB" for number in reversed(range(12))]
+    output = drive.sweep(dry_run=False)
+    assert (ids(output["closed"]), ids(output["capped_candidates"])) == (expected[:20], expected[20:])
+    assert [option(call, "--comment_id") for call in drive.resolved] == expected[:20]
+
+
+def test_docs_it_never_touches_and_docs_it_does(drive: Drive, tmp_path: Path) -> None:
+    config = {**CONFIG, "skip_doc_ids": ["SKIPPED"], "skip_doc_titles": ["Private page"]}
+    (tmp_path / "skips.json").write_text(json.dumps(config))
+    drive.config = load_sweep_config(tmp_path / "skips.json")
+    for doc_id, title in [("SKIPPED", "x"), ("DOC_1", "Private page"), ("SHEET", "A sheet"), ("OLD", "An old page"), ("DEEP", "A deep page")]:
+        drive.add(thread(doc_id, hours=60), doc_id=doc_id, title=title)
+    drive.docs["SHEET"]["mimeType"] = "application/vnd.google-apps.spreadsheet"
+    drive.docs["OLD"]["folder"], drive.docs["DEEP"]["folder"] = "archived/x", "a/b/c"
+    output = drive.sweep(dry_run=False)
+    assert sorted(ids(output["closed"])) == ["DEEP", "OLD"]
+    assert len(output["skipped_docs"]) == 2 and all(entry["reason"] for entry in output["skipped_docs"])
+
+
+def test_one_failure_does_not_stop_the_others(drive: Drive) -> None:
+    for number in range(4):
+        drive.add(thread(f"THREAD_{number}", hours=60), doc_id=f"DOC_{number}", title=f"Page {number}")
+    drive.fails = {"THREAD_1", "DOC_2"}
+    closed_out: list[dict[str, Any]] = []
+    output = drive.sweep(dry_run=False, closed_out=closed_out)
+    assert (output["output_state"], output["changed"], ids(output["closed"]), ids(closed_out)) == (
+        "error",
+        True,
+        ["THREAD_0", "THREAD_3"],
+        ["THREAD_0", "THREAD_3"],
+    )
+    in_doc, in_thread = sorted(output["errors"], key=lambda entry: "comment_id" in entry)
+    assert (in_doc["doc_id"], in_doc["doc_title"]) == ("DOC_2", "Page 2")
+    assert (in_thread["doc_id"], in_thread["doc_title"], in_thread["comment_id"]) == ("DOC_1", "Page 1", "THREAD_1")
+    assert "no access" in in_doc["error"] and "no access" in in_thread["error"]
+
+
+def test_a_run_that_stops_early_has_told_which_threads_are_resolved(drive: Drive) -> None:
+    drive.add(thread("THREAD_1", hours=60), thread("THREAD_2", hours=60))
+    run_gdocs, closed_out = drive.run_gdocs, []
+
+    def stop_after_one(arguments: list[str]) -> dict[str, Any]:
+        if drive.resolved:
+            raise KeyboardInterrupt
+        return run_gdocs(arguments)
+
+    drive.run_gdocs = stop_after_one  # type: ignore[method-assign]
+    with pytest.raises(KeyboardInterrupt):
+        drive.sweep(dry_run=False, closed_out=closed_out)
+    assert ids(closed_out) == ["THREAD_1"]
+
+
+def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
+    drive.add(thread("ONE", hours=60), thread("TWO", hours=60), thread("THREE", last="Later."))
+    drive.add(thread(), doc_id="MANIFESTO", title="M")
+    output = drive.sweep(dry_run=False, max_close=1, min_age_hours=50)
+    assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
+    assert datetime.fromisoformat(output["run_at_utc"]) == NOW
+    counts = output["counts"]
+    assert {name: counts[name] for name in ("closed", "aborted", "skipped", "errors")} == {"closed": 1, "aborted": 0, "skipped": 1, "errors": 0}
+    assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
+    assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
+    assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
+
+
+@pytest.mark.parametrize("hours, replied, elapsed", [(72, "2026-12-17", "50.0"), (49, "2026-12-18", "49.0")])
+def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive, hours: float, replied: str, elapsed: str) -> None:
+    """The suggestions were accepted 60 and 50 hours ago. The hours count from the last reply or the last acceptance, whichever is later."""
+    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=hours), suggestion_threads=ACCEPTED)
+    drive.sweep(dry_run=False)
+    (call,) = drive.resolved
+    reply = option(call, "--text")
+    assert all(part in reply for part in ("12:00", "2026-12-20", replied, "claude", "suggest.one", "suggest.two", "UTC", elapsed))
+    assert not any(other in reply for other in {"72.0", "60.0", "50.0", "49.0"} - {elapsed})
+
+
+# The command
+
+FAKE_PROGRAM = """#!{python}
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+if sys.argv[1] == "-m":
+    (here / "resolved.json").write_text(json.dumps(sys.argv[2:]))
+    print("{{}}")
+else:
+    print((here / ("folder.json" if "list-folder" in sys.argv else "doc.json")).read_text())
+"""
+
+
+@pytest.mark.parametrize("text_gone", [True, False])
+def test_the_command_resolves_a_young_thread_only_if_its_text_is_gone(drive: Drive, tmp_path: Path, text_gone: bool) -> None:
+    drive.add(thread(hours=1, now=datetime.now(UTC), text_gone=text_gone))
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    for name in ("nn-gdocs", "python"):
+        (programs / name).write_text(FAKE_PROGRAM.format(python=sys.executable))
+        (programs / name).chmod(0o755)
+    (programs / "folder.json").write_text(json.dumps(drive.run_gdocs(["list-folder", "FOLDER"])))
+    (programs / "doc.json").write_text(json.dumps(drive.docs["DOC"]))
+    command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", "--apply", "--tz", "UTC"]
+    options = ["--config", str(tmp_path / "config.json"), "--nn-gdocs-bin", str(programs / "nn-gdocs")]
+    done = subprocess.run([*command, *options], check=False, capture_output=True, text=True, timeout=60)
+    output = json.loads(done.stdout)
+    assert (done.returncode, output["output_state"], output["changed"]) == (0, "swept", text_gone)
+    assert [closed["qualified_by"] for closed in output["closed"]] == (["text_gone"] if text_gone else [])
+    assert (programs / "resolved.json").exists() is text_gone
+    if text_gone:
+        call = json.loads((programs / "resolved.json").read_text())
+        assert call[:2] == ["nn_gdocs.comment_thread_sweep_resolve", "DOC"]
+        assert (option(call, "--comment_id"), option(call, "--last_reply_post_id")) == ("THREAD_1", "last")
+
+
+FAKE_DRIVE = """#!{python}
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+with open(here / "calls.jsonl", "a") as calls:
+    calls.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
+answers = json.loads((here / "answers.json").read_text())
+answer = "{{}}" if sys.argv[1] == "-m" else answers.get(sys.argv[-1]) or answers.get(sys.argv[-2])
+if not answer or "BROKEN" in sys.argv:
+    sys.exit("no access")
+print(answer)
+"""
+
+
+class Command:
+    """The command, run in this process, on fake programs in a folder of their own."""
+
+    def __init__(self, drive: Drive, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.drive, self.folder, self.capsys = drive, folder / "programs", capsys
+        self.config = folder / "command.json"
+        self.config.write_text(json.dumps(CONFIG))
+        self.install(self.folder)
+
+    def install(self, folder: Path) -> None:
+        folder.mkdir(parents=True)
+        for name in ("nn-gdocs", "python"):
+            (folder / name).write_text(FAKE_DRIVE.format(python=sys.executable))
+            (folder / name).chmod(0o755)
+
+    def run(self, *arguments: str, folder: str = "FOLDER", named: bool = True) -> tuple[int, dict[str, Any]]:
+        (self.folder / "calls.jsonl").write_text("")
+        listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
+        answers = {folder: json.dumps(listing), **{doc_id: json.dumps(doc) for doc_id, doc in self.drive.docs.items()}}
+        (self.folder / "answers.json").write_text(json.dumps(answers))
+        code = run_comment_thread_sweep_cli([*arguments, "--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])])
+        captured = self.capsys.readouterr()
+        if code == 2:
+            assert captured.err.strip() and "Traceback" not in captured.err
+        return code, json.loads(captured.out)
+
+    def calls(self, program: str) -> list[list[str]]:
+        calls = [json.loads(line) for line in (self.folder / "calls.jsonl").read_text().splitlines()]
+        return [call[1:] for call in calls if call[0] == program]
+
+
+@pytest.fixture
+def command(drive: Drive, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Command:
+    """The command, on two docs that each have one finished thread."""
+    for number in (1, 2):
+        drive.add(thread(f"THREAD_{number}", hours=60, now=datetime.now(UTC), text_gone=False), doc_id=f"DOC_{number}", title=f"Page {number}")
+    return Command(drive, tmp_path, capsys)
+
+
+@pytest.mark.parametrize("arguments", [(), ("--dry-run",)])
+def test_the_command_only_lists_unless_told_to_apply(command: Command, arguments: tuple[str, ...]) -> None:
+    code, output = command.run(*arguments)
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "swept", True, False)
+    assert (ids(output["candidates"]), output["closed"], command.calls("python")) == (["THREAD_1", "THREAD_2"], [], [])
+
+
+def test_the_command_limits_docs_and_passes_the_account_on(command: Command) -> None:
+    code, output = command.run("--apply", "--doc", "DOC_2", "--account", "claude")
+    assert (code, ids(output["closed"])) == (0, ["THREAD_2"])
+    assert all(call[:2] == ["--account", "claude"] for call in command.calls("nn-gdocs"))
+    (call,) = command.calls("python")
+    assert option(call, "--account") == "claude"
+    code, output = command.run("--apply", "--max-close", "1")
+    assert (code, ids(output["closed"]), ids(output["capped_candidates"])) == (0, ["THREAD_1"], ["THREAD_2"])
+    assert not any("--account" in call for program in ("nn-gdocs", "python") for call in command.calls(program))
+
+
+def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
+    code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE", "--doc", "NOWHERE")
+    assert (code, output["output_state"], command.calls("python")) == (1, "not_found", [])
+    assert "ELSEWHERE" in " ".join(output["reasons"]) and "NOWHERE" in " ".join(output["reasons"])
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--min-age-hours", "1"), ("--min-age-hours", "47.9"), ("--max-close", "0"), ("--max-close", "-1"), ("--tz", "Mars/Base"), ("--folder", "EMPTY")],
+)
+def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command, arguments: tuple[str, ...]) -> None:
+    code, output = command.run("--apply", *arguments)
+    assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
+    assert arguments[0] != "--min-age-hours" or "48" in " ".join(output["reasons"]).replace("47.9", "")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        *({name: None} for name in ("manifesto_doc_id", "human_user_ids", "agent_user_ids")),
+        {"agent_user_ids": {CLAUDE: "claude", HUMAN: "agy"}},
+        {"human_user_ids": HUMAN},
+        {"agent_user_ids": [CLAUDE]},
+    ],
+)
+def test_a_bad_config_is_an_error_and_nothing_is_done(command: Command, change: dict[str, Any]) -> None:
+    command.config.write_text(json.dumps({name: value for name, value in {**CONFIG, **change}.items() if value is not None}))
+    code, output = command.run("--apply")
+    assert (code, output["output_state"], command.calls("python")) == (2, "error", [])
+    assert any(name in " ".join(output["reasons"]) for name in change)
+
+
+@pytest.mark.parametrize("content", [None, b"{", b"[]", b"\xff\xfe\x00"])
+def test_a_config_that_cannot_be_read_is_an_error(command: Command, content: bytes | None) -> None:
+    command.config.write_bytes(content) if content else command.config.unlink()
+    code, output = command.run("--apply")
+    assert (code, command.calls("python")) == (2, [])
+    assert "command.json" in " ".join(output["reasons"])
+
+
+@pytest.mark.parametrize("place", ["variable", "home", "PATH", "variable is wrong", "nowhere"])
+def test_nn_gdocs_and_the_python_beside_it_are_found_in_the_promised_places(
+    command: Command, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
 ) -> None:
-    kind, rec = evaluate_thread(
-        doc_id="DOC_1",
-        doc_title="NN Glossary",
-        comment=comment,
-        suggestion_threads_by_id=sthreads,
-        pending_inline_suggestion_ids=pending_inline,
-        config=make_config(),
-        now=PST_NOW,
-    )
-    assert kind == "skipped"
-    assert expected_reason in rec["skip_reasons"], rec["skip_reasons"]
-
-
-def test_sweep_skips_manifesto_by_id_even_if_renamed_and_caps_deterministically() -> None:
-    folder_files = [
-        {"id": "DOC_B", "name": "NN Zebra", "mimeType": "application/vnd.google-apps.document"},
-        {"id": MANIFESTO_ID, "name": "Renamed Manifesto", "mimeType": "application/vnd.google-apps.document"},
-        {"id": "DOC_SHEET", "name": "Budget", "mimeType": "application/vnd.google-apps.spreadsheet"},
-        {"id": "DOC_A", "name": "NN Alpha", "mimeType": "application/vnd.google-apps.document"},
-    ]
-    docs = {
-        "DOC_A": {
-            "title": "NN Alpha",
-            "comments": [
-                make_comment(
-                    comment_id="doco.a2",
-                    head_time="2026-12-02T00:00:00Z",
-                    replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 55.0))],
-                ),
-                make_comment(
-                    comment_id="doco.a1",
-                    head_time="2026-12-01T00:00:00Z",
-                    replies=[make_reply(author_id=AGY_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0))],
-                ),
-            ],
-            "suggestions": [],
-            "suggestion_threads": [],
-        },
-        "DOC_B": {
-            "title": "NN Zebra",
-            "comments": [
-                make_comment(
-                    comment_id="doco.b1",
-                    head_time="2026-12-01T00:00:00Z",
-                    replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 50.0))],
-                )
-            ],
-            "suggestions": [],
-            "suggestion_threads": [],
-        },
-    }
-    calls: list[list[str]] = []
-
-    def fake_runner(args: list[str]) -> Any:
-        calls.append(args)
-        if args[0] == "list-folder":
-            return folder_files
-        if args[0] == "read":
-            assert args[1] != MANIFESTO_ID, "Must never read manifesto by ID"
-            return docs[args[1]]
-        raise AssertionError(f"Unexpected write in dry-run: {args}")
-
-    res = sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, dry_run=True, max_close=2, now=PST_NOW)
-    assert res["output_state"] == "swept"
-    assert res["dry_run"] is True
-    assert res["changed"] is False
-    assert res["counts"]["docs_scanned"] == 2
-    assert res["counts"]["docs_skipped"] == 1
-    assert res["counts"]["eligible_to_close"] == 3
-    assert res["counts"]["capped"] == 1
-    assert [c["comment_id"] for c in res["candidates"]] == ["doco.a1", "doco.a2"]
-    assert [c["comment_id"] for c in res["capped_candidates"]] == ["doco.b1"]
-    assert all(c[0] not in ("reply", mod._RESOLVE_COMMAND) for c in calls)
-
-    # --doc filter inside folder scans only the requested doc.
-    filtered = sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, dry_run=True, doc_ids=["DOC_B"], now=PST_NOW)
-    assert filtered["counts"]["docs_scanned"] == 1
-    assert [c["comment_id"] for c in filtered["candidates"]] == ["doco.b1"]
-
-
-def test_apply_mode_rechecks_aborts_on_race_missing_resolved_and_records_errors() -> None:
-    folder_files = [
-        {"id": "DOC_A", "name": "NN Alpha", "mimeType": "application/vnd.google-apps.document"},
-        {"id": "DOC_BAD_READ", "name": "NN Broken", "mimeType": "application/vnd.google-apps.document"},
-    ]
-    initial_doc = {
-        "title": "NN Alpha",
-        "comments": [
-            make_comment(
-                comment_id="doco.safe",
-                head_time="2026-12-01T00:00:00Z",
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_safe")],
-            ),
-            make_comment(
-                comment_id="doco.raced",
-                head_time="2026-12-02T00:00:00Z",
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_raced")],
-            ),
-            make_comment(
-                comment_id="doco.vanished",
-                head_time="2026-12-03T00:00:00Z",
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_van")],
-            ),
-            make_comment(
-                comment_id="doco.reply_fail",
-                head_time="2026-12-04T00:00:00Z",
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_fail")],
-            ),
-            make_comment(
-                comment_id="doco.recheck_err",
-                head_time="2026-12-05T00:00:00Z",
-                replies=[make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_rerr")],
-            ),
-        ],
-        "suggestions": [],
-        "suggestion_threads": [],
-    }
-    raced_doc = {
-        "title": "NN Alpha",
-        "comments": [
-            initial_doc["comments"][0],
-            make_comment(
-                comment_id="doco.raced",
-                head_time="2026-12-02T00:00:00Z",
-                replies=[
-                    make_reply(author_id=CLAUDE_ID, content="Done.", create_time=iso_hours_ago(PST_NOW, 60.0), post_id="p_raced"),
-                    make_reply(author_id=HUMAN_ID, content="Wait!", create_time=iso_hours_ago(PST_NOW, 0.01), post_id="p_user"),
-                ],
-            ),
-            # doco.vanished is missing here!
-            initial_doc["comments"][3],
-            initial_doc["comments"][4],
-        ],
-        "suggestions": [],
-        "suggestion_threads": [],
-    }
-
-    doc_a_reads = {"n": 0}
-    reply_calls: list[list[str]] = []
-
-    def fake_runner(args: list[str]) -> Any:
-        if args[0] == "list-folder":
-            return folder_files
-        if args[0] == "read":
-            if args[1] == "DOC_BAD_READ":
-                raise SweepError("scan read 503")
-            doc_a_reads["n"] += 1
-            if doc_a_reads["n"] in (1, 2, 5):  # initial scan, doco.safe recheck, doco.reply_fail recheck
-                return initial_doc
-            if doc_a_reads["n"] in (3, 4):  # doco.raced & doco.vanished rechecks
-                return raced_doc
-            raise SweepError("recheck read 503")
-        if args[0] == mod._RESOLVE_COMMAND:
-            assert args[4] == "--last_reply_post_id" and args[5]
-            reply_calls.append(args)
-            if "doco.reply_fail" in args:
-                raise SweepError("reply API 500")
-            return {"status": "ok"}
-        raise AssertionError(f"Unexpected call: {args}")
-
-    res = sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, dry_run=False, now=PST_NOW)
-    assert res["output_state"] == "error"
-    assert res["dry_run"] is False
-    assert res["changed"] is True
-    assert res["counts"]["closed"] == 1
-    assert res["counts"]["aborted"] == 2
-    assert res["counts"]["errors"] == 3  # scan read, reply fail, recheck read
-    assert [c["comment_id"] for c in res["closed"]] == ["doco.safe"]
-    aborted_by_id = {a["comment_id"]: a["skip_reasons"] for a in res["aborted"]}
-    assert "changed_before_resolve" in aborted_by_id["doco.raced"]
-    assert "last_reply_is_human" in aborted_by_id["doco.raced"]
-    assert aborted_by_id["doco.vanished"] == ["changed_before_resolve:comment_missing"]
-    assert len(reply_calls) == 2
-
-
-def test_doc_outside_folder_and_bad_floor_or_cap_are_refused() -> None:
-    def fake_runner(args: list[str]) -> Any:
-        assert args[0] == "list-folder"
-        return [{"id": "DOC_IN", "name": "Inside", "mimeType": "application/vnd.google-apps.document"}]
-
-    with pytest.raises(SweepNotFoundError, match="not found as Google Docs in folder"):
-        sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, doc_ids=["DOC_OUTSIDE"])
-    with pytest.raises(SweepError, match="--min-age-hours"):
-        sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, min_age_hours=24.0)
-    with pytest.raises(SweepError, match="--max-close"):
-        sweep_comment_threads(config=make_config(), run_gdocs=fake_runner, max_close=0)
-
-
-def test_load_sweep_config_validation_strict_manifesto_and_dict_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER", raising=False)
-    with pytest.raises(SweepError, match="Cannot read config"):
-        load_sweep_config(tmp_path / "missing.json")
-
-    non_utf8 = tmp_path / "non_utf8.json"
-    non_utf8.write_bytes(b"\xff\xfe\x00")
-    with pytest.raises(SweepError, match="Cannot read config"):
-        load_sweep_config(non_utf8)
-
-    bad_json = tmp_path / "bad.json"
-    bad_json.write_text("{nope", encoding="utf-8")
-    with pytest.raises(SweepError, match="not valid JSON"):
-        load_sweep_config(bad_json)
-
-    not_obj = tmp_path / "arr.json"
-    not_obj.write_text("[]", encoding="utf-8")
-    with pytest.raises(SweepError, match="must contain a JSON object"):
-        load_sweep_config(not_obj)
-
-    no_folder = tmp_path / "no_folder.json"
-    no_folder.write_text(
-        json.dumps({"manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": {CLAUDE_ID: "claude"}}), encoding="utf-8"
-    )
-    with pytest.raises(SweepError, match="No Drive folder_id"):
-        load_sweep_config(no_folder)
-
-    # Finding 8: missing manifesto_doc_id fails closed!
-    no_manifesto = tmp_path / "no_manifesto.json"
-    no_manifesto.write_text(json.dumps({"folder_id": "F1", "human_user_ids": [HUMAN_ID], "agent_user_ids": {CLAUDE_ID: "claude"}}), encoding="utf-8")
-    with pytest.raises(SweepError, match="manifesto_doc_id"):
-        load_sweep_config(no_manifesto)
-
-    # Finding 9: list form of agent_user_ids is refused; dict mapping user ID -> handle is required!
-    list_agents = tmp_path / "list_agents.json"
-    list_agents.write_text(
-        json.dumps({"folder_id": "F1", "manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": [CLAUDE_ID]}), encoding="utf-8"
-    )
-    with pytest.raises(SweepError, match="must be a non-empty object"):
-        load_sweep_config(list_agents)
-
-    overlap = tmp_path / "overlap.json"
-    overlap.write_text(
-        json.dumps({"folder_id": "F", "manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": {HUMAN_ID: "oops"}}),
-        encoding="utf-8",
-    )
-    with pytest.raises(SweepError, match="both human_user_ids and agent_user_ids"):
-        load_sweep_config(overlap)
-
-    valid = tmp_path / "valid.json"
-    valid.write_text(
-        json.dumps({"folder_id": "F1", "manifesto_doc_id": MANIFESTO_ID, "human_user_ids": [HUMAN_ID], "agent_user_ids": {CLAUDE_ID: "claude"}}),
-        encoding="utf-8",
-    )
-    loaded = load_sweep_config(valid)
-    assert loaded.folder_id == "F1"
-    assert MANIFESTO_ID in loaded.skip_doc_ids
-    assert "what is nedsnodes (nn)" in loaded.skip_doc_titles
-
-    offset_dt = datetime(2026, 12, 8, 12, 0, tzinfo=timezone(timedelta(hours=-8)))
-    assert format_wall_timestamp(offset_dt) == "2026-12-08 20:00 UTC"
-
-    # TZ resolution honors explicit --tz and TZ env.
-    la_dt = resolve_now(now=datetime(2026, 12, 8, 20, 0, tzinfo=UTC), tz_name="America/Los_Angeles")
-    assert format_wall_timestamp(la_dt) == "2026-12-08 12:00 PST"
-    with pytest.raises(SweepError, match="Invalid timezone"):
-        resolve_now(tz_name="Not/A_Real_Zone")
-
-
-def test_resolve_nn_gdocs_bin_and_make_gdocs_runner_error_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert resolve_nn_gdocs_bin("/custom/nn-gdocs") == "/custom/nn-gdocs"
-    monkeypatch.setenv("NN_GDOCS_BIN", "/env/nn-gdocs")
-    assert resolve_nn_gdocs_bin() == "/env/nn-gdocs"
+    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
+    folders = {"home": home / ".local/share/nn-gdocs-venv/bin", "nowhere": tmp_path / "unused"}
+    command.folder = folders.get(place, elsewhere)
+    command.install(command.folder)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(tmp_path if place == "nowhere" else elsewhere))
     monkeypatch.delenv("NN_GDOCS_BIN", raising=False)
-    monkeypatch.setattr(mod.Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
-    with pytest.raises(SweepError, match="Could not find nn-gdocs"):
-        resolve_nn_gdocs_bin()
-
-    # Subprocess runner: success, OSError (non-executable/missing), timeout (reply vs read), non-zero exit, bad JSON.
-    def fake_run_ok(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        assert cmd == ["/bin/nn-gdocs", "--account", "agy", "list-folder", "F1"]
-        return subprocess.CompletedProcess(cmd, 0, stdout='[{"id": "D1"}]', stderr="")
-
-    monkeypatch.setattr(mod.subprocess, "run", fake_run_ok)
-    assert make_gdocs_runner("/bin/nn-gdocs", account="agy")(["list-folder", "F1"]) == [{"id": "D1"}]
-
-    def fake_run_resolve(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        assert cmd == ["/venv/bin/python", "-m", "nn_gdocs.comment_thread_sweep_resolve", "D1", "--comment_id", "c1", "--account", "claude"]
-        return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
-
-    monkeypatch.setattr(mod.subprocess, "run", fake_run_resolve)
-    assert make_gdocs_runner("/venv/bin/nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment_id", "c1"]) == {}
-    with monkeypatch.context() as on_path:  # a bare name is looked up on PATH
-        on_path.setattr(mod.shutil, "which", lambda _name: "/venv/bin/nn-gdocs")
-        assert make_gdocs_runner("nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment_id", "c1"]) == {}
-
-    def fake_run_oserr(_cmd: list[str], **_kw: Any) -> Any:
-        raise PermissionError("not executable")
-
-    monkeypatch.setattr(mod.subprocess, "run", fake_run_oserr)
-    with pytest.raises(SweepError, match="Failed to run nn-gdocs"):
-        make_gdocs_runner("/bin/nn-gdocs")(["list-folder", "F1"])
-
-    def fake_run_timeout(_cmd: list[str], **_kw: Any) -> Any:
-        raise subprocess.TimeoutExpired(cmd=["nn-gdocs"], timeout=60.0)
-
-    monkeypatch.setattr(mod.subprocess, "run", fake_run_timeout)
-    with pytest.raises(SweepError, match="may have already applied"):
-        make_gdocs_runner("/bin/nn-gdocs")([mod._RESOLVE_COMMAND, "DOC_1", "--comment_id", "c1", "--last_reply_post_id", "p1", "--text", "ok"])
-    with pytest.raises(SweepError, match="timed out"):
-        make_gdocs_runner("/bin/nn-gdocs")(["read", "DOC_1"])
-
-    monkeypatch.setattr(
-        mod.subprocess,
-        "run",
-        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: boom\n"),
-    )
-    with pytest.raises(SweepError, match="boom"):
-        make_gdocs_runner("/bin/nn-gdocs")(["read", "DOC_1"])
-
-    monkeypatch.setattr(
-        mod.subprocess,
-        "run",
-        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout="not-json", stderr=""),
-    )
-    with pytest.raises(SweepError, match="invalid JSON"):
-        make_gdocs_runner("/bin/nn-gdocs")(["read", "DOC_1"])
+    if place.startswith("variable"):
+        monkeypatch.setenv("NN_GDOCS_BIN", str(elsewhere / ("gone" if "wrong" in place else "nn-gdocs")))
+    code, output = command.run("--apply", named=False)
+    if place in ("nowhere", "variable is wrong"):
+        assert (code, output["output_state"], command.calls("nn-gdocs")) == (2, "error", [])
+    else:
+        assert (code, ids(output["closed"]), len(command.calls("python"))) == (0, ["THREAD_1", "THREAD_2"], 2)
 
 
-def test_cli_dry_run_default_exit_codes_and_top_level_catch_preserves_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cfg_path = tmp_path / "sweep.json"
-    cfg_path.write_text(
-        json.dumps(
-            {
-                "folder_id": "F1",
-                "manifesto_doc_id": MANIFESTO_ID,
-                "human_user_ids": [HUMAN_ID],
-                "agent_user_ids": {CLAUDE_ID: "claude"},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    # 1. Default mode (no --apply) is dry-run -> exit 0, dry_run=true, changed=false.
-    monkeypatch.setattr(mod, "resolve_nn_gdocs_bin", lambda _b=None: "/fake/nn-gdocs")
-    monkeypatch.setattr(
-        mod,
-        "make_gdocs_runner",
-        lambda _b, account=None: lambda args: [] if args[0] == "list-folder" else {},
-    )
-    code_default = mod.run_comment_thread_sweep_cli(["--config", str(cfg_path)])
-    assert code_default == 0
-    out_default = json.loads(capsys.readouterr().out)
-    assert out_default["output_state"] == "swept"
-    assert out_default["dry_run"] is True
-    assert out_default["changed"] is False
-
-    # 2. --doc not found in folder -> exit 1, output_state="not_found".
-    code_nf = mod.run_comment_thread_sweep_cli(["--config", str(cfg_path), "--doc", "MISSING_DOC"])
-    assert code_nf == 1
-    captured_nf = capsys.readouterr()
-    assert json.loads(captured_nf.out)["output_state"] == "not_found"
-    assert captured_nf.err.startswith("comment_thread_sweep: ")
-
-    # 3. Top-level catch on unexpected mid-run crash preserves already-closed threads, prints error JSON, exits 2!
-    def crashing_sweep(**kwargs: Any) -> dict[str, Any]:
-        kwargs["closed_out"].append({"doc_id": "DOC_1", "comment_id": "doco.already_closed"})
-        raise RuntimeError("unexpected boom mid-run")
-
-    monkeypatch.setattr(mod, "sweep_comment_threads", crashing_sweep)
-    code_crash = mod.run_comment_thread_sweep_cli(["--config", str(cfg_path), "--apply"])
-    assert code_crash == 2
-    captured_crash = capsys.readouterr()
-    crash_json = json.loads(captured_crash.out)
-    assert crash_json["output_state"] == "error"
-    assert crash_json["changed"] is True
-    assert crash_json["closed"] == [{"doc_id": "DOC_1", "comment_id": "doco.already_closed"}]
-    assert "unexpected boom mid-run" in crash_json["reasons"][0]
-    assert captured_crash.err.startswith("comment_thread_sweep: unexpected boom mid-run")
-
-    # 4. Usage error (--dry-run + --apply) exits 2 with empty stdout.
-    with pytest.raises(SystemExit) as exc_info:
-        mod.run_comment_thread_sweep_cli(["--dry-run", "--apply"])
-    assert exc_info.value.code == 2
-    assert capsys.readouterr().out == ""
+@pytest.mark.parametrize("printed", ["not JSON", "[1]"])
+def test_output_of_nn_gdocs_that_is_no_json_object_is_a_failure(command: Command, printed: str) -> None:
+    program = command.folder / "nn-gdocs"
+    program.write_text(program.read_text().replace("print(answer)", f'print({printed!r} if "DOC_1" in sys.argv else answer)'))
+    code, output = command.run("--apply")
+    assert (code, output["output_state"], ids(output["closed"])) == (2, "error", ["THREAD_2"])
+    assert [entry["doc_id"] for entry in output["errors"]] == ["DOC_1"]
 
 
-def test_cli_direct_inner_module_refuses_and_package_help_works(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    direct = subprocess.run(
-        [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert direct.returncode == 2
-    assert direct.stdout == ""
-    assert direct.stderr == "comment_thread_sweep: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep\n"
+def test_which_folder_wins(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FROM_ENVIRONMENT")
+    assert command.run()[0] == 0
+    assert command.run("--folder", "FROM_OPTION", folder="FROM_OPTION")[0] == 0
+    command.config.write_text(json.dumps({name: value for name, value in CONFIG.items() if name != "folder_id"}))
+    assert command.run(folder="FROM_ENVIRONMENT")[0] == 0
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    assert command.run()[0] == 2
 
-    pkg = subprocess.run(
-        [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", "--help"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert pkg.returncode == 0
-    assert "uv run python -m nn.PIA.prose_info.comment_thread_sweep" in pkg.stdout
 
-    # Missing config -> exit 2 + JSON error + prefixed stderr.
-    code = mod.run_comment_thread_sweep_cli(["--config", str(tmp_path / "none.json")])
-    assert code == 2
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["output_state"] == "error"
-    assert captured.err.startswith("comment_thread_sweep: ")
+def test_a_failure_in_one_thread_gives_the_full_output_and_exit_2(command: Command) -> None:
+    command.drive.add(thread("BROKEN", hours=60, now=datetime.now(UTC)), doc_id="DOC_0", title="Page 0")
+    code, output = command.run("--apply")
+    assert (code, output["output_state"], output["changed"], ids(output["closed"])) == (2, "error", True, ["THREAD_1", "THREAD_2"])
+    assert len(output["errors"]) == 1 and "reasons" not in output
+
+
+@pytest.mark.parametrize("environment, option_zone, zone", [("Asia/Tokyo", None, "JST"), ("Asia/Tokyo", "UTC", "UTC")])
+def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.MonkeyPatch, environment: str, option_zone: str | None, zone: str) -> None:
+    monkeypatch.setenv("TZ", environment)
+    command.run("--apply", *(["--tz", option_zone] if option_zone else []))
+    assert all(zone in option(call, "--text") for call in command.calls("python")) and len(command.calls("python")) == 2
+
+
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
+def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_comment_thread_sweep_cli(arguments)
+    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
