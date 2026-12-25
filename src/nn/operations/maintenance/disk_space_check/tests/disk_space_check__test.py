@@ -124,6 +124,13 @@ class NedBox:
     def files(self) -> dict[str, bytes | None]:
         return {str(path): path.read_bytes() if path.is_file() else None for path in self.home.rglob("*")}
 
+    def assert_unread(self, code: int, output: dict[str, Any], *disks: str) -> None:
+        """The run was an error with the full output, and a reason names each disk that couldn't be read."""
+        self.assert_error(code, output)
+        assert all(any(_names_disk(reason, disk) for reason in output["reasons"]) for disk in disks)
+        assert {"dry_run", "changed", "measures", "new_warnings", "warnings"} <= set(output)
+        assert not set(disks) & {measure["disk"] for measure in output["measures"]}
+
     def assert_error(self, code: int, output: dict[str, Any], *named: str) -> None:
         assert (code, output["output_state"]) == (2, "error")
         assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
@@ -163,6 +170,7 @@ def test_measures(box: NedBox) -> None:
     assert len(output["measures"]) == 3
     assert {key: measure["percent"] for key, measure in measures.items()} == {TMP_SPACE: 12.3, TMP_FILES: 56.8, MAIN_SPACE: 43.2}
     assert {key: measure["used"] for key, measure in measures.items()} == {TMP_SPACE: 123_400 * BLOCK, TMP_FILES: 567_800, MAIN_SPACE: 432_100 * BLOCK}
+    assert {key: measure["limit"] for key, measure in measures.items()} == {TMP_SPACE: LIMIT * BLOCK, TMP_FILES: LIMIT, MAIN_SPACE: LIMIT * BLOCK}
 
 
 def test_main_disk_with_a_fixed_number_of_files_is_measured_in_files_too(box: NedBox) -> None:
@@ -185,6 +193,15 @@ def test_one_measure_nearly_full(box: NedBox, measure: str, percent: float, leve
     (same,) = [each for each in output["measures"] if (each["disk"], each["measure"]) == expected]
     assert (warning["used"], warning["limit"]) == (same["used"], same["limit"])
     assert len(box.messages) == 1
+
+
+@pytest.mark.parametrize(("percent", "rounded", "levels"), [(79.94, 79.9, []), (79.96, 80.0, [80]), (89.94, 89.9, [80]), (89.96, 90.0, [90])])
+def test_rounded_percentage_is_compared_with_the_levels(box: NedBox, percent: float, rounded: float, levels: list[int]) -> None:
+    box.set(main=percent)
+    code, output = box.check()
+    assert (code, output["output_state"]) == ((1, "nearly_full") if levels else (0, "enough_space"))
+    assert [measure["percent"] for measure in output["measures"] if measure["disk"] == "/"] == [rounded]
+    assert [warning["level"] for warning in output["new_warnings"]] == levels
 
 
 # When a warning is due
@@ -323,6 +340,20 @@ def test_folder_is_left_out_if_more_than_half_is_one_folder_inside_it(box: NedBo
     assert [folder for folder, _ in _folders(output)] == [*outer, "/tmp/outer/inner", "/tmp/outer/rest"]
 
 
+@pytest.mark.parametrize(("disk", "top"), [("/tmp", "/tmp"), ("/", "")])
+def test_top_of_the_disk_is_never_listed(box: NedBox, disk: str, top: str) -> None:
+    folders = {f"{top}/ant": 400, f"{top}/bee": 300, f"{top}/cat": 200}
+    box.trees[disk, "space"] = {disk: 1000, **folders}
+    box.set(**{"tmp" if disk == "/tmp" else "main": 85})
+    assert _folders(box.check()[1]) == list(folders.items())
+
+
+def test_folder_is_left_out_because_of_one_that_is_itself_left_out(box: NedBox) -> None:
+    box.trees[TMP_SPACE] = {"/tmp": 110, "/tmp/a": 100, "/tmp/a/b": 60, "/tmp/a/b/c": 36}
+    box.set(tmp=85)
+    assert _folders(box.check()[1]) == [("/tmp/a/b/c", 36)]
+
+
 def test_folder_whose_name_begins_with_anothers_is_not_inside_it(box: NedBox) -> None:
     box.trees[TMP_SPACE] = {"/tmp": 1700, "/tmp/work": 1000, "/tmp/work-old": 600}
     box.set(tmp=85)
@@ -407,7 +438,7 @@ def test_disk_that_cannot_be_read(box: NedBox, unread: str, other: str) -> None:
     assert box.warned() == [(unread, "space", 80)]
     box.disks = {unread: OSError(5, "Input/output error"), other: full[other]}
     code, output = box.check()
-    box.assert_error(code, output)
+    box.assert_unread(code, output, unread)
     assert output["changed"] is True
     assert {measure["disk"] for measure in output["measures"]} == {other}
     assert [(warning["disk"], warning["level"]) for warning in output["new_warnings"]] == [(other, 80)]
@@ -419,7 +450,7 @@ def test_disk_that_cannot_be_read(box: NedBox, unread: str, other: str) -> None:
 def test_unread_disk_is_an_error_even_if_the_other_has_enough_space(box: NedBox) -> None:
     box.disks["/tmp"] = PermissionError(13, "Permission denied")
     code, output = box.check()
-    box.assert_error(code, output)
+    box.assert_unread(code, output, "/tmp")
     assert (output["changed"], box.messages) == (False, [])
 
 
@@ -428,7 +459,9 @@ def test_neither_disk_can_be_read(box: NedBox) -> None:
     box.check()
     full, before = box.disks, box.files()
     box.disks = {"/tmp": OSError(5, "Input/output error"), "/": OSError(5, "Input/output error")}
-    box.assert_error(*box.check())
+    code, output = box.check()
+    box.assert_unread(code, output, "/tmp", "/")
+    assert (output["measures"], output["new_warnings"], output["changed"]) == ([], [], False)
     assert (box.files(), len(box.messages)) == (before, 1)
     box.disks = full
     assert box.warned() == []
@@ -454,7 +487,7 @@ def test_state_file_that_is_not_an_object_stops_the_run(box: NedBox, state: byte
 
 
 @pytest.mark.parametrize("arguments", [[], ["--dry-run"]], ids=["real", "dry-run"])
-@pytest.mark.parametrize("value", ["80", 80.5, None, True, [80]], ids=repr)
+@pytest.mark.parametrize("value", ["80", 80.0, 80.5, None, True, [80]], ids=repr)
 def test_state_file_with_a_level_that_is_not_a_whole_number_stops_the_run(box: NedBox, value: object, arguments: list[str]) -> None:
     box.set(tmp=85)
     box.check()
@@ -464,6 +497,18 @@ def test_state_file_with_a_level_that_is_not_a_whole_number_stops_the_run(box: N
     _assert_state_stops_the_run(box, json.dumps(levels | {key: value}).encode(), arguments)
     box.state_file.write_bytes(good)
     assert box.warned() == [(*TMP_SPACE, 90)]
+
+
+@pytest.mark.parametrize(("recorded", "percent", "levels"), [(-1, 85, [80]), (0, 85, [80]), (79, 85, [80]), (85, 89, []), (85, 95, [90]), (95, 99, [])])
+def test_whole_number_that_is_not_a_level_is_accepted(box: NedBox, recorded: int, percent: float, levels: list[int]) -> None:
+    box.set(tmp=85)
+    box.check()
+    state = json.loads(box.state_file.read_text())
+    box.state_file.write_text(json.dumps({key: recorded if level == 80 else level for key, level in state.items()}))
+    box.set(tmp=percent)
+    code, output = box.check()
+    assert (code, output["output_state"]) == (1, "nearly_full")
+    assert [warning["level"] for warning in output["new_warnings"]] == levels
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any folder")
@@ -508,7 +553,7 @@ def test_dry_run_with_a_disk_that_cannot_be_read(box: NedBox) -> None:
     box.set(main=85)
     box.disks["/tmp"] = OSError(5, "Input/output error")
     code, output = box.check("--dry-run")
-    box.assert_error(code, output)
+    box.assert_unread(code, output, "/tmp")
     assert output["changed"] is True and output["planned_actions"]
     assert (box.files(), box.messages) == ({}, [])
 
