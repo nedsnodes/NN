@@ -281,11 +281,11 @@ def plan_last_edit_stamp(
     header_only: bool = False,
     dry_run: bool = False,
 ) -> tuple[LastEditStamp, TextRange | None, list[dict[str, Any]]]:
-    """Plan an atomic header ``#last-edit`` time stamp for a direct-edit write.
+    """Plan an atomic header ``#last_edit`` time stamp for a direct-edit write.
 
-    Never adds ``#last-edit`` when missing. Skips stamping when the header
+    Never adds ``#last_edit`` when missing. Skips stamping when the header
     already has the current minute, when ``has_doc_changes`` is False, when
-    ``main_range`` overlaps the ``#last-edit`` value span, or when the write is
+    ``main_range`` overlaps the ``#last_edit`` value span, or when the write is
     ``header_only``: the time says when the doc's text last changed.
     """
     now = _current_UTC_minute()
@@ -2458,7 +2458,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
             )
         # An append pins requiredRevisionId whenever it needs indices (links, list lines, a
-        # last list item, the #last-edit stamp). Appends from several agents must not block
+        # last list item, the #last_edit stamp). Appends from several agents must not block
         # one another, so a revision conflict re-reads, rebuilds at the new end and retries.
         for attempt in range(APPEND_REVISION_CONFLICT_ATTEMPTS):
             try:
@@ -2835,7 +2835,7 @@ class GoogleDocsClient:
 
         Refuses (``SuggestionAcceptRefusedError``) when any ID isn't pending or its author fails ``is_agent``. On a
         #suggest doc it also refuses any suggestion not wholly inside the header, or that would change the edit-mode tag:
-        only the user accepts those. Stamps #last-edit unless only the header changes. Pinned to the read's revision.
+        only the user accepts those. Stamps #last_edit unless only the header changes. Pinned to the read's revision.
         """
         sids = list(dict.fromkeys(s.strip() for s in suggestion_ids))
         if not sids or "" in sids:
