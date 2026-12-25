@@ -36,7 +36,7 @@ the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; 
 the doc's text after those fixes. Only a machine that has COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine
 starts a partial set of its own; without the folder the tool saves none and says so under warnings.
 
-The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
+The change list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed, gave no findings list, or gave a finding without a problem in words (a lost answer is
 never a clean read).
@@ -533,11 +533,16 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     )
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": check}
-    doc_arg = target.doc or "DOC-ID"
+    if target.doc:
+        apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} change-list-apply {target.doc} --changes {args.change_list_file}`."
+    else:
+        apply = (
+            f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
+            "If the file is exported from a Google Doc, change that doc instead."
+        )
     result["next"] = (
-        f"{check} Then triage the change list (NN Prose Review__runbook): drop wrong, minor and duplicate comments, and turn clear fixes on #edit docs "
-        f"into replace changes. Then check it with `nn-gdocs --account {args.account} change-list-apply {doc_arg} "
-        f"--changes {args.change_list_file} --dry-run`, and apply it without --dry-run."
+        f"{check} Then triage the change list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"ones, and turn clear fixes into replace changes. {apply}"
     )
     return {**result, "output_state": "findings_listed"}
 

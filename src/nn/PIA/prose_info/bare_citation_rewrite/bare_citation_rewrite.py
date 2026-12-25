@@ -101,8 +101,8 @@ GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]
 # Markdown link (with an optional type word before it and quoted subject after
 # it), or an inline code span. Everything between them is prose.
 SEGMENT = re.compile(
-    r"(?P<fence>^ {0,3}(?:(?P<ticks_fence>`{3,})[^\n]*\n.*?(?:^ {0,3}(?P=ticks_fence)`*[ \t]*$|\Z)"
-    r"|(?P<tilde_fence>~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=tilde_fence)~*[ \t]*$|\Z)))"
+    r"(?P<fence>^ {0,3}(?:(?P<ticks_fence>`{3,})[^\n]*\n.*?(?:^ {0,3}(?P=ticks_fence)`*[ \t]*\r?$|\Z)"
+    r"|(?P<tilde_fence>~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=tilde_fence)~*[ \t]*\r?$|\Z)))"
     r"|(?P<link>(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?"
     r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\))"
     r"|(?P<code>(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))",
@@ -234,6 +234,8 @@ class _Rewriter:
             self.report(original, f"{repo}#{ref} is a PR, not an issue")
             return original
         citation = format_nn_citation(item, url)
+        if citation == original:
+            return original  # a title that looks like a number or a hash
         self.result.rewrites.append({"original": original, "citation": citation})
         return citation
 
