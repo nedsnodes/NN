@@ -510,12 +510,20 @@ def test_up_to_12_lines_above_the_first_rule_are_the_header_and_blank_lines_do_n
         (f"---\n{HEAD}\n{TEXT}", True),
         (f"{PROSE * 4}{HEAD}\n{TEXT}", True),
         (f"{PROSE * 5}{HEAD}\n{TEXT}", False),
+        (f"{(PROSE + chr(10)) * 4}{HEAD}\n{TEXT}", True),
+        (f"{(PROSE + chr(10)) * 5}{HEAD}\n{TEXT}", False),
     ],
-    ids=["nothing above the rule", "on line 5", "on line 6"],
+    ids=["nothing above the rule", "on line 5", "on line 6", "on line 5 but for blank lines", "on line 6 but for blank lines"],
 )
 def test_without_lines_above_a_rule_the_header_is_looked_for_in_the_first_5_lines(tool, text, found):
     header = tool.file(text=text)[1]["header"]
     assert (header is not None and "Owner: x" in header and "This page" not in header) if found else header is None
+
+
+def test_a_run_of_header_like_lines_stops_at_the_fifth_line(tool):
+    lines = "".join(f"Owner: agent_{n} · Status: #raw\n" for n in range(1, 8))
+    header = tool.file(text=f"{lines}\n{TEXT}")[1]["header"]
+    assert re.findall(r"agent_(\d)", header) == list("12345")
 
 
 def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
