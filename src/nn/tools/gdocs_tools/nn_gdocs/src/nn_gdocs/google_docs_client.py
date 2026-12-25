@@ -254,9 +254,9 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
 
 
-def _local_today_iso() -> str:
-    """Return today's local calendar date as ``YYYY-MM-DD``."""
-    return datetime.now().astimezone().date().isoformat()
+def _current_UTC_minute() -> str:
+    """Return the current UTC time to the minute, as NN's time tags write it: ``YYYY-MM-DDTHH:MMZ``."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
 
 
 def plan_last_edit_stamp(
@@ -264,34 +264,33 @@ def plan_last_edit_stamp(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    today: str | None = None,
     main_range: tuple[int, int] | None = None,
     has_doc_changes: bool = True,
     header_only: bool = False,
     dry_run: bool = False,
 ) -> tuple[LastEditStamp, TextRange | None, list[dict[str, Any]]]:
-    """Plan an atomic header ``#last-edit`` date stamp for a direct-edit write.
+    """Plan an atomic header ``#last-edit`` time stamp for a direct-edit write.
 
-    Never adds ``#last-edit`` when missing. Skips stamping when the header date
-    already equals ``today``, when ``has_doc_changes`` is False, when
+    Never adds ``#last-edit`` when missing. Skips stamping when the header
+    already has the current minute, when ``has_doc_changes`` is False, when
     ``main_range`` overlaps the ``#last-edit`` value span, or when the write is
-    ``header_only``: the date says when the doc's text last changed.
+    ``header_only``: the time says when the doc's text last changed.
     """
-    target_date = _local_today_iso() if today is None else today
+    now = _current_UTC_minute()
     found = find_header_last_edit_range(raw_doc, tab_id=tab_id, tab_id_only=tab_id_only)
     if found is None:
-        return LastEditStamp(action="missing", previous=None, date=target_date, stamped=False), None, []
+        return LastEditStamp(action="missing", previous=None, date=now, stamped=False), None, []
 
     stamp_range, previous = found
-    if previous == target_date:
+    if previous == now:
         return (
-            LastEditStamp(action="unchanged", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="unchanged", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
     if not has_doc_changes:
         return (
-            LastEditStamp(action="skipped_no_changes", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="skipped_no_changes", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
@@ -304,29 +303,29 @@ def plan_last_edit_stamp(
             overlaps = not (main_start >= stamp_range.end_index or main_end <= stamp_range.start_index)
         if overlaps:
             return (
-                LastEditStamp(action="skipped_overlap", previous=previous, date=target_date, stamped=False),
+                LastEditStamp(action="skipped_overlap", previous=previous, date=now, stamped=False),
                 stamp_range,
                 [],
             )
 
     if header_only:
-        return LastEditStamp(action="skipped_header_only", previous=previous, date=target_date, stamped=False), stamp_range, []
+        return LastEditStamp(action="skipped_header_only", previous=previous, date=now, stamped=False), stamp_range, []
 
     if dry_run:
         return (
-            LastEditStamp(action="would_stamp", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="would_stamp", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
 
     stamp_requests = build_replace_requests(
         stamp_range,
-        target_date,
+        now,
         write_mode="EDIT",
         preserve_link=False,
     )["requests"]
     return (
-        LastEditStamp(action="stamp", previous=previous, date=target_date, stamped=True),
+        LastEditStamp(action="stamp", previous=previous, date=now, stamped=True),
         stamp_range,
         stamp_requests,
     )
@@ -343,7 +342,7 @@ def merge_last_edit_stamp_requests(
 
     Google Docs executes ``batchUpdate`` requests sequentially. Running the
     higher-index mutation first ensures lower-index UTF-16 positions never shift
-    even when the replacement length differs (e.g. ``pending`` -> ``YYYY-MM-DD``).
+    even when the replacement length differs (e.g. ``pending`` -> a time).
     """
     if not stamp_requests or stamp_range is None:
         return list(main_requests)

@@ -688,8 +688,11 @@ def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | No
     return None
 
 
-# naming__AA spells the tag #last_edit; headers not yet respelled have #last-edit.
-_HEADER_LAST_EDIT_RE = re.compile(r"(?:^|[\n·|])[ \t]*(?P<tag>#last[-_]edit:)[ \t]*(?P<value>\d{4}-\d{2}-\d{2}|pending)(?![A-Za-z0-9_-])")
+# naming__AA spells the tag #last_edit; headers not yet respelled have #last-edit. The value is a UTC time to the minute;
+# headers not stamped since times came in have a plain date.
+_HEADER_LAST_EDIT_RE = re.compile(
+    r"(?:^|[\n·|])[ \t]*(?P<tag>#last[-_]edit:)[ \t]*(?P<value>\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?|pending)(?![A-Za-z0-9_+:-]|[ \t]+\d)"
+)
 _MAX_HEADER_PARAGRAPHS = 5
 
 
@@ -834,7 +837,7 @@ def find_header_last_edit_range(
     tab_id: str | None = None,
     tab_id_only: bool = False,
 ) -> tuple[TextRange, str] | None:
-    """Locate the ``#last_edit: <YYYY-MM-DD|pending>`` (or ``#last-edit:``) value span in the tab's header block.
+    """Locate the ``#last_edit: <YYYY-MM-DDTHH:MMZ|YYYY-MM-DD|pending>`` (or ``#last-edit:``) value span in the tab's header block.
 
     Returns ``(value_text_range, current_value)`` when a live, contiguous header
     ``#last-edit`` metadata field is present in the header (the block before the
