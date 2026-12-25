@@ -108,8 +108,15 @@ class FakeLifecycle:
         self.start()
 
     def _on_turn(self) -> None:
-        if NAME in self.sessions:
+        if NAME in self.sessions and self.faults.get("half_written_turn"):  # claude is still writing the line when the command reads it
+            self.write_transcript(FINISHED_TURN[:40])
+            self.at(20, "rest_of_turn")
+        elif NAME in self.sessions:
             self.write_transcript(FINISHED_TURN)
+
+    def _on_rest_of_turn(self) -> None:
+        if self.faults["half_written_turn"] != "forever":
+            self.write_transcript(FINISHED_TURN[40:])
 
     def _on_agent_parks(self, hand_off: bool, cursor_after: int) -> None:
         if NAME in self.sessions:
@@ -403,8 +410,25 @@ def _input_error(paths, capsys, world=None, *args) -> dict:
 
 
 def test_a_name_without_trial_suffix_is_refused(paths, capsys) -> None:
-    out = _input_error(paths, capsys, None, "--name", "nn-leader")
-    assert out["reasons"]
+    # Everything else that nn-leader needs is right, so only its name can be refused.
+    (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "nn-leader")
+    (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "nn-leader__instructions.md")
+    _write_config(paths, agents={"nn-leader": {"github_account": "mac-claude"}})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "NN nn-leader__handoff"}]})
+    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
+    out = _input_error(paths, capsys, world, "--name", "nn-leader")
+    assert out["reasons"] and out["failed_step"] == "preflight"
+
+
+def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
+    """The same setup as in the test above, so that test fails only because of the name."""
+    (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "other-trial")
+    (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "other-trial__instructions.md")
+    _write_config(paths, agents={"other-trial": {"github_account": "mac-claude"}})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "NN other-trial__handoff"}]})
+    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
+    code, out = _run(paths, world, capsys, "--name", "other-trial", "--dry-run")
+    assert (code, out["output_state"]) == (0, "pass"), out
 
 
 def test_missing_haiku_setting_is_refused_with_the_fix(paths, capsys) -> None:
@@ -775,3 +799,9 @@ def test_a_run_that_doesnt_pass_says_why_in_one_stderr_line(paths, capsys) -> No
     main(["--config", str(paths.checkout.parent / "test.json")], paths=paths, run=world, clock=Clock(now=world.now, sleep=world.sleep))
     captured = capsys.readouterr()
     assert len(captured.err.strip().splitlines()) == 1 and "Traceback" not in captured.err
+
+
+@pytest.mark.parametrize(("half", "expected"), [("for 20 seconds", (0, None)), ("forever", (1, "start"))])
+def test_a_half_written_line_counts_only_once_it_is_whole(paths, capsys, half, expected) -> None:
+    code, out = _run(paths, FakeLifecycle(half_written_turn=half), capsys)
+    assert (code, out.get("failed_step")) == expected, out
