@@ -190,11 +190,18 @@ def test_no_nn_gdocs_anywhere_is_an_error_for_export_but_not_for_the_gate_alone(
 # The config (1.1)
 
 
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2)])
+def test_help_exits_0_and_a_bad_argument_2_with_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_docs_export_cli(arguments)
+    assert stopped.value.code == code and not capsys.readouterr().out.startswith("{")
+
+
 def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
     assert setup.run()[0] == 2
 
 
-NULL = object()  # a field that is there and null; None leaves the field out
+NULL = "null"  # a field that is there and null; None leaves the field out
 
 
 @pytest.mark.parametrize(
@@ -489,13 +496,18 @@ def test_an_exported_doc_is_known_by_other_forms_of_its_address(form: str) -> No
     assert link_goes_to(rewrite(f"[The Doc]({form.replace('ID', A)}#heading=h.1)\n")) == "src/nn/x/near.md"
 
 
-def test_the_ids_of_unlisted_docs_are_collected() -> None:
+def test_the_ids_of_all_unlisted_docs_in_one_file_are_collected() -> None:
+    one, two, bare = "DOC_ONE_1234567890", "DOC_TWO_1234567890", "DOC_BARE_1234567890"
+    listed = " ".join(f"[Listed]({DOC_URL}{doc_id}/edit)" for doc_id in (A, "DOC_OLD_12345678901", PRIVATE))
+    definition = f"[t]: https://www.google.com/url?q={DOC_URL}{two}/edit"
     unlisted: set[str] = set()
-    links = {"DOC_ONE_1234567890": "[One](URL)", "DOC_TWO_1234567890": "[Two][t]\n\n[t]: https://www.google.com/url?q=URL"}
-    for doc_id, link in {**links, A: "[Exported](URL)", "DOC_OLD_12345678901": "[Redirected](URL)", PRIVATE: "[Private](URL)"}.items():
-        rewrite(link.replace("URL", f"{DOC_URL}{doc_id}/edit") + "\n", drive_only_ids=frozenset({PRIVATE}), unlisted_ids_out=unlisted)
-    rewrite(f"See {DOC_URL}DOC_BARE_1234567890/edit\n", unlisted_ids_out=unlisted)
-    assert unlisted == set(links)
+    out = rewrite(
+        f"[One]({DOC_URL}{one}/edit), [Two][t], {listed} and {DOC_URL}{bare}/edit\n\n{definition}\n",
+        drive_only_ids=frozenset({PRIVATE}),
+        unlisted_ids_out=unlisted,
+    )
+    assert unlisted == {one, two}
+    assert out.startswith("One (Drive only), Two (Drive only), ")
 
 
 def test_a_reference_link_to_a_private_doc_loses_its_definition() -> None:
@@ -812,14 +824,16 @@ def test_an_unreadable_earlier_manifest_is_an_error_before_anything_changes(setu
 
 
 def test_unlisted_links_are_warned_about_without_changing_the_exit_code(setup: Setup) -> None:
-    link = f"[P]({DOC_URL}{PRIVATE}/edit)\n"
+    link = f"[P]({DOC_URL}{PRIVATE}/edit) and [Q]({DOC_URL}{AGENTS}/edit)\n"
     setup.docs({A: {"markdown": link}, B: {"markdown": link}})
     code, output = setup.run("--export")
     assert code == 0
-    assert {doc_id: sorted(paths) for doc_id, paths in output["export"]["unlisted_drive_only_links"].items()} == {PRIVATE: ["src/nn/a.md", "src/nn/sub/b.md"]}
-    assert len(output["warnings"]) == 1
+    assert {doc_id: sorted(paths) for doc_id, paths in output["export"]["unlisted_drive_only_links"].items()} == dict.fromkeys(
+        (PRIVATE, AGENTS), ["src/nn/a.md", "src/nn/sub/b.md"]
+    )
+    assert len(output["warnings"]) == 2 and all(any(doc_id in warning for warning in output["warnings"]) for doc_id in (PRIVATE, AGENTS))
 
-    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, drive_only_ids=[PRIVATE])
+    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, drive_only_ids=[PRIVATE, AGENTS])
     code, output = setup.run("--export")
     assert code == 0
     assert not output["export"]["unlisted_drive_only_links"]
