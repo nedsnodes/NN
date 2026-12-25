@@ -1664,20 +1664,24 @@ class GoogleDocsClient:
             self._creds = load_credentials(self.account)
         return {"Authorization": f"Bearer {self._creds.token}"}
 
-    def _request(self, method: str, url: str, *, operation: str, if_unconfirmed: str = READ_BEFORE_RETRY, **kwargs: Any) -> dict[str, Any]:
-        """Send one request. A write (any method but GET) that gets no clear answer raises WriteUnconfirmedError, ending in if_unconfirmed."""
+    def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
         headers = {**self._headers(), **kwargs.pop("headers", {})}
-        is_write = method != "GET"
         try:
-            resp = self._http.request(method, url, headers=headers, **kwargs)
+            return self._http.request(method, url, headers=headers, **kwargs)
         except httpx.LocalProtocolError:
             # Its text can quote the Authorization header, so neither show it nor chain it.
             raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+
+    def _request(self, method: str, url: str, *, operation: str, if_unconfirmed: str = READ_BEFORE_RETRY, **kwargs: Any) -> dict[str, Any]:
+        """Send one request. A write (any method but GET) that gets no clear answer raises WriteUnconfirmedError, ending in if_unconfirmed."""
+        is_write = method != "GET"
+        try:
+            resp = self._send(method, url, operation=operation, **kwargs)
         except httpx.TransportError as exc:
             if not is_write:
                 raise
             why = " ".join(f"{type(exc).__name__}: {exc}".split())
-            raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed. {if_unconfirmed}") from exc
+            raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "
@@ -1690,15 +1694,14 @@ class GoogleDocsClient:
         if resp.status_code >= 500:
             message = _safe_api_error_message(operation, resp)
             if is_write:
-                raise WriteUnconfirmedError(f"Google gave no clear answer ({message}), so the write may have landed. {if_unconfirmed}")
+                raise WriteUnconfirmedError(f"Google gave no clear answer ({message}), so the write may have landed", if_unconfirmed)
             raise ApiServerError(message)
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.json() if resp.content else {}
 
     def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
-        headers = {**self._headers(), **kwargs.pop("headers", {})}
-        resp = self._http.request(method, url, headers=headers, **kwargs)
+        resp = self._send(method, url, operation=operation, **kwargs)
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "

@@ -32,7 +32,14 @@ class ApiServerError(RuntimeError):
 
 
 class WriteUnconfirmedError(RuntimeError):
-    """A write got no clear answer from Google, so it may have landed; read the doc before sending it again (exit 2)."""
+    """A write got no clear answer from Google, so it may have landed; read the doc before sending it again (exit 2).
+
+    ``what`` says what happened, without the advice on trying again, for a caller that gives advice of its own.
+    """
+
+    def __init__(self, what: str, advice: str = "") -> None:
+        super().__init__(f"{what}. {advice}" if advice else what)
+        self.what = what
 
 
 class DocFullError(RuntimeError):
