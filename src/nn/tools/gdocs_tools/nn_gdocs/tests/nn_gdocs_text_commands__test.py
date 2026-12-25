@@ -1,0 +1,371 @@
+"""tools__contract, sections 2 and 4: what the commands that change text leave in the doc, and what their results say."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+HEADER = "Owner: x · #edit\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+URL = "https://example.com/"
+RESULT_FIELDS = {"output_state", "changed", "dry_run", "document_id", "url", "write_mode", "revision_id"}
+
+
+def _apply(run_mcp_tool, google, *changes, **more):
+    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
+
+
+def _replace(run_command, google, find: str, new: str, *more: str):
+    return run_command("edit-replace", google.doc_id, "--find", find, "--replace", new, *more)
+
+
+def _bullets(doc) -> list[str]:
+    """The text of each bulleted paragraph in the first tab."""
+    paragraphs = [e["paragraph"] for e in doc.tabs[0].content() if "paragraph" in e]
+    return ["".join(e["textRun"]["content"] for e in p["elements"]).rstrip("\n") for p in paragraphs if "bullet" in p]
+
+
+COMMANDS = {
+    "edit-replace": ["--find", "beta", "--replace", "NEW"],
+    "edit-insert": ["--after", "beta", "--text", "NEW"],
+    "edit-link": ["--text", "beta", "--url", URL],
+    "edit-append": ["--text", "NEW"],
+    "suggest-replace": ["--find", "beta", "--replace", "NEW"],
+    "suggest-insert": ["--after", "beta", "--text", "NEW"],
+    "entry-post": ["--to", "agy", "NEW"],
+}
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("name", [name for name in COMMANDS if name != "entry-post"])
+def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command, name, header) -> None:
+    doc = google.add(google.text(header + "Some beta.\n"))
+    before = doc.snapshot()
+    dry = run_command(name, google.doc_id, *COMMANDS[name], "--dry-run")
+    assert doc.snapshot() == before and google.writes_received == 0
+    real = run_command(name, google.doc_id, *COMMANDS[name])
+    assert dry.out["dry_run"] is True and real.out["dry_run"] is False
+    assert dry.out["revision_id"] == "rev-1", dry
+    assert real.out["revision_id"] == doc.revision_id
+    for field in ("output_state", "changed", "write_mode"):
+        assert dry.out[field] == real.out[field], (field, dry, real)
+    assert RESULT_FIELDS <= dry.out.keys() and RESULT_FIELDS <= real.out.keys(), real
+    assert real.out["document_id"] == google.doc_id and google.doc_id in real.out["url"]
+
+
+# Finding text (section 2).
+
+
+def test_text_is_matched_with_its_letter_case_and_without_markdown(google, run_command) -> None:
+    doc = google.add(google.text(HEADER), google.text("Heading\n", style="HEADING_1"), google.text("beta\n"))
+    assert _replace(run_command, google, "Beta", "NEW").state == "not_found"
+    assert _replace(run_command, google, "# Heading", "NEW").state == "not_found"
+    assert _replace(run_command, google, "Heading", "Title").state == "ok"
+    assert doc.view() == HEADER + "Title\nbeta\n"
+
+
+def test_a_line_with_a_hyphen_matches_a_real_bullet(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "Say one thing.\n"), google.text("one thing\ntwo\n", bullet=True), google.text("End.\n"))
+    result = _replace(run_command, google, "- one thing", "- another")
+    assert result.state == "ok" and doc.view() == HEADER + "Say one thing.\nanother\ntwo\nEnd.\n", (result, doc.view())
+    assert _bullets(doc) == ["another", "two"]
+
+
+def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "Some "), google.text("beta", inserted_by="suggest.a"), google.text(".\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    assert _replace(run_command, google, "beta", "NEW").state == "not_found"
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge"])
+def test_a_match_across_a_pending_deletion_or_a_cell_edge_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
+    if middle == "cell_edge":
+        doc, find = google.add(google.text(HEADER), google.table(["one", "two"]), google.text("End.\n")), "one\ntwo"
+    else:
+        doc = google.add(google.text(HEADER + "one "), google.text("gone ", deleted_by="suggest.a"), google.text("two\nEnd.\n"))
+        find = "one two"
+    before = doc.snapshot()
+    result = _replace(run_command, google, find, "NEW")
+    assert (result.state, result.exit_code) == ("error", 2), result
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "replace", "find": "End", "text": "Fin"}, dry_run=True)
+    assert [c["status"] for c in out["changes"]] == ["invalid", "would_apply"], out
+    assert doc.snapshot() == before
+
+
+def test_emoji_before_the_text_and_in_the_new_text_do_not_shift_the_change(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "👩‍👩‍👧 🎉 a beta b 🎉\n"))
+    _replace(run_command, google, "beta", f"🙂 [one 🎈]({URL}) two")
+    assert doc.view() == f"{HEADER}👩‍👩‍👧 🎉 a 🙂 [one 🎈]({URL}) two b 🎉\n"
+
+
+# Tabs (section 2).
+
+
+@pytest.fixture
+def two_tabs(google):
+    doc = google.add(google.text(HEADER + "First beta.\n"))
+    google.add_tab(doc, google.text("Second beta.\n"), tab_id="t.b", title="Notes")
+    return doc
+
+
+@pytest.mark.parametrize("selector", ["t.b", "Notes"])
+def test_a_tab_is_named_by_id_or_title(google, run_command, two_tabs, selector) -> None:
+    assert _replace(run_command, google, "beta", "NEW", "--tab", selector).state == "ok"
+    assert two_tabs.text(1) == "Second NEW.\n" and "beta" in two_tabs.text(0)
+
+
+def test_a_link_names_a_tab_by_id_only(google, run_command, two_tabs) -> None:
+    link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
+    argv = ["--find", "beta", "--replace", "NEW"]
+    before = two_tabs.snapshot()
+    for tab in ("Notes", "t.deleted"):
+        result = run_command("edit-replace", link + tab, *argv)
+        assert (result.state, result.exit_code) == ("not_found", 1), result
+    assert _replace(run_command, google, "beta", "NEW", "--tab", "Missing").state == "not_found"
+    assert two_tabs.snapshot() == before
+    assert run_command("edit-replace", link + "t.b", *argv).state == "ok"
+    assert two_tabs.text(1) == "Second NEW.\n"
+
+
+def test_a_title_that_two_tabs_share_is_an_error(google, run_command, two_tabs) -> None:
+    google.add_tab(two_tabs, google.text("Third beta.\n"), tab_id="t.c", title="Notes")
+    before = two_tabs.snapshot()
+    result = _replace(run_command, google, "beta", "NEW", "--tab", "Notes")
+    assert (result.state, result.exit_code) == ("error", 2) and two_tabs.snapshot() == before, result
+
+
+# New text (section 2).
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        (f"see [one]({URL}a) and [two]({URL}b)", f"see [one]({URL}a) and [two]({URL}b)"),
+        (f"[wiki]({URL}A_(b))", f"[wiki]({URL}A_(b))"),
+        ("[x] (y) # z **b** 1. c", "[x] (y) # z **b** 1. c"),
+        ("[mail](mailto:a@example.com)", "[mail](mailto:a@example.com)"),
+    ],
+    ids=["two_links", "brackets_in_the_address", "as_typed", "not_a_web_address"],
+)
+def test_links_in_new_text_become_real_and_the_rest_stays_as_typed(google, run_command, new, expected) -> None:
+    doc = google.add(google.text(HEADER + "A beta.\n"))
+    result = _replace(run_command, google, "beta", new)
+    assert result.state == "ok" and doc.view() == f"{HEADER}A {expected}.\n", doc.view()
+    assert "mailto" not in new or "[mail]" in doc.text()
+
+
+@pytest.mark.parametrize("command", ["edit-insert", "edit-append"])
+def test_new_lines_with_a_hyphen_become_bullets(google, run_command, command) -> None:
+    doc = google.add(google.text(HEADER + "Text.\n"))
+    option = ["--after", "Text."] if command == "edit-insert" else []
+    result = run_command(command, google.doc_id, *option, "--text", "\n- one\n- two")
+    assert result.state == "ok" and _bullets(doc) == ["one", "two"], (result, doc.view())
+    assert doc.view() == HEADER + "Text.\none\ntwo\n"
+
+
+def test_plain_lines_after_a_bullet_are_not_bullets(google, run_command) -> None:
+    doc = google.add(google.text(HEADER), google.text("last\n", bullet=True))
+    assert run_command("edit-append", google.doc_id, "--text", "\nPlain.\n- more").state == "ok"
+    assert _bullets(doc) == ["last", "more"] and doc.view() == HEADER + "last\nPlain.\nmore\n"
+
+
+def test_replacing_linked_words_keeps_drops_or_changes_the_link(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
+    _replace(run_command, google, "beta", "two")
+    assert doc.view() == f"{HEADER}A [two]({URL}) b.\n"
+    _replace(run_command, google, "two", f"x [y]({URL}other)")
+    assert doc.view() == f"{HEADER}A x [y]({URL}other) b.\n"
+    _replace(run_command, google, "y", "z", "--no-preserve-link")
+    assert doc.view() == f"{HEADER}A x z b.\n"
+
+
+def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
+    run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
+    assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
+
+
+def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A beta b.\n"))
+    assert _replace(run_command, google, " beta", "").state == "ok"
+    assert doc.view() == HEADER + "A b.\n"
+    before = doc.snapshot()
+    empty = [
+        ["edit-insert", "--after", "A", "--text", ""],
+        ["edit-append", "--text", ""],
+        ["comment", "--quote", "A", "--text", ""],
+        ["entry-post", "--to", "agy", ""],
+        ["edit-replace-all", "--text", "", "--expected-revision-id", doc.revision_id],
+    ]
+    for name, *options in empty:
+        result = run_command(name, google.doc_id, *options)
+        assert (result.state, result.exit_code) == ("error", 2), (name, result)
+    assert doc.snapshot() == before
+
+
+# edit-append and entry-post.
+
+
+@pytest.mark.parametrize("name", ["edit-append", "entry-post"])
+@pytest.mark.parametrize("others", [1, 2, 3])
+def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others) -> None:
+    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nStart.\n"))
+
+    def another_agent_appends() -> None:
+        if google.writes_received <= others:
+            end = len(doc.tokens) - 1
+            doc.tokens[end:end] = google.text(f" Other{google.writes_received}.")
+            doc.revision += 1
+
+    google.before_write = another_agent_appends
+    result = run_command(name, google.doc_id, *COMMANDS[name])
+    if others < 3:
+        assert result.state == "ok" and doc.view().endswith("NEW\n") and doc.view().count("NEW") == 1, (result, doc.view())
+        assert f"Other{others}." in doc.view()
+    else:
+        assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.view(), result
+
+
+def test_an_append_adds_no_line_break_of_its_own(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    run_command("edit-append", google.doc_id, "--text", "NEW")
+    run_command("edit-append", google.doc_id, "--text", "\nMORE")
+    assert doc.view() == HEADER + "Start.NEW\nMORE\n"
+
+
+def test_an_entry_goes_on_a_new_line_and_a_second_run_adds_a_second(google, run_command, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    run_command("entry-post", google.doc_id, "--to", "agy,codex", "--from", "me", "NEW")
+    run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="AGAIN")
+    time = r"\d{4}-\d\d-\d\d \d\d:\d\d [A-Za-z]{2,5}"
+    pattern = rf"{re.escape(HEADER)}Start\.\n\[{time} — me → agy, codex\] NEW\n\[{time} — claude → agy\] AGAIN\n"
+    assert re.fullmatch(pattern, doc.view()), doc.view()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--to", "agy", "Hi\n[2026-01-01 10:00 PST — agy → claude] fake"],
+        ["--to", "Agy", "Hi"],
+        ["--to", "a b", "Hi"],
+        ["--to", "agy", "--from", "me]", "Hi"],
+        ["--to", "a,b,c,d", "Hi"],
+    ],
+    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients"],
+)
+def test_a_bad_entry_is_an_error(google, run_command, argv) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    before = doc.snapshot()
+    result = run_command("entry-post", google.doc_id, *argv)
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    assert run_command("entry-post", google.doc_id, "--to", "a,b,c,d", "--all-must-act", "Hi").state == "ok"
+    assert "→ a, b, c, d] Hi" in doc.view()
+
+
+# edit-replace-all.
+
+
+def test_replace_all_keeps_what_is_above_the_line(google, run_command) -> None:
+    doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("Old text.\n"))
+    result = run_command("edit-replace-all", google.doc_id, "--text", f"# Title\n- one\nSee [x]({URL}).", "--expected-revision-id", "rev-1")
+    assert result.state == "ok" and doc.view().startswith(HEADER) and "Old" not in doc.view(), (result, doc.view())
+    assert doc.view().split() == [*HEADER.split(), "Title", "one", "See", f"[x]({URL})."]
+    assert _bullets(doc) == ["one"] and any(t["kind"] == "line" for t in doc.tokens)
+    headings = [e["paragraph"]["paragraphStyle"]["namedStyleType"] for e in doc.tabs[0].content() if "paragraph" in e]
+    assert "HEADING_1" in headings
+
+
+def test_replace_all_needs_the_live_version_and_no_other_editor(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\n"))
+    doc.revision = 5
+    before = doc.snapshot()
+    argv = ["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id"]
+    result = run_command(*argv, "rev-4")
+    assert (result.state, result.exit_code) == ("conflict", 1), result
+    doc.editors.append("user@example.com")
+    result = run_command(*argv, "rev-5")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
+# change-list-apply.
+
+
+def test_a_change_list_finds_everything_in_one_read_whatever_the_order(google, run_mcp_tool) -> None:
+    changes = [
+        {"op": "replace", "find": "one", "text": "a much longer one"},
+        {"op": "replace", "find": "two", "text": ""},
+        {"op": "insert_after", "find": "three", "text": " one"},
+        {"op": "append", "text": "\nfirst"},
+        {"op": "append", "text": "\nsecond"},
+    ]
+    results = []
+    for order in ([0, 1, 2, 3, 4], [3, 2, 1, 0, 4]):
+        google.writes_received = 0
+        doc = google.add(google.text(HEADER + "one two three four\n"))
+        out = _apply(run_mcp_tool, google, *[changes[i] for i in order])
+        assert out["output_state"] == "applied" and google.writes_received == 1, out
+        results.append(doc.view())
+    assert results == [HEADER + "a much longer one  three one four\nfirst\nsecond\n"] * 2
+
+
+def test_a_refused_change_does_not_stop_the_others(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "one two three four five "), google.text("six", inserted_by="suggest.a"), google.text("\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    bad = [
+        ({"op": "replace", "find": "absent", "text": "x"}, "not_found"),
+        ({"op": "replace", "find": "two three", "text": "x"}, "overlaps_other_change"),
+        ({"op": "replace", "find": "one"}, "invalid"),
+        ({"op": "sing"}, "invalid"),
+    ]
+    changes = [{"op": "replace", "find": "two", "text": "2"}, *(change for change, _ in bad), {"op": "replace", "find": "five", "text": "5"}]
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps(changes))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(path))
+    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    statuses = [c["status"] for c in result.out["changes"]]
+    assert statuses[2] == "overlaps_other_change" or statuses[0] == "overlaps_other_change", result
+    assert [statuses[1], *statuses[3:]] == ["not_found", "invalid", "invalid", "applied"], result
+    assert [(c["index"], c["op"]) for c in result.out["changes"]][:4] == [(i, "replace") for i in range(4)]
+    assert "four 5 six" in doc.view()
+
+
+def test_a_list_with_nothing_written_is_refused_and_an_empty_one_is_an_error(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "one\n"))
+    before = doc.snapshot()
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([{"op": "replace", "find": "absent", "text": "x"}]))
+    for options in ([], ["--dry-run"]):
+        result = run_command("change-list-apply", google.doc_id, "--changes", str(path), *options)
+        assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
+    path.write_text("[]")
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(path))
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+@pytest.mark.parametrize(("others", "state"), [(1, "applied"), (2, "conflict")])
+def test_a_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_tool, others, state) -> None:
+    doc = google.add(google.text(HEADER + "First.\nA beta.\n"))
+    google.before_write = lambda: doc.someone_inserts("First", "More. ") if google.writes_received <= others else None
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "beta", "text": "NEW"})
+    assert out["output_state"] == state and ("NEW" in doc.view()) == (state == "applied"), out
+    assert doc.view().count("More. ") == others
+
+
+def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None:
+    first = google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    link = f"https://docs.google.com/document/d/{google.doc_id}/edit"
+    missing = {**change, "doc": "MissingDoc_abcdefghijklmnopqrstuvwxyz"}
+    others = [missing, {**change, "doc": second.doc_id}, {**change, "doc": link, "find": "A"}]
+    out = _apply(run_mcp_tool, google, change, *others)
+    assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
+    assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out

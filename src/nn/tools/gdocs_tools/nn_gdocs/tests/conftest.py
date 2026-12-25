@@ -11,7 +11,9 @@ import copy
 import importlib
 import json
 import os
+import re
 import shutil
+import socket
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -24,7 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 ACCOUNT = "claude"
 AGENT = "Agent"  # the display name that the fake HOME's human-edits-watch.json lists as an agent account
-DOC_ID = "DocForTests_abcdefghijklmnopqrstuvwxyz"
+DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
@@ -33,6 +35,10 @@ Token = dict[str, Any]
 
 class BadRequest(Exception):
     """A request that Google would answer with HTTP 400."""
+
+
+class NotFound(Exception):
+    """A request that Google would answer with HTTP 404."""
 
 
 def _units(text: str) -> list[str]:
@@ -174,6 +180,8 @@ class FakeDoc:
     def view(self, *, accepted: bool = True) -> str:
         """The first tab as a reader sees it, with suggestions accepted or rejected: links as [words](address), new comments as {words: comment}."""
         dropped = "deleted_by" if accepted else "inserted_by"
+        typed = _join([t["unit"] for t in self.tokens if t["kind"] == "char" and not t[dropped]])
+        assert not re.search(r"\]\(https?://", typed), f"a link is only typed, not real: {typed}"
         starts = {thread["quoted_from"]: thread for thread in self.comments if "quoted_from" in thread}
         units: list[str] = []
         last_url = None
@@ -234,7 +242,7 @@ class FakeDoc:
                 action = getattr(self, f"_do_{name}", None)
                 assert action, f"the fake Google can't do {name}"
                 action(arguments, suggestion)
-        except BadRequest:
+        except (BadRequest, NotFound):
             self.tabs, self.comments, self.suggestions = before
             raise
         if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in ("inserted_by", "deleted_by", "style_changes")):
@@ -329,6 +337,20 @@ class FakeDoc:
     def _do_deleteParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         self._set_bullets(arguments, suggestion, False)
 
+    def _do_insertTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
+        cell = arguments["tableCellLocation"]
+        tokens = self._tab(cell["tableStartLocation"]).tokens
+        start = cell["tableStartLocation"]["index"]
+        end = next(i for i in range(start, len(tokens)) if tokens[i]["kind"] == "table_end")
+        rows = [i for i in range(start, end) if tokens[i]["kind"] == "row"]
+        row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
+        position = rows[row] if row < len(rows) else end
+        by = {"inserted_by": [suggestion] if suggestion else []}
+        new = [{"kind": "row", **by}]
+        for _ in tokens[start]["columns"]:
+            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", inserted_by=suggestion)]
+        tokens[position:position] = new
+
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         place = arguments["tableStartLocation"]
         token = self._tab(place).tokens[place["index"]]
@@ -361,7 +383,7 @@ class FakeDoc:
         for thread in self.comments if kind == "comment" else self.suggestions:
             if thread[f"{kind}Id"] == thread_id:
                 return thread
-        raise BadRequest(f"No {kind} with that ID.")
+        raise NotFound(f"No {kind} with that ID.")
 
     def _settle(self, suggestion_id: str, *, accept: bool) -> None:
         self.suggestions.remove(self._thread("suggestion", suggestion_id))
@@ -369,11 +391,22 @@ class FakeDoc:
         for tab in self.tabs:
             tab.tokens[:] = [t for t in tab.tokens if suggestion_id not in t.get(removed, [])]
             for token in tab.tokens:
-                if token["kind"] == "char":
+                if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
+                if token["kind"] == "char":
                     style = token["style_changes"].pop(suggestion_id, None)
                     if accept and style is not None:
                         token["text_style"] = style
+
+    def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
+        for tab in self.tabs:
+            tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
+            for token in tab.tokens:
+                if token["kind"] == "char":
+                    token[cleared] = []
+                    if accept and token["style_changes"]:
+                        token["text_style"] = next(iter(token["style_changes"].values()))
+                    token["style_changes"] = {}
 
     def _do_acceptSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=True)
@@ -386,7 +419,13 @@ class FakeDoc:
     # What Google answers to a read.
 
     def as_json(self, parameters: httpx.QueryParams) -> dict[str, Any]:
-        assert parameters.get("suggestionsViewMode") in (None, "DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), "the fake Google can't show that view"
+        view = parameters.get("suggestionsViewMode", "SUGGESTIONS_INLINE")
+        settled = {"PREVIEW_WITHOUT_SUGGESTIONS": ("inserted_by", "deleted_by"), "PREVIEW_SUGGESTIONS_ACCEPTED": ("deleted_by", "inserted_by")}
+        if view in settled:
+            shown = copy.deepcopy(self)
+            shown._settle_all(*settled[view], accept=view == "PREVIEW_SUGGESTIONS_ACCEPTED")
+            return shown.as_json(parameters.remove("suggestionsViewMode"))
+        assert view in ("DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), f"the fake Google can't show the view {view}"
         out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title, "revisionId": self.revision_id}
         tabs = []
         for index, tab in enumerate(self.tabs):
@@ -442,10 +481,21 @@ class FakeGoogle:
         self.docs[doc_id] = doc
         return doc
 
+    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second") -> None:
+        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
+
     def answer(self, request: httpx.Request) -> httpx.Response:
         sign_in = request.headers.get("Authorization", "")
         if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
+        try:
+            return self._answer(request)
+        except AssertionError as error:
+            # The tool may turn this into an ordinary error result, so the test fails when it ends.
+            self.unexpected.append(str(error))
+            raise
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")
@@ -471,6 +521,9 @@ class FakeGoogle:
             return _error(failure, "Something about the request.", names[failure])
         raise failure("the fake Google gave no answer", request=request)
 
+    def _folder(self, folder_id: str) -> dict[str, Any]:
+        return {"id": folder_id, "name": folder_id, "mimeType": "application/vnd.google-apps.folder", "parents": self.folders[folder_id]}
+
     def _unexpected(self, request: httpx.Request) -> httpx.Response:
         self.unexpected.append(f"{request.method} {request.url}")
         return _error(404, "The fake Google doesn't know this address.", "NOT_FOUND")
@@ -485,13 +538,13 @@ class FakeGoogle:
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             query = request.url.params.get("q", "")
-            files = [f for f in (d.drive_file() for d in self.docs.values()) if any(f"'{parent}' in parents" in query for parent in f["parents"])]
-            return httpx.Response(200, json={"files": [f for f in files if not f["trashed"]]})
+            folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
+            files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
+            return httpx.Response(200, json={"files": [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]})
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")
             if parts[0] in self.folders and len(parts) == 1:
-                folder = {"id": parts[0], "name": parts[0], "mimeType": "application/vnd.google-apps.folder", "parents": self.folders[parts[0]]}
-                return httpx.Response(200, json=folder)
+                return httpx.Response(200, json=self._folder(parts[0]))
             doc = self.docs.get(parts[0])
             if not doc:
                 return _error(404, "File not found.", "NOT_FOUND")
@@ -513,6 +566,8 @@ class FakeGoogle:
                 return httpx.Response(200, json=doc.batch_update(json.loads(request.content)))
         except BadRequest as error:
             return _error(400, str(error), "INVALID_ARGUMENT")
+        except NotFound as error:
+            return _error(404, str(error), "NOT_FOUND")
         if host == "www.googleapis.com" and request.method == "PATCH" and path.startswith("/drive/v3/files/"):
             doc = self.docs[path.rsplit("/", 1)[-1]]
             change = json.loads(request.content)
@@ -525,6 +580,7 @@ class FakeGoogle:
             described = json.JSONDecoder().raw_decode(request.content.decode()[request.content.decode().index("{") :])[0]
             doc = self.add(text("\n"), doc_id=new_id, title=described["name"])
             doc.drive["parents"] = described.get("parents", ["root"])
+            doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
             return httpx.Response(200, json=doc.drive_file())
         return self._unexpected(request)
 
@@ -588,13 +644,23 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     for name in MODULES_WITH_A_CLIENT:
         monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
 
+    look_up = socket.getaddrinfo
+
+    def look_up_this_machine_only(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in ("127.0.0.1", "localhost"):
+            fake.unexpected.append(f"a connection to {host}")
+            raise OSError("tests may not use the network")
+        return look_up(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up_this_machine_only)
+
     already_imported = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "nn_gdocs"}
     sys.modules.update(modules)
     yield fake
     for name in [n for n in sys.modules if n.split(".")[0] == "nn_gdocs"]:
         modules[name] = sys.modules.pop(name)
     sys.modules.update(already_imported)
-    assert not fake.unexpected, f"requests that the fake Google doesn't know: {fake.unexpected}"
+    assert not fake.unexpected, f"requests that the fake Google can't answer: {fake.unexpected}"
 
 
 @pytest.fixture
