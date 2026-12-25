@@ -382,7 +382,7 @@ def test_load_export_config_and_load_manifest_validation_errors(tmp_path: Path) 
         ({"account": "", "doc_export_map": {"D": "src/nn/a.md"}}, "account"),
         ({"account": "agy", "doc_export_map": {}}, "doc_export_map"),
         ({"account": "agy", "doc_export_map": {"": "src/nn/a.md"}}, "Every entry"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}}, "out of date"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}}, "out of date.*docs/a.md.*docs_export_manifest.json"),
         ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "redirect_map": "bad"}, "redirect_map"),
         ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "drive_only_ids": "bad"}, "drive_only_ids"),
         ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "retired_files": "bad"}, "retired_files"),
