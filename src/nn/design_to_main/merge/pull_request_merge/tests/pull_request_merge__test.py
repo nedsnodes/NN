@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 
@@ -285,6 +286,11 @@ def is_delete_called(gh):
     return any("DELETE" in args for args, _ in gh.calls)
 
 
+def find_parts(command):
+    """The PR number and the options, each with its value, of a gh pr edit command in a sentence."""
+    return set(re.findall(r"--\w+ [\w./-]*\w|\b\d+\b", command))
+
+
 def is_asked_for_open_prs(gh):
     return any(PULLS in args for args, _ in gh.calls)
 
@@ -305,12 +311,34 @@ def test_a_branch_that_other_open_prs_are_based_on_is_kept(dependents, base, dry
     assert is_merge_called(gh) is not dry_run
     warning = next(w for w in result.warnings if "claude/topic" in w)
     assert all(str(number) in warning for number in dependents) and "5555" not in warning
-    assert "gh pr edit" in warning and f"--base {base}" in warning and DELETE_TOPIC in warning
+    # Each command must be complete, because whoever merged copies it.
+    commands = re.findall(r"gh pr edit (?:(?!gh ).)*", warning)
+    assert all(any({str(number), f"--repo {REPO}", f"--base {base}"} <= find_parts(command) for command in commands) for number in dependents), warning
+    assert DELETE_TOPIC in warning
     assert result.planned_actions == ([f"squash-merge PR 7 in {REPO} at head {HEAD}"] if dry_run else [])
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-@pytest.mark.parametrize("answer", [GhError("HTTP 502"), GhTimeoutError("timed out"), "<html>", "null", '{"message": "x"}', '[{"title": "x"}]'])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GhError("HTTP 502"),
+        GhTimeoutError("timed out"),
+        "",
+        "<html>",
+        "null",
+        "{}",
+        '""',
+        "0",
+        "false",
+        '{"message": "x"}',
+        "[null]",
+        "[[]]",
+        '[{"title": "x"}]',
+        '[{"number": null}]',
+        '[{"number": 8}, {}]',
+    ],
+)
 def test_a_branch_is_kept_when_github_cannot_say_which_prs_are_based_on_it(answer, dry_run):
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], pulls_answer=answer)
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
