@@ -1,18 +1,21 @@
-"""Write the header fields whose right value is certain: Owner, and the #last-edit date.
+"""Write the header fields whose right value is certain: Owner, and the #last-edit time.
 
   - owner: every difference that doc_header_sweep calls a "fix", where the header has an Owner to replace.
-  - last_edit: when the text below the header differs from the last run's, the date moves forward to the day Drive says the doc
-    was last modified. It catches what nn-gdocs can't see: the user's own edits, and suggestions the user accepts. Header edits,
-    comments and pending suggestions don't count. The date never moves back, and a header with no such tag is left alone.
-    Drive gives only the last modified time, so the date can be late when a header edit or comment follows the text edit on a
-    later day before the date is written, and a day early when Drive lists an edit made just before the run only after it.
-    The tag may hold a time instead, in UTC to the minute (2026-12-24T15:36Z). Drive's time is too rough to replace one, so when
-    the text changed and Drive's time is later, the doc is listed in waiting and keeps its old record: the change stays on file
-    until this tool can tell the edit's time. The same goes for a value this tool can't read.
+  - last_edit: when the text below the header differs from the last run's, the tag moves forward to the time Drive says the doc
+    was last modified, in UTC to the minute (2026-12-24T15:36Z). It catches what nn-gdocs can't see: the user's own edits, and
+    suggestions the user accepts. Header edits, comments and pending suggestions don't count. The time never moves back, a plain
+    date stays until the text next changes, and a header with no such tag is left alone. A value this tool can't read is left
+    too: the doc is listed in waiting and keeps its old record, so the change stays on file.
+
+Drive gives only the last modified time, which a header edit or a comment moves too, so the time can be late by up to the time
+between two runs. That matters when a review or approval was recorded in between: writing its tag moves Drive's time past it, and
+the doc would look changed since. So an edit in such a gap is dated no later than the review or approval, unless Drive already
+showed the review or approval at the last run. An edit the user makes after approving, but before the next run, is therefore
+dated as if it came before. Running often keeps that gap short.
 
 The state file keeps, per doc, Drive's modified time, a hash of the accepted text below the header, and the Owner. So a run reads
-only the docs modified since the last one. A doc's date can move only from its second run on, when there is an older hash to
-compare with; an Owner fix needs no older record, so the first run writes it too. A doc whose date could not be written keeps
+only the docs modified since the last one. A doc's time can move only from its second run on, when there is an older hash to
+compare with; an Owner fix needs no older record, so the first run writes it too. A doc whose time could not be written keeps
 its old record, so the next run tries again.
 
 A header is written only when nn-gdocs would edit it directly: each write is a dry run first, since on a #suggest doc a change
@@ -28,7 +31,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -57,6 +60,7 @@ WRITABLE_FIELDS = ("owner", "last_edit")
 MAX_DOCS_WRITTEN = 20
 PACIFIC = ZoneInfo("America/Los_Angeles")
 _LAST_EDIT_RE = re.compile(r"(?P<tag>#last[-_]edit:[ \t]*)(?P<value>(?:[^\s·|]*[^\s·|,.;)])?)")
+_REVIEW_TIME_RE = re.compile(r"#last[-_](?:fast[-_]review|full[-_]review|user[-_]approval):[ \t]*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)")
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UTC_MINUTE_FORMAT = "%Y-%m-%dT%H:%MZ"
 _RECORD_KEYS = {"modified_time", "text_sha256", "owner_text"}
@@ -74,7 +78,7 @@ class DocPlan:
     doc: Doc
     record: dict[str, str]
     changes: list[HeaderChange] = field(default_factory=list)
-    waiting: str = ""  # why the text changed but the date can't be written yet
+    waiting: str = ""  # why the text changed but the time can't be written
 
 
 def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
@@ -91,26 +95,40 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
         why = records if isinstance(records, Exception) else "it doesn't hold one record per doc"
         raise DocHeaderSweepError(
             f"can't use the state file {state_path}: {why}. Nothing was written. prose_info_manager: delete the file. The next run then "
-            "records every doc again and moves no date, so edits made since the last good run keep their old date."
+            "records every doc again and moves no time, so edits made since the last good run keep their old one."
         )
     return records
 
 
-def compare_last_edit(value: str, modified_time: str) -> tuple[str, str]:
-    """For a doc whose text changed: the date to write, or "", and why the doc must wait, or ""."""
-    modified = datetime.fromisoformat(modified_time)
-    day = modified.astimezone(PACIFIC).date()
-    if value == "pending":
-        return day.isoformat(), ""
+def parse_utc_minute(value: str) -> datetime:
+    """Raises ValueError for any other form, and for an impossible time."""
+    return datetime.strptime(value, _UTC_MINUTE_FORMAT).replace(tzinfo=UTC)
+
+
+def find_edit_time(modified: datetime, last_known: str, header_text: str) -> datetime:
+    """The latest time the text can have changed, given Drive's modified time now and at the last run ("" if unknown)."""
+    if not last_known:
+        return modified
+    edited = modified
+    for value in _REVIEW_TIME_RE.findall(header_text):
+        with suppress(ValueError):  # an impossible time says nothing
+            if parse_utc_minute(value) > datetime.fromisoformat(last_known):
+                edited = min(edited, parse_utc_minute(value))
+    return edited
+
+
+def compare_last_edit(value: str, edited: datetime) -> tuple[str, str]:
+    """For a doc whose text changed: the time to write, or "", and why the doc must wait, or ""."""
     try:
-        if _DAY_RE.fullmatch(value):  # a plain date is a Pacific day
-            return (day.isoformat() if date.fromisoformat(value) < day else ""), ""
-        stamped = datetime.strptime(value, _UTC_MINUTE_FORMAT).replace(tzinfo=UTC)
+        if value == "pending":
+            is_later = True
+        elif _DAY_RE.fullmatch(value):  # a plain date is a Pacific day
+            is_later = date.fromisoformat(value) <= edited.astimezone(PACIFIC).date()
+        else:  # nn-gdocs reads the clock just before it writes, so its own write can fall in the next minute
+            is_later = edited >= parse_utc_minute(value) + timedelta(minutes=2)
     except ValueError:
-        return "", f"can't read the date {value!r}: it must be pending, YYYY-MM-DD, or a UTC time such as 2026-12-24T15:36Z"
-    if modified < stamped + timedelta(minutes=2):  # nn-gdocs reads the clock just before it writes, so the write can fall in the next minute
-        return "", ""
-    return "", f"its text changed, and Drive's time, {modified_time}, is later than {value} but may be a header edit's or a comment's"
+        return "", f"can't read {value!r}, which must be a UTC time such as 2026-12-24T15:36Z: set it to pending, and the next run writes the time"
+    return (edited.astimezone(UTC).strftime(_UTC_MINUTE_FORMAT) if is_later else ""), ""
 
 
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...]) -> DocPlan:
@@ -128,9 +146,10 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
         }
         last_edit = _LAST_EDIT_RE.search(header_text)
         if "last_edit" in fields and last_edit and old and old["text_sha256"] != record["text_sha256"]:
-            day, waiting = compare_last_edit(last_edit["value"], doc.modified_time)
-            if day:
-                changes.append(HeaderChange("last_edit", last_edit[0], last_edit["tag"] + day))
+            edited = find_edit_time(datetime.fromisoformat(doc.modified_time), old["modified_time"], header_text)
+            time, waiting = compare_last_edit(last_edit["value"], edited)
+            if time:
+                changes.append(HeaderChange("last_edit", last_edit[0], last_edit["tag"] + time))
     owner = OWNER_RE.search(record["owner_text"])
     if "owner" in fields and owner:
         found = compare_owner(doc, DocHeader(owner=owner[1]), tree)
@@ -163,7 +182,7 @@ def find_refusal(run: GdocsRunner, command: list[str]) -> str:
     if not all(HEADER_LINE_RE.match(change["paragraph"]) for change in planned["changes"]):
         return "the words to replace were first found outside a header line"
     if planned["last_edit"] and planned["last_edit"]["action"] == "would_stamp":
-        return "nn-gdocs doesn't recognise the header, so it would count this as a text edit and set the date to today"
+        return "nn-gdocs doesn't recognise the header, so it would count this as a text edit and set the time to now"
     return ""
 
 
