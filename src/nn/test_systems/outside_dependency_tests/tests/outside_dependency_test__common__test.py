@@ -545,6 +545,25 @@ def test_no_exception_holds_the_token_though_a_200_answer_repeats_it(token_file,
     assert TOKEN not in str(caught.value)
 
 
+@pytest.mark.parametrize("escaped", [1, len(TOKEN)], ids=["first letter", "every letter"])
+def test_no_exception_holds_the_token_though_a_200_answer_repeats_it_in_json_escapes(token_file, escaped) -> None:
+    login = "".join(f"\\u{ord(letter):04x}" for letter in TOKEN[:escaped]) + TOKEN[escaped:]
+    body = f'{{"login": "{login}"}}'
+    assert json.loads(body) == {"login": TOKEN} and TOKEN not in body
+
+    def run(cmd, **kwargs):
+        headers = "HTTP/2.0 200 X\r\nGithub-Authentication-Token-Expiration: 2027-08-25 18:44:55 UTC\r\n"
+        return subprocess.CompletedProcess(cmd, 0, f"{headers}\r\n{body}", "")
+
+    with pytest.raises((OutsideDependencyFailed, OutsideDependencyNoAnswer)) as caught:
+        validate_github_token("mac-claude", token_file, run, NOW)
+    error = caught.value
+    while error is not None:
+        # An escaped token is still the token, so undo the escapes before looking for it
+        assert TOKEN not in re.sub(r"\\+u([0-9a-f]{4})", lambda match: chr(int(match[1], 16)), str(error))
+        error = error.__cause__ or error.__context__
+
+
 def test_a_stamp_in_the_future_passes(tmp_path) -> None:
     validate_end_to_end_test_stamp_age("suite", _stamp(tmp_path, NOW + timedelta(days=2)), NOW)
 
@@ -565,6 +584,15 @@ def test_accounts_when_the_network_fails_during_a_login_refresh_are_no_answer(tm
             "reasons": [f"claude: {message}"],
         }
         return subprocess.CompletedProcess(cmd, 1, json.dumps(answer), f"nn-gdocs: claude: {message}\n")
+
+    with pytest.raises(OutsideDependencyNoAnswer):
+        validate_nn_gdocs_accounts(tmp_path / "x", run)
+
+
+def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_no_answer(tmp_path) -> None:
+    def run(cmd, **kwargs):
+        message = "Transient error while refreshing OAuth token for account 'claude'. Retry the command in a moment."
+        return subprocess.CompletedProcess(cmd, 1, "", f"nn-gdocs: {message}\n")
 
     with pytest.raises(OutsideDependencyNoAnswer):
         validate_nn_gdocs_accounts(tmp_path / "x", run)
