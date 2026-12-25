@@ -23,6 +23,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
 AGY_MODEL = "gemini-4-neon-low"
 AGY_PRINT_TIMEOUT_S = 90
 AGY_PASS_MAX_AGE = timedelta(days=7)
+MERGE_GATE_SIGN_IN_COMMAND = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-agy-sign-in"]
 AGY_UNAVAILABLE_PATTERN = re.compile(
     rf"{OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.pattern}|no such host|network is unreachable|too many requests|quota|RESOURCE_EXHAUSTED|UNAVAILABLE",
     re.IGNORECASE,
@@ -64,6 +65,26 @@ def why_agy_run_not_due(version: str, last_pass_file: Path, now: datetime) -> st
 def record_agy_pass(version: str, last_pass_file: Path, now: datetime) -> None:
     last_pass_file.parent.mkdir(parents=True, exist_ok=True)
     last_pass_file.write_text(json.dumps({"version": version, "passed_at": now.isoformat()}) + "\n", encoding="utf-8")
+
+
+def validate_merge_gate_agy_sign_in(run: Runner) -> None:
+    """The merge gate reviews pull requests with its own agy sign-in, which design_to_main__contract, section 3, says how to check."""
+    try:
+        completed = run(MERGE_GATE_SIGN_IN_COMMAND, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise OutsideDependencyFailed(f"the merge gate's agy sign-in check failed to run: {type(error).__name__}") from None
+    try:
+        answer = json.loads(completed.stdout)
+        state, reasons = answer["output_state"], " ".join(map(str, answer["reasons"]))
+    except (ValueError, KeyError, TypeError):
+        state, reasons = "no JSON", " ".join(completed.stderr.split())[-300:]
+    if state == "signed_in" and completed.returncode == 0:
+        return
+    if state == "no_answer":
+        raise OutsideDependencyNoAnswer(f"agy couldn't tell whether the merge gate is signed in: {reasons}")
+    if state == "not_signed_in":
+        raise OutsideDependencyFailed(f"the merge gate's agy isn't signed in, so the user must sign it in again: {reasons}")
+    raise OutsideDependencyFailed(f"the merge gate's agy sign-in check exited {completed.returncode} ({state}): {reasons}")
 
 
 def build_agy_command(prompt: str, folder: Path, conversation_id: str | None = None) -> list[str]:
