@@ -172,16 +172,23 @@ def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
     "change",
     [
         {"account": None},
+        {"account": 5},
         {"doc_export_map": None},
         {"doc_export_map": {}},
         {"doc_export_map": [A]},
         {"doc_export_map": {A: 5}},
         {"doc_export_map": {A: "docs/a.md"}},
         {"redirect_map": [B]},
+        {"redirect_map": {B: 5}},
         {"drive_only_ids": "one"},
+        {"drive_only_ids": [5]},
         {"retired_files": "one"},
+        {"retired_files": [5]},
+        {"retired_files": ["src/nn/a.md"]},
         {"accepted_only_files": "one"},
+        {"accepted_only_files": [5]},
         {"never_overwrite_files": "one"},
+        {"never_overwrite_files": [5]},
         {"forbidden_substrings": "one"},
         {"forbidden_substrings": [""]},
     ],
@@ -385,7 +392,7 @@ def test_every_way_to_link_an_exported_doc_becomes_relative(markdown: str) -> No
 @pytest.mark.parametrize(
     "address", [f"{DOC_URL}{PRIVATE}/edit", f"https://www.google.com/url?q={DOC_URL}{PRIVATE}/edit", f"https://drive.google.com/file/d/{PRIVATE}/view"]
 )
-@pytest.mark.parametrize("markdown", [WAYS_TO_LINK[way] for way in ("a link", "in a table", "in code marks", "code marks in the text")])
+@pytest.mark.parametrize("markdown", WAYS_TO_LINK.values(), ids=WAYS_TO_LINK.keys())
 def test_every_way_to_link_a_private_doc_becomes_its_text(markdown: str, address: str) -> None:
     out = rewrite(markdown.replace("URL", address), drive_only_ids=frozenset({PRIVATE}))
     assert PRIVATE not in out
