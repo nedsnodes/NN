@@ -36,19 +36,22 @@ def pull_request(
 
 
 class FakeGitHub:
-    """Answers a search with the PRs merged in the days its text names (UTC, both included), a few to a page."""
+    """Answers a search with the PRs merged on the UTC day its text names, page_size to a page."""
 
     def __init__(self, *pull_requests: dict, page_size: int = 100, issue_count: int | None = None, fail_after: int | None = None) -> None:
         self.pull_requests, self.page_size, self.issue_count, self.fail_after = pull_requests, page_size, issue_count, fail_after
         self.calls: list[list[str]] = []
+        self.searches: list[tuple[str, str]] = []  # (repo, day)
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(cmd)
         if self.fail_after is not None and len(self.calls) > self.fail_after:
             return subprocess.CompletedProcess(cmd, 1, "", "HTTP 502")
         search = next(arg for arg in cmd if arg.startswith("q="))
-        days = sorted(re.findall(r"\d{4}-\d\d-\d\d", search))
-        found = [pr for pr in self.pull_requests if days[0] <= pr["mergedAt"][:10] <= days[-1]]
+        asked = re.fullmatch(r"q=repo:(\S+/\S+) is:pr is:merged merged:(\d{4}-\d\d-\d\d)", search)
+        assert asked, search
+        self.searches.append(asked.groups())
+        found = [pr for pr in self.pull_requests if pr["mergedAt"][:10] == asked[2]]
         start = int(next((arg.removeprefix("cursor=") for arg in cmd if arg.startswith("cursor=")), 0))
         end = start + self.page_size
         page = {"hasNextPage": end < len(found), "endCursor": str(end) if end < len(found) else None}
@@ -89,7 +92,7 @@ def test_repo_is_searched_and_named(report):
     github = FakeGitHub(pull_request())
     _, result = report(github, *ONE_DAY, "--repo", "someone/else")
     assert result["repo"] == result["rows"][0]["repo"] == "someone/else"
-    assert all("someone/else" in " ".join(call) and "nedsnodes/NN" not in " ".join(call) for call in github.calls)
+    assert github.searches == [("someone/else", DAY)]
 
 
 def test_both_days_are_included_to_the_last_second_and_no_others(report):
@@ -97,6 +100,7 @@ def test_both_days_are_included_to_the_last_second_and_no_others(report):
     github = FakeGitHub(*(pull_request(number, created="2026-12-01T00:00:00Z", merged=at) for number, at in enumerate(merged)))
     code, result = report(github, "--merged-since", "2026-12-07", "--merged-until", "2026-12-09")
     assert code == 0 and [row["number"] for row in result["rows"]] == [1, 2, 3]
+    assert [day for _, day in github.searches] == ["2026-12-07", "2026-12-08", "2026-12-09"]
 
 
 @pytest.mark.parametrize(
