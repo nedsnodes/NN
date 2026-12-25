@@ -38,7 +38,7 @@ def run(capsys, argv, errors):
     return code, json.loads(captured.out), captured.err, calls
 
 
-@pytest.mark.parametrize(("merge", "review"), itertools.product(ERRORS, ERRORS))
+@pytest.mark.parametrize(("merge", "review"), list(itertools.product(ERRORS, ERRORS)))
 def test_the_state_and_reasons_cover_both_apps(capsys, merge, review):
     outcomes = dict(zip(ROLES, (merge, review), strict=True))
     code, output, err, calls = run(capsys, [], {role: ERRORS[outcome] for role, outcome in outcomes.items()})
