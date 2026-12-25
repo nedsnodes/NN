@@ -661,3 +661,47 @@ def test_an_openssl_message_that_shows_the_key_does_not_reach_the_caller(tmp_pat
     captured = capsys.readouterr()
     assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
     assert_no_part_shown(key, captured.out + captured.err)
+
+
+def split_signature(jwt: str, separator: str, every: int) -> str:
+    login, _, signature = jwt.rpartition(".")
+    return f"{login}.{separator.join(signature[start : start + every] for start in range(0, len(signature), every))}"
+
+
+def keep_of_signature(jwt: str, length: int) -> str:
+    login, _, signature = jwt.rpartition(".")
+    return f"{login}.{signature[:length]}"
+
+
+@pytest.mark.parametrize("call", BOTH_CALLS)
+@pytest.mark.parametrize("arrives_as", ["GitHub's message", "not JSON", "a connection reason"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda jwt: split_signature(jwt, "\n", 180), id="one line break"),
+        pytest.param(lambda jwt: split_signature(jwt, "\r\n", 64), id="lines of 64"),
+        pytest.param(lambda jwt: split_signature(jwt, " ", 20), id="spaces"),
+        pytest.param(lambda jwt: jwt[:-1], id="last character missing"),
+        pytest.param(lambda jwt: jwt[:-20], id="last 20 missing"),
+        pytest.param(lambda jwt: keep_of_signature(jwt, 17), id="first 17 of the signature"),
+        pytest.param(lambda jwt: keep_of_signature(jwt, 16), id="first 16 of the signature"),
+        pytest.param(lambda jwt: split_signature(jwt[:-20], "\n", 64), id="last 20 missing, in lines"),
+    ],
+)
+def test_a_signed_login_that_comes_back_split_or_cut_short_does_not_show_its_signature(tmp_path, capsys, call, arrives_as, change):
+    def run(arguments, **options):
+        return subprocess.CompletedProcess(arguments, 0, stdout=bytes(range(256)), stderr=b"")  # as long as a real signature
+
+    first = FakeGitHub()
+    assert run_cli(tmp_path, ["nn-tools"], github=first, run=run)[0] == 0
+    capsys.readouterr()
+    jwt = first.requests[0].get_header("Authorization").removeprefix("Bearer ")  # the fake clock makes every mint's login the same
+    echo = f"bad login {change(jwt)}"
+    answer = {"GitHub's message": http_error(401, echo), "not JSON": (401, echo.encode()), "a connection reason": urllib.error.URLError(echo)}[arrives_as]
+    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({call: answer}), run=run)
+    captured = assert_no_secret(capsys)
+    result = json.loads(captured.out)
+    assert (code, result["output_state"]) == (2, "error")
+    signature = jwt.rpartition(".")[2]
+    for text in (*result["reasons"], captured.err):
+        assert_no_part_shown(signature, "".join(text.split()))
