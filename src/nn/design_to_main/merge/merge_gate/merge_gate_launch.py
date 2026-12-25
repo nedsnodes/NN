@@ -12,7 +12,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--empty-home] [--capture-requests] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token < TOKEN_FILE    (only the user runs this one)
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token [--dry-run] < TOKEN_FILE    (only the user runs this one)
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
 run exactly that file as nn-merge-gate. Agents keep passwordless sudo, so this guards against accidents (an agent
@@ -151,7 +151,8 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     sub.add_parser("validate-agy-sign-in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
-    sub.add_parser("store-agy-token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
+    p = sub.add_parser("store-agy-token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
+    p.add_argument("--dry-run", action="store_true", help="check the token with GitHub, but store nothing")
     return parser
 
 
@@ -196,7 +197,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         no_checks = [] if checks_required else ["--no-checks-required"]
         return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *no_checks, *dry_run]
     if args.subcommand == "store-agy-token":
-        return [*python, "nn.identity_and_security.github_account_token_store", "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
+        return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
@@ -329,8 +330,10 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
         state, exit_code, reasons = "signed_in", 0, []  # agy's own line names the account's email address, which nobody needs here
     else:
         said = (done.stderr or "").strip() or (done.stdout or "").strip() or "agy login --status exited 1 and printed nothing"
-        reasons = [said.splitlines()[-1]]
-        state, exit_code = ("not_signed_in", 1) if reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN) else ("no_answer", 2)
+        reasons, state, exit_code = [said.splitlines()[-1]], "no_answer", 2
+        if reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN):
+            state, exit_code = "not_signed_in", 1
+            reasons.append("this is the merge gate's own agy sign-in, so signing in as yourself doesn't help: tell nn-leader, since only the user can renew it")
     json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": reasons}, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return exit_code
