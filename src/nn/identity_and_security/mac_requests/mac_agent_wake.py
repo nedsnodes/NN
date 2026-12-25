@@ -119,11 +119,13 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
     )
 
 
-def send_checked_request(result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str) -> dict[str, object]:
+def send_checked_request(
+    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False
+) -> dict[str, object]:
     """Send result["request"], which the forced command's own check has passed, to the Mac.
 
     Return RESULT with its reasons, and output_state done_state (only when the Mac printed ACK), refused or error;
-    any other failure keeps the output_state RESULT came with.
+    any other failure keeps the output_state RESULT came with. A dry run stops before ssh and returns done_state.
     """
     request = str(result["request"])
     try:
@@ -133,6 +135,8 @@ def send_checked_request(result: dict[str, object], done_state: str, *, ack: str
     if not MAC_SIDE_ACTION_KEY.is_file():
         # Without its -i file, ssh falls back to the default keys, which could log in outside the forced command.
         return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing; tell nn-leader."]}
+    if dry_run:
+        return {**result, "output_state": done_state, "changed": True, "planned_actions": [f"send {request!r} to the Mac"]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
         done = subprocess.run(

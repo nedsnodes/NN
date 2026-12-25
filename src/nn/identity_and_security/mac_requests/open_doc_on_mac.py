@@ -16,8 +16,8 @@ It prints one JSON object whose output_state is opened (exit 0: the Mac
 acknowledged opening that doc), refused (exit 1: ned-box or the Mac refused
 it), not_opened (exit 2: the Mac couldn't be reached, didn't answer in time or
 couldn't open it) or error (exit 2), with the reasons in a reasons list.
---dry-run checks the link alone and sends nothing: its JSON has dry_run true and the
-planned actions, and opened there means only that the link is acceptable.
+--dry-run checks the link and ned-box's own setup, and sends nothing: its JSON has dry_run true and the
+planned actions, and opened there means only that the request could be sent.
 """
 
 from __future__ import annotations
@@ -41,6 +41,8 @@ def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
     doc_id = re.sub(r"^https://docs\.google\.com/document/(?:u/\d+/)?d/([^/?#]+)([/?#].*)?", r"\1", url)
     request = f"{forced_command.OPEN_VERB} {doc_id}"
     result: dict[str, object] = {"output_state": "not_opened", "url": url, "request": request, "reasons": []}
+    if dry_run:
+        result.update(dry_run=True, changed=False, planned_actions=[])
     try:
         forced_command.google_doc_id(request)
     except forced_command.RequestRefused as refusal:
@@ -49,11 +51,17 @@ def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
             "output_state": "refused",
             "reasons": [f"No request was sent, because {refusal}.", "Give the user the link instead, if it is a Google Doc."],
         }
-    if dry_run:
-        return {**result, "output_state": "opened", "dry_run": True, "changed": True, "planned_actions": [f"send {request!r} to the Mac"]}
-    return send_checked_request(
-        result, "opened", ack=f"{forced_command.OPEN_ACK} {doc_id}", not_done="the doc was not opened", maybe_not_done="the doc may not have opened"
+    result = send_checked_request(
+        result,
+        "opened",
+        ack=f"{forced_command.OPEN_ACK} {doc_id}",
+        not_done="the doc was not opened",
+        maybe_not_done="the doc may not have opened",
+        dry_run=dry_run,
     )
+    if result["output_state"] == "not_opened":
+        result["reasons"] = [*result["reasons"], "Nothing retries this: give the user the link instead."]
+    return result
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:

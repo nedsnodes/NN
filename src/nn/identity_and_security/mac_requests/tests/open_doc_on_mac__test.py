@@ -71,7 +71,7 @@ def _run_forced_command(program: Path, request: str, python: str = sys.executabl
     return result, log.read_text() if log.is_file() else "", opened.read_text().splitlines() if opened.exists() else []
 
 
-def _send(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, ssh_body: str) -> tuple[int, dict, bool]:
+def _send(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, ssh_body: str, *options: str) -> tuple[int, dict, bool]:
     """Run the ned-box CLI with an ssh stand-in; return (exit code, JSON, whether ssh ran)."""
     stub = tmp_path / "ssh-stub"
     stub.write_text(f'#!/bin/sh\ntouch "{tmp_path}/ssh-ran"\nfor last; do :; done\n{ssh_body}\n', encoding="utf-8")
@@ -82,7 +82,7 @@ def _send(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, ssh_body: s
     monkeypatch.setattr(mac_agent_wake, "MAC_SIDE_ACTION_KEY", tmp_path / "key")
     monkeypatch.setenv("NN_MAC_SSH_PROGRAM", str(stub))
     out = io.StringIO()
-    code = open_doc_on_mac.main([url], out=out, err=io.StringIO())
+    code = open_doc_on_mac.main([*options, url], out=out, err=io.StringIO())
     return code, json.loads(out.getvalue()), (tmp_path / "ssh-ran").exists()
 
 
@@ -154,6 +154,7 @@ def test_each_failure_has_its_state(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     got, result, _ = _send(monkeypatch, tmp_path, DOC, body)
     assert (got, result["output_state"]) == (code, state)
     assert any(needle in reason for reason in result["reasons"])
+    assert state == "refused" or "give the user the link" in result["reasons"][-1]
 
 
 def test_an_unexpected_exception_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,13 +166,14 @@ def test_an_unexpected_exception_is_an_error(tmp_path: Path, monkeypatch: pytest
     assert (code, result["output_state"]) == (2, "error")
 
 
-def test_a_dry_run_checks_the_link_and_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(open_doc_on_mac, "send_checked_request", lambda *_, **__: pytest.fail("a dry run sent a request"))
-    out = io.StringIO()
-    assert open_doc_on_mac.main(["--dry-run", DOC], out=out) == 0
-    result = json.loads(out.getvalue())
-    assert (result["dry_run"], result["planned_actions"]) == (True, [f"send 'open {DOC_ID}' to the Mac"])
-    assert open_doc_on_mac.main(["--dry-run", "file:///etc/passwd"], out=io.StringIO(), err=io.StringIO()) == 1
+@pytest.mark.parametrize(
+    ("url", "code", "state", "planned"),
+    [(DOC, 0, "opened", [f"send 'open {DOC_ID}' to the Mac"]), ("file:///etc/passwd", 1, "refused", [])],
+)
+def test_a_dry_run_says_so_and_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, code: int, state: str, planned: list[str]) -> None:
+    got, result, ssh_ran = _send(monkeypatch, tmp_path, url, "exit 0", "--dry-run")
+    assert (got, result["output_state"], ssh_ran) == (code, state, False)
+    assert (result["dry_run"], result["changed"], result["planned_actions"]) == (True, bool(planned), planned)
 
 
 def test_bad_usage_exits_2_with_nothing_on_stdout() -> None:
