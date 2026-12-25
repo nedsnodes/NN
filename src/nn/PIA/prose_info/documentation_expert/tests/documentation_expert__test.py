@@ -290,11 +290,11 @@ def test_refresh_rebuilds_when_the_model_changes(paths, capsys):
 def test_refresh_rebuilds_when_the_changed_files_would_pass_the_context_line(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
-    target = commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "a 250,000-byte doc, about 100,000 tokens")
+    target = commit_corpus(paths.repo, {"docs/big.md": "word " * 300_000}, "a 1,500,000-byte doc, about 600,000 tokens")
     capsys.readouterr()
     assert refresh(paths, run) == 0
     output = last_json(capsys)
-    assert output["action"] == "rebuild" and "past 300000" in output["why"]
+    assert output["action"] == "rebuild" and "past 800000" in output["why"]
     assert len(run.calls) == 2 and "--resume" not in run.calls[-1]
     state = read_state(paths)
     assert state["warm_session_id"] == "session-2" and state["corpus_commit"] == target and (paths.corpus / "docs/big.md").exists()
@@ -329,7 +329,7 @@ def test_refresh_rebuilds_a_compacted_warm_session_even_when_current(paths, caps
 def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
-    commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "big")
+    commit_corpus(paths.repo, {"docs/big.md": "word " * 300_000}, "big")
     capsys.readouterr()
     assert refresh(paths, run, "--dry-run") == 0
     output = last_json(capsys)
@@ -337,9 +337,9 @@ def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
 
 
 def test_a_fresh_build_over_the_line_warns_and_is_not_rebuilt_again(paths, capsys):
-    run = FakeClaude(paths, build_tokens=320_000)
+    run = FakeClaude(paths, build_tokens=820_000)
     assert refresh(paths, run) == 0
-    assert "past the 300000-token rebuild line" in last_json(capsys)["warnings"][0]
+    assert "past the 800000-token rebuild line" in last_json(capsys)["warnings"][0]
     assert refresh(paths, run) == 0
     assert last_json(capsys)["output_state"] == "current" and len(run.calls) == 1
 
