@@ -223,8 +223,6 @@ OUTSIDE: dict[str, list[Any]] = {
     "NN elsewhere": [{"cwd": "/tmp/x/NN"}],
     "up with ..": [{"cwd": "HOME/NN/../private"}],
     "up from a folder that is gone": [{"cwd": "HOME/NN/gone/../../private"}],
-    "up from a relative path": [{"cwd": "../private"}],
-    "up from a relative path in arguments": [_call('{"workdir": "a/../../private"}')],
     "a link that leads out": [{"cwd": "HOME/NN/way-out"}],
     "below a link that leads out": [{"cwd": "HOME/NN/way-out/a/b"}],
     "a relative link that leads out": [{"cwd": "way-out"}],
@@ -258,6 +256,18 @@ UNREADABLE: dict[str, list[Any]] = {
     "an object": [{"cwd": {"path": "/tmp/x"}}],
     "a number in a list": [{"runtime_workspace_roots": ["HOME/NN", 5]}],
     "a null character": [{"cwd": "HOME/NN/a\0b"}],
+    "up from a relative path": [{"cwd": "../private"}],
+    "up from a relative path in arguments": [_call('{"workdir": "a/../../private"}')],
+    "a relative path with .. that stays in NN": [{"workdir": "a/.."}],
+    "a relative path with .. to a worktree": [{"cwd": "../NN-worktrees/tester"}],
+    "a relative path with .. in a list": [{"runtime_workspace_roots": ["HOME/NN", ".."]}],
+    "a file URI with ~": [{"cwd": "file:~/private"}],
+    "a file URI with ~ in capitals": [{"cwd": "FILE:~/NN"}],
+    "a file URI with a relative path": [{"cwd": "file:private"}],
+    "a file URI with nothing after it": [{"cwd": "file:"}],
+    "a file URI with only slashes for a host": [{"cwd": "file://"}],
+    "a command that mentions a name": [_call('{"cmd": "grep -n cwd a.py", "workdir": "HOME/NN"}')],
+    "code inside a call's JSON": [_call(json.dumps({"code": 'f({workdir: "/tmp/x"})'}))],
     "a space at the start": [{"cwd": " /tmp/x"}],
     "a space at the start, in arguments": [_call('{"workdir": " /tmp/x"}')],
     "a space at the end": [{"cwd": "HOME/NN "}],
@@ -329,9 +339,32 @@ def test_list_in_a_list_does_not_hide_a_folder(mac: Mac) -> None:
     _assert_stays(mac, None)
 
 
-def test_record_nested_too_deep_to_read_keeps_only_its_own_session(mac: Mac) -> None:
-    mac.session(KEPT, DEEP)
+@pytest.mark.parametrize("place", ["first", "middle", "last without a line end", "in arguments"])
+def test_record_nested_too_deep_to_read_keeps_only_its_own_session(mac: Mac, place: str) -> None:
+    meta = '{"type": "session_meta", "payload": {"cwd": "HOME/NN"}}'
+    if place == "first":
+        text = DEEP.replace("response_item", "session_meta").replace('"payload": ', '"payload": {"cwd": "HOME/NN", "b": ', 1) + "}\n"
+    elif place == "middle":
+        text = f"{meta}\n{DEEP}\n{meta}\n"
+    elif place == "in arguments":
+        text = f"{meta}\n{json.dumps({'payload': _call(DEEP)})}\n"
+    else:
+        text = f"{meta}\n{DEEP}"
+    mac.write(f".codex/sessions/{KEPT}", mac._line(text))
     _assert_stays(mac, None)
+
+
+def test_session_that_cannot_be_opened_stays_and_its_earlier_copy_too(mac: Mac) -> None:
+    mac.session(KEPT).chmod(0)
+    _assert_stays(mac, "file_unreadable")
+    (mac.home / ".codex/sessions" / KEPT).chmod(0o600)
+    mac.push()
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN, KEPT}
+    (mac.home / ".codex/sessions" / KEPT).chmod(0)
+    output = mac.push()
+    assert output["sources"]["codex"] == {"files": 1, "kept_on_mac": {"file_unreadable": 1}}
+    assert "keptprivate" not in mac.raw
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN, KEPT}
 
 
 @pytest.mark.parametrize("cwd", ["HOME", "HOME/NN-other", "HOME/NN/../private", "HOME/NN/way-out", "/tmp/x", "file:///tmp/x", "~/NN", "$HOME/NN", 5])
@@ -397,8 +430,9 @@ INSIDE: dict[str, list[Any]] = {
         {"working_directory": "HOME/NN-worktrees", "runtime_workspace_roots": ["HOME/NN-worktrees/tester"]},
     ],
     "null": [{"cwd": None, "runtime_workspace_roots": [None, "HOME/NN"]}, _call('{"workdir": null}')],
-    "relative paths": [{"cwd": "."}, {"workdir": "src/nn"}, _call('{"workdir": "a/.."}')],
-    "a relative path from NN to a worktree": [{"cwd": "../NN-worktrees/tester"}],
+    "relative paths": [{"cwd": "."}, {"workdir": "src/nn"}, _call('{"workdir": "./a"}')],
+    "a name that begins with dots": [{"cwd": "..a/b"}],
+    "an absolute path with .. to a worktree": [{"cwd": "HOME/NN/../NN-worktrees/tester"}],
     "a worktree that is gone": [{"cwd": "HOME/NN-worktrees/gone/src"}],
     "file URIs": [{"cwd": "file://HOME/NN"}, {"cwd": "file://HOME/NN/a%20b"}],
     "a link from outside into NN": [{"cwd": "HOME/private/way-in"}],
@@ -550,7 +584,9 @@ def test_claude_transcripts(mac: Mac) -> None:
         f"{prefix}-NN-worktrees/a.jsonl",
         f"{prefix}-NN-worktrees-tester/a.jsonl",
     }
-    others = [prefix, "-tmp-x", *(prefix + end for end in ("-NN-notes", "-NN-src", "-NNother", "-NN-worktrees2", "-nn", "-private", "-private-NN"))]
+    others = [prefix, "-tmp-x", *(prefix + end for end in ("-NN-notes", "-NN-src", "-NNother", "-NN-worktrees2", "-private", "-private-NN"))]
+    if not (mac.home / "nn").exists():  # the disk tells capitals apart, so -nn isn't the folder -NN
+        others.append(f"{prefix}-nn")
     for name in chosen | {f"{folder}/keptprivate.jsonl" for folder in others}:
         mac.write(f".claude/projects/{name}", CONTENT + name)
     for name in ("keptprivate.txt", "a.jsonl.keptprivate", "memory/keptprivate.md"):
@@ -564,6 +600,16 @@ def test_claude_transcripts(mac: Mac) -> None:
     assert output["sources"]["claude"]["files"] == 4
     for name in chosen:
         assert (mac.box / STATE / "mac-transcripts" / name).read_text() == CONTENT + name
+
+
+def test_claude_folders_that_may_not_be_in_nn_are_counted(mac: Mac) -> None:
+    prefix = str(mac.home).replace("/", "-")
+    for end in ("-NN", "-NN-worktrees", "-NN-worktrees-tester", "-NN-src", "-NN-notes", "-NNother", "-NN-worktrees2", "-private", ""):
+        for name in ("a.jsonl", "b.jsonl", "deep/c.jsonl"):
+            mac.write(f".claude/projects/{prefix}{end}/{name}", CONTENT)
+    for result in (mac.run()[1], mac.push()):
+        source = result["sources"]["claude"]
+        assert (source["files"], source["kept_on_mac"]) == (9, {"folder_not_surely_nn": 4})
 
 
 def test_logs_instructions_and_status(mac: Mac) -> None:
