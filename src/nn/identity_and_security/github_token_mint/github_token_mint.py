@@ -143,7 +143,7 @@ def encode_base64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run) -> str:
+def sign_github_app_JWT(app: GitHubApp, now: float, run: Runner = subprocess.run) -> str:
     """Build the App's RS256 JWT, signed by openssl with the App's key; the key never leaves the file."""
     header = encode_base64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
     issued_at = int(now) - JWT_BACKDATE_S
@@ -166,7 +166,7 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
     return f"{header}.{payload}.{encode_base64url(completed.stdout)}"
 
 
-def withhold_text_with_jwt(text: str, jwt: str) -> str:
+def withhold_text_with_JWT(text: str, jwt: str) -> str:
     """Return text that came from outside, unless it shows 16 characters in a row of the JWT's signature, line breaks and spaces aside."""
     signature, shown = jwt.rpartition(".")[2], "".join(text.split())
     repeats_jwt = any(signature[start : start + 16] in shown for start in range(max(1, len(signature) - 15)))
@@ -178,10 +178,10 @@ def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
         message = json.loads(error.read()).get("message")
     except (ValueError, AttributeError, OSError, http.client.HTTPException):
         message = None
-    return withhold_text_with_jwt(message, jwt) if isinstance(message, str) and message else "no message"
+    return withhold_text_with_JWT(message, jwt) if isinstance(message, str) and message else "no message"
 
 
-def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body: dict[str, Any] | None, slug: str) -> dict[str, Any]:
+def call_github_API(method: str, path: str, jwt: str, open_url: UrlOpener, body: dict[str, Any] | None, slug: str) -> dict[str, Any]:
     """Call GitHub as the App; map every failure to a GitHubTokenMintError whose message never holds the JWT."""
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {jwt}", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nn-github-token"}
@@ -221,7 +221,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
     except (OSError, http.client.HTTPException) as error:  # OSError covers URLError and TimeoutError
-        reason = withhold_text_with_jwt(str(getattr(error, "reason", None) or type(error).__name__), jwt)
+        reason = withhold_text_with_JWT(str(getattr(error, "reason", None) or type(error).__name__), jwt)
         raise GitHubUnavailableError(f"didn't get a complete answer from GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
         parsed = json.loads(response_body)
@@ -258,8 +258,8 @@ def mint_github_token(
     """Mint a one-hour installation token for ROLE's App, narrowed to repositories and permissions when given."""
     check_token_filters(repositories, permissions)
     app = read_github_app(role, app_folder)
-    jwt = sign_github_app_jwt(app, clock(), run)
-    installation = call_github_api("GET", f"/orgs/{GITHUB_ORGANIZATION}/installation", jwt, open_url, None, role)
+    jwt = sign_github_app_JWT(app, clock(), run)
+    installation = call_github_API("GET", f"/orgs/{GITHUB_ORGANIZATION}/installation", jwt, open_url, None, role)
     installation_id = installation.get("id")
     if not isinstance(installation_id, int) or isinstance(installation_id, bool):
         raise GitHubTokenMintError(
@@ -270,7 +270,7 @@ def mint_github_token(
         request_body["repositories"] = list(repositories)
     if permissions:
         request_body["permissions"] = dict(permissions)
-    answer = call_github_api("POST", f"/app/installations/{installation_id}/access_tokens", jwt, open_url, request_body or None, role)
+    answer = call_github_API("POST", f"/app/installations/{installation_id}/access_tokens", jwt, open_url, request_body or None, role)
     token = answer.get("token")
     if not isinstance(token, str) or not token:
         raise GitHubTokenMintError(
