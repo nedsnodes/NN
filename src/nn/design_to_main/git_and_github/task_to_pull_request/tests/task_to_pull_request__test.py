@@ -179,6 +179,9 @@ def test_open_pushes_and_opens(started):
     assert started.git(started.origin, "rev-parse", f"{ME}/fix") == result["head"]
     create = next(call for call in started.calls if call[:3] == ["gh", "pr", "create"])
     assert create[-1] == "--draft" and str(started.body) in create
+    started.commit(started.worktree, "mine", "a fix")
+    started.git(started.worktree, "push", "-q")  # as the skill says to push a fix
+    assert started.git(started.origin, "rev-parse", f"{ME}/fix") == started.git(started.worktree, "rev-parse", "HEAD")
 
 
 def test_open_again_pushes_new_commits_to_the_same_pull_request(started):

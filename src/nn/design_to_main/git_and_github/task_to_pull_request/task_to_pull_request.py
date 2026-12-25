@@ -179,7 +179,7 @@ class Task:
             planned += [] if existing else [f"open a pull request from {self.branch} into {base}"]
             return {**result, "url": existing and existing["url"], "planned_actions": planned}
         if needs_push:
-            self.git("push", "--quiet", "origin", f"HEAD:refs/heads/{self.branch}")
+            self.git("push", "--quiet", "--set-upstream", "origin", f"HEAD:refs/heads/{self.branch}")
             result["pushed"] = True
         if existing:
             result["warnings"].append("the pull request was already open, so its title, description and base are unchanged; gh pr edit changes them")
