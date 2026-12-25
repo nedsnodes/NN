@@ -130,6 +130,10 @@ class EndToEndTestPaths:
     def lock(self) -> Path:
         return self.results_folder / f"{END_TO_END_TEST_SUITE}.lock"
 
+    def messages_folder(self) -> Path:
+        """Always the same one, because the headless claude that sends a message runs in it, and Claude Code keeps a project folder for each."""
+        return self.results_folder / f"{END_TO_END_TEST_SUITE}_messages"
+
     def alerts_folder(self) -> Path:
         return self.results_folder / "alerts"
 
@@ -642,7 +646,7 @@ def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
     live.wait_until("named_agent_resume_daemon to take requests", is_daemon_ready, END_TO_END_TEST_DAEMON_START_TIMEOUT_S)
     sent = live.command(
         ["uv", "run", "--project", str(live.paths.checkout), "python", "-c", END_TO_END_TEST_SEND_CODE]
-        + [str(live.settings.config), str(requests), str(folder / "messages"), "--from", END_TO_END_TEST_SENDER, "--to", name]
+        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name]
         + ["This message woke you. It needs no action."],
         timeout=SEND_COMMAND_TIMEOUT_S,
     )
@@ -652,7 +656,6 @@ def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
         output = {}
     if output.get("output_state") != "sent":
         unknown = output.get("unknown") or {}
-        # Not output["reasons"], which point to the message file: it is gone by the time anyone reads the alert.
         problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
         kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
