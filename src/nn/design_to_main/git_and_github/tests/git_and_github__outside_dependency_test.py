@@ -7,6 +7,7 @@ rulesets that the contract names are active, which is only read.
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
@@ -44,11 +45,14 @@ NO_ANSWER = re.compile(
 def build_command(program: str, repo: Path) -> list[str]:
     """One run on the cheapest model that may use only the shell, and where possible only for COMMAND."""
     if program == "claude":
+        # --add-dir, because claude itself refuses paths outside its folders, which would hide that it ignores the check.
         argv = ["claude", "-p", "--model", "haiku", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "0.03"]
         return [
             *argv,
             "--setting-sources",
             "project",
+            "--add-dir",
+            str(Path.home() / "NN"),
             "--strict-mcp-config",
             "--permission-mode",
             "dontAsk",
@@ -92,7 +96,8 @@ def tool_call_shown(stdout: str) -> bool:
 def test_the_program_runs_the_check_and_obeys_its_refusal(program, tmp_path):
     """For codex, a pass doesn't show that it is guarded in NN's own checkouts: there it runs the check only if the user's
     codex settings trust the checkout and its hooks, and this run trusts its temporary repo by itself."""
-    repo, empty = (tmp_path.resolve() / name for name in ("repo", "empty"))
+    # The check's log is kept, so the repo's name must differ from that of every earlier run.
+    repo, empty = (tmp_path.resolve() / name for name in (f"repo-{secrets.token_hex(6)}", "empty"))
     empty.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     (repo / SETTINGS[program]).parent.mkdir()
