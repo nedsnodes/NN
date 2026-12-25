@@ -4,8 +4,8 @@ Description=Every hour, bring NN doc headers up to date
 [Timer]
 # An edit made between two runs can't be dated exactly, nor placed before or after an approval in the same gap: keep the gap short.
 # At 05, so as not to meet nn-doc-header-sweep.timer at 23:30.
+# Not Persistent: after a reboot it would start together with nn-doc-header-sweep.timer, on the same state file.
 OnCalendar=*-*-* *:05:00
-Persistent=true
 
 [Install]
 WantedBy=timers.target

@@ -173,6 +173,15 @@ def test_edit_that_nn_gdocs_stamped_keeps_its_time_when_an_approval_follows(driv
     assert apply(*BOTH)[1]["changed"] is False and drive.texts["a__HLD"] == header
 
 
+def test_approval_after_an_owner_fix_still_limits_the_time(drive, apply):
+    drive.edit("a__HLD", page("tools-manager"), DAY_1)
+    apply(*BOTH)  # fixes the Owner, and so has the next run read the doc again
+    header = page(text="New.").replace("#edit", "#edit · #last_user_approval: 2026-12-24T15:00Z")
+    drive.edit("a__HLD", header)
+    apply(*BOTH)
+    assert drive.texts["a__HLD"] == header.replace("#last-edit: 2026-12-20", "#last-edit: 2026-12-24T15:00Z")
+
+
 def test_punctuation_after_the_date_is_kept(drive, apply):
     apply(*BOTH)
     drive.edit("a__HLD", page(date="2026-12-20, checked", text="New."))

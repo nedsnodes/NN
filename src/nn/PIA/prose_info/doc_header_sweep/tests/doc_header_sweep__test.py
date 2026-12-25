@@ -271,7 +271,8 @@ def test_exports_tags_and_missing_values(drive, sweep):
         ("extra__HLD", "edit_mode"): "missing",
     }
     assert found["names__runbook", "exports_to"]["should_be"] == "docs/names.md"
-    assert found["names__runbook", "tag_spelling"]["now"] == "#last-full-review" and found["names__runbook", "tag_spelling"]["should_be"] == "#last_full_review"
+    assert found["names__runbook", "tag_spelling"]["now"] == "#last-edit #last-full-review"
+    assert found["names__runbook", "tag_spelling"]["should_be"] == "#last_edit #last_full_review"
 
 
 def test_pending_suggestion_is_marked_and_only_such_docs_are_exported(drive, sweep):
