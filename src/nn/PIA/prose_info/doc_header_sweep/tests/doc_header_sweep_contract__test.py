@@ -527,6 +527,71 @@ def test_a_message_that_cannot_be_sent_is_one_more_reason(sweep: Sweep) -> None:
     assert len(sweep.run(*LAST_EDIT, "--post_problems")[1]["reasons"]) == len(reasons) + 1
 
 
+# The words an agent acts on (3.2, 3.3 and 3.4)
+
+
+def reason_with(output: dict[str, Any], words: str) -> str:
+    (reason,) = [reason for reason in output["reasons"] if words in reason]
+    return reason
+
+
+def test_the_report_names_each_doc_it_could_not_read(sweep: Sweep) -> None:
+    for title in ("a__HLD", "tools__AA"):
+        sweep.drive.failures["get", title] = ["no access"] * 9
+    reasons = [reason.replace("id-a__HLD", "").replace("id-tools__AA", "") for reason in sweep.run()[1]["reasons"]]
+    for title in ("a__HLD", "tools__AA"):
+        assert any("Not read" in reason and title in reason for reason in reasons)
+
+
+def test_apply_names_a_doc_it_could_not_read_and_says_it_is_tried_again(sweep: Sweep) -> None:
+    sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
+    assert "The next run tries again" in reason_with(sweep.run(*LAST_EDIT)[1], "Not read: a__HLD")
+
+
+def test_a_write_that_may_have_landed_is_named_as_not_confirmed(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text="New."))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", text="New."))
+    sweep.drive.failures["write", "a__HLD"] = ["nn-gdocs ran past 120 seconds"]
+    output = sweep.run(*LAST_EDIT)[1]
+    reason_with(output, "Not confirmed as written: a__HLD")
+    assert not any("Not confirmed as written: tools__AA" in reason for reason in output["reasons"])
+
+
+def test_a_damaged_state_file_is_to_be_deleted_and_one_that_cannot_be_opened_kept(sweep: Sweep) -> None:
+    sweep.state.write_text("{")
+    damaged = reason_with(sweep.run(*LAST_EDIT)[1], str(sweep.state))
+    assert "delete the file" in damaged and "keep the file" not in damaged
+    sweep.state.unlink()
+    sweep.state.mkdir()
+    unopened = reason_with(sweep.run(*LAST_EDIT)[1], str(sweep.state))
+    assert "keep the file" in unopened and "delete the file" not in unopened
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]", "{}"])
+@pytest.mark.parametrize("arguments", [(), BOTH])
+def test_a_bad_agents_config_is_named(sweep: Sweep, tmp_path: Path, content: str | None, arguments: tuple[str, ...]) -> None:
+    sweep.paths["agents_config"] = tmp_path / "ids-of-this-test.json"
+    if content is not None:
+        sweep.paths["agents_config"].write_text(content)
+    reason_with(sweep.run(*arguments)[1], "ids-of-this-test.json")
+
+
+@pytest.mark.parametrize("arguments", [(), BOTH])
+def test_a_roster_without_a_live_leader_is_the_reason(sweep: Sweep, arguments: tuple[str, ...]) -> None:
+    sweep.drive.texts["agents_roster"] = page("nn-leader", parent="NN__AA", text=ROSTER.replace("| All | yes |", "| All | no |"))
+    reason_with(sweep.run(*arguments)[1], "no live nn-leader")
+
+
+@pytest.mark.parametrize("owner, words", [("pia_manager", "pia_manager is not a live agent"), ("other_manager", "its folder says tools_manager")])
+def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> None:
+    sweep.drive.texts["agents_roster"] += "| other_manager | Other | yes |\n"
+    sweep.drive.add("a__HLD", page(owner))
+    (entry,) = sweep.run()[1]["differences"]
+    assert (entry["doc"], entry["field"], entry["kind"]) == ("a__HLD", "owner", "decide")
+    assert words in entry["why"]
+
+
 # The command as a real process, with the default paths
 
 FAKE_NN_GDOCS = """#!{python}
