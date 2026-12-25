@@ -500,8 +500,16 @@ def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_pa
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_the_tools_exit_code_is_passed_on_and_stdout_is_left_to_the_tool(tmp_path, capfd, subcommand, exit_code):
     give_the_gate_codex_credentials(tmp_path)
-    assert run(tmp_path, ARGV[subcommand], FakeRunner(tool_exit=exit_code)) == exit_code
-    assert capfd.readouterr().out == ""
+
+    class TalkingTool(FakeRunner):
+        def __call__(self, cmd, **kwargs):
+            if "-m" in cmd:
+                output = {name: kwargs[name] for name in ("stdout", "stderr", "capture_output") if name in kwargs}
+                subprocess.run(["echo", '{"from": "the tool"}'], check=True, **output)
+            return super().__call__(cmd, **kwargs)
+
+    assert run(tmp_path, ARGV[subcommand], TalkingTool(tool_exit=exit_code)) == exit_code
+    assert capfd.readouterr().out == '{"from": "the tool"}\n'
 
 
 @pytest.mark.parametrize("subcommand", ARGV)

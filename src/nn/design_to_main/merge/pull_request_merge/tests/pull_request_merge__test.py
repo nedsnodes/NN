@@ -1273,18 +1273,20 @@ def set_lock_wait(monkeypatch, seconds):
 def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_path, second_is_dry_run):
     set_lock_wait(monkeypatch, 1)
     other = "nedsnodes/nn-gdocs"
-    second = {}
+    second, tested = {}, []
 
-    def start_others(repo, *_args, **_options):
+    def start_others(repo, number, *_args, **_options):
+        tested.append((repo, number))
         if not second:
             second["same repo"] = None
-            second["same repo"] = merge_pull_request(REPO, 7, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
+            second["same repo"] = merge_pull_request(REPO, 8, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
             second["not ready"] = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(draft=True), [], []))
             second["other repo"] = merge_pull_request(other, 7, "merge-token", gh=other_gh)
         return CombinedTestResult("passed", MAIN, TREE)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", start_others)
-    second_gh, other_gh = ready_gh(), ready_gh()
+    second_gh, other_gh = ready_gh(number=8), ready_gh()
+    second_gh.responses = {path.replace("/pulls/7", "/pulls/8"): answer for path, answer in second_gh.responses.items()}
     other_gh.responses = {path.replace(REPO, other): json.loads(json.dumps(answer).replace(REPO, other)) for path, answer in other_gh.responses.items()}
     monkeypatch.setattr(FakeGh, "list_open_prs", lambda _self, _args: "[]")
     other_gh.responses[f"repos/{other}/pulls"] = []
@@ -1292,6 +1294,7 @@ def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_p
     assert second["same repo"].output_state == "blocked" and second["same repo"].changed is False and not is_merge_called(second_gh)
     assert any("draft" in reason for reason in second["not ready"].reasons)  # it doesn't wait to say so
     assert second["other repo"].output_state == "merged"
+    assert tested == [(REPO, 7), (other, 7)]  # PR 8 wasn't tested while PR 7 held the lock
     # The lock file stays, and doesn't stop the next run.
     assert (tmp_path / ".local/state/pull_request_merge/nedsnodes-NN.lock").exists()
     assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
