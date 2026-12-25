@@ -26,6 +26,7 @@ def test_package(tmp_path, has_static, key, exit_code, reason):
     doc_sync, build = tmp_path / "doc_sync", tmp_path / "build"
     doc_sync.mkdir()
     build.mkdir()
+    (build / "lerner1-doc-sync-pages.zip").write_bytes(b"old")
     for name in ("package_doc_sync_site.py", "_routes.json"):
         shutil.copy(FOLDER / name, doc_sync)
     if has_static:

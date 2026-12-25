@@ -16,4 +16,4 @@ Never put unapproved text in the first tab, even as a suggestion: the tab is pub
 
 ## Local checks
 
-Copy the images into `pages/assets/` and run `uv run python build_lerner1_website.py`. Then run `node doc_sync/build_doc_sync_worker.mjs` with no key, then `node doc_sync/check_doc_sync.mjs`. The no-argument bundle is for testing only. Build again using a real random key before deploying.
+Copy the images into `pages/assets/` and run `uv run python build_lerner1_website.py`. Then run `node doc_sync/build_doc_sync_worker.mjs` with no key, then `node doc_sync/check_doc_sync.mjs`. The no-argument bundle is for testing only. Build again using a real random key before deploying. On a machine whose `_worker.js` is from a production build, pass `--reuse-verifier` to `build_doc_sync_worker.mjs` in a rehearsal too: a build without a key overwrites the hash that the next release reuses.

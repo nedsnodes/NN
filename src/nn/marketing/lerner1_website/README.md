@@ -15,4 +15,6 @@ node doc_sync/build_doc_sync_worker.mjs
 node doc_sync/check_doc_sync.mjs
 ```
 
+On a machine whose `_worker.js` is from a production build, pass `--reuse-verifier` to `build_doc_sync_worker.mjs` in a rehearsal too: a build without a key overwrites the hash that the next release reuses.
+
 Never commit the publish key. A Worker built without it is for testing only, and `doc_sync/package_doc_sync_site.py` refuses it.
