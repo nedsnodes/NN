@@ -9,7 +9,7 @@ Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/
 
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
-   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, stop and message the agent its branch is named for (the call-agent skill says how). To stack on another pull request's branch, don't run `start`. Read `gh pr list`, then run `git fetch origin && git switch --no-track --create AGENT/TASK origin/BRANCH && uv sync`.
+   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, stop and message the agent its branch is named for (the call-agent skill says how). To stack on another pull request's branch, run `start TASK --dry-run`, which makes the same checks and lists the same pull requests but makes no branch. If it isn't blocked, run `git switch --no-track --create AGENT/TASK origin/BRANCH && uv sync`.
 2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`, and the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
@@ -21,7 +21,7 @@ Once a commit is pushed, never amend, rebase or force-push it: reviewers compare
 
 **If a secret or private data is in a commit you haven't pushed,** amend or rebase it out of every commit before you push. **If it was pushed,** by you or anyone else, act at once. The repo is public, and GitHub keeps every pushed commit, so a force-push or deleting the branch wouldn't take it back.
 1. Message nn-leader and identity_and_security_manager: what kind of secret it is, the commit and the file. Never repeat the secret itself, there or anywhere else. Treat it as stolen: nn-leader asks the user to revoke it and make a new one. If it can't be revoked, such as a home address, say so: only the user can ask GitHub Support to delete the commit.
-2. Push a new commit that removes it. The merge squashes the branch into one commit, so the secret then stays out of main. If it is already on main, remove it through a pull request.
+2. Keep it out of main. If it is in a file, push a new commit that removes it: the merge squashes the branch, so only the final files reach main. If it is in a commit message, don't merge the branch, because the squash commit copies every message: close its pull request, and put the changes on a new branch from origin/main. On another agent's branch, ask that agent to do this. If it is already in a file on main, remove it through a pull request.
 
 **If something is refused,** do what the message says. Don't get around it with --no-verify, a script or another agent. If the refusal is wrong, tell git_and_github_manager.
 
