@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,12 +148,6 @@ def test_check_answer_recounts_drops_invented_signatures_and_keeps_missed_repeat
     assert "python -c | traceback | KeyError: 'X'" in by_name  # the model missed it; code keeps it
     assert any("invented" in w for w in warnings)
     assert any("not an object" in w for w in warnings)
-
-
-def test_check_answer_without_a_repeats_list_warns():
-    repeats, warnings = check_answer({"output_state": "answered"}, _groups())
-    assert repeats == []
-    assert "no repeats list" in warnings[0]
 
 
 def test_setup_loads_and_its_pack_is_the_prompt():
@@ -403,3 +399,205 @@ def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name
         assert "unrecognized arguments" in stable
     other_kind, other_stable = classify("Bash", f"Exit code 2 ⏎ {prog}: error: the following arguments are required: --y")
     assert other_kind == "cli_usage" and other_stable != classify("Bash", f"Exit code 2 ⏎ {prog}: error: unrecognized arguments: --x")[1]
+
+
+# --- skipped transcript lines ---
+
+ONE_FAILURE = [("true", "Exit code 1")]  # no repeat
+
+
+def _add_unusable_lines(home: Path, name: str, count: int) -> str:
+    """Write a transcript with this many unusable lines and one good call, and return its path."""
+    (folder,) = home.glob(".claude/projects/*")
+    path = folder / name
+    good = json.dumps(_records(ONE_FAILURE)[0])
+    path.write_text("{oops\n" * count + good + "\n")
+    return str(path)
+
+
+def _run_at(paths, capsys, now, runner):
+    """Run the digest at a time when every transcript has just changed, so that all are read."""
+    for path in paths.home.glob(".claude/projects/*/*.jsonl"):
+        os.utime(path, (now.timestamp(), now.timestamp()))
+    code = run_failed_calls_digest_cli([], paths=paths, now=now, run=runner, job_runner=_Model())
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_skipped_lines_are_sent_even_with_no_repeat_and_each_file_only_once(tmp_path, capsys):
+    paths, runner, model = _home(tmp_path, ONE_FAILURE), _Runner(), _Model()
+    file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"], result["repeats"]) == (1, "posted", [])
+    assert result["skipped_lines"] == [{"file": file, "lines": 37}]
+    assert model.briefs == []
+    (message,) = runner.calls
+    assert message[message.index("--from") + 1] == "failed-calls-digest"
+    assert set(message[message.index("--to") + 1].split(",")) == {"maintenance_manager", "efficiency_manager"}
+    assert file in message[-1] and "37" in message[-1].replace(file, "")
+
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"]) == (0, "nothing_new")
+    assert result["skipped_lines"] == [{"file": file, "lines": 37}]
+    assert len(runner.calls) == 1
+
+
+def test_a_file_is_reported_again_when_its_number_of_skipped_lines_changes(tmp_path, capsys):
+    paths, runner = _home(tmp_path, ONE_FAILURE), _Runner()
+    changed, same = _add_unusable_lines(tmp_path, "changed.jsonl", 37), _add_unusable_lines(tmp_path, "same.jsonl", 41)
+    _run(paths, capsys, runner=runner)
+    _add_unusable_lines(tmp_path, "changed.jsonl", 38)
+    code, _ = _run(paths, capsys, runner=runner)
+    assert code == 1 and len(runner.calls) == 2
+    assert changed in runner.calls[1][-1] and "38" in runner.calls[1][-1].replace(changed, "")
+    assert same not in runner.calls[1][-1]
+
+
+def test_a_file_with_the_same_skipped_lines_is_reported_again_only_after_14_days(tmp_path, capsys):
+    paths, runner = _home(tmp_path, ONE_FAILURE), _Runner()
+    file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
+    assert _run_at(paths, capsys, NOW, runner)[0] == 1
+    assert _run_at(paths, capsys, NOW + timedelta(days=13), runner)[0] == 0
+    assert len(runner.calls) == 1
+    assert _run_at(paths, capsys, NOW + timedelta(days=15), runner)[0] == 1
+    assert len(runner.calls) == 2 and file in runner.calls[1][-1]
+
+
+def test_skipped_lines_and_new_repeats_go_in_one_message(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
+    assert _run(paths, capsys, runner=runner)[0] == 1
+    (message,) = runner.calls
+    assert "guessed paths" in message[-1] and file in message[-1]
+
+
+@pytest.mark.parametrize(("files", "listed", "more"), [(12, 12, None), (15, 12, "3")])
+def test_a_message_lists_12_files_with_skipped_lines_and_says_how_many_more(tmp_path, capsys, files, listed, more):
+    paths, runner = _home(tmp_path, ONE_FAILURE), _Runner()
+    names = [_add_unusable_lines(tmp_path, f"bad-{chr(ord('a') + i)}.jsonl", 40 + i) for i in range(files)]
+    _, result = _run(paths, capsys, runner=runner)
+    assert {item["file"] for item in result["skipped_lines"]} == set(names)
+    text = runner.calls[0][-1]
+    assert sum(name in text for name in names) == listed
+    if more:
+        rest = "\n".join(line for line in text.splitlines() if not any(name in line for name in names))
+        assert re.search(rf"\b{more}\b", rest)
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert all(name in log for name in names)
+    assert _run(paths, capsys, runner=runner)[0] == 0 and len(runner.calls) == 1  # those not listed count as reported too
+
+
+def test_a_dry_run_shows_skipped_lines_but_does_not_record_them_as_reported(tmp_path, capsys):
+    paths, runner = _home(tmp_path, ONE_FAILURE), _Runner()
+    file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
+    code, result = _run(paths, capsys, "--dry-run", runner=runner)
+    assert (code, result["output_state"], runner.calls) == (1, "posted", [])
+    assert file in result["entry"] and result["planned"]
+    code, _ = _run(paths, capsys, runner=runner)
+    assert code == 1 and file in runner.calls[0][-1]
+
+
+def test_skipped_lines_whose_message_failed_are_sent_by_the_next_run(tmp_path, capsys):
+    paths = _home(tmp_path, ONE_FAILURE)
+    file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
+    code, result = _run(paths, capsys, runner=_Runner(returncode=1))
+    assert (code, result["output_state"]) == (2, "error")
+    runner = _Runner()
+    code, result = _run(paths, capsys, runner=runner)
+    assert (code, result["output_state"]) == (1, "posted")
+    assert runner.calls[0][-1].count(file) == 1  # in the kept text, and not listed again
+    assert _run(paths, capsys, runner=runner)[0] == 0 and len(runner.calls) == 1
+
+
+@pytest.mark.parametrize("line", ["{oops", "[1, 2]", '{"type": "user", "timestamp": "2026-12-09T12:00:00"}'])
+def test_an_unusable_line_does_not_hide_the_repeats_in_its_file(tmp_path, capsys, line):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    transcript.write_text(line + "\n" + transcript.read_text())
+    code, result = _run(paths, capsys, runner=runner)
+    assert (code, result["failed_calls"], [r["count"] for r in result["repeats"]]) == (1, 3, [2])
+    assert result["skipped_lines"] == [{"file": str(transcript), "lines": 1}]
+
+
+# --- malformed answers, denials, owners and a broken known file ---
+
+
+GOOD_REPEAT = {"name": "guessed paths", "signatures": [LS_SIGNATURE], "cause": "c", "fix_kind": "instructions", "fix": "ls first", "owner": "a"}
+
+UNUSABLE_ANSWERS = {
+    "no repeats": {},
+    "null repeats": {"repeats": None},
+    "text repeats": {"repeats": "none"},
+    "object repeats": {"repeats": {"name": "x"}},
+    "an answer that is a list": [],
+    "an answer that is text": "none",
+    "a repeat that is text": {"repeats": ["junk"]},
+    **{
+        f"signatures {signatures!r}": {"repeats": [{**GOOD_REPEAT, "signatures": signatures}]}
+        for signatures in (None, 3, LS_SIGNATURE, {LS_SIGNATURE: 1}, [None], [3], [[LS_SIGNATURE]], [{"signature": LS_SIGNATURE}])
+    },
+}
+
+
+@pytest.mark.parametrize("answer", UNUSABLE_ANSWERS.values(), ids=UNUSABLE_ANSWERS.keys())
+def test_a_repeat_that_an_unusable_answer_hides_is_reported_under_its_signature(tmp_path, capsys, answer):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer=answer))
+    assert (code, result["output_state"]) == (1, "posted")
+    assert [(repeat["signatures"], repeat["count"]) for repeat in result["repeats"]] == [([LS_SIGNATURE], 2)]
+    assert result["warnings"] and LS_SIGNATURE in runner.calls[0][-1]
+
+
+TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]
+
+
+def test_a_malformed_repeat_does_not_hide_the_good_one_beside_it(tmp_path, capsys):
+    paths, runner = _home(tmp_path, TWO_REPEATS), _Runner()
+    answer = {"repeats": [{"name": "bad", "signatures": 3}, GOOD_REPEAT]}
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer=answer))
+    by_name = {repeat["name"]: repeat for repeat in result["repeats"]}
+    assert (code, len(by_name), by_name["guessed paths"]["signatures"]) == (1, 2, [LS_SIGNATURE])
+    (other,) = [repeat for name, repeat in by_name.items() if name != "guessed paths"]
+    assert other["count"] == 2 and other["signatures"][0] in runner.calls[0][-1]
+    assert result["warnings"]
+
+
+@pytest.mark.parametrize("field", ["name", "cause", "fix_kind", "fix", "owner"])
+@pytest.mark.parametrize("value", [None, 3, ["x"], {"x": 1}], ids=repr)
+def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_path, capsys, field, value):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, field: value}]}))
+    assert (code, len(runner.calls)) == (1, 1)
+    (repeat,) = result["repeats"]
+    assert (repeat["signatures"], repeat["count"]) == ([LS_SIGNATURE], 2)
+    assert repeat["fix_kind"] in ("tool", "instructions", "unsure")
+
+
+def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
+    owner = ", ".join(
+        f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "prose_info", "test_systems")
+    )
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, "owner": owner}]}))
+    assert result["repeats"][0]["owner"] == owner
+    assert owner in runner.calls[0][-1]
+
+
+def test_denials_by_the_built_in_safety_check_are_counted_but_never_reported(tmp_path, capsys):
+    denial = "Permission for this command was denied by a built-in Claude Code safety check: sleep 900 could time out."
+    paths, runner, model = _home(tmp_path, [("sleep 900", denial), ("sleep 900", denial)]), _Runner(), _Model()
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"], result["by_kind"]) == (0, "nothing_new", {"denial": 2})
+    assert model.briefs == [] and runner.calls == []
+
+
+@pytest.mark.parametrize("argv", [[], ["--dry-run"]])
+@pytest.mark.parametrize("content", [b"[]", b"null", b"{oops", b"", b"\xff\xfe"])
+def test_a_broken_known_file_stops_the_digest_and_is_named(tmp_path, capsys, content, argv):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    known = tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-known.json"
+    known.parent.mkdir(parents=True)
+    known.write_bytes(content)
+    code, result = _run(paths, capsys, *argv, runner=runner)
+    assert (code, result["output_state"], runner.calls) == (2, "error", [])
+    assert any(str(known) in reason for reason in result["reasons"])
+    assert known.read_bytes() == content

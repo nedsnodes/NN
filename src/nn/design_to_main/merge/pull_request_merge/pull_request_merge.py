@@ -16,13 +16,14 @@ nn-merge, with a token minted for this run) or as the account whose token is in
     agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS).
     nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
     the base and the pinned Gemini model (the user, 2026-12-22);
-    no person approves by hand (the user, 2026-12-10).
+    no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if every test passes. A lock per
 repo keeps it to one PR at a time, since each merge changes what the next is
 combined with.
 It squash-merges with the head commit pinned (so a push after the checks
-can't slip in), then deletes the branch if it lives in the same repo.
+can't slip in), then deletes the branch if it lives in the same repo and no other
+open PR is based on it (GitHub would close that PR).
 
 The token (minted for --app, or read from --token-file) is passed to gh as
 GH_TOKEN for this process only and never printed. Output is one JSON object on
@@ -39,6 +40,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -49,6 +51,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
+from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
@@ -147,7 +150,7 @@ class PullRequestMergeResult:
     warnings: list[str] = field(default_factory=list)
     dry_run: bool = False
     # Whether the PR was merged (with --dry-run: whether a real run would merge it);
-    # None when a merge request timed out and the outcome is unknown.
+    # None when the merge call got no clear answer, so the outcome is unknown.
     changed: bool | None = False
     planned_actions: list[str] = field(default_factory=list)
     merged_sha: str | None = None
@@ -182,8 +185,15 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     # GitHub gives "user": null for a deleted account, on the PR and on its reviews.
     author = None if pr["user"] is None else pr["user"]["login"]
 
+    base = pr["base"]["ref"]
+    # GitHub starts no checks for a PR that conflicts, so without this its author is told only that there are none.
+    if pr.get("mergeable") is False:
+        blockers.append(f"conflicts with {base}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed")
     if checks_required and not checks:
-        blockers.append("no status checks ran on the head commit")
+        reason = "no status checks ran on the head commit"
+        if pr.get("mergeable") is None:
+            reason += f"; GitHub starts none for a PR that conflicts, so if this one conflicts with {base}, merge origin/{base} into the branch"
+        blockers.append(reason)
     for check in checks:
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
@@ -212,7 +222,6 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         # The approval covers the diff against the base it names; a retargeted PR (a stacked PR moved onto main)
         # brings in commits it never saw, though its head is unchanged.
         marker = parse_pull_request_mini_agent_review_marker(latest[REVIEW_APPROVER_LOGIN].get("body"))
-        base = pr["base"]["ref"]
         if marker is None:
             problem = "has no readable marker on its last line"
         elif marker[1] != base:
@@ -232,11 +241,17 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     other_family_approvers = set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
     unpinned = ""
+    codex = PULL_REQUEST_CODEX_REVIEW_TOOL
+    if codex.github_login in other_family_approvers:
+        codex_marker = parse_second_family_review_marker(codex.name, latest[codex.github_login].get("body"))
+        if codex_marker is not None and codex_marker.base_ref != base:
+            other_family_approvers.remove(codex.github_login)
+            unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again, on a new commit if it already reviewed this one against {base}"
     if agy.github_login in other_family_approvers:
-        pinned = SecondFamilyReviewMarker(head, pr["base"]["ref"], "approve", agy.reviewer.model)
+        pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned = f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if gate_files and not other_family_approvers:
         blockers.append(
             f"changes to gate files need an approval of head {head[:7]} from another model family "
@@ -292,7 +307,7 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     head = pr["head"]["sha"]
     reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
     reviews = [r for page in reviews for r in page]
-    checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
+    checks = read_check_runs(repo, head, env, gh)
     file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
     files = [item for page in file_pages for item in page]
     current_pr = json.loads(gh(["api", pr_path], env))
@@ -303,7 +318,24 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     gate_files = tuple(
         sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
     )
-    return pr, find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+    # The second reading: GitHub may have found a conflict in the meantime.
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+
+
+def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
+    """The latest run of every check on the head commit; GitHub gives 30 per page."""
+    checks: list[dict] = []
+    page = 1
+    while True:
+        query = f"?page={page}" if page > 1 else ""
+        answer = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs{query}"], env))
+        found = answer.get("check_runs", [])
+        checks += found
+        if len(checks) >= answer.get("total_count", 0):
+            return checks
+        if not found:
+            raise GhError(f"GitHub listed only {len(checks)} of the {answer['total_count']} check runs on {head[:7]}. Run the merge check again.")
+        page += 1
 
 
 @contextmanager
@@ -341,8 +373,10 @@ def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner
     return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
 
 
-def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
+def find_untested_merge_warning(repo: str, merged_sha: str | None, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
     """GitHub can't pin the base branch in a merge, so check afterwards that what merged is what was tested."""
+    if merged_sha is None:
+        return "GitHub merged the PR without naming the new commit, so it couldn't be compared with what was tested: check main's latest CI run, and tell nn-leader if it fails"
     try:
         commit = json.loads(gh(["api", f"repos/{repo}/git/commits/{merged_sha}"], env))
         if commit["tree"]["sha"] == tested.tree_sha and [parent["sha"] for parent in commit["parents"]] == [tested.base_sha]:
@@ -353,6 +387,28 @@ def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTest
     return f"the merged commit {merged_sha[:7]} {problem}: check its CI run, and tell nn-leader if it fails"
 
 
+def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+    """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
+
+    listing = f"gh pr list --repo {repo} --base {branch}"
+
+    def build_advice(numbers: list) -> str:
+        edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
+        delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+        return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
+
+    try:
+        pulls = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/pulls", "-f", "state=open", "-f", f"base={branch}", "-f", "per_page=100"], env))
+        if not isinstance(pulls, list):
+            raise TypeError("GitHub's answer isn't a list")
+        stacked = [int(pull["number"]) for pull in pulls]
+    except (GhError, ValueError, KeyError, TypeError) as exc:
+        return f"couldn't check whether open PRs are based on it ({exc}). List them with: {listing} . {build_advice(['NUMBER'])}"
+    if not stacked:
+        return None
+    return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
+
+
 def merge_tested_pull_request(
     result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float, *, checks_required: bool
 ) -> PullRequestMergeResult:
@@ -361,6 +417,7 @@ def merge_tested_pull_request(
     head = pr["head"]["sha"]
     try:
         tested = run_combined_test_on_latest_base(repo, pr, env, gh, test_deadline)
+        result.warnings += tested.warnings
         if tested.output_state != "passed":
             result.output_state = "blocked"
             result.reasons = tested.reasons
@@ -378,21 +435,34 @@ def merge_tested_pull_request(
         if dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
             if deletes_branch:
-                result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
+                if keep:
+                    result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
+                else:
+                    result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
             result.changed = True
             result.output_state = "merged"
             return result
         try:
             merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
-        except GhTimeoutError as exc:
+            if not isinstance(merged, dict) or merged.get("merged") is False:
+                raise GhError("GitHub's answer to the merge call doesn't say that it merged")
+        except (GhError, json.JSONDecodeError) as exc:
+            # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
+            if re.search(r"\(HTTP 4\d\d\)", str(exc)):
+                raise
             result.changed = None
-            raise GhTimeoutError(
-                f"{exc}, so the merge may already have happened. Check before running this again: gh pr view {number} --repo {repo} --json state"
+            raise GhError(
+                f"{exc}, so the PR may have merged. Don't run the merge again before you know. Check: gh pr view {number} --repo {repo} --json state. "
+                "MERGED: it worked, and only the branch is left to delete, unless open PRs are based on it. OPEN after a minute: it didn't, and you can run this again"
             ) from exc
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
-        if deletes_branch:
+        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh) if deletes_branch else None
+        if keep:
+            result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
+        elif deletes_branch:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
                 result.branch_deleted = True
@@ -400,7 +470,7 @@ def merge_tested_pull_request(
                 result.warnings.append(
                     f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
-        warning = find_untested_merge_warning(repo, merged["sha"], tested, env, gh)
+        warning = find_untested_merge_warning(repo, result.merged_sha, tested, env, gh)
         if warning:
             result.warnings.append(warning)
     except (GhError, json.JSONDecodeError, KeyError) as exc:

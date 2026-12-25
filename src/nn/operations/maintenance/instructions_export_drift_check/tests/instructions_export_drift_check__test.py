@@ -803,3 +803,29 @@ def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
     ]  # fmt: skip
     assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 20}  # before ned-box's 07:45 run and the Mac's 10-minute push
     assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "findings"),
+    [
+        (1, "error connecting to /tmp/tmux-1000/default (No such file or directory)\n", []),  # no tmux server since the last boot
+        (1, "error connecting to /tmp/tmux-1000/default (Permission denied)\n", ["detached"]),
+        (1, "error connecting to /tmp/tmux-1000/default (Connection refused)\n", ["detached"]),
+        (1, "tmux: error while loading shared libraries: libevent.so: No such file or directory\n", ["detached"]),
+    ],
+)
+def test_a_parked_agents_worktree_is_left_out_when_no_tmux_server_has_run_since_boot(tmp_path, capsys, returncode, stderr, findings):
+    paths = _paths(tmp_path)
+    _worktrees(tmp_path)
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {"detached": {}}}))
+    tmux = _tmux(returncode, stderr)
+
+    def run(argv, **kwargs):
+        return (tmux if argv[0] == "tmux" else _NnGdocs([], {}))(argv, **kwargs)
+
+    code = run_instructions_export_drift_check_cli(
+        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert [(finding["kind"], finding["agent"]) for finding in out["findings"]] == [("worktree_behind_main", name) for name in findings]
+    assert code == (1 if findings else 0)

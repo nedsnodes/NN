@@ -2,6 +2,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -110,7 +111,7 @@ def test_tests_that_could_not_run_are_not_reported_as_failed(origin, machine, ex
 
 def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
     git(origin.folder, "switch", "--quiet", "topic")
-    own = {"sync": [["", "uv sync"]], "commands": [["", "a new check"]]}
+    own = {"sync": [["", "uv sync"]], "commands": [["", "uv run pytest --a-new-option"]]}
     (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
     (origin.folder / COMMANDS_IN_REPO).write_text(json.dumps({REPO: own}))
     git(origin.folder, "add", ".")
@@ -131,7 +132,8 @@ def test_only_the_watched_files_that_main_changed_since_are_newer(origin):
 
 def test_a_stale_head_and_an_unknown_repo_do_not_run(origin):
     assert "served head" in run(origin, FakeMachine(origin), head="f" * 40).reasons[0]
-    assert "has no commands" in run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other").reasons[0]
+    unknown = run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other")
+    assert unknown.output_state == "not_run" and "pull_request_combined_test__commands.json" in unknown.reasons[0]
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -209,3 +211,168 @@ def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
     assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(jail)
     assert jail.index("/home") < jail.index("--bind")
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
+
+
+BWRAP_STAND_IN = """#!{python}
+import os, sys
+args = sys.argv[1:]
+os.chdir(args[args.index("--chdir") + 1])
+env = {{args[i + 1]: args[i + 2] for i, arg in enumerate(args) if arg == "--setenv"}}
+command = args[-3:] if {runs_commands} else ["true"]
+os.execvpe(command[0], command, env | {{"PATH": {fake_uv!r} + ":" + env.get("PATH", os.defpath)}})
+"""
+
+# Fails if it isn't started at the top of the combined files, and exits with N for --fake-exit=N.
+FAKE_UV = """#!/bin/sh
+test -f from_pr.txt && test -f from_main.txt || exit 9
+case "$*" in *--fake-exit=*) exit "${*##*--fake-exit=}";; esac
+"""
+
+
+class StandInMachine:
+    """Runs everything for real but the user and the jail, as section 7.2 of the contract describes.
+    With runs_commands=False, each command only pretends to pass."""
+
+    def __init__(self, origin, tmp_path, runs_commands=True):
+        self.origin, self.home, self.bin = origin, tmp_path / "test-home", tmp_path / "bin"
+        self.home.mkdir()
+        self.bin.mkdir()
+        bwrap = self.bin / "bwrap"
+        bwrap.write_text(BWRAP_STAND_IN.format(python=sys.executable, runs_commands=runs_commands, fake_uv=str(tmp_path / "fake-uv")))
+        bwrap.chmod(0o755)
+        (tmp_path / "fake-uv").mkdir()
+        (tmp_path / "fake-uv" / "uv").write_text(FAKE_UV)
+        (tmp_path / "fake-uv" / "uv").chmod(0o755)
+
+    def __call__(self, cmd, **options):
+        env, check = dict(options.pop("env", None) or {}), options.pop("check", False)
+        if cmd[0] == "sudo":
+            cmd = cmd[cmd.index("nn-merge-test") + 1 :]
+            env |= {"HOME": str(self.home), "PATH": f"{self.bin}:{env.get('PATH', '/usr/bin:/bin')}"}
+        url = f"https://github.com/{REPO}.git"
+        return subprocess.run([str(self.origin.folder) if part == url else part for part in cmd], check=check, env=env, **options)
+
+
+needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")
+
+
+def run_with_list(origin, machine, text):
+    """Test a PR whose own list of commands is text."""
+    git(origin.folder, "switch", "--quiet", "topic")
+    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
+    (origin.folder / COMMANDS_IN_REPO).write_text(text)
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", "change the list")
+    head = git(origin.folder, "rev-parse", "HEAD")
+    git(origin.folder, "update-ref", "refs/pull/7/head", head)
+    return run(origin, machine, head=head)
+
+
+def entry(commands, sync=(("", "true"),)):
+    return json.dumps({REPO: {"sync": sync, "commands": commands}})
+
+
+PYTEST = "uv run pytest"
+
+
+def assert_blames_the_list(result):
+    """Running the merge again can't help, so the reasons must send the author to the list."""
+    reasons = " ".join(result.reasons)
+    assert result.output_state == "not_run", reasons
+    assert "pull_request_combined_test__commands.json" in reasons and re.search(r"\bfix\b", reasons, re.IGNORECASE)
+    assert not re.search(r"(?<!not )(?<!n't )(?<!never )\brun the merge again", reasons, re.IGNORECASE)
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        ([["", PYTEST]], "passed"),
+        ([["", "true"], ["", f"{PYTEST} -q src"]], "passed"),
+        ([["", "uv run --frozen pytest"]], "passed"),
+        ([["", "uv run --frozen --no-sync pytest -q"]], "passed"),
+        ([["", f"{PYTEST} --fake-exit=1"]], "failed"),
+        ([["", PYTEST], ["", "exit 1"]], "failed"),
+    ],
+)
+def test_a_list_that_runs_pytest_at_the_top_of_the_repo_gives_the_commands_result(origin, tmp_path, commands, expected):
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands))
+    assert result.output_state == expected, result.reasons
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [],
+        [["", "true"]],
+        [["", "true # pytest"]],
+        [["", f"true # {PYTEST}"]],
+        [["", f"echo {PYTEST}"]],
+        [["", "uv run ruff check . # pytest"]],
+        [["", "uv run python -c 'pytest = 1'"]],
+        [["src", PYTEST]],
+    ],
+)
+def test_a_list_without_pytest_at_the_top_of_the_repo_does_not_run(origin, tmp_path, commands):
+    """Otherwise a PR that empties the list, or only mentions pytest in it, would pass with no tests run."""
+    # pytest among the sync commands doesn't count.
+    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands, sync=[["", PYTEST]])))
+
+
+GOOD = [["", PYTEST]]
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "null",
+        "[]",
+        "{}",
+        json.dumps({REPO: None}),
+        json.dumps({REPO: []}),
+        json.dumps({REPO: {"sync": GOOD}}),
+        json.dumps({REPO: {"commands": GOOD}}),
+        entry(None),
+        entry(GOOD, sync=None),
+        entry(PYTEST),
+        entry(GOOD, sync="true"),
+        *(entry([*GOOD, bad]) for bad in (PYTEST, None, [], ["true"], ["", "true", "extra"], [None, "true"], ["", None], ["", 5], {"": "true"})),
+        *(entry(GOOD, sync=[["", "true"], bad]) for bad in ("true", None, ["true"], ["", "true", "extra"], [None, "true"], ["", 5])),
+    ],
+)
+def test_a_list_that_cannot_be_read_or_has_the_wrong_shape_does_not_run(origin, tmp_path, text):
+    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), text))
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    ("sync", "command", "expected"),
+    [
+        ("true", f"{PYTEST} --new", "passed"),
+        ("true", f"{PYTEST} --fake-exit=1", "failed"),
+        ("exit 3", f"{PYTEST} --new", "not_run"),
+        ("true", "true", "not_run"),
+    ],
+)
+def test_each_command_that_the_prs_list_drops_is_named_in_a_warning(origin, tmp_path, sync, command, expected):
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), entry([["", command]], sync=[["", sync]]))
+    assert result.output_state == expected, result.reasons
+    warnings = "\n".join(result.warnings)
+    dropped = [name for _, name in COMMANDS[REPO]["sync"] + COMMANDS[REPO]["commands"]]
+    assert dropped and [name for name in dropped if name not in warnings] == []
+
+
+@needs_timeout
+def test_a_list_that_keeps_every_command_gives_no_warning(origin, tmp_path):
+    own = COMMANDS[REPO]
+    text = entry([["", "one more check"], *reversed(own["commands"])], sync=own["sync"])
+    # The folders that the real commands start in must exist, though the commands only pretend to run.
+    git(origin.folder, "switch", "--quiet", "topic")
+    for folder in {folder for folder, _ in own["sync"] + own["commands"] if folder}:
+        (origin.folder / folder).mkdir(parents=True, exist_ok=True)
+        (origin.folder / folder / "kept.txt").write_text("")
+    result = run_with_list(origin, StandInMachine(origin, tmp_path, runs_commands=False), text)
+    assert (result.output_state, result.warnings) == ("passed", []), result.reasons

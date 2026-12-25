@@ -1,6 +1,6 @@
-Parent: operations\_\_AA (Drive only) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:38Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: efficiency\_\_contract (Drive only) (what the tools promise) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
+Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
 ---
 

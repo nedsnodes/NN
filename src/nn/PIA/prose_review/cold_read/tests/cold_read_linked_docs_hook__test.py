@@ -1,6 +1,10 @@
+"""Tests of prose_review__contract, section 2, through the hook's main() and, once, as Claude Code runs it."""
+
 import io
 import json
 import subprocess
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -9,241 +13,434 @@ from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PA
 from nn.PIA.prose_review.cold_read import cold_read_linked_docs_hook as hook
 from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
 
-LINK = "Please read https://docs.google.com/document/d/DOC1/edit?tab=t.0."
-STATE = Path(".local/state/nn-agents/cold_read_linked_docs_hook")
-
-
 READ_AT = "2026-12-24T19:00:00+00:00"
+AGENT = "trial_manager"
 
 
-def save_snapshot(home: Path, doc_id: str = "DOC1", read_at: str = READ_AT, session: str = "s1") -> None:
-    folder = home / ".local/state/nn-agents/cold_reads"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{doc_id}.json").write_text(json.dumps({"doc_id": doc_id, "read_at": read_at, "session_id": session, "text": "x"}))
+def link(*docs):
+    return "Please read " + " and ".join(f"https://docs.google.com/document/d/{doc}/edit?tab=t.0" for doc in docs)
 
 
-class Gdocs:
-    """A fake nn-gdocs: each doc's check_cold_read result, or an exception to raise."""
-
-    def __init__(self, **docs):
-        self.docs, self.asked = docs, []
-
-    def __call__(self, cmd, **kwargs):
-        assert cmd[1:4] == ["--account", "claude", "check_cold_read"]
-        self.asked.append(" ".join(cmd[4:]))
-        result = self.docs[cmd[4]]
-        if isinstance(result, Exception):
-            raise result
-        if isinstance(result, dict) and "--with_text" in cmd:
-            result = {"text": "Text after the fixes.", **result}
-        return subprocess.CompletedProcess(cmd, 0, stdout=result if isinstance(result, str) else json.dumps(result), stderr="")
+def due(state="never", revision="R1", **more):
+    return {"output_state": state, "title": "Some page", "revision_id": revision, "text": "Text now.", **more}
 
 
-CHANGED = {"output_state": "changed", "words_changed": 31, "read_at": READ_AT}
+class Home:
+    """A fake home directory. docs holds what nn-gdocs answers for each doc: an object, raw stdout, or an exception."""
+
+    def __init__(self, path, **docs):
+        self.path, self.docs = path, docs
+        self.calls, self.timeouts = [], []
+        self.snapshots = path / ".local/state/nn-agents/cold_reads"
+        self.logs = path / ".local/state/nn-agents/cold_read_linked_docs_hook"
+
+    def nn_gdocs(self, cmd, **kwargs):
+        assert [str(word) for word in cmd[:4]] == [str(self.path / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "check_cold_read"]
+        self.calls.append(cmd[4:])
+        self.timeouts.append(kwargs.get("timeout"))
+        answer = self.docs[cmd[4]]
+        if isinstance(answer, Exception):
+            raise answer
+        return subprocess.CompletedProcess(cmd, 1, answer if isinstance(answer, str) else json.dumps(answer), "")
+
+    def run(self, stdin, environ):
+        stdout = io.StringIO()
+        assert hook.main(io.StringIO(stdin), stdout, environ, self.path, self.nn_gdocs) == 0
+        return stdout.getvalue()
+
+    def stop(self, message, *, active=False, session="s1", project=f"NN-worktrees/{AGENT}", by_cwd=False):
+        """The text given to the agent, or None if the reply went through."""
+        folder = str(self.path / project)
+        given = {"session_id": session, "last_assistant_message": message, "stop_hook_active": active, "cwd": folder if by_cwd else "/"}
+        shown = self.run(json.dumps(given), {} if by_cwd else {"CLAUDE_PROJECT_DIR": folder})
+        if not shown:
+            return None
+        answer = json.loads(shown)
+        assert set(answer) == {"decision", "reason"} and answer["decision"] == "block"
+        return answer["reason"]
+
+    def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT):
+        record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
+        (self.snapshots / f"{doc}.json").write_text(json.dumps(record), encoding="utf-8")
+        return record
+
+    def snapshot(self, doc="DOC1"):
+        return json.loads((self.snapshots / f"{doc}.json").read_text(encoding="utf-8"))
+
+    def errors(self):
+        log = self.logs / "errors.log"
+        return log.read_text(encoding="utf-8") if log.exists() else ""
+
+    def blocks(self):
+        log = self.logs / "blocks.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").split("\n") if line] if log.exists() else []
+
+    def tree(self):
+        return {str(path.relative_to(self.path)): path.read_bytes() for path in self.path.rglob("*") if path.is_file()}
 
 
-def saved_snapshot(home: Path) -> dict:
-    return json.loads((home / ".local/state/nn-agents/cold_reads/DOC1.json").read_text())
+@pytest.fixture
+def home(tmp_path):
+    made = Home(tmp_path, DOC1=due(), DOC2=due(title="Other page"))
+    made.snapshots.mkdir(parents=True)
+    return made
 
 
-def stop(home: Path, gdocs: Gdocs, message: str = LINK, *, active: bool = False, project: str = "NN-worktrees/trial_manager") -> str | None:
-    """The block's reason for one reply, or None if it went through."""
-    stdin = io.StringIO(json.dumps({"session_id": "s1", "stop_hook_active": active, "last_assistant_message": message}))
-    stdout = io.StringIO()
-    assert hook.main(stdin, stdout, {"CLAUDE_PROJECT_DIR": str(home / project)}, home, gdocs) == 0
-    if not stdout.getvalue():
-        return None
-    answer = json.loads(stdout.getvalue())
-    assert answer["decision"] == "block"
-    return answer["reason"]
+# When it stops a reply
 
 
-def errors(home: Path) -> str:
-    log = home / STATE / "errors.log"
-    return log.read_text() if log.exists() else ""
+def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
+    home.snapshots.rmdir()
+    assert home.stop(link("DOC1")) is None and home.calls == []
+    home.docs["DOC1"] = OSError("Drive is down")
+    assert home.stop(link("DOC1")) is None
+    assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
 
 
-def test_name_pattern_matches_named_agent_create():
-    assert hook.NAMED_AGENT_NAME_PATTERN.pattern == NAMED_AGENT_NAME_PATTERN.pattern
+def test_without_the_snapshots_directory_bad_input_is_not_logged_either(home):
+    home.snapshots.rmdir()
+    assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
+    assert not home.logs.exists()
 
 
-@pytest.mark.parametrize("project", ["NN", "NN-worktrees/some-branch", "elsewhere/trial_manager"])
-def test_silent_outside_a_named_agents_worktree(tmp_path, project):
-    gdocs = Gdocs(DOC1={"output_state": "never"})
-    assert stop(tmp_path, gdocs, project=project) is None and gdocs.asked == []
-
-
-def test_a_reply_without_doc_links_checks_nothing(tmp_path):
-    gdocs = Gdocs()
-    assert stop(tmp_path, gdocs, "Done. See https://docs.google.com/spreadsheets/d/S1/edit") is None
-    assert stop(tmp_path, gdocs, None) is None
-    assert gdocs.asked == [] and errors(tmp_path) == ""
-
-
-def test_blocks_docs_that_are_due_and_names_only_them(tmp_path):
-    gdocs = Gdocs(
-        DOC1={"output_state": "never", "title": "naming__AA"},
-        DOC2={"output_state": "changed", "title": "Two", "words_changed": 31, "read_at": READ_AT},
-        DOC3={"output_state": "current", "title": "Three", "words_changed": 3, "read_at": READ_AT},
-        DOC4={"output_state": "exempt", "title": "Four"},
-    )
-    links = " ".join(f"[x](https://docs.google.com/document/u/0/d/{d}/edit)" for d in ("DOC1", "DOC2", "DOC3", "DOC4", "DOC1"))
-    reason = stop(tmp_path, gdocs, links)
-    assert '"naming__AA" (DOC1: no cold read on record), "Two" (DOC2: more than 30 words changed since its last cold read)' in reason
-    assert "Three" not in reason and "Four" not in reason
-    assert "isn't ready" in reason and "/cold-read" in reason and "still editing" in reason and "only for reference" in reason
-    assert sorted(gdocs.asked) == ["DOC1", "DOC2", "DOC3", "DOC4"]
-
-
-def test_not_ready_goes_through_once_and_is_checked_again_next_time(tmp_path):
-    gdocs = Gdocs(DOC1={"output_state": "never"})
-    assert stop(tmp_path, gdocs)
-    assert stop(tmp_path, gdocs, active=True) is None
-    assert stop(tmp_path, gdocs)
-
-
-@pytest.mark.parametrize("active", [True, False])  # True: the reply after a block; False: read and fixed without one
-def test_the_snapshot_moves_on_to_the_text_after_the_readers_fixes_once(tmp_path, active):
-    save_snapshot(tmp_path)
-    gdocs = Gdocs(DOC1=CHANGED)
-    assert stop(tmp_path, gdocs, "Fixed.", active=active) is None
-    assert saved_snapshot(tmp_path) == {
-        "doc_id": "DOC1",
-        "read_at": READ_AT,
-        "session_id": "s1",
-        "text": "Text after the fixes.",
-        "fixes_included": True,
-    }
-    assert stop(tmp_path, gdocs, "Something else.") is None
-    assert gdocs.asked == ["DOC1 --with_text"]
-    assert [f.name for f in (tmp_path / ".local/state/nn-agents/cold_reads").iterdir()] == ["DOC1.json"]
-
-
-def test_a_linked_doc_is_compared_with_the_text_after_the_fixes(tmp_path):
-    save_snapshot(tmp_path)
-
-    def nn_gdocs(cmd, **kwargs):  # compares with the saved snapshot, as the real command does
-        state = "current" if saved_snapshot(tmp_path)["text"] == "Text after the fixes." else "changed"
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"output_state": state, "text": "Text after the fixes."}), "")
-
-    assert stop(tmp_path, nn_gdocs) is None
-
-
-def test_changes_after_the_first_stop_are_never_taken_for_fixes(tmp_path):
-    save_snapshot(tmp_path)
-    unchanged = Gdocs(DOC1={"output_state": "current", "words_changed": 0, "read_at": READ_AT, "text": "x"})
-    assert stop(tmp_path, unchanged, "The findings were all minor.") is None
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED)) and saved_snapshot(tmp_path)["text"] == "x"
-
-
-def test_an_updated_snapshot_stays_private(tmp_path):
-    save_snapshot(tmp_path)
-    stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.")
-    assert (tmp_path / ".local/state/nn-agents/cold_reads/DOC1.json").stat().st_mode & 0o777 == 0o600
-
-
-def test_another_sessions_changes_never_move_the_snapshot_on(tmp_path):
-    save_snapshot(tmp_path, session="s2")
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED))
-    assert saved_snapshot(tmp_path)["text"] == "x"
-
-
-def test_a_failed_check_at_the_first_stop_still_ends_the_room_for_fixes(tmp_path):
-    save_snapshot(tmp_path)
-    assert stop(tmp_path, Gdocs(DOC1=OSError("Drive is down")), "Fixed.") is None
-    assert "couldn't check DOC1" in errors(tmp_path)
-    assert saved_snapshot(tmp_path)["text"] == "x" and saved_snapshot(tmp_path)["fixes_included"] is True
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED))
-
-
+@pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
-    "result",
+    "name",
+    ["tools_manager", "pia_manager", "prose_review_tester", "documentation_expert", "tools_manager_2", "nn-leader", "tools-manager", "a-b-expert", "x-tester"],
+)
+def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
+    assert home.stop(link("DOC1"), project=f"NN-worktrees/{name}", by_cwd=by_cwd)
+
+
+@pytest.mark.parametrize("by_cwd", [False, True])
+@pytest.mark.parametrize(
+    "project",
     [
-        {"output_state": "unknown", "reasons": ["w"]},
-        {"output_state": "not_found"},
-        "not json",
-        '{"output_state": "error"}',
-        "{}",
-        "",
-        OSError("no nn-gdocs"),
-        subprocess.TimeoutExpired("nn-gdocs", 20),
+        "NN",
+        "NN-worktrees",
+        "NN-worktrees/some-branch",
+        "NN-worktrees/tools_manager_fix",
+        "NN-worktrees/Tools_manager",
+        "NN-worktrees/tools_manager/src",
+        "elsewhere/tools_manager",
+        "tools_manager",
     ],
 )
-def test_a_doc_that_cant_be_checked_goes_through_and_is_logged(tmp_path, result):
-    assert stop(tmp_path, Gdocs(DOC1=result)) is None
-    assert "couldn't check DOC1 (trial_manager)" in errors(tmp_path)
-
-
-def test_one_unreadable_doc_doesnt_hide_another_that_is_due(tmp_path):
-    message = f"{LINK} https://docs.google.com/document/d/DOC2/edit"
-    assert "DOC2" in stop(tmp_path, Gdocs(DOC1=OSError("x"), DOC2={"output_state": "never"}), message)
-
-
-def test_a_broken_hook_lets_the_reply_through(tmp_path, monkeypatch):
-    monkeypatch.setattr(hook, "REASON_FILE", tmp_path / "missing.md")
-    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"})) is None
-    assert "FileNotFoundError" in errors(tmp_path)
-    stdout = io.StringIO()
-    assert hook.main(io.StringIO("not json"), stdout, {}, tmp_path) == 0 and stdout.getvalue() == ""
-
-
-def test_the_hook_credits_fixes_to_a_read_the_real_tool_saved(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    snapshots = tmp_path / ".local/state/nn-agents/cold_reads"
-    snapshots.mkdir(parents=True)
-
-    def nn_gdocs(cmd, **kwargs):
-        doc = {"title": "T", "revision_id": "R", "text": "Text as read.", "output_state": "never", "doc_id": "DOC1"}
-        return subprocess.CompletedProcess(cmd, 1, json.dumps(doc), "")
-
-    answered = {"output_state": "answered", "answer": {"findings": []}}
-    argv = ["--doc", "DOC1", "--change-list-file", str(tmp_path / "cl.json")]
-    assert run_cold_read_change_list_write_cli(argv, runner=nn_gdocs, job_runner=lambda *a, **k: answered, snapshots_dir=snapshots) == 0
-    assert saved_snapshot(tmp_path)["text"] == "Text as read."
-    assert stop(tmp_path, Gdocs(DOC1=CHANGED), "Fixed.") is None
-    assert saved_snapshot(tmp_path)["text"] == "Text after the fixes." and saved_snapshot(tmp_path)["fixes_included"] is True
-
-
-def logged_blocks(home: Path) -> list[dict]:
-    return [json.loads(line) for line in (home / STATE / "blocks.jsonl").read_text().splitlines()]
+def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
+    home.save_snapshot()
+    before = home.tree()
+    assert home.stop(link("DOC1"), project=project, by_cwd=by_cwd) is None
+    assert home.calls == [] and home.tree() == before
 
 
 @pytest.mark.parametrize(
-    ("answer", "ending"),
+    "name",
     [
-        ("naming__AA is linked only for reference; no need to read it.", "reference_only"),
+        "a_manager",
+        "a_b_expert_12",
+        "a1_tester",
+        "nn-leader",
+        "nn-leader-2",
+        "nn_leader",
+        "a-manager_2",
+        "a-b_manager",
+        "a_manager_",
+        "a__manager",
+        "_manager",
+        "A_manager",
+    ],
+)
+def test_the_hook_and_named_agent_create_agree_on_which_names_are_named_agents(home, name):
+    assert bool(home.stop(link("DOC1"), project=f"NN-worktrees/{name}")) == bool(NAMED_AGENT_NAME_PATTERN.fullmatch(name))
+
+
+def test_the_project_directory_counts_before_cwd(home):
+    given = json.dumps({"session_id": "s1", "last_assistant_message": link("DOC1"), "stop_hook_active": False, "cwd": str(home.path / "NN-worktrees" / AGENT)})
+    assert home.run(given, {"CLAUDE_PROJECT_DIR": str(home.path / "NN")}) == ""
+
+
+def test_a_reply_after_a_stopped_one_goes_through(home):
+    assert home.stop(link("DOC1"), active=True) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        None,
+        "",
+        "Done.",
+        "https://docs.google.com/spreadsheets/d/DOC1/edit",
+        "https://docs.google.com/presentation/d/DOC1/edit",
+        "https://drive.google.com/drive/folders/DOC1",
+    ],
+)
+def test_a_reply_that_links_to_no_google_doc_goes_through(home, message):
+    assert home.stop(message) is None
+    assert home.calls == [] and home.errors() == ""
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "https://docs.google.com/document/d/DOC1",
+        "See [the page](https://docs.google.com/document/d/DOC1/edit).",
+        "https://docs.google.com/document/u/0/d/DOC1/edit#heading=h.1",
+        "<https://docs.google.com/document/d/DOC1/edit>",
+    ],
+)
+def test_forms_of_a_link(home, message):
+    assert "DOC1" in home.stop(message)
+
+
+def test_a_doc_linked_twice_is_checked_once(home):
+    text = home.stop(link("DOC1", "DOC2", "DOC1"))
+    assert "DOC1" in text and "DOC2" in text
+    assert sorted(home.calls) == [["DOC1"], ["DOC2"]] and home.timeouts == [20, 20]
+
+
+@pytest.mark.parametrize(("state", "stops"), [("never", True), ("changed", True), ("current", False), ("exempt", False), ("unknown", False), ("error", False)])
+def test_which_answers_of_check_cold_read_stop_a_reply(home, state, stops):
+    home.docs["DOC1"] = due(state, reasons=["why"])
+    assert bool(home.stop(link("DOC1"))) == stops
+
+
+def test_only_the_docs_that_are_due_are_named_by_title_and_id(home):
+    home.docs |= {"DOC2": due("changed", title="Other page"), "DOC3": due("current", title="Third page"), "DOC4": due(title="some__list")}
+    text = home.stop(link("DOC1", "DOC2", "DOC3", "DOC4"))
+    assert all(part in text for part in ("DOC1", "Some page", "DOC2", "Other page"))
+    assert not [part for part in ("DOC3", "Third page", "DOC4", "some__list") if part in text]
+
+
+def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home):
+    never = home.stop(link("DOC1"))
+    home.docs["DOC1"] = due("changed", revision="R2")
+    assert never != home.stop(link("DOC1"))
+
+
+@pytest.mark.parametrize(("title", "stops"), [("prose_review_risky_cases__list", False), ("a__list of things", True), ("shopping list", True), (None, True)])
+def test_a_doc_whose_title_ends_in_list_never_stops_a_reply(home, title, stops):
+    home.docs["DOC1"] = due(title=title)
+    assert bool(home.stop(link("DOC1"))) == stops
+
+
+# Once for each version of a doc
+
+
+def test_an_agent_is_stopped_once_for_each_version_in_all_its_sessions(home):
+    assert home.stop(link("DOC1"), session="s1")
+    assert home.stop("It isn't ready.", session="s1", active=True) is None
+    assert home.stop(link("DOC1"), session="s1") is None
+    assert home.stop(link("DOC1"), session="s2") is None
+    home.docs["DOC1"] = due("changed", revision="R1")
+    assert home.stop(link("DOC1"), session="s2") is None
+    home.docs["DOC1"] = due("changed", revision="R2")
+    assert home.stop(link("DOC1"), session="s2")
+    assert home.stop(link("DOC1"), session="s1") is None
+    assert len([line for line in home.blocks() if line["event"] == "block"]) == 2
+
+
+def test_a_version_that_stopped_one_agent_still_stops_another(home):
+    assert home.stop(link("DOC1"))
+    assert home.stop(link("DOC1"), session="s2", project="NN-worktrees/other_manager")
+
+
+def test_a_doc_that_has_stopped_the_agent_does_not_hide_a_new_one(home):
+    assert home.stop(link("DOC1"))
+    text = home.stop(link("DOC1", "DOC2"))
+    assert "DOC2" in text and "DOC1" not in text
+
+
+@pytest.mark.parametrize("answer", [due(revision=None), {"output_state": "never", "title": "Some page"}])
+def test_a_doc_without_a_revision_id_counts_as_a_new_version(home, answer):
+    home.docs["DOC1"] = answer
+    assert home.stop(link("DOC1")) and home.stop(link("DOC1"))
+    assert home.blocks()[0]["revisions"] == {"DOC1": None}
+
+
+# Failing open
+
+
+@pytest.mark.parametrize(
+    ("answer", "logged"),
+    [
+        ("not JSON", ""),
+        ("", ""),
+        ("[]", ""),
+        ("{}", ""),
+        ({"output_state": "error", "reasons": ["Drive is down"]}, "Drive is down"),
+        (OSError("Drive is down"), "Drive is down"),
+        (subprocess.TimeoutExpired("nn-gdocs", 20), ""),
+    ],
+)
+def test_a_doc_that_cannot_be_checked_is_logged_and_does_not_hide_another(home, answer, logged):
+    home.docs["DOC1"] = answer
+    assert home.stop(link("DOC1")) is None
+    assert home.errors().strip() and logged in home.errors()
+    text = home.stop(link("DOC1", "DOC2"))
+    assert "DOC2" in text and "DOC1" not in text
+
+
+def test_bad_input_lets_the_reply_through_and_is_logged(home):
+    assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
+    assert home.errors().strip()
+
+
+def test_a_block_that_cannot_be_logged_lets_the_reply_through(home):
+    (home.logs / "blocks.jsonl").mkdir(parents=True)
+    assert home.stop(link("DOC1")) is None
+    assert home.errors().strip()
+
+
+# Fixes made after a cold read
+
+
+@pytest.mark.parametrize(("message", "active"), [("Fixed.", False), ("Fixed.", True), (link("DOC2"), True)])
+def test_the_first_stop_after_a_read_takes_the_fixes_into_its_snapshot_once(home, message, active):
+    before = home.save_snapshot()
+    home.docs["DOC1"] = due("changed")
+    assert home.stop(message, active=active) is None
+    assert home.snapshot() == {**before, "text": "Text now.", "fixes_included": True}
+    assert home.calls == [["DOC1", "--with_text"]]
+    home.docs["DOC1"] = due("changed", text="Later text.")
+    home.stop("More.")
+    assert home.snapshot()["text"] == "Text now." and len(home.calls) == 1
+
+
+def test_the_snapshot_is_updated_before_the_linked_doc_is_checked(home):
+    home.save_snapshot()
+
+    class Compared(dict):
+        def __getitem__(self, doc):
+            return due("current" if home.snapshot(doc)["text"] == "Text now." else "changed")
+
+    home.docs = Compared()
+    assert home.stop(link("DOC1")) is None
+    assert home.calls == [["DOC1", "--with_text"], ["DOC1"]]
+
+
+def test_only_the_sessions_own_snapshots_are_updated(home):
+    home.docs |= {"DOC1": due("changed"), "DOC2": due("current")}
+    home.save_snapshot("DOC1", session="s1")
+    home.save_snapshot("DOC2", session="s1")
+    others = [home.save_snapshot("DOC3", session="s2"), home.save_snapshot("DOC4", session=None)]
+    home.stop("Fixed.")
+    assert home.snapshot("DOC1")["fixes_included"] is home.snapshot("DOC2")["fixes_included"] is True
+    assert home.snapshot("DOC1")["text"] == home.snapshot("DOC2")["text"] == "Text now."
+    assert [home.snapshot("DOC3"), home.snapshot("DOC4")] == others
+
+
+def test_a_doc_that_cannot_be_fetched_keeps_its_text_and_has_had_its_chance(home):
+    before = home.save_snapshot()
+    home.docs["DOC1"] = OSError("Drive is down")
+    assert home.stop("Fixed.") is None
+    assert home.snapshot() == {**before, "fixes_included": True} and "Drive is down" in home.errors()
+    home.docs["DOC1"] = due("changed")
+    assert home.stop(link("DOC1"))
+    assert home.snapshot()["text"] == "Text as read."
+
+
+def test_a_second_read_in_the_session_gets_its_own_fixes(home):
+    home.save_snapshot()
+    home.stop("Fixed.")
+    home.save_snapshot(read_at="2026-12-24T20:00:00+00:00")
+    home.docs["DOC1"] = due("changed", text="Fixed again.")
+    home.stop("Fixed again.")
+    assert home.snapshot()["text"] == "Fixed again."
+
+
+def test_the_hook_updates_a_snapshot_that_cold_read_change_list_write_saved(home, monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
+    code = run_cold_read_change_list_write_cli(
+        ["--doc", "DOC1", "--change-list-file", str(home.path / "cl.json")],
+        runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
+        job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
+        nn_gdocs_bin=Path("/fake/nn-gdocs"),
+        pack_dir=home.path / "packs",
+        snapshots_dir=home.snapshots,
+    )
+    before = home.snapshot()
+    home.docs["DOC1"] = due("changed")
+    home.stop("Fixed.")
+    assert code == 0 and "fixes_included" not in before
+    assert home.snapshot() == {**before, "text": "Text now.", "fixes_included": True}
+
+
+# Log files
+
+
+def test_a_block_and_its_ending_are_logged(home):
+    home.docs["DOC2"] = due("changed", revision=None)
+    home.stop(link("DOC1", "DOC2"))
+    answer = 'It says "wait".\nOne line\u2028another ' + "x" * 600
+    home.stop(answer, active=True)
+    home.stop("A later stop of the same turn.", active=True)
+    block, ending = home.blocks()
+    assert datetime.fromisoformat(block.pop("at")).tzinfo is not None
+    assert block == {
+        "event": "block",
+        "session_id": "s1",
+        "agent": AGENT,
+        "docs": {"DOC1": "never", "DOC2": "changed"},
+        "revisions": {"DOC1": "R1", "DOC2": None},
+    }
+    assert (ending["event"], ending["session_id"], ending["agent"], ending["answer"]) == ("ending", "s1", AGENT, answer[:500])
+    assert set(ending["docs"]) == {"DOC1", "DOC2"}
+    assert (home.logs / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    ("answer", "guess"),
+    [
         ("It isn't ready to read yet.", "not_ready"),
-        ("It isn’t yet ready.\u2028More.", "not_ready"),
-        ("One isn't ready yet. The other is linked only for reference.", "mixed"),
-        ("It is ready to read, and I already updated the preferences.", "other"),
+        ("The page is not finished.", "not_ready"),
+        ("It is linked only for reference.", "reference_only"),
+        ("One isn't ready. The other is for reference.", "mixed"),
+        ("It is ready, and I updated it.", "other"),
+        ("", "other"),
         (None, "other"),
     ],
 )
-def test_each_block_and_its_ending_are_logged_and_the_doc_stays_due(tmp_path, answer, ending):
-    gdocs = Gdocs(DOC1={"output_state": "never"})
-    assert stop(tmp_path, gdocs)
-    assert stop(tmp_path, gdocs, answer, active=True) is None
-    assert stop(tmp_path, gdocs, "A later stop of the same turn.", active=True) is None
-    block, end = logged_blocks(tmp_path)
-    assert (block["event"], block["agent"], block["docs"]) == ("block", "trial_manager", {"DOC1": "never"})
-    assert (end["event"], end["agent"], end["docs"], end["answer"]) == ("ending", "trial_manager", {"DOC1": ending}, answer or "")
-    assert stop(tmp_path, gdocs) and len(logged_blocks(tmp_path)) == 3
+def test_the_guess_at_how_a_block_ended(home, answer, guess):
+    home.stop(link("DOC1"))
+    home.stop(answer, active=True)
+    assert home.blocks()[1]["docs"] == {"DOC1": guess}
 
 
-def test_the_block_log_is_private(tmp_path):
-    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}))
-    assert (tmp_path / STATE / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
+def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
+    home.save_snapshot("DOC2", session="s0")
+    home.stop(link("DOC1", "DOC2"))
+    home.save_snapshot("DOC1", read_at=datetime.now(UTC).isoformat())
+    home.stop("I read one. The other isn't ready.", active=True)
+    assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_ready"}
 
 
-def test_a_cold_read_after_the_block_is_logged_per_doc(tmp_path):
-    gdocs = Gdocs(DOC1={"output_state": "never"}, DOC2=CHANGED)
-    save_snapshot(tmp_path, "DOC2")  # read long before the block
-    assert stop(tmp_path, gdocs, f"{LINK} https://docs.google.com/document/d/DOC2/edit")
-    save_snapshot(tmp_path, "DOC1", read_at=hook.utc_now())
-    assert stop(tmp_path, gdocs, "DOC1 is cold-read. DOC2 is only for reference.", active=True) is None
-    assert logged_blocks(tmp_path)[1]["docs"] == {"DOC1": "cold_read", "DOC2": "reference_only"}
+def test_only_the_stopped_session_logs_an_ending(home):
+    home.stop(link("DOC1"), session="s1")
+    home.stop("Another hook stopped me.", session="s2", active=True)
+    assert len(home.blocks()) == 1
+    home.stop("It isn't ready.", session="s1", active=True)
+    assert [(line["event"], line["session_id"]) for line in home.blocks()] == [("block", "s1"), ("ending", "s1")]
 
 
-def test_another_stop_hooks_continuation_logs_nothing(tmp_path):
-    assert stop(tmp_path, Gdocs(DOC1={"output_state": "never"}), active=True) is None
-    assert not (tmp_path / STATE).exists()
+def test_it_writes_only_its_logs_and_its_sessions_snapshots(home):
+    home.save_snapshot("DOC2", session="s2")
+    before = home.tree()
+    home.docs["DOC3"] = OSError("Drive is down")
+    assert home.stop(link("DOC1", "DOC3"))
+    after = home.tree()
+    logs = home.logs.relative_to(home.path)
+    assert set(after) - set(before) == {str(logs / "errors.log"), str(logs / "blocks.jsonl")}
+    assert {path: after[path] for path in before} == before
+
+
+def test_as_claude_code_runs_it_with_only_the_standard_library(home):
+    """A real process, without installed packages. A script in the fake home stands in for nn-gdocs."""
+    fake = home.path / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+    fake.parent.mkdir(parents=True)
+    fake.write_text(f"#!/bin/sh\necho '{json.dumps(due())}'\nexit 1\n", encoding="utf-8")
+    fake.chmod(0o755)
+    given = json.dumps({"session_id": "s1", "last_assistant_message": link("DOC1"), "stop_hook_active": False, "cwd": "/"})
+    env = {"HOME": str(home.path), "PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}
+    done = subprocess.run([sys.executable, "-I", "-S", hook.__file__], check=False, input=given, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "DOC1" in json.loads(done.stdout)["reason"]
