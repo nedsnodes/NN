@@ -22,13 +22,13 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/nn"]
 # nn_gdocs is its own uv project: NN never installs its dependencies.
-exclude = ["*__test.py", "*__outside_dependency_test.py", "src/nn/tools/gdocs_tools/nn_gdocs"]
+exclude = ["*__test.py", "*__canary_test.py", "src/nn/tools/gdocs_tools/nn_gdocs"]
 
 [tool.pytest.ini_options]
 testpaths = ["src"]
 python_files = ["*__test.py"]
 # nn_gdocs runs its own tests, in its own environment (a separate CI step).
-addopts = ["--import-mode=importlib", "--ignore-glob=*__outside_dependency_test.py", "--ignore-glob=*nn_gdocs"]
+addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py", "--ignore-glob=*nn_gdocs"]
 
 [tool.ruff]
 line-length = 160

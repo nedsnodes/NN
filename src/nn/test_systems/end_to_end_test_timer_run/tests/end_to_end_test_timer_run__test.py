@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.test_systems.live_test_timer_run.live_test_timer_run import LIVE_TEST_TIMER_WEEK_S, LiveTestTimerPaths, main
+from nn.test_systems.end_to_end_test_timer_run.end_to_end_test_timer_run import END_TO_END_TEST_TIMER_WEEK_S, EndToEndTestTimerPaths, main
 
 NOW = 1_000_000_000.0
 MAIN = "c" * 40
@@ -42,8 +42,8 @@ class FakeGitAndSuite:
 
 
 @pytest.fixture
-def paths(tmp_path: Path) -> LiveTestTimerPaths:
-    return LiveTestTimerPaths(checkout=tmp_path / "NN-test", state=tmp_path / "state" / "live_test_timer.json")
+def paths(tmp_path: Path) -> EndToEndTestTimerPaths:
+    return EndToEndTestTimerPaths(checkout=tmp_path / "NN-test", state=tmp_path / "state" / "end_to_end_test_timer.json")
 
 
 def _run(paths, fake, capsys, *args, now=NOW):
@@ -67,9 +67,9 @@ def test_first_run_runs_the_suite_on_main_and_records_it(paths, capsys) -> None:
 
 def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
     _state(paths)
-    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/test_systems/live_test_timer_run/a.py\n")
+    fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/test_systems/end_to_end_test_timer_run/a.py\n")
     code, out = _run(paths, fake, capsys)
-    assert code == 0 and len(fake.suite_runs) == 1 and "src/nn/test_systems/live_test_timer_run/a.py" in out["suites"][SUITE]["reason"]
+    assert code == 0 and len(fake.suite_runs) == 1 and "src/nn/test_systems/end_to_end_test_timer_run/a.py" in out["suites"][SUITE]["reason"]
 
 
 def test_a_changed_prompt_in_a_watched_folder_runs(paths, capsys) -> None:
@@ -95,7 +95,7 @@ def test_an_attempted_sha_is_never_retried_whatever_its_outcome(paths, capsys) -
 
 
 def test_a_week_after_the_last_run_it_runs_even_on_the_same_sha(paths, capsys) -> None:
-    _state(paths, last_attempted_sha=MAIN, last_run_at=NOW - LIVE_TEST_TIMER_WEEK_S)
+    _state(paths, last_attempted_sha=MAIN, last_run_at=NOW - END_TO_END_TEST_TIMER_WEEK_S)
     fake = FakeGitAndSuite()
     _, out = _run(paths, fake, capsys)
     assert out["suites"][SUITE]["reason"] == "weekly run" and len(fake.suite_runs) == 1

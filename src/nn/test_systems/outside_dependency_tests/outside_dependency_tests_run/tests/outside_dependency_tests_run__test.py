@@ -14,7 +14,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_tests_run.outsi
 
 PASS = '<testcase classname="github_tokens__outside_dependency_test" name="test_github_token[mac-claude]" />'
 FAIL = '<testcase classname="x.github_tokens__outside_dependency_test" name="test_github_token[x]"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: token gone">tb</failure></testcase>'
-NO_ANSWER = '<testcase classname="live_suite_stamps__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
+NO_ANSWER = '<testcase classname="end_to_end_test_stamps__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
 NAMED_NO_ANSWER = '<testcase classname="c" name="n"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: about OutsideDependencyNoAnswer">tb</failure></testcase>'
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 

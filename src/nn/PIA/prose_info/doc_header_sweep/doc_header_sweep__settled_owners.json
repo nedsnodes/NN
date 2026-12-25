@@ -4,7 +4,7 @@
   "NN agy GEMINI.md__instructions": {"owner": "agy", "why": "agy's own instructions"},
   "NN failed_calls_digest__prompt": {"owner": "agent_systems_manager", "why": "settled by pia_manager"},
   "NN ned-box Claude CLAUDE.md__instructions": {"owner": "nn-leader", "why": "every agent on that machine loads it"},
-  "NN nn-lifecycle-trial__handoff": {"owner": "nn-lifecycle-trial", "why": "the lifecycle live test's own agent, whose name has hyphens"},
+  "NN nn-lifecycle-trial__handoff": {"owner": "nn-lifecycle-trial", "why": "the lifecycle end_to_end_test's own agent, whose name has hyphens"},
   "NN send_named_agent_message__recipient__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "NN send_named_agent_message__sender__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "NN_glossary": {"owner": "pia_manager", "why": "settled by pia_manager"},

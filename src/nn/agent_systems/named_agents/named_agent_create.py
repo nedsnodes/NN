@@ -388,7 +388,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=absolute_path,
-        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. a live test's nn-agents__test.json",
+        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. an end_to_end_test's nn-agents__test.json",
     )
     parser.add_argument("--docs-account", default="claude", help="the nn-gdocs account (the harness name; default claude)")
     parser.add_argument("--trial", action="store_true", help="a throwaway test agent: name must contain 'trial'; no roster check")

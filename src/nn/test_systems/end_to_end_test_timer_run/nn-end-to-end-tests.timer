@@ -1,5 +1,5 @@
 [Unit]
-Description=Every 15 minutes, check whether an NN live-test suite is due
+Description=Every 15 minutes, check whether an NN end_to_end_test suite is due
 
 [Timer]
 OnCalendar=*:0/15

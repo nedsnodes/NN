@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.test_systems.live_test_result__common import TEST_ALERT_KINDS, TEST_ALERT_RECIPIENT, live_test_results_file, send_test_alert, write_test_result
+from nn.test_systems.test_run_record__common import TEST_ALERT_KINDS, TEST_ALERT_RECIPIENT, recorded_results_file, send_test_alert, write_test_result
 
 OUTSIDE_DEPENDENCY_TOOL_NAME = "outside_dependency_tests_run"
 OUTSIDE_DEPENDENCY_SUITE = "outside_dependency_tests"
@@ -43,7 +43,7 @@ OUTSIDE_DEPENDENCY_TEST_FILES = (
     "claude_cli__outside_dependency_test.py",
     "github_tokens__outside_dependency_test.py",
     "google_docs__outside_dependency_test.py",
-    "live_suite_stamps__outside_dependency_test.py",
+    "end_to_end_test_stamps__outside_dependency_test.py",
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -127,7 +127,7 @@ def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths
         return
     body = (
         f"outside_dependency_tests {TEST_ALERT_KINDS[output['output_state']]}: {'; '.join(output['reasons'])}. "
-        f"Results: {live_test_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}. Alert file: {alert}. "
+        f"Results: {recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}. Alert file: {alert}. "
         f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
     )
     warning = send_test_alert(body, alert, sender=OUTSIDE_DEPENDENCY_SENDER, run=run)
@@ -173,7 +173,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update({"output_state": "error", "reasons": [f"unexpected {type(error).__name__}: {error}"]})
     if args.dry_run:
-        planned = [f"append a results line to {live_test_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}"]
+        planned = [f"append a results line to {recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}"]
         if output["output_state"] != "pass":
             planned.append(f"write an alert file and send {TEST_ALERT_RECIPIENT} one message")
         output["planned_actions"] = planned
