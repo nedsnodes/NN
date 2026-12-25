@@ -47,6 +47,8 @@ from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 
 NAMED_AGENT_START_CONTEXT_MAX_BYTES = 48_000
 NAMED_AGENT_START_CONTEXT_HANDOFF_DOC_MAX_BYTES = 24_000
+# The line that names the entries that didn't fit.
+NAMED_AGENT_START_CONTEXT_OVERFLOW_LINE_MAX_BYTES = 400
 NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
 # Agents started by named_agent_start run in Claude Code, whose Google Docs account is claude.
 NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT = "claude"
@@ -209,7 +211,8 @@ def add_scratchpad_entries(head: list[str], entries: list[ScratchpadEntry] | Non
     if entries_note:
         head.append(entries_note)
     tail = ["", provenance]
-    budget = NAMED_AGENT_START_CONTEXT_MAX_BYTES - utf8_size("\n".join(head + tail)) - 400  # 400: room for the overflow line
+    # 3: the line breaks before the entries and before the overflow line, and one byte to stay under the maximum.
+    budget = NAMED_AGENT_START_CONTEXT_MAX_BYTES - utf8_size("\n".join(head + tail)) - NAMED_AGENT_START_CONTEXT_OVERFLOW_LINE_MAX_BYTES - 3
     body: list[str] = []
     if entries:
         body.append(read_prompt_file(NAMED_AGENT_START_CONTEXT_ENTRIES_FILE))
@@ -217,7 +220,8 @@ def add_scratchpad_entries(head: list[str], entries: list[ScratchpadEntry] | Non
             block = f"<<<ENTRY\n{entry.text}\nENTRY>>>"
             if utf8_size("\n".join([*body, block])) > budget:
                 rest = [e.header for e in entries[index:]]
-                body.append(f"Not preloaded, for lack of room: {len(rest)} more entries; read them yourself: {', '.join(rest)}"[:400])
+                overflow_line = f"Not preloaded, for lack of room: {len(rest)} more entries; read them yourself: {', '.join(rest)}"
+                body.append(cut_to_utf8_bytes(overflow_line, NAMED_AGENT_START_CONTEXT_OVERFLOW_LINE_MAX_BYTES)[0])
                 break
             body.append(block)
     elif entries is not None and not entries_note:
