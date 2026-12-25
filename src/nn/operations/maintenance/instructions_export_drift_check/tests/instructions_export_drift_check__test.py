@@ -19,10 +19,17 @@ DOC_TEXT = "Run \\~/.local/bin/x with NN Maintenance\\_\\_hld.\n"
 CLEAN_TEXT = "Run ~/.local/bin/x with NN Maintenance__hld.\n"
 
 
-class _NnGdocs:
-    """Fake nn-gdocs: list-folder returns files; export writes each doc's text."""
+def _link(file, title=None):
+    return f"[{title or file['name']}](https://docs.google.com/document/d/{file['id']}/edit)"
 
-    def __init__(self, files, docs, fail_export=None):
+
+class _NnGdocs:
+    """Fake nn-gdocs: list-folder returns files and the masters page; export writes each doc's text; read returns the
+    masters page, which links every file unless page_text is given."""
+
+    def __init__(self, files, docs, fail_export=None, page_text=None, page_titles=("agent_instructions__AA",)):
+        self.page_text = page_text if page_text is not None else " ".join(_link(file) for file in files)
+        self.pages = [{"id": f"page-{number}", "name": title} for number, title in enumerate(page_titles)]
         self.files, self.docs, self.fail_export, self.calls, self.post_returncode = files, docs, fail_export, [], 0
 
     def __call__(self, argv, **kwargs):
@@ -31,7 +38,9 @@ class _NnGdocs:
         self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         command = argv[3]
         if command == "list-folder":
-            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files}), stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files + self.pages}), stderr="")
+        if command == "read":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"text": self.page_text}), stderr="")
         if command == "export":
             doc_id, out = argv[4], Path(argv[argv.index("-o") + 1])
             if doc_id == self.fail_export:
@@ -152,6 +161,33 @@ def test_ned_box_fqdn_or_any_case_counts_as_ned_box(tmp_path, capsys, host):
 def test_missing_config_exits_2(tmp_path, capsys):
     code, out = _run(DriftPaths(home=tmp_path), _NnGdocs([], {}), [], capsys)  # on ned-box
     assert code == 2 and "can't read folder_id" in out["reasons"][0]
+
+
+def test_masters_the_page_does_not_link_by_their_title_are_findings(tmp_path, capsys):
+    linked, renamed, missing = _files("a", "b", "c")
+    prompt = {"id": "p", "name": "NN merge SKILL.md__instructions"}
+    ignored = [{"id": "t", "name": "NN Test — NN trial__instructions"}, {"id": "g", "name": "NN Goals"}]
+    page = f"{_link(linked)} {_link(renamed, 'NN old__instructions')}"
+    fake = _NnGdocs([linked, renamed, missing, prompt, *ignored], {}, page_text=page)
+    code, out = _run(_paths(tmp_path), fake, [], capsys)
+    assert (code, out["output_state"]) == (1, "drift")
+    assert [(f["kind"], f["title"], f["doc_ids"]) for f in out["findings"]] == [
+        ("master_not_linked", file["name"], [file["id"]]) for file in (renamed, missing, prompt)
+    ]
+    assert "'NN b__instructions' (id-b)" in out["reasons"][0] and "agent_instructions_manager" in out["reasons"][0]
+    assert len({finding_key(finding) for finding in out["findings"]}) == 3
+
+
+@pytest.mark.parametrize("titles", [(), ("agent_instructions__AA", "agent_instructions__AA")])
+def test_a_missing_or_duplicated_masters_page_is_an_error(tmp_path, capsys, titles):
+    code, out = _run(_paths(tmp_path), _NnGdocs(_files("a"), {}, page_titles=titles), [], capsys)
+    assert code == 2 and f"{len(titles)} docs titled agent_instructions__AA" in out["reasons"][-1]
+
+
+def test_the_mac_does_not_check_the_masters_page(tmp_path, capsys):
+    fake = _NnGdocs(_files("a"), {}, page_text="")
+    code, out = _run(_paths(tmp_path), fake, [], capsys, hostname=lambda: "laptop", platform=lambda: "darwin")
+    assert (code, out["findings"]) == (0, []) and all(call[3] != "read" for call in fake.calls)
 
 
 def test_find_duplicate_titles_sorted():

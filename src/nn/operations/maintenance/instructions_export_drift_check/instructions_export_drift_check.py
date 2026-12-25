@@ -31,6 +31,11 @@ It also runs plain_text_masters_export --check against ned-box's main checkout o
 plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
+It also checks that agent_instructions__AA section 5 links every named agent's, tool-level and plain-text master by its
+current title, so the user can open each one from there:
+
+- master_not_linked: the page has no link to the master, or the link still shows an old title. Never fixed here.
+
 With --post-new (the daily timer) it posts each finding not seen in the last 7 days, and not fixed by --apply, to
 maintenance_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/; a failed post
 is retried by the next run.
@@ -84,6 +89,7 @@ SENDER = "instructions-drift-check"
 RECIPIENT = "maintenance_manager"
 SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
 NN_GDOCS_TIMEOUT_S = 120
+MASTERS_PAGE_TITLE = "agent_instructions__AA"  # its section 5 links every master
 
 NED_BOX = "ned-box"
 MAC = "mac"
@@ -193,6 +199,21 @@ def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
         {"kind": "duplicate_title", "title": title, "doc_ids": sorted(file["id"] for file in files if file["name"] == title)}
         for title, count in sorted(counts.items())
         if count > 1
+    ]
+
+
+def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict[str, Any]], run: Runner) -> list[dict[str, Any]]:
+    """Each master that MASTERS_PAGE_TITLE doesn't link under its current title. A labeled trial agent's doc needs no link."""
+    page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
+    if len(page_ids) != 1:
+        raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
+    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0]], run))["text"]
+    return [
+        {"kind": "master_not_linked", "title": file["name"], "doc_ids": [file["id"]]}
+        for file in sorted(files, key=lambda f: f["name"])
+        if (is_instructions_title(file["name"]) or file["name"] in PLAIN_TEXT_MASTERS)
+        and TITLE_LABEL_SEPARATOR not in file["name"]
+        and f"[{file['name']}](https://docs.google.com/document/d/{file['id']}/" not in text
     ]
 
 
@@ -334,6 +355,10 @@ def _check_instructions_export_drift(
     findings.extend(worktree_findings)
     unchecked.extend(worktrees_unchecked)
     errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
+    try:
+        findings.extend(find_unlinked_masters(paths, docs_account, files, run))
+    except (DriftCheckError, ValueError, KeyError) as error:  # keep every finding above; the run still ends in error
+        errors.append(f"the links in {MASTERS_PAGE_TITLE} went unchecked: {type(error).__name__}: {error}")
     root = paths.nn_main_checkout
     try:
         masters = masters_check(root, MastersPaths(home=paths.home), docs_account, run)
@@ -378,6 +403,11 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
             f"the master is newer, run 'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
+        )
+    if finding["kind"] == "master_not_linked":
+        return (
+            f"{MASTERS_PAGE_TITLE} section 5 doesn't link {finding['title']!r} ({finding['doc_ids'][0]}) under that title; "
+            "agent_instructions_manager: add the link, or correct its text if the doc was renamed"
         )
     if finding["kind"] == "worktree_behind_main":
         return (
@@ -465,8 +495,8 @@ def run_instructions_export_drift_check_cli(
         prog="uv run python -m nn.operations.maintenance.instructions_export_drift_check",
         description=(
             "Compare each named agent's exported instructions, and the CLAUDE.md, GEMINI.md and codex AGENTS.md copies, with "
-            "their Google Docs, and flag duplicate titles in the NN folder. On ned-box it checks ned-box's copies and the Mac's "
-            "pushed ones; on the Mac, only the Mac's own copies. Exit 0 if every copy matches, 1 if anything drifted, 2 if it could not check."
+            "their Google Docs, and flag duplicate titles in the NN folder and masters that agent_instructions__AA doesn't link. On ned-box it checks ned-box's copies and the Mac's "
+            "pushed ones; on the Mac, only the Mac's own copies. Exit 0 if there are no findings, 1 if there are any, 2 if it could not check."
         ),
         allow_abbrev=False,
     )
