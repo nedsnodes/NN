@@ -6,7 +6,9 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -238,6 +240,29 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == ("changed", 1), result
+
+
+# auth status (section 8).
+
+
+@pytest.mark.parametrize(("works", "state", "exit_code"), [(True, "ok", 0), (False, "unhealthy", 1)])
+def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, monkeypatch, works, state, exit_code) -> None:
+    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
+    answer = {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"} if works else {"error": "invalid_grant"}
+    asked = []
+
+    def send(url, method="GET", body=None, headers=None, **_more):
+        asked.append(url)
+        return SimpleNamespace(status=200 if works else 400, headers={}, data=json.dumps(answer).encode())
+
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
+    result = run_command("auth", "status")
+    assert (result.state, result.exit_code) == (state, exit_code), result
+    # The sign-in secrets go to Google, whatever address the token file names.
+    assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
+    assert "made-up-" not in json.dumps(result.out) + result.stderr
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:
