@@ -30,11 +30,11 @@ if command in doc.get("fails", []):
     sys.exit("no access")
 if command == "read":
     print(json.dumps({{"title": "T", "text": "", "links": [], "suggestions": doc.get("suggestions", [])}}))
-elif options == ["--pending-suggestions", "exclude"]:
-    print(json.dumps({{"export_mode": "docs_accepted_only", "markdown": doc.get("accepted", doc["markdown"])}}))
-else:
+elif options == ["--pending-suggestions", "apply"]:
     mode = doc.get("export_mode", "docs_suggestions_applied")
     print(json.dumps({{"export_mode": mode, "markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
+else:
+    print(json.dumps({{"export_mode": "docs_accepted", "markdown": doc.get("accepted", doc["markdown"])}}))
 """
 
 
@@ -253,7 +253,8 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
 def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None:
     setup.run("--export")
     calls = calls_to(setup.fake)
-    assert ["-a", "claude", "export", A, "--pending-suggestions", "apply"] in calls
+    for doc_id in (A, B):
+        assert ["-a", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
     assert {(call[0], call[1]) for call in calls} == {("-a", "claude")}
     assert {call[2] for call in calls} <= {"export", "read"}
 
@@ -280,9 +281,9 @@ def test_accepted_only_and_never_overwrite_files_are_never_written(setup: Setup)
 
 
 def test_the_same_docs_give_the_same_manifest(setup: Setup) -> None:
-    setup.run("--export")
+    assert setup.run("--export")[0] == 0
     first = snapshot(setup.repo)
-    setup.run("--export")
+    assert setup.run("--export")[0] == 0
     assert snapshot(setup.repo) == first
 
 
@@ -320,6 +321,7 @@ def test_the_gate_alone_changes_nothing(setup: Setup) -> None:
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 0
     assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 0
+    assert snapshot(setup.repo) == before
     setup.manifest()
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 1
@@ -448,6 +450,10 @@ SECRETS = {
 }
 
 
+def found_on_line_3(output: dict[str, Any], path: str) -> bool:
+    return any(path in error and re.search(r"\b3\b", error.replace(path, "")) for error in output["gate"]["errors"])
+
+
 @pytest.mark.parametrize("secret", SECRETS.values(), ids=SECRETS.keys())
 @pytest.mark.parametrize("place", ["file", "AGENTS.md", "manifest"])
 def test_a_secret_fails_the_gate_and_is_located_but_never_repeated(setup: Setup, secret: str, place: str) -> None:
@@ -461,7 +467,7 @@ def test_a_secret_fails_the_gate_and_is_located_but_never_repeated(setup: Setup,
         write(setup.repo / path, f"# A\n\nsee {secret} now\n")
     code, output = setup.run("--verify-gate")
     assert (code, output["output_state"], output["gate"]["ok"]) == (1, "gate_failed", False)
-    assert any(path in error and re.search(r"\b3\b", error.replace(path, "")) for error in output["gate"]["errors"])
+    assert found_on_line_3(output, path)
     assert secret.lower() not in setup.printed.lower()
 
 
@@ -527,16 +533,18 @@ SKIPPED = ["README.md", "src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p
 
 @pytest.mark.parametrize("path, checked", [*((path, True) for path in CHECKED), *((path, False) for path in SKIPPED)])
 def test_the_gate_checks_the_promised_files(setup: Setup, path: str, checked: bool) -> None:
-    write(setup.repo / path, "Mail alice@example.com\n")
+    write(setup.repo / path, "# A\n\nMail alice@example.com\n")
     setup.manifest()
-    assert setup.run("--verify-gate")[0] == (1 if checked else 0)
+    code, output = setup.run("--verify-gate")
+    assert (code, found_on_line_3(output, path)) == ((1, True) if checked else (0, False))
 
 
 @pytest.mark.parametrize("path", ["src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p/x__instructions.md"])
 def test_the_gate_checks_a_file_it_would_skip_when_the_manifest_lists_it(setup: Setup, path: str) -> None:
-    write(setup.repo / path, "Mail alice@example.com\n")
+    write(setup.repo / path, "# A\n\nMail alice@example.com\n")
     setup.manifest(path)
-    assert setup.run("--verify-gate")[0] == 1
+    code, output = setup.run("--verify-gate")
+    assert (code, found_on_line_3(output, path)) == (1, True)
 
 
 # The check against Drive (1.4)
