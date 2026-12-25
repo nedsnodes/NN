@@ -225,6 +225,11 @@ def _cost(record: dict) -> float:
     return float(cost) if isinstance(cost, int | float) else AGENT_EVAL_UNKNOWN_COST_USD
 
 
+def _same_json(left: object, right: object) -> bool:
+    """Compare as JSON text, because Python calls True and 1 equal."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
 def judge_answer(ready: ReadyCase, record: dict, call: Callable[[MiniAgentSetup, MiniAgentContextPack, str], dict]) -> tuple[str, str, float]:
     """Return right, wrong or no_verdict, the reason, and what judging cost."""
     if record["output_state"] == "error":
@@ -234,7 +239,7 @@ def judge_answer(ready: ReadyCase, record: dict, call: Callable[[MiniAgentSetup,
     right_if = ready.case.right_if
     if isinstance(right_if, dict):
         answer = record["answer"]
-        different = [name for name, value in right_if.items() if name not in answer or answer[name] != value]
+        different = [name for name, value in right_if.items() if name not in answer or not _same_json(answer[name], value)]
         return ("wrong", f"these fields differ from right_if: {different}", 0.0) if different else ("right", "every field in right_if matches", 0.0)
     judge_pack = build_mini_agent_context_pack(AGENT_EVAL_JUDGE, Path(__file__).parent)
     brief = f"===== RULE =====\n{right_if}\n\n===== BRIEF =====\n{ready.brief}\n\n===== ANSWER =====\n{record['result']}\n"
@@ -343,7 +348,7 @@ def _select_cases(evaluation: AgentEval, names: list[str] | None, *, rule_out: b
     return chosen
 
 
-def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner) -> None:
+def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner, clock: Callable[[], float]) -> None:
     evaluation = read_agent_eval(args.cases_file, root)
     cases = _select_cases(evaluation, args.case, rule_out=args.rule_out)
     ready = [make_ready_case(evaluation, case, root, rule_out=args.rule_out) for case in cases]
@@ -354,7 +359,7 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
         output["planned_actions"] = [f"run case {case.name!r} {args.runs} times on {evaluation.setup.model}" for case in cases]
         output["planned_actions"] += [f"reserve ${args.max_usd} of the ${AGENT_EVAL_DAILY_CAP_USD} a day for all evals", f"append a line to {results_file}"]
         return
-    reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder)
+    reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder, now=clock())
     if reserved["output_state"] != "recorded":
         raise AgentEvalError(
             f"no model was called: with this command's ${args.max_usd}, evals would have reserved ${reserved['total_usd']} in 24 hours, "
@@ -379,7 +384,13 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
         output["warnings"].append(f"couldn't record the result in {results_file}: {error}")
 
 
-def main(arguments: Sequence[str], paths: AgentEvalPaths | None = None, root: Path | None = None, run: Runner = subprocess.run) -> int:
+def main(
+    arguments: Sequence[str],
+    paths: AgentEvalPaths | None = None,
+    root: Path | None = None,
+    run: Runner = subprocess.run,
+    clock: Callable[[], float] = time.time,
+) -> int:
     args = build_agent_eval_run_parser().parse_args(arguments)
     output: dict = {
         "output_state": "error",
@@ -393,7 +404,7 @@ def main(arguments: Sequence[str], paths: AgentEvalPaths | None = None, root: Pa
         "warnings": [],
     }
     try:
-        _run(args, output, paths or AgentEvalPaths(), (root or Path.cwd()).resolve(), run)
+        _run(args, output, paths or AgentEvalPaths(), (root or Path.cwd()).resolve(), run, clock)
     except AgentEvalError as error:
         output.update({"output_state": "error", "reasons": [str(error)]})
     except Exception as error:  # noqa: BLE001 - the required top-level catch
