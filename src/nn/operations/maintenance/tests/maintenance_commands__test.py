@@ -22,7 +22,7 @@ COMMANDS = [
 @pytest.fixture(scope="module")
 def source_copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
     copy = tmp_path_factory.mktemp("copy") / "src"
-    shutil.copytree(SOURCE / "nn", copy / "nn", ignore=shutil.ignore_patterns("__pycache__", "tests", "docs"))
+    shutil.copytree(SOURCE / "nn", copy / "nn", ignore=shutil.ignore_patterns("__pycache__", ".venv", "tests", "docs"))
     return copy
 
 

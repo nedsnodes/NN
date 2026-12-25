@@ -16,8 +16,8 @@ refuse is refused here, with the same reason, before any connection is made.
 It prints one JSON object whose output_state is woken (exit 0: the Mac printed
 its wake acknowledgement for that agent), refused (exit 1: ned-box or the Mac
 refused the request), not_woken (exit 2: the Mac couldn't be reached, didn't
-answer in time, couldn't write the file, or exited 0 without the
-acknowledgement) or error (exit 2),
+answer in time, couldn't write the file, exited 0 without the
+acknowledgement, or failed without the forced command's own refusal) or error (exit 2),
 with the reasons in a reasons list.
 
 The Mac's ssh destination (LOGIN@HOST) is the key "mac_ssh_destination" in
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -101,7 +102,7 @@ def read_mac_ssh_destination(config_path: Path) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise MacSshDestinationMissing(f"can't read {config_path} ({error})") from error
     destination = config.get(MAC_SSH_DESTINATION_KEY) if isinstance(config, dict) else None
-    if not isinstance(destination, str) or "@" not in destination or destination.startswith("-") or any(c.isspace() for c in destination):
+    if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-]\S*@[^\s@]+", destination):
         raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
     return destination
 
@@ -140,7 +141,13 @@ def send_checked_request(
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
         done = subprocess.run(
-            ssh_command(request, destination, ssh_program), check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS
+            ssh_command(request, destination, ssh_program),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="backslashreplace",  # the Mac may already have acted, so an unreadable byte must not hide its answer
+            timeout=SSH_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         return {
@@ -151,7 +158,7 @@ def send_checked_request(
         return {**result, "reasons": [f"Couldn't run {ssh_program}, so {not_done}: {error}."]}
     if done.returncode == SSH_EXIT_CONNECTION_FAILED:
         return {**result, "reasons": connection_failure_reasons(done.stderr, destination, not_done)}
-    mac_said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    mac_said = [line for line in [*done.stdout.splitlines(), *done.stderr.splitlines()] if line.strip()]
     if done.returncode == 0:
         if ack in done.stdout.splitlines():
             return {**result, "output_state": done_state, "reasons": mac_said}
@@ -163,9 +170,14 @@ def send_checked_request(
                 *mac_said,
             ],
         }
-    if done.returncode == forced_command.EXIT_REFUSED:
+    forced_command_answered = any(line.startswith(f"{forced_command.PROGRAM}: ") for line in done.stderr.splitlines())
+    # Python exits 2 too, when it can't open the forced command's file, so a refusal counts only in the forced command's own words.
+    if done.returncode == forced_command.EXIT_REFUSED and forced_command_answered:
         return {**result, "output_state": "refused", "reasons": mac_said}
-    return {**result, "reasons": [f"The Mac's forced command exited {done.returncode}.", *mac_said]}
+    reasons = [f"The Mac's side exited {done.returncode}, so {maybe_not_done}."]
+    if not forced_command_answered:
+        reasons.append("Tell nn-leader: the Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
+    return {**result, "reasons": [*reasons, *mac_said]}
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
@@ -182,7 +194,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         result = {"output_state": "error", "agent": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "woken":
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
-    print(json.dumps(result, ensure_ascii=False), file=out)
+    print(json.dumps(result), file=out)
     return _EXIT_BY_STATE[str(result["output_state"])]
 
 

@@ -52,6 +52,8 @@ _LINK_CHARACTER = r"\\.|[^\[\]\\\n]|\\?\n(?!\n)"
 LINK_TEXT = rf"((?:{_LINK_CHARACTER}|\[(?:{_LINK_CHARACTER})*\])+)"
 INLINE_LINK_RE = re.compile(rf"\[{LINK_TEXT}\]\(([^)]+)\)")
 
+LINK_ADDRESS_RE = re.compile(r"\]\([^()\s]*\)")
+MARKDOWN_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
 # Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
@@ -475,6 +477,14 @@ def find_exports_on_disk(repo_root: Path) -> set[str]:
     return found
 
 
+def _find_visible_text(markdown: str) -> str:
+    """The Markdown without its links' addresses or its escapes, to compare with a suggestion, which nn-gdocs gives as plain text.
+
+    An address can hold the same text as a pending insertion: the path of the page that the insertion names.
+    """
+    return MARKDOWN_ESCAPE_RE.sub(r"\1", LINK_ADDRESS_RE.sub("]", markdown))
+
+
 def verify_export_gate(
     *,
     repo_root: Path,
@@ -572,8 +582,9 @@ def verify_export_gate(
             accepted_text = ""
             if repo_rel in config.accepted_only_files:
                 acc_res = runner(["export", doc_id, "--pending-suggestions", "exclude"])
-                accepted_text = str(acc_res.get("markdown") or "")
+                accepted_text = _find_visible_text(str(acc_res.get("markdown") or ""))
 
+            visible_text = _find_visible_text(exported_text)
             for sid, parts in by_id.items():
                 checked_suggestions += 1
                 del_str = "".join(parts["deletion"]).strip()
@@ -583,7 +594,7 @@ def verify_export_gate(
                         if len(mashed) >= 8 and mashed in exported_text:
                             errors.append(f"MASHED SUGGESTION ({sid}) in {repo_rel}: {mashed[:80]!r}")
                             break
-                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in exported_text:
+                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in visible_text:
                     errors.append(f"LEAKED PENDING INSERTION ({sid}) in {repo_rel}: {ins_str[:80]!r}")
 
     return {

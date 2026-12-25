@@ -15,8 +15,10 @@ Touches ONLY OPEN threads started by a configured human user where ALL 4 conditi
   3. No human reply, REOPEN, or post-Done edit of the head comment or a human reply
      occurred after that agent Done or Suggested reply, and every reply author is known.
   4. At least 48 hours (hard floor) have elapsed since max(last_agent_reply.createTime,
-     latest named suggestion ACCEPT reply createTime). If an accepted suggestion lacks an
-     explicit ACCEPT reply timestamp, fail closed with unknown_accept_time.
+     latest named suggestion ACCEPT reply createTime), OR nn-gdocs reports text_gone for the
+     comment (the text it is attached to is no longer in the doc) and the final reply asks
+     nothing. If an accepted suggestion lacks an explicit ACCEPT reply timestamp, fail closed
+     with unknown_accept_time.
 
 Apply mode re-reads each doc immediately before resolving each thread and aborts that
 thread if anything changed, posts an audit reply stamped from the real system clock and
@@ -265,6 +267,7 @@ def _format_audit_reply(
     named_suggestions: list[str],
     age_hours: float,
     min_age_hours: float,
+    qualified_by: str,
 ) -> str:
     run_ts = format_wall_timestamp(run_now)
     reply_in_run_tz = last_reply_dt.astimezone(run_now.tzinfo or UTC)
@@ -273,10 +276,14 @@ def _format_audit_reply(
         suggestion_clause = f"all named suggestions accepted ({', '.join(named_suggestions)})"
     else:
         suggestion_clause = "no suggestions named"
+    if qualified_by == "text_gone":
+        age_clause = f"and the text this comment was on is gone from the doc ({age_hours:.1f}h elapsed)"
+    else:
+        age_clause = f"and {age_hours:.1f}h elapsed (>= {min_age_hours:g}h)"
     return (
         f"Auto-resolved by comment-thread-sweep ({run_ts}): last agent reply "
         f"({agent_handle}, {reply_ts}) starts with {status_word}, {suggestion_clause}, "
-        f"no human reply since, and {age_hours:.1f}h elapsed (>= {min_age_hours:g}h). "
+        f"no human reply since, {age_clause}. "
         "Reopen anytime if anything still needs attention."
     )
 
@@ -480,11 +487,14 @@ def evaluate_thread(
     if any(_PROSE_SUGGESTION_RE.search(_prose_after_ids(text)) for text in agent_tail_texts):
         reasons.append("unverifiable_suggestion_mention")
 
-    # Condition 4: at least min_age_hours (>= 48h) elapsed since anchor_time.
+    # Condition 4: at least min_age_hours (>= 48h) elapsed since anchor_time, or the commented text is gone and the reply asks nothing.
     now_utc = now.astimezone(UTC) if now.tzinfo is not None else now.astimezone().astimezone(UTC)
     anchor_dt = max([last_reply_dt, *accept_dts])
     age_hours = (now_utc - anchor_dt).total_seconds() / 3600.0
-    if age_hours < min_age_hours:
+    qualified_by = "age"
+    if age_hours < min_age_hours and comment.get("text_gone") is True and "?" not in last_content:
+        qualified_by = "text_gone"
+    elif age_hours < min_age_hours:
         reasons.append(f"too_recent:{age_hours:.1f}h<{min_age_hours:g}h")
 
     if reasons:
@@ -509,6 +519,7 @@ def evaluate_thread(
         named_suggestions=named_suggestions,
         age_hours=age_hours,
         min_age_hours=min_age_hours,
+        qualified_by=qualified_by,
     )
     return (
         "eligible",
@@ -524,6 +535,7 @@ def evaluate_thread(
             "last_reply_preview": _preview(last_content),
             "named_suggestions": named_suggestions,
             "age_hours": round(age_hours, 2),
+            "qualified_by": qualified_by,
             "audit_reply": audit_reply,
         },
     )
@@ -787,7 +799,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description=(
             "Auto-resolve open human comment threads in the NN Drive folder that meet all "
             "four safety conditions (Done or Suggested reply, accepted suggestions, no human activity "
-            "since, >= 48h elapsed). Dry-run is the default; pass --apply to resolve. "
+            "since, and either >= 48h elapsed or the commented text gone from the doc). Dry-run is the default; pass --apply to resolve. "
             "Exit 0 if the sweep completed cleanly, 1 if a requested --doc was not found "
             "in the folder, 2 on usage error, bad config, API failure, or partial failure."
         ),

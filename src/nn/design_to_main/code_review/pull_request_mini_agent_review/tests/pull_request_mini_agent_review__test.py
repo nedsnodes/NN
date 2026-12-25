@@ -342,6 +342,14 @@ def test_a_diff_that_is_not_utf8_is_reviewed_as_usual(env, capsys):
         assert "+before = 1\n+name = 'caf" in brief and "+after = 1" in brief
 
 
+def test_a_finding_without_a_line_counts_as_one_with_line_null(env, capsys):
+    without_line = {key: value for key, value in CHANGES["findings"][0].items() if key != "line"}
+    runner = FakeRunner(answer={**CHANGES, "findings": [without_line]})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["findings"][0].get("line") is None
+    assert "No test for the error path." in runner.posted_body and "None" not in runner.posted_body
+
+
 def test_invalid_answer_posts_nothing_and_logs_the_spend(env, capsys):
     runner = FakeRunner(answer={"output_state": "approve", "summary": "", "findings": [{"severity": "huge", "file": "/home/x.py"}]})
     code, out = run(env, runner, capsys=capsys)
