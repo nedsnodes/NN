@@ -35,6 +35,7 @@ from pathlib import Path
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 SHFMT_TIMEOUT_S = 5
 PERMANENT_WORKTREE = re.compile(r"[a-z0-9_-]+[_-](?:leader|manager|expert|tester)(?:[_-]\d+)?")  # a named agent's own, not a task's
+RETIRES_AGENTS = {"nn_leader", "agent_systems_manager"}  # named_agent_lifecycle__HLD, How to Retire a Named Agent
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
 # Commands that run another command, and their options that take a separate value.
@@ -53,7 +54,7 @@ def normalize_name(name: str) -> str:
 
 def folder_belongs_to(folder: str, agent: str) -> bool:
     rest = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
-    return rest[0] == "" and rest[1] != "" and not re.match(r"\d+_", rest[2])  # AGENT_2 is another agent
+    return rest[0] == "" and rest[1] != "" and not re.fullmatch(r"\d+_", rest[2])  # AGENT_2 is another agent; AGENT-86-hook is AGENT's
 
 
 class Checkouts:
@@ -219,7 +220,7 @@ class ShellCheck:
             targets = [arguments[-1]] if len(plain) > 1 else []
             if name == "rsync" and targets and ":" in (targets[0] or ""):  # on another machine
                 return None
-        elif name in ("sed", "perl") and any(re.match(r"-(?![MmI])[a-zA-Z]*i|--in-place", word or "") for word in arguments):
+        elif name in ("sed", "perl") and any(re.match(r"-(?![MmI])[a-zA-Z0-9]*i|--in-place", word or "") for word in arguments):
             paths = [(word, self.resolve(word, state["cwd"])) for word in plain]
             targets = [word for word, path in paths if path and path.is_file()]  # the script is a word too, but not a file
         else:
@@ -243,8 +244,11 @@ class ShellCheck:
             paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
             others = [other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other]
             permanent = next((other for other in others if PERMANENT_WORKTREE.fullmatch(other)), None)
-            if permanent:
-                return f"{permanent} is another agent's permanent worktree, which stays; you are {self.checkouts.me}. If you think it should go, ask nn-leader."
+            if permanent and (is_forced or normalize_name(self.checkouts.me) not in RETIRES_AGENTS):
+                return (
+                    f"{permanent} is another agent's permanent worktree, which stays until that agent is retired; you are {self.checkouts.me}.\n"
+                    "Only nn-leader or agent_systems_manager removes it, without --force, once that agent's session has stopped. If you think it should go, ask nn-leader."
+                )
             if others and is_forced:
                 return (
                     f"{others[0]} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\n"

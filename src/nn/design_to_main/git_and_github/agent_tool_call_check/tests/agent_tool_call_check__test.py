@@ -27,7 +27,7 @@ def shfmt(tmp_path_factory) -> str:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    for folder in ("NN/src", f"NN-worktrees/{ME}/src", "NN-worktrees/tools-manager-side", "NN-worktrees/pia_manager/src"):
+    for folder in ("NN/src", f"NN-worktrees/{ME}/src", "NN-worktrees/tools-manager-side", "NN-worktrees/tools-manager-86-hook", "NN-worktrees/pia_manager/src"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "NN/f").write_text("x\n")
     (tmp_path / "NN-worktrees/loose.md").write_text("x\n")
@@ -53,6 +53,7 @@ def refusal(home, shfmt):
         "echo x | tee -a ~/NN/f",
         "sed -i s/x/y/ ~/NN/f",
         "cd ~/NN; sed -Ei 's/x/y/' f",
+        "perl -0777pi -e 's/x/y/' ~/NN/f",
         "cp a ~/NN/src/",
         "mv ~/NN/f /tmp/f",
         "rm -rf ~/NN/src",
@@ -128,6 +129,7 @@ def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
         "rm ~/NN-worktrees/loose.md",
         "rm -rf ~/NN/.venv",
         "touch ~/NN-worktrees/tools-manager-side/x",
+        "touch ~/NN-worktrees/tools-manager-86-hook/x",
         "git commit -qam 'why --no-verify is bad'; git push -q origin HEAD",
         "git commit -m -n",
         "(cd ~/NN); touch x",
@@ -180,6 +182,9 @@ def test_git_in_another_agents_worktree_may_only_read(refusal):
     assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager_old_task")
     for force in ("", "--force"):
         assert "permanent worktree" in refusal(f"git -C ~/NN worktree remove {force} ~/NN-worktrees/pia_manager")
+    for agent in ("nn-leader", "agent_systems_manager"):  # they retire agents
+        assert refusal("git -C ~/NN worktree remove ~/NN-worktrees/pia_manager", agent=agent) is None
+        assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager", agent=agent)
     assert refusal("git -C ~/NN-worktrees/pia_manager log; git -C ~/NN-worktrees/pia_manager stash list") is None
 
 
