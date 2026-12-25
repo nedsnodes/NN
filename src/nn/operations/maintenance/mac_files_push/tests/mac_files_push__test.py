@@ -63,7 +63,7 @@ class Mac:
         self.commands: list[list[str]] = []
         self.failures: dict[str, Failure] = {}  # program, or "delete" for an ssh that is given paths
         self.failure_stderr = ""
-        self.before_rsync: Callable[[], None] | None = None
+        self.on_command: Callable[[str], None] = lambda program: None
         self.box_path = os.environ["PATH"]
         self.platform = "darwin"
         self.stderr = ""
@@ -108,6 +108,7 @@ class Mac:
         command = [str(part) for part in command]
         self.commands.append(command)
         program = Path(command[0]).name
+        self.on_command(program)
         paths = options.get("input") or ""
         failure = self.failures.get("delete" if program == "ssh" and paths and "delete" in self.failures else program, 0)
         if isinstance(failure, subprocess.TimeoutExpired):
@@ -134,8 +135,6 @@ class Mac:
 
     def _rsync(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         assert command[-1] == "ned-box:.local/state/nn-agents/"
-        if self.before_rsync:
-            self.before_rsync()
         rest = command[1:]
         for option in ("-e", "--rsh"):
             if option in rest:
@@ -234,6 +233,18 @@ OUTSIDE: dict[str, list[Any]] = {
     "a file URI with an escaped ..": [{"cwd": "file://HOME/NN/%2e%2e/private"}],
     "a file URI with an escaped slash": [{"cwd": "file://HOME/NN/..%2Fprivate"}],
     "a file URI in capitals": [{"cwd": "FILE:///tmp/x"}],
+    "a name in capitals": [{"CWD": "/tmp/x"}],
+    "a name with some capitals": [_call('{"Working_Directory": "/tmp/x"}')],
+    "workingDirectory": [{"workingDirectory": "/tmp/x"}],
+    "runtimeWorkspaceRoots in arguments": [_call('{"runtimeWorkspaceRoots": ["/tmp/x"]}')],
+    "outside the payload": ['{"type": "x", "cwd": "/tmp/x", "payload": {}}'],
+    "JSON in a JSON string": [_call(json.dumps(json.dumps({"workdir": "/tmp/x"})))],
+    "JSON three strings deep": [_call(json.dumps(json.dumps(json.dumps({"workdir": "/tmp/x"}))), "input")],
+    "JSON text under another name in arguments": [_call(json.dumps({"body": json.dumps({"workdir": "/tmp/x"})}))],
+    "an escaped name in JSON in JSON": [_call(json.dumps({"body": '{"work\\u0064ir": "/tmp/x"}'}))],
+    "a list of JSON strings": [{"arguments": ['{"workdir": "HOME/NN"}', '{"workdir": "/tmp/x"}']}],
+    "an object with JSON text": [{"input": {"text": '{"workdir": "/tmp/x"}'}}],
+    "arguments twice": ['{"type": "x", "payload": {"arguments": "{\\"cwd\\": \\"/tmp/x\\"}", "arguments": "{}"}}'],
     "a file URI in a list": [{"runtime_workspace_roots": ["file://HOME/NN", "file:///tmp/x"]}],
 }
 UNREADABLE: dict[str, list[Any]] = {
@@ -247,6 +258,16 @@ UNREADABLE: dict[str, list[Any]] = {
     "an object": [{"cwd": {"path": "/tmp/x"}}],
     "a number in a list": [{"runtime_workspace_roots": ["HOME/NN", 5]}],
     "a null character": [{"cwd": "HOME/NN/a\0b"}],
+    "a space at the start": [{"cwd": " /tmp/x"}],
+    "a space at the start, in arguments": [_call('{"workdir": " /tmp/x"}')],
+    "a space at the end": [{"cwd": "HOME/NN "}],
+    "another scheme": [{"cwd": "vscode-remote://ssh/tmp/x"}],
+    "a Windows drive": [{"cwd": "C:\\x"}],
+    "a line that is a list": ['["cwd", "/tmp/x"]'],
+    "a line that is a text": ['"cwd"'],
+    "a line that is null": ["null"],
+    "a broken line that names no folder": ['{"type": "x", "payl'],
+    "a broken line with an escaped name": ['{"type": "x", "payload": {"c\\u0077d": "/tmp/x"'],
     "a line cut short": ['{"type": "x", "payload": {"cwd": "/tmp/x"'],
     "a line cut short, inside NN": ['{"type": "x", "payload": {"cwd": "HOME/NN"'],
     "two records on one line": ['{"payload": {}} {"payload": {"cwd": "/tmp/x"}}'],
@@ -336,12 +357,12 @@ def test_first_folder_outside_nn(mac: Mac, cwd: Any) -> None:
 def test_session_whose_first_line_records_no_folder_stays(mac: Mac, first: str) -> None:
     good = '{"type": "session_meta", "payload": {"cwd": "HOME/NN"}}'
     mac.write(f".codex/sessions/{KEPT}", b"\n".join([mac._line(first), mac._line(good)]) + b"\n")
-    _assert_stays(mac, None)  # the contract doesn't say which reason each of these has
+    _assert_stays(mac, "no_folder_recorded")
 
 
 def test_empty_session_stays(mac: Mac) -> None:
     mac.write(f".codex/sessions/{KEPT}", "")
-    _assert_stays(mac, None)
+    _assert_stays(mac, "no_folder_recorded")
 
 
 def test_compressed_session_stays(mac: Mac) -> None:
@@ -384,7 +405,6 @@ INSIDE: dict[str, list[Any]] = {
     "a path with a percent sign": [{"cwd": "HOME/NN/%2e%2e/a"}],
     "arguments and input": [_call('{"workdir": "HOME/NN"}'), _call('{"workdir": "HOME/NN"}', "input")],
     "a tool call's text that isn't JSON and names no folder": [_call("*** Begin Patch\n+x = {1: 2}\n", "input")],
-    "a broken line that names no folder": ['{"type": "x", "payl'],
     "text about a folder that isn't a tool call's": [
         {"type": "message", "content": [{"text": "my cwd: /tmp/x"}]},
         {"type": "function_call_output", "output": "workdir=/tmp/x {"},
@@ -409,6 +429,66 @@ def test_only_jsonl_files_are_sessions(mac: Mac) -> None:
     mac.session("../history.jsonl")
     mac.push()
     assert mac.on_box("mac-codex-sessions") == {"top.jsonl", "2026/a b'\"c.jsonl", CHOSEN}
+
+
+# ---- A codex session that is still being written
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_line_added_after_the_check_is_not_sent(mac: Mac, replaced: bool) -> None:
+    path = mac.session(CHOSEN)
+    checked = path.read_bytes()
+    more = mac._line('{"payload": {"cwd": "/tmp/x"}}\n')
+
+    def add(program: str) -> None:
+        if program == "rsync" and replaced:
+            path.unlink()
+            path.write_bytes(checked + more)
+        elif program == "rsync":
+            with path.open("ab") as file:
+                file.write(more)
+
+    mac.on_command = add
+    mac.push()
+    assert (mac.box / STATE / "mac-codex-sessions" / CHOSEN).read_bytes() == checked
+    mac.on_command = lambda program: None
+    mac.push()  # now the check sees the new line
+    assert mac.on_box("mac-codex-sessions") == set()
+
+
+@pytest.mark.parametrize("first", ["git", "launchctl", "ssh"])
+def test_line_added_at_any_other_moment_is_not_sent(mac: Mac, first: str) -> None:
+    path = mac.session(CHOSEN)
+
+    def add(program: str) -> None:
+        if program == first:
+            path.write_bytes(path.read_bytes() + b'{"payload": {"cwd": "/tmp/x"}}\n')
+
+    mac.on_command = add
+    mac.push()
+    copy = mac.box / STATE / "mac-codex-sessions" / CHOSEN
+    assert not copy.exists() or b"/tmp/x" not in copy.read_bytes()
+
+
+@pytest.mark.parametrize("unfinished", ['{"type": "x", "payl', '{"payload": {"cwd": "/tmp/x"', '{"payload": {"text": "\u00e9'])
+def test_last_line_still_being_written_is_left_out(mac: Mac, unfinished: str) -> None:
+    path = mac.session(CHOSEN, {"cwd": "HOME/NN"})
+    whole = path.read_bytes()
+    path.write_bytes(whole + unfinished.encode())
+    assert mac.push()["sources"]["codex"] == {"files": 1, "kept_on_mac": {}}
+    assert (mac.box / STATE / "mac-codex-sessions" / CHOSEN).read_bytes() == whole
+
+
+def test_whole_last_line_without_a_line_end_is_sent(mac: Mac) -> None:
+    path = mac.session(CHOSEN, {"cwd": "HOME/NN", "text": "last"})
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    mac.push()
+    assert b'"last"' in (mac.box / STATE / "mac-codex-sessions" / CHOSEN).read_bytes()
+
+
+def test_first_line_still_being_written_records_no_folder(mac: Mac) -> None:
+    mac.write(f".codex/sessions/{KEPT}", mac._line('{"type": "session_meta", "payload": {"cwd": "HOME/NN"'))
+    _assert_stays(mac, "no_folder_recorded")
 
 
 # ---- What happens to a codex session copied before
@@ -659,7 +739,9 @@ def test_outbox_is_rebuilt_from_hard_links(mac: Mac) -> None:
     assert not [path for path in stale if path.exists()]
     assert not [name for name in mac.on_box() if "stale" in name]
     inodes = {path.stat().st_ino for path in (mac.home / OUTBOX).rglob("*") if path.is_file()}
-    assert (mac.home / ".codex/sessions" / CHOSEN).stat().st_ino in inodes
+    transcript = mac.home / f".claude/projects/{str(mac.home).replace('/', '-')}-NN/a.jsonl"
+    assert transcript.stat().st_ino in inodes
+    assert (mac.home / ".codex/sessions" / CHOSEN).stat().st_ino not in inodes
     (mac.home / ".codex/sessions" / CHOSEN).unlink()
     mac.push()
     assert not [name for name in _tree(mac.home / OUTBOX) if name.endswith("rollout-chosen.jsonl")]
