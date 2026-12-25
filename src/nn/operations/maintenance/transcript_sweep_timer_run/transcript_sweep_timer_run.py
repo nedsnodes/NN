@@ -123,6 +123,8 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
             continue
         try:
             prs = json.loads(listed.stdout)
+            if not isinstance(prs, list):
+                raise TypeError(f"expected a list, got {type(prs).__name__}")
             stuck += [found for pr in prs if (found := _find_stuck_review(repo, pr, now))]
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             warnings.append(f"couldn't read gh's list of open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
