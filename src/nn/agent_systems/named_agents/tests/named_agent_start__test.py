@@ -70,31 +70,6 @@ class RecordingRun:
         return [command for command in self.commands if command[0] == "tmux"]
 
 
-EXIT_CODE_FOR_OUTPUT_STATE = {"started": 0, "already_running": 1, "error": 2}
-
-
-def run_main(capsys, arguments, paths, run):
-    """Run main and check the contract every call keeps: one JSON object on stdout whose
-    output_state agrees with the exit code, and every stderr line starting with the tool's name."""
-    code = main(arguments, paths, run=run)
-    captured = capsys.readouterr()
-    output = json.loads(captured.out)
-    assert code == EXIT_CODE_FOR_OUTPUT_STATE[output["output_state"]]
-    assert all(line.startswith("named_agent_start: ") for line in captured.err.splitlines())
-    assert "github_pat_secret" not in captured.out + captured.err
-    return code, output, captured.err
-
-
-def test_main_catches_an_unexpected_exception_and_exits_2(paths, capsys):
-    error = RuntimeError("something nobody planned for")
-    code, output, err = run_main(capsys, ["nn-trial", "mac-claude"], paths, RecordingRun(error=error))
-    assert code == 2
-    assert output["output_state"] == "error" and output["changed"] is None and output["presets_written"] is None
-    assert output["reasons"][0].startswith("unexpected RuntimeError: something nobody planned for")
-    assert "tmux has-session -t =nn-trial" in output["reasons"][0]
-    assert len(err.splitlines()) == 1 and err.startswith("named_agent_start: error: unexpected")
-
-
 def test_module_help_runs_as_a_process_and_exits_0():
     done = subprocess.run(
         [sys.executable, "-m", "nn.agent_systems.named_agents.named_agent_start", "--help"],
@@ -325,6 +300,13 @@ def test_a_missing_input_is_an_error_even_while_the_agent_runs(box, start):
     box.instructions.unlink()
     code, output, _ = start()
     assert (code, output["output_state"], output["changed"]) == (2, "error", False) and box.tmux == {NAME}
+
+
+@pytest.mark.parametrize(("options", "changed"), [([], None), (["--dry-run"], False)])
+def test_after_an_error_that_nobody_expected_changed_is_null_or_false_in_a_dry_run(box, start, options, changed):
+    box.answers.append(answer(lambda command: command[0] == "tmux", error=RuntimeError("nobody planned for this")))
+    code, output, err = start(*options)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", changed) and output["reasons"] and len(err.splitlines()) == 1
 
 
 def test_the_two_settings_files_may_be_missing(box, start):
@@ -587,6 +569,16 @@ def test_a_copy_of_the_transcript_in_another_project_does_not_hide_the_sessions_
     assert output["resumed"] is True and output["session_id"] == OLD_ID
 
 
+def test_of_two_copies_of_the_transcript_the_newest_counts_even_if_it_is_empty(box, start):
+    own = crash(box, written_at=10_000)
+    copy = own.parent.with_name("-another-project") / own.name
+    copy.parent.mkdir()
+    copy.write_text("")
+    os.utime(copy, (20_000, 20_000))
+    _, output, _ = start()
+    assert output["resumed"] is False and output["session_id"] != OLD_ID
+
+
 # --- the functions
 
 
@@ -674,6 +666,15 @@ def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
     command, environment = launch()
     assert environment["GH_TOKEN"] == TOKEN and environment["NN_GDOCS_DEFAULT_FOLDER"] == "FOLDER" and environment["KEPT"] == "yes"
     assert not any(TOKEN in part for part in command)
+
+
+def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch):
+    given = {"PATH": "/bin", "KEPT": "yes"}
+    promised = {**given, "GH_TOKEN": TOKEN, "IS_DEMO": "1", "NN_GDOCS_DEFAULT_FOLDER": "FOLDER"}
+    assert launch(environment=given)[1] == promised
+    folder = box.start_paths.nn_gdocs_bin_folder
+    folder.mkdir()
+    assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
 
 
 @pytest.mark.parametrize("config", [None, "{}", "{damaged", "[]", '{"folder_id": ""}'])

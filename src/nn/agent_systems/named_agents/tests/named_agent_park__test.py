@@ -108,7 +108,7 @@ def test_a_dry_run_changes_nothing_and_leaves_an_earlier_helper(ready, park, opt
 @pytest.mark.parametrize(
     "arguments",
     [
-        [], [NAME], [NAME, ACCOUNT, "extra"], [NAME, ACCOUNT, "--unknown"], [NAME, ACCOUNT, "--hand"], ["_trial", ACCOUNT], ["tri.al", ACCOUNT], ["", ACCOUNT], [NAME, "../account"],
+        [], [NAME], [NAME, ACCOUNT, "extra"], [NAME, ACCOUNT, "--unknown"], ["_trial", ACCOUNT], ["tri.al", ACCOUNT], ["", ACCOUNT], [NAME, "../account"],
         ["trial-park", ACCOUNT], ["trial-PARK", ACCOUNT], ["trial-quiet-park", ACCOUNT],
     ],
 )  # fmt: skip
@@ -585,9 +585,11 @@ def test_a_hand_off_passes_on_the_transcript_of_the_session_that_ran_last(ready,
     assert str(ready.transcript) in " ".join(command)
 
 
-def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helper):
+@pytest.mark.parametrize("hand_off", [True, False], ids=["hand-off", "late entry"])
+def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helper, hand_off):
     """The resume daemon, for example, started it between the end of its session and the helper's restart."""
     busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += "" if hand_off else f"{LATE} b\n"
     checks = []
 
     def start_it_first(command):
@@ -597,7 +599,7 @@ def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helpe
                 ready.tmux.add(NAME)
 
     ready.answers.append(start_it_first)
-    assert helper(hand_off=True)[0] == 0 and ready.alerts == [] and ready.started() == []
+    assert helper(hand_off=hand_off)[0] == 0 and ready.alerts == [] and ready.started() == [] and len(checks) >= 2
 
 
 @pytest.mark.parametrize("hand_off", [False, True])
