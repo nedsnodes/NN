@@ -39,6 +39,7 @@ TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
 GH_TIMEOUT_S = 60
+GH_ADVICE = "Check that gh is installed and on PATH, then run this again once; if it fails the same way, tell nn-leader."
 SSH_TIMEOUT_S = 300  # the other machine's uv may have to install packages first
 
 # open_url(request, timeout) -> (HTTP status, headers, body bytes), for error statuses too; raises OSError when there is no answer.
@@ -226,7 +227,10 @@ def store_token(
     only_file = token_file is not None
     token_file = token_file or token_folder / f"{account}.token"
     old_token = read_token_file(token_file)
-    saved_login = None if only_file else read_gh_login(account, run, environment)
+    try:
+        saved_login = None if only_file else read_gh_login(account, run, environment)
+    except TokenStoreError as error:
+        raise TokenStoreError(f"{error}. Nothing was changed. {GH_ADVICE}") from None
     actions = []
     if old_token != token:
         actions.append(f"replace the token in {token_file}")
@@ -239,7 +243,9 @@ def store_token(
         try:
             write_token_file(token_file, token)
         except OSError as error:
-            raise TokenStoreError(f"{token_file} couldn't be written ({error.strerror or type(error).__name__}). Nothing was changed.") from None
+            raise TokenStoreError(
+                f"{token_file} couldn't be written ({error.strerror or type(error).__name__}). Nothing was changed. Check that folder's permissions and free space, then run this again."
+            ) from None
     if saved_login not in (None, token):
         try:
             replace_gh_login(account, token, run, environment)
@@ -272,12 +278,16 @@ def list_other_token_users(account: str, token_folder: Path, process_folder: Pat
     """What on this machine holds a personal token that is in none of the token files: programs, by their environment, and gh's saved login."""
     token = read_token_file(token_folder / f"{account}.token")
     if not token:
-        raise TokenStoreError(f"{token_folder / f'{account}.token'} is missing or empty, so there is nothing to compare with")
+        raise TokenStoreError(f"{token_folder / f'{account}.token'} is missing or empty, so there is nothing to compare with. Tell nn-leader")
     if not (process_folder / "self").exists():
         raise TokenStoreError(f"this machine has no {process_folder}, so --check can't see which programs hold a token. Run it on ned-box")
     known = {token} | {read_token_file(token_folder / f"{other}.token") for other in ACCOUNTS}
     found = []
-    if read_gh_login(account, run, environment) not in (None, token):
+    try:
+        saved_login = read_gh_login(account, run, environment)
+    except TokenStoreError as error:
+        raise TokenStoreError(f"{error}, so --check can't see which token gh has saved. {GH_ADVICE}") from None
+    if saved_login not in (None, token):
         found.append(f"gh's saved login of {account}")
     for process in sorted((path for path in process_folder.iterdir() if path.name.isdigit()), key=lambda path: int(path.name)):
         try:
@@ -313,7 +323,10 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--check", action="store_true", help="list this Unix user's programs, and gh's saved login, that hold a token other than the stored one")
     parser.add_argument("--also_on", type=parse_destination, metavar="LOGIN@HOST", help="then store the same token on this machine too, over ssh")
     parser.add_argument(
-        "--token_file", type=Path, metavar="PATH", help="store the token in this file only, and leave gh's saved login alone (for the merge gate)"
+        "--token_file",
+        type=lambda text: Path(text).expanduser(),
+        metavar="PATH",
+        help="store the token in this file only, and leave gh's saved login alone (for the merge gate)",
     )
     return parser
 
