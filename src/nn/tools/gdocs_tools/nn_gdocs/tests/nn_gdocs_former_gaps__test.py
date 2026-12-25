@@ -94,6 +94,30 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+@pytest.mark.parametrize("new", ["one two", "NEW"], ids=["same", "real_change"])
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_a_suggested_link_does_not_stop_a_replacement(google, run_mcp_tool, header, new) -> None:
+    linked = google.text("two", link=URL)
+    for token in linked:  # the link is only suggested
+        token["style_changes"], token["text_style"] = {"suggest.a": token["text_style"]}, {}
+    doc = google.add(google.text(header + "one "), linked, google.text(" three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
+    assert (out["output_state"], out["changes"][0]["status"], out["changed"]) == ("applied", "applied", new == "NEW"), out
+    assert doc.text(accepted=True).endswith(f"\n{new} three.\n"), doc.text(accepted=True)
+
+
+@pytest.mark.parametrize("new", ["one two", "NEW"], ids=["same", "real_change"])
+def test_a_direct_edit_across_a_pending_insertion_is_invalid(google, run_command, run_mcp_tool, new) -> None:
+    doc = google.add(google.text(HEADER + "one "), google.text("more ", inserted_by="suggest.a"), google.text("two three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "invalid"), out
+    assert run_command("edit-replace", google.doc_id, "--find", "one two", "--replace", new).state == "error"
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
 @pytest.mark.parametrize(
     ("other", "sets_the_time"),
     [(None, False), ({"find": "Owner: x", "text": "Owner: y"}, False), ({"find": "end", "text": "start"}, True)],
