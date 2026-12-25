@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +51,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
+    ThreadSettleRefusedError,
 )
 from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
@@ -2874,8 +2875,14 @@ class GoogleDocsClient:
         return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
-        """Reject a pending suggestion via Google Docs API v1 ``rejectSuggestion``."""
+        """Reject an agent's pending suggestion via Google Docs API v1 ``rejectSuggestion``.
+
+        Refuses (``ThreadSettleRefusedError``) a suggestion the user made, or one whose author can't be told.
+        """
         payload = build_reject_suggestion_requests(suggestion_id)
+        raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
+        if refusal := thread_settle_refusals(raw, suggestion_ids=[suggestion_id.strip()]):
+            raise ThreadSettleRefusedError(*refusal.values())
         return self.batch_update(doc_id_or_url, payload)
 
     def delete_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
@@ -2966,7 +2973,10 @@ class GoogleDocsClient:
         reopen: bool = False,
         assignee: str | None = None,
     ) -> WriteResult:
-        """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread."""
+        """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
+
+        Refuses (``ThreadSettleRefusedError``) to resolve a thread the user started, or one whose starter can't be told.
+        """
         action: Literal["RESOLVE", "REOPEN"] | None = None
         if resolve and reopen:
             raise ValueError("Cannot pass both resolve=True and reopen=True.")
@@ -2981,6 +2991,10 @@ class GoogleDocsClient:
             action=action,
             assignee_email=assignee,
         )
+        if resolve and comment_id:
+            raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
+            if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
+                raise ThreadSettleRefusedError(*refusal.values())
         return self.batch_update(doc_id_or_url, payload)
 
     def format_tables(
@@ -3092,6 +3106,44 @@ def agent_account_matcher() -> IgnoredAccounts:
             return c.get_drive_user_identity()
 
     return resolve_ignored_accounts(None, resolve_identity=_resolve_identity)
+
+
+def thread_settle_refusals(raw: dict[str, Any], *, comment_ids: Iterable[str] = (), suggestion_ids: Iterable[str] = ()) -> dict[str, str]:
+    """Return why an agent may not resolve these comment threads or reject these suggestions, by ID; those it may are left out.
+
+    ``raw`` must be read with comments. Only a thread that an agent account started may be settled by an agent, so a thread
+    that isn't in the read, has no author, or can't be checked because the agent accounts can't be looked up is refused.
+    """
+    wanted = [("comment", "commentId", tid) for tid in comment_ids] + [("suggestion", "suggestionId", tid) for tid in suggestion_ids]
+    if not wanted:
+        return {}
+    lookup_error = ""
+    agents = IgnoredAccounts(ignore_self=False)
+    try:
+        agents = agent_account_matcher()
+    except Exception as exc:  # noqa: BLE001 - whatever the lookup hits, an unknown starter means refuse
+        lookup_error = f"the agent accounts couldn't be looked up ({' '.join(str(exc).split())})"
+    refusals: dict[str, str] = {}
+    for kind, id_key, tid in wanted:
+        thread = next((t for t in raw.get(f"{kind}s") or [] if isinstance(t, dict) and t.get(id_key) == tid), None)
+        author = ((thread or {}).get("headPost") or {}).get("author") or {}
+        if thread is not None and not lookup_error and agents.matches(author):
+            continue
+        if thread is None:
+            why = "it isn't among the doc's threads, so who started it is unknown"
+        elif lookup_error:
+            why = f"{lookup_error}, so who started it is unknown"
+        elif not author:
+            why = "Google doesn't say who started it"
+        else:
+            why = f"{author.get('displayName') or 'an unknown account'} started it, not an agent account"
+        action, instead = (
+            ("resolve comment thread", "Reply without resolve and leave the thread open")
+            if kind == "comment"
+            else ("reject suggestion", "Reply on the suggestion and leave it pending")
+        )
+        refusals[tid] = f"Refusing to {action} {tid}: {why}. {instead}; only the user settles their own threads."
+    return refusals
 
 
 def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:

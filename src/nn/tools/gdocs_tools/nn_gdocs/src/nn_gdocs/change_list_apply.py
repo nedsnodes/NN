@@ -5,7 +5,7 @@ Each change is one of:
   {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}
   {"op": "append", "text": NEW_TEXT}
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
-  {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}
+  {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
 and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
@@ -58,6 +58,7 @@ from nn_gdocs.google_docs_client import (
     parse_inline_links,
     parse_write_text,
     plan_last_edit_stamp,
+    thread_settle_refusals,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, ApiServerError, RevisionConflictError, WriteUnconfirmedError
 
@@ -154,11 +155,13 @@ def plan_doc_changes(
     dry_run: bool = False,
     header_only: bool = False,
     index_map: list[int] | None = None,
+    resolve_refusals: dict[str, str] | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
 
     header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
+    resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
     """
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -193,14 +196,19 @@ def plan_doc_changes(
             continue
         try:
             if op == "reply":
-                replies.extend(
-                    build_reply_comment_requests(
-                        comment_id=change.get("comment_id"),
-                        content=text,
-                        suggestion_id=change.get("suggestion_id"),
-                        action="RESOLVE" if change.get("resolve") else None,
-                    )["requests"]
-                )
+                reply_requests = build_reply_comment_requests(
+                    comment_id=change.get("comment_id"),
+                    content=text,
+                    suggestion_id=change.get("suggestion_id"),
+                    action="RESOLVE" if change.get("resolve") else None,
+                )["requests"]
+                if change.get("resolve"):
+                    thread = str(change["comment_id"])
+                    refusal = "who started the thread wasn't checked" if resolve_refusals is None else resolve_refusals.get(thread)
+                    if refusal:
+                        plan.results.append(_refuse(i, op, "refused", refusal))
+                        continue
+                replies.extend(reply_requests)
                 plan.results.append({"index": i, "op": op, "status": "would_apply"})
                 continue
             if op == "table_cell_set":
@@ -474,12 +482,23 @@ def _apply_in_one_mode(
     tab_id_only: bool,
     dry_run: bool,
     index_map: list[int],
+    resolve_refusals: dict[str, str],
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=False)
-        plan = plan_doc_changes(raw, changes, mode=mode, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run, header_only=header_only, index_map=index_map)
+        plan = plan_doc_changes(
+            raw,
+            changes,
+            mode=mode,
+            tab_id=tab_id,
+            tab_id_only=tab_id_only,
+            dry_run=dry_run,
+            header_only=header_only,
+            index_map=index_map,
+            resolve_refusals=resolve_refusals,
+        )
         if dry_run or not plan.requests:
             break
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
@@ -617,7 +636,9 @@ def apply_doc_changes(
         raise ValueError("changes must be a non-empty list of change objects.")
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     index_map = index_map or list(range(len(changes)))
-    raw = client.get_raw_doc(doc_id, include_comments=False)
+    to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
+    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve))
+    resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
 
     def run(picked: list[int], *, header_only: bool, first: bool) -> dict[str, Any]:
         return _apply_in_one_mode(
@@ -631,6 +652,7 @@ def apply_doc_changes(
             tab_id_only=tab_id_only,
             dry_run=dry_run,
             index_map=[index_map[i] for i in picked],
+            resolve_refusals=resolve_refusals,
         )
 
     everything = list(range(len(changes)))

@@ -37,7 +37,14 @@ from nn_gdocs.google_docs_client import (
     unescape_google_markdown,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, RevisionConflictError, SoleEditorRefusedError, TargetNotFoundError
+from nn_gdocs.nn_gdocs_errors import (
+    ApiNotFoundError,
+    RenameRefusedError,
+    RevisionConflictError,
+    SoleEditorRefusedError,
+    TargetNotFoundError,
+    ThreadSettleRefusedError,
+)
 
 
 def _make_mock_client(handler) -> GoogleDocsClient:
@@ -1031,6 +1038,8 @@ def test_reject_and_delete_suggestion_403_error_does_not_leak_body(
     with GoogleDocsClient("agy", http_client=http) as client:
         with pytest.raises(RuntimeError) as exc1:
             client.delete_suggestion("DOC12345678901234567", suggestion_id="suggest.other")
+        monkeypatch.setattr(client, "get_raw_doc", lambda *_a, **_kw: {"suggestions": [_thread("suggest.bad", "Agent Beta")]})
+        monkeypatch.setattr("nn_gdocs.google_docs_client.agent_account_matcher", lambda: IgnoredAccounts(display_names=frozenset({"agent beta"})))
         with pytest.raises(RuntimeError) as exc2:
             client.reject_suggestion("DOC12345678901234567", suggestion_id="suggest.bad")
     for err in (str(exc1.value), str(exc2.value)):
@@ -2403,6 +2412,8 @@ def test_suggestions_and_comments_never_stamp_last_edit(monkeypatch: pytest.Monk
     monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #suggest\n")
+    doc["suggestions"] = [_thread("suggest.1", "Agent Beta")]
+    monkeypatch.setattr("nn_gdocs.google_docs_client.agent_account_matcher", lambda: IgnoredAccounts(display_names=frozenset({"agent beta"})))
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
@@ -3571,3 +3582,90 @@ def test_cold_read_check_looks_up_the_docs_folder(cold_read_records: Path, folde
     got = _make_mock_client(handler).cold_read_check(doc, folder_id_or_url=folder, with_text=True)
     assert got["output_state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
     assert got["text"].strip() == "Body line alpha"
+
+
+def _comment_thread(cid: str, author: dict[str, Any]) -> dict[str, Any]:
+    return {"commentId": cid, "status": "OPEN", "headPost": {"author": author}}
+
+
+def _settle_doc() -> dict[str, Any]:
+    raw = _accept_doc("Owner: x · #edit", [_thread("suggest.agent", "Agent Beta"), _thread("suggest.human", "Human Reviewer")])
+    raw["comments"] = [
+        _comment_thread("c.agent", {"displayName": "Agent Beta"}),
+        _comment_thread("c.me", {"displayName": "Someone", "me": True}),
+        {**_comment_thread("c.human", {"displayName": "Human Reviewer"}), "replies": [{"author": {"displayName": "Agent Beta", "me": True}}]},
+        _comment_thread("c.nobody", {}),
+        {"commentId": "c.no_head"},
+    ]
+    return raw
+
+
+def _settle_client(monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]], reads: list[str]) -> GoogleDocsClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            reads.append(str(request.url))
+            return httpx.Response(200, json=_settle_doc())
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"writeControl": {"requiredRevisionId": "rev-8"}, "replies": [{}]})
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client.agent_account_matcher", lambda: IgnoredAccounts(display_names=frozenset({"agent beta"})))
+    return _make_mock_client(handler)
+
+
+@pytest.mark.parametrize("comment_id", ["c.agent", "c.me"])
+def test_reply_resolves_a_thread_an_agent_started(monkeypatch: pytest.MonkeyPatch, comment_id: str) -> None:
+    sent: list[dict[str, Any]] = []
+    _settle_client(monkeypatch, sent, []).reply("DOC12345678901234567", comment_id=comment_id, text="Done", resolve=True)
+    assert sent[0]["requests"][0]["addCommentReply"]["post"]["commentAction"] == "RESOLVE"
+
+
+@pytest.mark.parametrize(
+    ("comment_id", "why"),
+    [
+        ("c.human", "Human Reviewer started it"),
+        ("c.nobody", "Google doesn't say who started it"),
+        ("c.no_head", "Google doesn't say who started it"),
+        ("c.missing", "isn't among the doc's threads"),
+    ],
+)
+def test_reply_refuses_to_resolve_a_thread_no_agent_is_known_to_have_started(monkeypatch: pytest.MonkeyPatch, comment_id: str, why: str) -> None:
+    sent: list[dict[str, Any]] = []
+    client = _settle_client(monkeypatch, sent, [])
+    with pytest.raises(ThreadSettleRefusedError, match=rf"{why}.*Reply without resolve and leave the thread open"):
+        client.reply("DOC12345678901234567", comment_id=comment_id, text="Done", resolve=True)
+    assert sent == []
+
+
+def test_a_failed_agent_account_lookup_refuses_every_resolve_and_reject(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, Any]] = []
+    client = _settle_client(monkeypatch, sent, [])
+
+    def fail() -> IgnoredAccounts:
+        raise ValueError("bad config")
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client.agent_account_matcher", fail)
+    with pytest.raises(ThreadSettleRefusedError, match="bad config"):
+        client.reply("DOC12345678901234567", comment_id="c.agent", text="Done", resolve=True)
+    with pytest.raises(ThreadSettleRefusedError, match="bad config"):
+        client.reject_suggestion("DOC12345678901234567", suggestion_id="suggest.agent")
+    assert sent == []
+
+
+def test_a_plain_reply_or_reopen_on_the_users_thread_needs_no_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, Any]] = []
+    reads: list[str] = []
+    client = _settle_client(monkeypatch, sent, reads)
+    client.reply("DOC12345678901234567", comment_id="c.human", text="Done")
+    client.reply("DOC12345678901234567", comment_id="c.human", text="Reopened", reopen=True)
+    assert len(sent) == 2 and reads == []
+
+
+def test_reject_suggestion_takes_an_agents_and_refuses_the_users(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, Any]] = []
+    client = _settle_client(monkeypatch, sent, [])
+    for sid, why in (("suggest.human", "Human Reviewer started it"), ("suggest.missing", "isn't among the doc's threads")):
+        with pytest.raises(ThreadSettleRefusedError, match=rf"{why}.*leave it pending"):
+            client.reject_suggestion("DOC12345678901234567", suggestion_id=sid)
+    assert sent == []
+    client.reject_suggestion("DOC12345678901234567", suggestion_id=" suggest.agent ")
+    assert sent == [{"requests": [{"rejectSuggestion": {"suggestionId": "suggest.agent"}}]}]

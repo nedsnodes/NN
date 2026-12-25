@@ -51,6 +51,10 @@ class SuggestionAcceptRefusedError(PermissionError):
     """An accept was refused: a #suggest doc, a suggestion not pending, or one not made by an agent account (exit 1)."""
 
 
+class ThreadSettleRefusedError(PermissionError):
+    """Resolving a comment thread or rejecting a suggestion was refused: no agent account is known to have started it (exit 1)."""
+
+
 class RenameRefusedError(PermissionError):
     """A rename was refused: wrong current title, a trashed file, or Drive denies the rename (exit 1)."""
 

@@ -28,6 +28,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
+    ThreadSettleRefusedError,
 )
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
@@ -53,7 +54,7 @@ mcp = MCPServer("nn-gdocs", instructions=load_server_instructions())
 _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((TargetNotFoundError, ApiNotFoundError), "not_found"),
     ((RevisionConflictError,), "conflict"),
-    ((SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ExportTargetExistsError), "refused"),
+    ((SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ThreadSettleRefusedError, ExportTargetExistsError), "refused"),
 )
 
 
@@ -291,7 +292,7 @@ def gdocs_change_list_apply(
     {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes),
     {"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW},
     {"op": "comment", "find": T, "text": COMMENT}, or
-    {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, or
+    {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?} (resolve is refused unless an agent started the thread), or
     {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
@@ -471,7 +472,10 @@ def gdocs_reply(
     reopen: bool = False,
     assignee: str | None = None,
 ) -> dict[str, Any]:
-    """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread."""
+    """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
+
+    resolve is refused, and nothing is posted, unless an agent account started the thread: reply without it instead.
+    """
     with _client() as client:
         return client.reply(
             doc_id_or_url,
@@ -542,7 +546,7 @@ def gdocs_reject_suggestion(
     doc_id_or_url: str,
     suggestion_id: str,
 ) -> dict[str, Any]:
-    """Reject a pending suggestion via Google Docs API v1 ``rejectSuggestion``."""
+    """Reject an agent's pending suggestion. Refused for one the user made, or whose author can't be told."""
     with _client() as client:
         return client.reject_suggestion(
             doc_id_or_url,
