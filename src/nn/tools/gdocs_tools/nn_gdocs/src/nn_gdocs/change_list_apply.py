@@ -751,6 +751,8 @@ def apply_change_list(
     for doc, indices in groups.values():
         try:
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
+        except ApiNotFoundError as exc:
+            out = {"output_state": "not_found", "changed": False, "document_id": doc, "reasons": [" ".join(str(exc).split())]}
         except RevisionConflictError as exc:
             out = {"output_state": "conflict", "changed": False, "document_id": doc, "reasons": [" ".join(str(exc).split())]}
         except WriteUnconfirmedError as exc:

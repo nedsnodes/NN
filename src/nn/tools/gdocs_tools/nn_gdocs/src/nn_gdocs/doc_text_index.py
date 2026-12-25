@@ -757,6 +757,7 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
 
 _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
+_FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 
 
 def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -812,36 +813,41 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
-    # The header block ends at the first horizontal rule. Without one, the header is the doc's metadata line: the
-    # first of the first few paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag. Body prose never
-    # counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
+    # The header is the block above a horizontal rule near the top, and the header lines: the first of the first few
+    # paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag, with the field lines directly below it.
+    # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
-    header_block = _extract_header_elements(body)
-    if header_block:
-        text, *_ = _build_char_index_map_with_links(header_block, skip_suggested_deletions=False, skip_suggested_insertions=True)
-        return text
-    return _header_line_text(body)
+    block, *_ = _build_char_index_map_with_links(_extract_header_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
+    return f"{block}\n{_header_lines_text(body)}"
 
 
-def _header_line_text(body: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag, or "" when there is none.
+def _header_lines_text(body: list[dict[str, Any]]) -> str:
+    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag and of the field lines directly below it, or "".
 
-    Only the first few paragraphs with accepted text are searched, so pending insertions above the line can't hide it.
+    Only the first few paragraphs with accepted text are searched for that first line, so pending insertions above it can't hide it.
     """
+    lines: list[str] = []
     non_empty = 0
     for el in body:
         if "paragraph" not in el:
+            if lines:
+                break
             continue
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()
         if not text:
             continue
+        if lines:
+            if not _FIELD_LINE_RE.match(text):
+                break
+            lines.append(text)
+            continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
             break
         if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
-            return text
-    return ""
+            lines.append(text)
+    return "\n".join(lines)
 
 
 def _has_rule_near_top(body_content: list[dict[str, Any]]) -> bool:
