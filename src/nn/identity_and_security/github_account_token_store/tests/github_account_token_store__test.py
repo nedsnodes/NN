@@ -27,6 +27,7 @@ PERSON_SAVED = "gho_PERSONmadeupmadeupmadeupmadeup7"
 CLASSIC = "ghp_CLASSICmadeupmadeupmadeupmadeup8"
 SECRETS = [NEW, OLD, GH_SAVED, CODEX, STRAY, CALLER, PERSON_SAVED, CLASSIC]
 PERSON = "a-person"
+OTHER_MACHINE = "someone@other-machine"
 CREDENTIAL_VARIABLES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
 EXPIRY = "2027-03-25 08:00:00 UTC"
 
@@ -131,6 +132,27 @@ class FakeGh:
         return ""
 
 
+class FakeSsh:
+    """The way to the second machine. Its answer is (exit code, stdout, stderr), or an exception to raise. A stdout that isn't text is sent as JSON."""
+
+    def __init__(self, on_call):
+        self.on_call = on_call
+        self.answer = (0, self.result("stored", expires_at=EXPIRY, changed=True), "")
+        self.calls = []  # arguments and options
+
+    @staticmethod
+    def result(state: str, *reasons: str, **more) -> dict:
+        return {"output_state": state, "account": ACCOUNT, "reasons": list(reasons), "warnings": [], **more}
+
+    def __call__(self, arguments, **options):
+        self.calls.append((arguments, options))
+        self.on_call()
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        code, stdout, stderr = self.answer
+        return subprocess.CompletedProcess(arguments, code, stdout=stdout if isinstance(stdout, str) else json.dumps(stdout), stderr=stderr)
+
+
 class Machine:
     """One machine. run() checks what holds for every run, and that nothing was written before the last question to GitHub."""
 
@@ -142,6 +164,8 @@ class Machine:
         self.capsys = capsys
         self.gh = FakeGh(self.root / "gh")
         self.github = FakeGitHub(self.assert_nothing_written)
+        self.at_ssh = []  # what this machine held at each call of ssh
+        self.ssh = FakeSsh(lambda: self.at_ssh.append(self.snapshot()))
         self.typed = NEW
         self.prompts = 0
         self.before = None
@@ -188,6 +212,9 @@ class Machine:
             raise self.typed
         return self.typed
 
+    def run_program(self, arguments, **options):
+        return (self.ssh if arguments[0] == "ssh" else self.gh)(arguments, **options)
+
     def run_raw(self, *arguments: str) -> tuple[int, str, str]:
         self.before = self.snapshot()
         self.capsys.readouterr()
@@ -198,17 +225,19 @@ class Machine:
                 process_folder=self.processes,
                 read_token=self.read_token,
                 open_url=self.github,
-                run=self.gh,
+                run=self.run_program,
                 environment={"GH_CONFIG_DIR": str(self.gh.folder), "HOME": str(self.root), "PATH": "/nowhere", **dict.fromkeys(CREDENTIAL_VARIABLES, CALLER)},
             )
         except SystemExit as exited:
             code = exited.code
         out, err = self.capsys.readouterr()
         assert self.gh.not_understood == [], "the fake gh doesn't know this call, so the test shows nothing about the tool"
-        shown = out + err + "".join(" ".join(called) for called, _ in self.gh.calls)
+        shown = out + err + "".join(" ".join(called) for called, _ in [*self.gh.calls, *self.ssh.calls])
         assert [secret for secret in SECRETS if secret in shown] == []
         for _, environment in self.gh.calls:
             assert not set(CREDENTIAL_VARIABLES) & set(environment)
+        if "--also_on" not in arguments:
+            assert self.ssh.calls == []
         return code, out, err
 
     def run(self, *arguments: str) -> dict:
@@ -538,6 +567,144 @@ def test_a_dry_run_refuses_a_bad_token(used_machine: Machine):
     assert_dry_run(used_machine, "refused", changed=False)
 
 
+# --also_on
+
+
+def run_on_both(machine: Machine, *options: str, account: str = ACCOUNT) -> dict:
+    return machine.run(*options, "--also_on", OTHER_MACHINE, account)
+
+
+def assert_one_ssh_call(machine: Machine, account: str = ACCOUNT) -> str:
+    """The text for the other machine, once the call is found to be as promised."""
+    [(arguments, options)] = machine.ssh.calls
+    assert arguments[:-1] == ["ssh", "--", OTHER_MACHINE]
+    assert options.get("env") is None
+    assert options["input"].strip() == NEW
+    assert arguments[-1].split()[-1] == account
+    assert "--also_on" not in arguments[-1]
+    return arguments[-1]
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_other_machine_gets_the_token_as_input_once_this_one_is_done(machine: Machine, account: str):
+    machine.github.answers[GET_USER] = (200, {"login": account})
+    machine.write_token(name=f"{account}.token")
+    if account == ACCOUNT:
+        machine.gh.sign_in(ACCOUNT, OLD)
+        machine.gh.sign_in(PERSON, PERSON_SAVED)
+    result = run_on_both(machine, account=account)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert result["also_on"] == {OTHER_MACHINE: machine.ssh.answer[1]}
+    assert "--dry-run" not in assert_one_ssh_call(machine, account)
+    machine.assert_stored(account)
+    assert machine.at_ssh == [machine.snapshot()]
+    assert machine.prompts == 1
+
+
+def test_the_other_machine_is_asked_also_when_nothing_changes_here(machine: Machine):
+    machine.write_token(NEW)
+    assert run_on_both(machine)["output_state"] == "stored"
+    machine.assert_nothing_written()
+    assert_one_ssh_call(machine)
+
+
+def test_a_dry_run_is_a_dry_run_on_the_other_machine_too(used_machine: Machine):
+    used_machine.ssh.answer = (0, FakeSsh.result("stored", expires_at=EXPIRY, changed=True, dry_run=True, planned_actions=["write"]), "")
+    result = run_on_both(used_machine, "--dry-run")
+    used_machine.assert_nothing_written()
+    assert (result["output_state"], result["dry_run"]) == ("stored", True)
+    assert result["also_on"] == {OTHER_MACHINE: used_machine.ssh.answer[1]}
+    assert assert_one_ssh_call(used_machine).split()[-2:] == ["--dry-run", ACCOUNT]
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize("what", ["not a token", "another account", "no permission", "GitHub is down", "unreadable old file"])
+def test_ssh_does_not_run_when_the_checks_here_fail(used_machine: Machine, what: str, options: list[str]):
+    if what == "not a token":
+        used_machine.typed = CLASSIC
+    elif what == "another account":
+        used_machine.github.answers[GET_USER] = (200, {"login": PERSON})
+    elif what == "no permission":
+        used_machine.github.answers[POSTS[-1]] = 403
+    elif what == "GitHub is down":
+        used_machine.github.answers[POSTS[-1]] = OSError("no answer")
+    else:
+        used_machine.token_file().chmod(0o000)
+    assert run_on_both(used_machine, *options)["output_state"] in ("refused", "error")
+    assert used_machine.ssh.calls == []
+    used_machine.assert_nothing_written()
+
+
+@pytest.mark.parametrize("what", ["folder", "login", "switch"])
+def test_ssh_does_not_run_when_a_write_here_fails(used_machine: Machine, what: str):
+    if what == "folder":
+        used_machine.tokens.chmod(0o500)
+    else:
+        used_machine.gh.failures[what] = (1, "failed")
+    try:
+        assert run_on_both(used_machine)["output_state"] == "error"
+    finally:
+        used_machine.tokens.chmod(0o700)
+    assert used_machine.ssh.calls == []
+
+
+OTHER_REASON = "a reason from over there"
+OTHER_FAILURES = {
+    "refused": (1, FakeSsh.result("refused", OTHER_REASON, changed=False), ""),
+    "error": (2, FakeSsh.result("error", OTHER_REASON), ""),
+    "refused with exit 0": (0, FakeSsh.result("refused", OTHER_REASON, changed=False), ""),
+    "stored with exit 2": (2, FakeSsh.result("stored", expires_at=EXPIRY, changed=True), ""),
+    "no connection": (255, "", "ssh: connect failed"),
+    "no output": (0, "", ""),
+    "not JSON": (0, "Welcome!", ""),
+    "a list": (0, [], ""),
+    "no state": (0, {}, ""),
+    "reasons not a list": (1, {"output_state": "refused", "reasons": None}, ""),
+    "timeout": subprocess.TimeoutExpired(["ssh"], 60, output=NEW),
+    "no ssh": FileNotFoundError("ssh"),
+}
+
+
+@pytest.mark.parametrize("failure", OTHER_FAILURES)
+def test_any_other_answer_from_the_other_machine_is_an_error(used_machine: Machine, failure: str):
+    used_machine.ssh.answer = OTHER_FAILURES[failure]
+    result = run_on_both(used_machine)
+    assert result["output_state"] == "error"
+    reasons = " ".join(result["reasons"])
+    assert "again" in reasons
+    if OTHER_REASON in str(used_machine.ssh.answer):
+        assert OTHER_REASON in reasons
+    assert len(used_machine.ssh.calls) == 1
+    used_machine.assert_stored()
+    assert used_machine.gh.state() == ({ACCOUNT: (NEW, True), PERSON: (PERSON_SAVED, True)}, PERSON)
+
+
+def test_the_same_command_again_finishes_the_other_machine(used_machine: Machine):
+    good = used_machine.ssh.answer
+    used_machine.ssh.answer = (255, "", "ssh: connect failed")
+    assert run_on_both(used_machine)["output_state"] == "error"
+    used_machine.ssh.answer = good
+    assert run_on_both(used_machine)["output_state"] == "stored"
+    used_machine.assert_nothing_written()
+    assert len(used_machine.ssh.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (0, FakeSsh.result("stored", expires_at=EXPIRY, changed=True, note=f"got {NEW}"), f"got {NEW}"),
+        (2, FakeSsh.result("error", f"cannot store {NEW}"), f"got {NEW}"),
+        (1, f"bash: {NEW}: not found", f"bash: {NEW}: not found"),
+    ],
+    ids=["stored", "error", "not JSON"],
+)
+def test_the_token_never_shows_when_the_other_machine_repeats_it(used_machine: Machine, answer: tuple):
+    """run() looks for the token in everything that was shown."""
+    used_machine.ssh.answer = answer
+    run_on_both(used_machine)
+    assert len(used_machine.ssh.calls) == 1
+
+
 # --check
 
 
@@ -618,7 +785,20 @@ def test_check_on_a_machine_without_proc_is_an_error(checked_machine: Machine):
 
 @pytest.mark.parametrize(
     "arguments",
-    [[], ["--check"], ["--dry-run"], [PERSON], ["nn-claud"], ["NN-CLAUDE"], ["nn-tools"], [""], ["--dry-run", "--check", ACCOUNT], [ACCOUNT, "nn-codex"]],
+    [
+        [],
+        ["--check"],
+        ["--dry-run"],
+        [PERSON],
+        ["nn-claud"],
+        ["NN-CLAUDE"],
+        ["nn-tools"],
+        [""],
+        ["--dry-run", "--check", ACCOUNT],
+        [ACCOUNT, "nn-codex"],
+        ["--check", "--also_on", OTHER_MACHINE, ACCOUNT],
+        ["--also_on", OTHER_MACHINE],
+    ],
     ids=" ".join,
 )
 def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str]):
@@ -626,7 +806,7 @@ def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str
     assert (code, out) == (2, "")
     assert "usage" in err.lower()
     used_machine.assert_nothing_written()
-    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls) == (0, [], [])
+    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls, used_machine.ssh.calls) == (0, [], [], [])
 
 
 def test_help(used_machine: Machine):
@@ -635,4 +815,4 @@ def test_help(used_machine: Machine):
     assert "--check" in out
     assert "--dry-run" in out
     used_machine.assert_nothing_written()
-    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls) == (0, [], [])
+    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls, used_machine.ssh.calls) == (0, [], [], [])
