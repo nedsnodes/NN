@@ -19,6 +19,9 @@ DOC_TEXT = "Run \\~/.local/bin/x with NN Maintenance\\_\\_hld.\n"
 CLEAN_TEXT = "Run ~/.local/bin/x with NN Maintenance__hld.\n"
 
 
+SECTION = "## 5. Every Instruction Has a Google Doc Master\n"
+
+
 def _link(file, title=None):
     return f"[{title or file['name']}](https://docs.google.com/document/d/{file['id']}/edit)"
 
@@ -27,8 +30,9 @@ class _NnGdocs:
     """Fake nn-gdocs: list-folder returns files and the masters page; export writes each doc's text; read returns the
     masters page, which links every file unless page_text is given."""
 
-    def __init__(self, files, docs, fail_export=None, page_text=None, page_titles=("agent_instructions__AA",)):
-        self.page_text = page_text if page_text is not None else " ".join(_link(file) for file in files)
+    def __init__(self, files, docs, fail_export=None, page_text=None, fail_read=False, page_titles=("agent_instructions__AA",)):
+        self.page_text = page_text if page_text is not None else SECTION + " ".join(_link(file) for file in files)
+        self.fail_read = fail_read
         self.pages = [{"id": f"page-{number}", "name": title} for number, title in enumerate(page_titles)]
         self.files, self.docs, self.fail_export, self.calls, self.post_returncode = files, docs, fail_export, [], 0
 
@@ -39,6 +43,8 @@ class _NnGdocs:
         command = argv[3]
         if command == "list-folder":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files + self.pages}), stderr="")
+        if command == "read" and self.fail_read:
+            return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
         if command == "read":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"text": self.page_text}), stderr="")
         if command == "export":
@@ -163,19 +169,38 @@ def test_missing_config_exits_2(tmp_path, capsys):
     assert code == 2 and "can't read folder_id" in out["reasons"][0]
 
 
-def test_masters_the_page_does_not_link_by_their_title_are_findings(tmp_path, capsys):
-    linked, renamed, missing = _files("a", "b", "c")
-    prompt = {"id": "p", "name": "NN merge SKILL.md__instructions"}
-    ignored = [{"id": "t", "name": "NN Test — NN trial__instructions"}, {"id": "g", "name": "NN Goals"}]
-    page = f"{_link(linked)} {_link(renamed, 'NN old__instructions')}"
-    fake = _NnGdocs([linked, renamed, missing, prompt, *ignored], {}, page_text=page)
-    code, out = _run(_paths(tmp_path), fake, [], capsys)
+def test_masters_the_section_does_not_link_by_their_title_are_findings(tmp_path, capsys):
+    linked, renamed, missing, elsewhere = _files("a", "b", "c", "d")
+    others = [{"id": "g", "name": "AGENTS"}, {"id": "p", "name": "NN failed_calls_digest__prompt"}, {"id": "m", "name": "NN agy GEMINI.md__instructions"}]
+    ignored = [{"id": "t", "name": "NN Test — NN trial__instructions"}, {"id": "n", "name": "NN Goals"}]
+    page = f"{_link(elsewhere)}\n{SECTION}{_link(linked)} {_link(renamed, 'NN old__instructions')}"
+    code, out = _run(_paths(tmp_path), _NnGdocs([linked, renamed, missing, elsewhere, *others, *ignored], {}, page_text=page), [], capsys)
     assert (code, out["output_state"]) == (1, "drift")
-    assert [(f["kind"], f["title"], f["doc_ids"]) for f in out["findings"]] == [
-        ("master_not_linked", file["name"], [file["id"]]) for file in (renamed, missing, prompt)
-    ]
-    assert "'NN b__instructions' (id-b)" in out["reasons"][0] and "agent_instructions_manager" in out["reasons"][0]
-    assert len({finding_key(finding) for finding in out["findings"]}) == 3
+    assert {(f["kind"], f["title"], *f["doc_ids"]) for f in out["findings"]} == {
+        ("master_not_linked", file["name"], file["id"]) for file in (renamed, missing, elsewhere, *others)
+    }
+    assert any("'NN b__instructions' (id-b)" in reason and "agent_instructions_manager" in reason for reason in out["reasons"])
+    assert len({finding_key(finding) for finding in out["findings"]}) == 6
+
+
+def test_a_link_copied_from_a_browser_with_several_accounts_counts(tmp_path, capsys):
+    page = SECTION + "[NN a__instructions](https://docs.google.com/document/u/1/d/id-a)"
+    assert _run(_paths(tmp_path), _NnGdocs(_files("a"), {}, page_text=page), [], capsys)[0] == 0
+
+
+def test_a_duplicated_master_is_not_also_reported_as_unlinked(tmp_path, capsys):
+    files = [{"id": "1", "name": "NN a__instructions"}, {"id": "2", "name": "NN a__instructions"}]
+    _, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=SECTION + _link(files[0])), [], capsys)
+    assert [f["kind"] for f in out["findings"]] == ["duplicate_title"]
+
+
+@pytest.mark.parametrize(("fake_options", "reason"), [({"fail_read": True}, "API error 503"), ({"page_text": "no such section"}, "no section titled")])
+def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_path, capsys, fake_options, reason):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}, **fake_options), [], capsys)
+    assert (code, [f["kind"] for f in out["findings"]]) == (2, ["content_drift"])
+    assert "went unchecked" in out["reasons"][-1] and reason in out["reasons"][-1]
 
 
 @pytest.mark.parametrize("titles", [(), ("agent_instructions__AA", "agent_instructions__AA")])

@@ -31,8 +31,8 @@ It also runs plain_text_masters_export --check against ned-box's main checkout o
 plain_text_master_drift finding. --apply never rewrites
 those, since they reach main only through a reviewed PR.
 
-It also checks that agent_instructions__AA section 5 links every named agent's, tool-level and plain-text master by its
-current title, so the user can open each one from there:
+It also checks that agent_instructions__AA section 5 links every named agent's, tool-level and plain-text master, and
+AGENTS.md's, by its current title, so the user can open each one from there:
 
 - master_not_linked: the page has no link to the master, or the link still shows an old title. Never fixed here.
 
@@ -58,6 +58,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -89,7 +90,10 @@ SENDER = "instructions-drift-check"
 RECIPIENT = "maintenance_manager"
 SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
 NN_GDOCS_TIMEOUT_S = 120
-MASTERS_PAGE_TITLE = "agent_instructions__AA"  # its section 5 links every master
+MASTERS_PAGE_TITLE = "agent_instructions__AA"
+MASTERS_SECTION_HEADING = "Every Instruction Has a Google Doc Master"  # the page's section that links every master
+AGENTS_MD_TITLE = "AGENTS"  # AGENTS.md's master, which docs_export exports
+DOC_LINK_RE = re.compile(r"\[([^\]]+)\]\(https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
 
 NED_BOX = "ned-box"
 MAC = "mac"
@@ -202,18 +206,25 @@ def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict[str, Any]], run: Runner) -> list[dict[str, Any]]:
-    """Each master that MASTERS_PAGE_TITLE doesn't link under its current title. A labeled trial agent's doc needs no link."""
+def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict[str, Any]], duplicated: set[str], run: Runner) -> list[dict[str, Any]]:
+    """Each master that MASTERS_PAGE_TITLE's masters section doesn't link under its current title.
+
+    Skips a labeled trial agent's doc, which needs no link, and duplicated titles, whose stale doc is reported already."""
     page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
     if len(page_ids) != 1:
         raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
     text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0]], run))["text"]
+    _, heading, section = text.partition(MASTERS_SECTION_HEADING)
+    if not heading:
+        raise DriftCheckError(f"it has no section titled {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
+    linked = set(DOC_LINK_RE.findall(section))
     return [
         {"kind": "master_not_linked", "title": file["name"], "doc_ids": [file["id"]]}
         for file in sorted(files, key=lambda f: f["name"])
-        if (is_instructions_title(file["name"]) or file["name"] in PLAIN_TEXT_MASTERS)
+        if (is_instructions_title(file["name"]) or file["name"] == AGENTS_MD_TITLE or file["name"] in PLAIN_TEXT_MASTERS)
         and TITLE_LABEL_SEPARATOR not in file["name"]
-        and f"[{file['name']}](https://docs.google.com/document/d/{file['id']}/" not in text
+        and file["name"] not in duplicated
+        and (file["name"], file["id"]) not in linked
     ]
 
 
@@ -356,7 +367,7 @@ def _check_instructions_export_drift(
     unchecked.extend(worktrees_unchecked)
     errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
     try:
-        findings.extend(find_unlinked_masters(paths, docs_account, files, run))
+        findings.extend(find_unlinked_masters(paths, docs_account, files, duplicated, run))
     except (DriftCheckError, ValueError, KeyError) as error:  # keep every finding above; the run still ends in error
         errors.append(f"the links in {MASTERS_PAGE_TITLE} went unchecked: {type(error).__name__}: {error}")
     root = paths.nn_main_checkout
