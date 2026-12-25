@@ -18,6 +18,8 @@ REPO = "nedsnodes/NN"
 HEAD = "a" * 40
 MAIN = "b" * 40
 TREE = "d" * 40
+PULLS = f"repos/{REPO}/pulls"
+DELETE_TOPIC = f"gh api -X DELETE repos/{REPO}/git/refs/heads/claude/topic"
 
 
 @pytest.fixture(autouse=True)
@@ -135,7 +137,12 @@ def test_repo_without_ci_can_skip_the_checks_requirement():
 
 
 class FakeGh:
-    def __init__(self, the_pr, reviews, checks, fail_on=None, error=None):
+    """open_prs maps the number of each other open PR to its base branch. pulls_answer replaces the answer to the
+    question which open PRs have a given base: a GhError is raised, and text is returned as it is."""
+
+    def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_answer=None):
+        self.open_prs = open_prs or {}
+        self.pulls_answer = pulls_answer
         self.responses = {
             f"repos/{REPO}/pulls/7": the_pr,
             f"repos/{REPO}/pulls/7/reviews": [reviews],
@@ -149,7 +156,7 @@ class FakeGh:
         self.calls = []
         self.envs = []
         self.fail_on = fail_on
-        self.error = error or GhError("HTTP 405")
+        self.error = error or GhError("(HTTP 405)")
 
     def __call__(self, args, env):
         self.envs.append(env)
@@ -157,7 +164,18 @@ class FakeGh:
         self.calls.append((args, env.get("GH_TOKEN")))
         if self.fail_on and self.fail_on in path:
             raise type(self.error)(f"gh api {path} failed: {self.error}")
+        if path == PULLS:
+            return self.list_open_prs(args)
         return json.dumps(self.responses[path])
+
+    def list_open_prs(self, args):
+        assert "GET" in args and "state=open" in args, args  # without GET, gh would post the fields and open a PR
+        if isinstance(self.pulls_answer, Exception):
+            raise self.pulls_answer
+        if self.pulls_answer is not None:
+            return self.pulls_answer
+        base = next(a.removeprefix("base=") for a in args if a.startswith("base="))
+        return json.dumps([{"number": number} for number, its_base in self.open_prs.items() if its_base == base])
 
 
 def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted():
@@ -253,7 +271,7 @@ def test_a_merge_that_is_not_what_was_tested_warns(commit):
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     gh.responses[f"repos/{REPO}/git/commits/{'c' * 40}"] = commit
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
-    assert result.output_state == "merged" and "isn't the combination that was tested" in result.warnings[0]
+    assert result.output_state == "merged" and any("c" * 7 in warning and "CI" in warning for warning in result.warnings)
 
 
 def test_branch_from_a_fork_is_not_deleted():
@@ -261,7 +279,113 @@ def test_branch_from_a_fork_is_not_deleted():
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "merged"
     assert not result.branch_deleted
-    assert not any("DELETE" in args for args, _ in gh.calls)
+    assert not is_delete_called(gh)
+
+
+def is_delete_called(gh):
+    return any("DELETE" in args for args, _ in gh.calls)
+
+
+def assert_says_to_list_again_before_deleting(warning):
+    """Another PR may have been based on the branch since, and deleting the branch would close it."""
+    in_order = ["gh pr edit", f"gh pr list --repo {REPO} --base claude/topic", DELETE_TOPIC]
+    assert re.search(".*".join(re.escape(command) for command in in_order), warning), warning
+    assert warning.count(DELETE_TOPIC) == 1
+
+
+def find_parts(command):
+    """The PR number and the options, each with its value, of a gh pr edit command in a sentence."""
+    return set(re.findall(r"--\w+ [\w./-]*\w|\b\d+\b", command))
+
+
+def is_asked_for_open_prs(gh):
+    return any(PULLS in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("base", ["main", "release"])
+@pytest.mark.parametrize("dependents", [[8], [8, 9123]])
+def test_a_branch_that_other_open_prs_are_based_on_is_kept(dependents, base, dry_run):
+    """GitHub closes an open PR when its base branch is deleted."""
+    the_pr = pr()
+    the_pr["base"]["ref"] = base
+    reviews = [review(BOT, "APPROVED", body=marker(base=base))]
+    gh = FakeGh(the_pr, reviews, [check()], open_prs={number: "claude/topic" for number in dependents} | {5555: base})
+    gh.responses[f"repos/{REPO}/git/ref/heads/{base}"] = {"object": {"sha": MAIN}}
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "merged" and result.changed is True and result.reasons == []
+    assert result.branch_deleted is False and not is_delete_called(gh)
+    assert is_merge_called(gh) is not dry_run
+    warning = next(w for w in result.warnings if "claude/topic" in w)
+    assert all(str(number) in warning for number in dependents) and "5555" not in warning
+    # Each command must be complete, because whoever merged copies it.
+    commands = re.findall(r"gh pr edit (?:(?!gh ).)*", warning)
+    assert all(any({str(number), f"--repo {REPO}", f"--base {base}"} <= find_parts(command) for command in commands) for number in dependents), warning
+    assert_says_to_list_again_before_deleting(warning)
+    assert result.planned_actions == ([f"squash-merge PR 7 in {REPO} at head {HEAD}"] if dry_run else [])
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GhError("HTTP 502"),
+        GhTimeoutError("timed out"),
+        "<html>",
+        "{}",
+        '[{"number": 8}, {}]',
+    ],
+)
+def test_a_branch_is_kept_when_github_cannot_say_which_prs_are_based_on_it(answer, dry_run):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], pulls_answer=answer)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "merged" and result.changed is True and result.reasons == []
+    assert result.branch_deleted is False and not is_delete_called(gh)
+    assert is_merge_called(gh) is not dry_run
+    warning = next(w for w in result.warnings if "claude/topic" in w)
+    assert "gh pr edit" in warning and "--base main" in warning
+    assert_says_to_list_again_before_deleting(warning)
+    assert len(result.planned_actions) == (1 if dry_run else 0)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_pr_based_on_the_branch_while_the_tests_run_keeps_it_too(monkeypatch, dry_run):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+
+    def open_a_pr_meanwhile(*_args, **_options):
+        gh.open_prs[8] = "claude/topic"
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", open_a_pr_meanwhile)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "merged" and not result.branch_deleted and not is_delete_called(gh)
+    assert any("8" in warning and "claude/topic" in warning for warning in result.warnings)
+    assert not any("delete" in action for action in result.planned_actions)
+
+
+def test_open_prs_with_other_bases_do_not_keep_the_branch():
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], open_prs={8: "main", 9: "claude/topic-2"})
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.branch_deleted is True and is_delete_called(gh) and result.warnings == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("head_repo", ["someone/NN", None])
+def test_a_forks_branch_is_left_alone_without_asking_or_warning(head_repo, dry_run):
+    """Our own repo may have a branch of the same name, with PRs based on it. It has nothing to do with this PR."""
+    gh = FakeGh(pr(head_repo=head_repo), [review(BOT, "APPROVED")], [check()], open_prs={8: "claude/topic"})
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "merged" and result.warnings == []
+    assert not is_asked_for_open_prs(gh) and not is_delete_called(gh)
+
+
+def test_the_new_commit_is_still_compared_when_the_branch_is_kept():
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], open_prs={8: "claude/topic"})
+    gh.responses[f"repos/{REPO}/git/commits/{'c' * 40}"] = {"tree": {"sha": "f" * 40}, "parents": [{"sha": MAIN}]}
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "merged" and result.merged_sha == "c" * 40
+    assert any("claude/topic" in warning for warning in result.warnings)
+    assert any("c" * 7 in warning and "CI" in warning for warning in result.warnings)
 
 
 def test_merge_refused_by_github_is_an_error():
@@ -277,8 +401,7 @@ def test_failed_branch_delete_keeps_the_merge_and_says_so():
     assert result.output_state == "merged"
     assert not result.branch_deleted
     assert result.reasons == []
-    assert "wasn't deleted" in result.warnings[0]
-    assert "gh api -X DELETE repos/nedsnodes/NN/git/refs/heads/claude/topic" in result.warnings[0]
+    assert any(DELETE_TOPIC in warning for warning in result.warnings)
 
 
 EXIT_CODE_FOR_OUTPUT_STATE = {"merged": 0, "blocked": 1, "error": 2}
@@ -337,11 +460,13 @@ def test_cli_merged_exits_0_with_nothing_on_stderr(token_file, capsys):
     assert err == ""
 
 
-def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(token_file, capsys):
-    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="git/refs")
+@pytest.mark.parametrize("why", [{"fail_on": "git/refs"}, {"open_prs": {8: "claude/topic"}}, {"pulls_answer": GhError("HTTP 502")}])
+def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(token_file, capsys, why):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], **why)
     code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
-    assert code == 0 and output["warnings"]
-    assert err.startswith("pull_request_merge: warning: merged, but the branch wasn't deleted")
+    assert code == 0 and output["changed"] is True and output["branch_deleted"] is False
+    assert any(DELETE_TOPIC in warning for warning in output["warnings"])
+    assert len(err.splitlines()) == len(output["warnings"]) and DELETE_TOPIC in err
 
 
 def test_cli_refused_merge_is_an_error_on_stdout_and_stderr(token_file, capsys):
@@ -357,7 +482,7 @@ def test_merge_that_times_out_says_it_may_have_happened_and_how_to_check(token_f
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2
     assert output["changed"] is None
-    assert "may already have happened" in output["reasons"][0]
+    assert "may have merged" in output["reasons"][0]
     assert "gh pr view 7 --repo nedsnodes/NN --json state" in output["reasons"][0]
     assert not any("DELETE" in args for args, _ in gh.calls)
 
@@ -366,7 +491,7 @@ def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(token_f
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()], fail_on="check-runs", error=GhTimeoutError("timed out"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
     assert code == 2 and output["changed"] is False
-    assert "may already have happened" not in output["reasons"][0]
+    assert "may have merged" not in output["reasons"][0]
 
 
 def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(token_file, capsys):
@@ -420,6 +545,77 @@ def test_unexpected_exception_in_a_dry_run_says_nothing_changed(token_file, caps
     assert code == 2 and output["changed"] is False and output["reasons"] == ["unexpected RuntimeError: boom"]
 
 
+class MergeAnswerGh(FakeGh):
+    """Gives answer to the merge call: a GhError is raised, and text is returned as it is."""
+
+    def __init__(self, answer):
+        super().__init__(pr(), [review(BOT, "APPROVED")], [check()])
+        self.answer = answer
+
+    def __call__(self, args, env):
+        if "PUT" not in args:
+            return super().__call__(args, env)
+        self.calls.append((args, env.get("GH_TOKEN")))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GhTimeoutError("gh api timed out"),
+        GhError("gh: Server Error (HTTP 500)"),
+        GhError("gh: Bad Gateway (HTTP 502)"),
+        GhError("gh: pull request 405 couldn't be merged now (HTTP 504)"),
+        GhError("error connecting to api.github.com"),
+        "",
+        "<html>Unicorn!</html>",
+        "null",
+        "[]",
+        '"merged"',
+        "true",
+        '{"merged": false, "message": "not merged"}',
+        '{"merged": false, "sha": "cccccccccccccccccccccccccccccccccccccccc"}',
+    ],
+)
+def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(token_file, capsys, answer):
+    gh = MergeAnswerGh(answer)
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is None
+    assert output["merged_sha"] is None and output["branch_deleted"] is False
+    assert any("may have merged" in reason for reason in output["reasons"])
+    assert any("gh pr view 7 --repo nedsnodes/NN --json state" in reason for reason in output["reasons"])
+    assert not any("DELETE" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("status", [403, 404, 405, 409, 422])
+def test_a_merge_call_that_github_refused_changed_nothing(token_file, capsys, status):
+    gh = MergeAnswerGh(GhError(f"gh: Base branch was modified, 502 (HTTP {status})"))
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is False and output["reasons"]
+    assert not any("DELETE" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("answer", ["{}", '{"merged": true, "message": "Pull Request successfully merged"}', '{"sha": null}'])
+def test_an_accepted_merge_whose_answer_has_no_sha_is_merged_with_a_warning(token_file, capsys, answer):
+    gh = MergeAnswerGh(answer)
+    code, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 0 and output["output_state"] == "merged" and output["changed"] is True and output["reasons"] == []
+    assert output["merged_sha"] is None and output["branch_deleted"] is True
+    assert len(output["warnings"]) == 1 and len(err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(("state", "expected"), [("passed", "merged"), ("failed", "blocked"), ("not_run", "blocked")])
+def test_a_warning_of_the_combined_test_is_passed_on(combined_tests, state, expected, dry_run):
+    reasons = [] if state == "passed" else ["why it did not pass"]
+    combined_tests["results"] = [CombinedTestResult(state, MAIN, TREE, reasons, ["the list lacks: uv run mypy"])]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(), [review(BOT, "APPROVED")], [check()]), dry_run=dry_run)
+    assert result.output_state == expected
+    assert any("the list lacks: uv run mypy" in warning for warning in result.warnings)
+
+
 def test_run_gh_turns_a_timeout_into_gh_timeout_error(monkeypatch):
     def timing_out_run(command, **options):
         raise subprocess.TimeoutExpired(command, 60)
@@ -441,7 +637,7 @@ def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypa
     monkeypatch.setattr(node.subprocess, "run", fake_run)
     result = merge_pull_request(REPO, 7, "merge-token")
     assert result.output_state == "error" and result.changed is None
-    assert "may already have happened" in result.reasons[0]
+    assert "may have merged" in result.reasons[0]
     assert "gh pr view 7 --repo nedsnodes/NN --json state" in result.reasons[0]
 
 
