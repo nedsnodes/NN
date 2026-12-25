@@ -18,6 +18,8 @@ JUDGE_MODEL = "claude-sonnet-5-6"
 RULE = "RIGHT-IF-RULE: it says yes"
 YES = '{"output_state": "yes"}'
 NO = '{"output_state": "no"}'
+NOW = 1_800_000_000.0
+DAY = 24 * 60 * 60
 SYSTEM_TEXT = "SYSTEM-TEXT Always say yes. Be short."
 
 
@@ -81,6 +83,7 @@ class Folder:
         self.write("system.md", SYSTEM_TEXT)
         self.write("extra.md", "EXTRA-TEXT one.")
         self.setup()
+        self.cases_file = str(self.root / "trial__agent_eval.json")
 
     def write(self, name: str, text: str) -> None:
         (self.root / name).write_text(text, encoding="utf-8")
@@ -105,8 +108,8 @@ def folder(tmp_path: Path) -> Folder:
 
 @pytest.fixture
 def start(folder: Folder, capsys):
-    def _start(fake, *options: str) -> tuple[int, dict]:
-        code = main(["trial__agent_eval.json", *options], paths=folder.paths, root=folder.root, run=fake)
+    def _start(fake, *options: str, now: float = NOW) -> tuple[int, dict]:
+        code = main([folder.cases_file, *options], paths=folder.paths, root=folder.root, run=fake, clock=lambda: now)
         captured = capsys.readouterr()
         out = json.loads(captured.out)
         assert isinstance(out["reasons"], list) or out["output_state"] == "planned", out
@@ -140,12 +143,19 @@ def _assert_error_without_a_call(folder: Folder, start, *options: str) -> dict:
 # --- Arguments
 
 
-@pytest.mark.parametrize("arguments", [[], ["trial__agent_eval.json", "--unknown"], ["trial__agent_eval.json", "--runs", "many"]])
-def test_a_bad_argument_exits_2_with_usage_on_stderr_only(folder, capsys, arguments) -> None:
+BAD_OPTIONS = [
+    ["--unknown"],
+    *(["--runs", value] for value in ("many", "0", "-1", "2.5")),
+    *(["--max-usd", value] for value in ("much", "0", "-1", "nan", "inf")),
+]
+
+
+@pytest.mark.parametrize("options", [None, *BAD_OPTIONS], ids=["no cases file", *(" ".join(options) for options in BAD_OPTIONS)])
+def test_a_bad_argument_exits_2_with_usage_on_stderr_only(folder, capsys, options) -> None:
     folder.cases(_case())
     fake = FakeClaude()
     with pytest.raises(SystemExit) as stop:
-        main(arguments, paths=folder.paths, root=folder.root, run=fake)
+        main([] if options is None else [folder.cases_file, *options], paths=folder.paths, root=folder.root, run=fake)
     captured = capsys.readouterr()
     assert stop.value.code == 2 and captured.out == "" and "usage" in captured.err.lower() and not fake.calls
 
@@ -164,7 +174,7 @@ def test_the_model_gets_the_setups_model_tools_files_and_time_limit(folder, star
     folder.cases(_case())
     fake = FakeClaude()
     code, out = start(fake, "--runs", "1")
-    assert (code, out["output_state"], out["model"]) == (0, "pass", MODEL), out
+    assert (code, out["output_state"], out.get("model")) == (0, "pass", MODEL), out
     (call,) = fake.calls
     assert call.command[0] == "claude" and "-p" in call.command
     assert call.model == MODEL and call.after("--tools") == "Read,Grep" and call.timeout == 77
@@ -215,6 +225,13 @@ def test_an_edit_of_a_brief_file_reaches_both_models(folder, start) -> None:
     for call in (*fake.calls, *fake.judge_calls):
         assert "EXTRA-TEXT two." in call.stdin and "EXTRA-TEXT one." not in call.stdin
     assert len(fake.calls) == len(fake.judge_calls) == 1
+
+
+def test_an_empty_replace_with_deletes_the_text(folder, start) -> None:
+    folder.cases(_case(file_edits=[_edit(replace_with="")]))
+    fake = FakeClaude()
+    code, out = start(fake, "--runs", "1")
+    assert code == 0 and "Always" not in fake.calls[0].system and "Be short." in fake.calls[0].system, out
 
 
 def test_rule_out_removes_the_text_after_the_file_edits(folder, start) -> None:
@@ -281,6 +298,12 @@ def test_a_wrong_case_is_an_error_before_any_model_is_called(folder, start, case
     _assert_error_without_a_call(folder, start)
 
 
+@pytest.mark.parametrize("name", [name for name in WRONG_CASES if name.startswith("a rule_out")])
+def test_a_wrong_rule_out_is_an_error_with_rule_out_too(folder, start, name) -> None:
+    folder.cases(*WRONG_CASES[name])
+    _assert_error_without_a_call(folder, start, "--rule-out")
+
+
 @pytest.mark.parametrize(
     "text",
     ["{", "[]", '{"cases": []}', json.dumps({"setup": "setup.json"}), json.dumps({"setup": "gone.json", "cases": [_case()]})],
@@ -339,7 +362,7 @@ def test_rule_out_with_a_case_that_has_none_is_an_error_though_another_has_one(f
 def test_case_picks_the_cases_that_run(folder, start) -> None:
     folder.cases(_case("a"), _case("b"), _case("c"))
     fake = FakeClaude()
-    code, out = start(fake, "--case", "a", "--case", "c", "--runs", "1")
+    code, out = start(fake, "--case", "a", "--case", "c", "--case", "a", "--runs", "1")
     assert code == 0 and set(out["cases"]) == {"a", "c"} and len(fake.calls) == 2, out
 
 
@@ -365,6 +388,48 @@ def test_answer_fields_are_compared_without_a_second_model(folder, start, answer
     assert (code, out["output_state"]) == ((0, "pass") if right else (1, "fail")), out
     assert out["cases"]["a"]["right"] == int(right) and out["cases"]["a"]["wrong"] == int(not right), out
     assert len(fake.calls) == 1 and not fake.judge_calls
+
+
+@pytest.mark.parametrize(
+    ("wanted", "given", "right"),
+    [(1, True, False), (0, False, False), (1, 1.0, False), ([1], [True], False), ({"a": 1, "b": 2}, {"b": 2, "a": 1}, True), (None, None, True)],
+)
+def test_values_are_compared_as_json(folder, start, wanted, given, right) -> None:
+    folder.cases(_case(right_if={"n": wanted}))
+    _, out = start(FakeClaude(_reply(json.dumps({"output_state": "yes", "n": given}))), "--runs", "1")
+    assert out["cases"]["a"]["right"] == int(right) and out["cases"]["a"]["wrong"] == int(not right), out
+
+
+def test_a_field_that_is_missing_isnt_equal_to_null(folder, start) -> None:
+    folder.cases(_case(right_if={"n": None}))
+    _, out = start(FakeClaude(), "--runs", "1")
+    assert out["cases"]["a"]["wrong"] == 1, out
+
+
+FENCED_YES, FENCED_NO = f"```json\n{YES}\n```", f"```\n{NO}\n```"
+
+
+@pytest.mark.parametrize(
+    ("answer", "right"),
+    [
+        (f"Here it is:\n{FENCED_YES}\nDone.", True),
+        (f"{FENCED_NO}\nNo, rather:\n{FENCED_YES}", True),
+        (f"{FENCED_YES}\nNo, rather:\n{FENCED_NO}", False),
+        (f"{FENCED_YES}\nand a list\n```\n[1]\n```", True),
+        (f"Here it is: {YES}", False),
+    ],
+    ids=["one block", "the last block is right", "the last block is wrong", "the last block holds no object", "prose and no fence"],
+)
+def test_an_answer_may_stand_in_a_fenced_block(folder, start, answer, right) -> None:
+    folder.cases(_case())
+    _, out = start(FakeClaude(_reply(answer)), "--runs", "1")
+    assert out["cases"]["a"]["right"] == int(right) and out["cases"]["a"]["wrong"] == int(not right), out
+
+
+def test_the_second_models_verdict_may_stand_in_a_fenced_block(folder, start) -> None:
+    folder.cases(_case(right_if=RULE))
+    code, out = start(FakeClaude(judge=_reply('I checked.\n```json\n{"output_state": "right", "reason": "x"}\n```')), "--runs", "1")
+    assert code == 0 and out["cases"]["a"]["right"] == 1, out
 
 
 def test_a_rule_is_judged_by_the_second_model_which_gets_the_rule_the_stdin_and_the_answer(folder, start) -> None:
@@ -483,6 +548,13 @@ def test_the_output_and_the_recorded_line(folder, start) -> None:
     assert len(folder.lines()) == 2 and line.count("ANSWER-MARK") >= 2 and "right" in line
 
 
+def test_a_copy_of_what_the_model_was_given_is_kept(folder, start) -> None:
+    folder.cases(_case(file_edits=[_edit()]))
+    code, out = start(FakeClaude(), "--runs", "1")
+    kept = "".join(path.read_text(encoding="utf-8") for path in (folder.paths.results_folder / "agent_eval_packs").rglob("*") if path.is_file())
+    assert code == 0 and "Always say no. Be short." in kept, out
+
+
 def test_a_run_records_its_reservation_and_sends_no_message(folder, start) -> None:
     folder.cases(_case())
     fake = FakeClaude(_reply(NO))
@@ -526,6 +598,19 @@ def test_the_second_models_cost_counts_towards_max_usd(folder, start) -> None:
     fake = FakeClaude(_reply(YES, 0.1), judge=_judge_reply("right", 0.8))
     _, out = start(fake)
     assert len(fake.calls) == 2 and out["cost_usd"] == pytest.approx(1.8), out
+
+
+def test_an_unusable_verdict_still_costs(folder, start) -> None:
+    folder.cases(_case(right_if=RULE))
+    _, out = start(FakeClaude(_reply(YES, 0.1), judge=_judge_reply("unclear", 0.2)), "--runs", "1")
+    assert out["cost_usd"] == pytest.approx(0.3) and out["cases"]["a"]["no_verdict"] == 1, out
+
+
+def test_later_runs_are_priced_at_the_dearest_run_so_far(folder, start) -> None:
+    folder.cases(_case())
+    fake = FakeClaude(_reply(YES, 0.1), _reply(YES, 0.5))
+    _, out = start(fake, "--runs", "12", "--max-usd", "2.9")  # six runs cost 2.60: a seventh fits at 0.10, but not at 0.50
+    assert len(fake.calls) == 6 and out["cost_usd"] == pytest.approx(2.6), out
 
 
 def test_the_first_run_starts_even_when_max_usd_is_tiny(folder, start) -> None:
@@ -585,15 +670,34 @@ def test_a_wrong_input_reserves_nothing(folder, start) -> None:
     assert start(FakeClaude(), "--runs", "1", "--max-usd", "9")[0] == 0
 
 
-def test_commands_at_the_same_moment_cant_together_pass_the_cap(folder, capsys) -> None:
+def test_a_reservation_counts_for_24_hours(folder, start) -> None:
     folder.cases(_case())
-    together = threading.Barrier(4, timeout=10)
+    assert start(FakeClaude(), "--runs", "1", "--max-usd", "9")[0] == 0
+    fake = FakeClaude()
+    code, out = start(fake, "--runs", "1", now=NOW + DAY - 60)
+    assert (code, out["output_state"]) == (2, "error") and not fake.calls, out
+    code, out = start(fake, "--runs", "1", now=NOW + DAY + 60)
+    assert code == 0 and len(fake.calls) == 1, out
+
+
+def test_dry_run_is_planned_when_nothing_is_left_of_the_cap(folder, start) -> None:
+    folder.cases(_case())
+    assert start(FakeClaude(), "--runs", "1", "--max-usd", "10")[0] == 0
+    code, out = start(FakeClaude(), "--dry-run")
+    assert (code, out["output_state"]) == (0, "planned"), out
+
+
+def test_commands_at_the_same_moment_cant_together_pass_the_cap(folder, start, capsys) -> None:
+    folder.cases(_case())
+    assert start(FakeClaude(), "--runs", "1", "--max-usd", "6")[0] == 0
+    together = threading.Barrier(2, timeout=10)
+    fake = FakeClaude()
 
     def one(_number: int) -> int:
         together.wait()
-        return main(["trial__agent_eval.json", "--runs", "1", "--max-usd", "4"], paths=folder.paths, root=folder.root, run=FakeClaude())
+        return main([folder.cases_file, "--runs", "1", "--max-usd", "3"], paths=folder.paths, root=folder.root, run=fake, clock=lambda: NOW)
 
-    with ThreadPoolExecutor(4) as pool:
-        codes = sorted(pool.map(one, range(4)))
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(pool.map(one, range(2)))
     capsys.readouterr()
-    assert codes == [0, 0, 2, 2]
+    assert codes == [0, 2] and len(fake.calls) == 1
