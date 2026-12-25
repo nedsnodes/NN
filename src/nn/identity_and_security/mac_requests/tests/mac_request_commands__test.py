@@ -104,10 +104,11 @@ def test_an_exit_2_without_the_forced_commands_own_line_is_not_confirmed(ned_box
 
 
 @both_commands
-def test_a_missing_forced_command_file_is_not_confirmed(ned_box: NedBox, command: Command) -> None:
+def test_a_missing_forced_command_file_is_not_confirmed_and_says_to_tell_nn_leader(ned_box: NedBox, command: Command) -> None:
     ned_box.answer_with(f"exec {shlex.quote(sys.executable)} -I {shlex.quote(str(ned_box.folder / 'no-such-file.py'))}")
     code, result, _ = ned_box.run(command, command.good_argument)
     assert (code, result["output_state"]) == (2, command.not_confirmed)
+    assert "nn-leader" in " ".join(result["reasons"])
 
 
 @both_commands

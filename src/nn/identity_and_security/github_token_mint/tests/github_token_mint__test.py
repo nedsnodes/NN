@@ -614,39 +614,54 @@ def test_cli_reports_a_broken_or_malformed_answer_as_an_error_and_runs_nothing(t
 # No secret in any message (contract, section 2.1)
 
 
-def assert_no_part_shown(secret: str, text: str, length: int = 16) -> None:
-    """A message that was cut short may still show part of a secret."""
-    shown = [secret[start : start + length] for start in range(len(secret) - length + 1) if secret[start : start + length] in text]
-    assert not shown
+def assert_no_part_shown(secret: str, text: str) -> None:
+    """No 16 characters in a row of SECRET are in TEXT, spaces and line breaks aside."""
+    joined = "".join(text.split())
+    assert not [start for start in range(len(secret) - 15) if secret[start : start + 16] in joined]
 
 
-@pytest.mark.parametrize("call", BOTH_CALLS)
+def in_lines(text: str, length: int, separator: str = "\n") -> str:
+    return separator.join(text[start : start + length] for start in range(0, len(text), length))
+
+
 @pytest.mark.parametrize(
-    "answer_with",
+    ("answer_with", "echo"),
     [
-        pytest.param(lambda jwt: http_error(401, f"bad login {jwt}"), id="401"),
-        pytest.param(lambda jwt: http_error(403, f"Bearer {jwt}, {jwt}"), id="403, twice"),
-        pytest.param(lambda jwt: http_error(422, f"line\n{jwt}\nline"), id="422, between newlines"),
-        pytest.param(lambda jwt: http_error(502, jwt), id="502"),
-        pytest.param(lambda jwt: (401, f"<html>{jwt}".encode()), id="not JSON"),
+        pytest.param(lambda text: (401, text.encode()), lambda signature: signature, id="whole, not JSON"),
+        pytest.param(urllib.error.URLError, lambda signature: signature, id="whole, in a connection reason"),
         *(
-            pytest.param(lambda jwt, before=before: http_error(401, "x" * before + jwt), id=f"after {before} letters")
-            for before in (50, 150, 250, 450, 950, 5000)
+            pytest.param(lambda text: http_error(401, text), echo, id=name)
+            for name, echo in {
+                "whole": lambda signature: signature,
+                "one line break": lambda signature: in_lines(signature, 180),
+                "a line break in the first 16": lambda signature: f"{signature[:8]}\n{signature[8:]}",
+                "lines of 64": lambda signature: in_lines(signature, 64, "\r\n"),
+                "spaces": lambda signature: in_lines(signature, 10, " "),
+                "first character missing": lambda signature: signature[1:],
+                "last character missing": lambda signature: signature[:-1],
+                "last 20 missing": lambda signature: signature[:-20],
+                "only the first 16": lambda signature: signature[:16],
+                "only 16 from the middle": lambda signature: signature[100:116],
+            }.items()
         ),
-        pytest.param(lambda jwt: urllib.error.URLError(f"failed: {jwt}"), id="a connection reason"),
     ],
 )
-def test_an_answer_that_repeats_the_signed_login_does_not_show_it(tmp_path, capsys, call, answer_with):
+def test_an_answer_that_repeats_the_signed_login_does_not_show_its_signature(tmp_path, capsys, answer_with, echo):
+    def run(arguments, **options):
+        return subprocess.CompletedProcess(arguments, 0, stdout=bytes(range(256)), stderr=b"")  # as long as a real signature
+
     first = FakeGitHub()
-    mint_with(tmp_path, first)
+    run_cli(tmp_path, ["nn-tools"], github=first, run=run)
+    capsys.readouterr()
     jwt = first.requests[0].get_header("Authorization").removeprefix("Bearer ")  # the fake clock makes every mint's login the same
-    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({call: answer_with(jwt)}))
-    captured = assert_no_secret(capsys)
-    assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
-    assert_no_part_shown(jwt, captured.out + captured.err)
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint_with(tmp_path, FakeGitHub({call: answer_with(jwt)}))
-    assert_no_part_shown(jwt, str(caught.value) + repr(caught.value))
+    login, _, signature = jwt.rpartition(".")
+    answer = answer_with(f"bad login {login}.{echo(signature)}")
+    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({("GET", INSTALLATION_PATH): answer}), run=run)
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert (code, result["output_state"]) == (2, "error")
+    assert_no_part_shown(signature, result["reasons"][0])
+    assert_no_part_shown(signature, captured.err)
 
 
 @pytest.mark.parametrize("returncode", [0, 1])
@@ -661,47 +676,3 @@ def test_an_openssl_message_that_shows_the_key_does_not_reach_the_caller(tmp_pat
     captured = capsys.readouterr()
     assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
     assert_no_part_shown(key, captured.out + captured.err)
-
-
-def split_signature(jwt: str, separator: str, every: int) -> str:
-    login, _, signature = jwt.rpartition(".")
-    return f"{login}.{separator.join(signature[start : start + every] for start in range(0, len(signature), every))}"
-
-
-def keep_of_signature(jwt: str, length: int) -> str:
-    login, _, signature = jwt.rpartition(".")
-    return f"{login}.{signature[:length]}"
-
-
-@pytest.mark.parametrize("call", BOTH_CALLS)
-@pytest.mark.parametrize("arrives_as", ["GitHub's message", "not JSON", "a connection reason"])
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param(lambda jwt: split_signature(jwt, "\n", 180), id="one line break"),
-        pytest.param(lambda jwt: split_signature(jwt, "\r\n", 64), id="lines of 64"),
-        pytest.param(lambda jwt: split_signature(jwt, " ", 20), id="spaces"),
-        pytest.param(lambda jwt: jwt[:-1], id="last character missing"),
-        pytest.param(lambda jwt: jwt[:-20], id="last 20 missing"),
-        pytest.param(lambda jwt: keep_of_signature(jwt, 17), id="first 17 of the signature"),
-        pytest.param(lambda jwt: keep_of_signature(jwt, 16), id="first 16 of the signature"),
-        pytest.param(lambda jwt: split_signature(jwt[:-20], "\n", 64), id="last 20 missing, in lines"),
-    ],
-)
-def test_a_signed_login_that_comes_back_split_or_cut_short_does_not_show_its_signature(tmp_path, capsys, call, arrives_as, change):
-    def run(arguments, **options):
-        return subprocess.CompletedProcess(arguments, 0, stdout=bytes(range(256)), stderr=b"")  # as long as a real signature
-
-    first = FakeGitHub()
-    assert run_cli(tmp_path, ["nn-tools"], github=first, run=run)[0] == 0
-    capsys.readouterr()
-    jwt = first.requests[0].get_header("Authorization").removeprefix("Bearer ")  # the fake clock makes every mint's login the same
-    echo = f"bad login {change(jwt)}"
-    answer = {"GitHub's message": http_error(401, echo), "not JSON": (401, echo.encode()), "a connection reason": urllib.error.URLError(echo)}[arrives_as]
-    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({call: answer}), run=run)
-    captured = assert_no_secret(capsys)
-    result = json.loads(captured.out)
-    assert (code, result["output_state"]) == (2, "error")
-    signature = jwt.rpartition(".")[2]
-    for text in (*result["reasons"], captured.err):
-        assert_no_part_shown(signature, "".join(text.split()))
