@@ -379,7 +379,7 @@ ACCEPTED = (suggestion("suggest.one", 60), suggestion("suggest.two", 50))
 def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tuple[str, str]], qualifies: bool) -> None:
     users = {"claude": CLAUDE, "agy": AGY, "human": HUMAN}
     posts = [post(users[name], text, 90 - number, f"r{number}") for number, (name, text) in enumerate(replies)]
-    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS))
+    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS), pending=PENDING)
     assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
 
 

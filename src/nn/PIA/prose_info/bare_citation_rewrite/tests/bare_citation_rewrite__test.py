@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -169,6 +170,7 @@ def test_what_it_cannot_identify_stays_and_is_reported_while_the_rest_is_rewritt
         "Tag it #root-cause and #last_edit: 2026-12-08. The 42 threads are in 7 docs.",
         'Landed in commit 1a2b3c4 "Oil the door".',
         f'commit 1a2b3c4 "Fixes {SITE}/issues/7 and o/r#7, see PR 12"',
+        'commit 1a2b3c4 "Fixes o/r#7"',
         f"{PR}, {GHI} and {COMMIT}.",
         f"Fixes o/r#7 ({GHI})",
         f"`PR 12` and ``#12 `{HASH}` `` and `{DOC}`",
@@ -221,6 +223,12 @@ def test_what_follows_a_citation_is_not_taken_into_it(bare: str, citation: str, 
     assert rewrite(f"See ({bare}{end} Next").text == f"See ({citation}{end} Next"
 
 
+@pytest.mark.parametrize("end", [".", ",", ";", ":", "!", "?", ")", "\n"])
+def test_what_follows_the_address_of_a_comment_is_not_taken_into_it(end: str) -> None:
+    address = f"{SITE}/pull/12#issuecomment-5"
+    assert rewrite(f"See ({address}{end} Next").text == f"See (PR [Add a door]({address}){end} Next"
+
+
 @pytest.mark.parametrize(
     "title",
     [
@@ -246,6 +254,16 @@ def test_a_second_run_changes_nothing_whatever_the_title(title: str, bare: str) 
     assert first.output_state == "fixed"
     second = rewrite(first.text, github=github)
     assert (second.output_state, second.text, second.rewrites) == ("pass", first.text, [])
+
+
+@pytest.mark.parametrize("title", ["Fix [a](b) and [c", "Close ] early", 'Say "hi" and "bye'])
+def test_a_title_with_brackets_or_quotation_marks_is_shown_whole(title: str) -> None:
+    """In Markdown, a backslash before a punctuation mark isn't shown, and the mark doesn't end the link text or the quotation."""
+    github = GitHub(pr=title, commit=title)
+    pr = re.fullmatch(rf"PR \[((?:\\.|[^\\\[\]])*)\]\({SITE}/pull/12\)", rewrite("PR 12", github=github).text)
+    commit = re.fullmatch(rf'commit \[1a2b3c4\]\({SITE}/commit/{HASH}\) "((?:\\.|[^\\"])*)"', rewrite("commit 1a2b3c4", github=github).text)
+    assert pr and commit
+    assert [re.sub(r"\\([^\w\s])", r"\1", shown[1]) for shown in (pr, commit)] == [title, title]
 
 
 def test_each_item_is_looked_up_once_even_when_it_is_not_found() -> None:
