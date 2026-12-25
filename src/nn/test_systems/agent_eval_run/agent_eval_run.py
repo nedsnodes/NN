@@ -175,8 +175,8 @@ def read_agent_eval(cases_file: Path, root: Path) -> AgentEval:
 
 
 def make_ready_case(evaluation: AgentEval, case: AgentEvalCase, root: Path, *, rule_out: bool) -> ReadyCase:
-    """Make the case's edits on copies of the prompt's files, and build the pack and the brief from the copies."""
-    edits = [*case.file_edits, *([case.rule_out] if rule_out and case.rule_out else [])]
+    """Make the case's edits on copies of the prompt's files, and build the pack and the brief from the copies. A rule_out is checked in every run."""
+    edits = [*case.file_edits, *([case.rule_out] if case.rule_out else [])]
     if edits and evaluation.setup.tools:
         raise AgentEvalError(f"case {case.name!r} edits files, but its setup gives the model tools that could read the unedited ones in the repo")
     texts = {name: _read_text(root, name) for name in (*evaluation.setup.files, *evaluation.brief_files)}
@@ -186,7 +186,8 @@ def make_ready_case(evaluation: AgentEval, case: AgentEvalCase, root: Path, *, r
         count = texts[edit.file].count(edit.text)
         if count != 1:
             raise AgentEvalError(f"case {case.name!r}: this text must be in {edit.file} exactly once, but is there {count} times: {edit.text[:120]!r}")
-        texts[edit.file] = texts[edit.file].replace(edit.text, edit.replace_with)
+        if rule_out or edit is not case.rule_out:
+            texts[edit.file] = texts[edit.file].replace(edit.text, edit.replace_with)
     with tempfile.TemporaryDirectory(prefix="nn-agent-eval-") as folder:
         for name in evaluation.setup.files:
             copy = Path(folder) / name
@@ -351,7 +352,8 @@ def _select_cases(evaluation: AgentEval, names: list[str] | None, *, rule_out: b
 def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner, clock: Callable[[], float]) -> None:
     evaluation = read_agent_eval(args.cases_file, root)
     cases = _select_cases(evaluation, args.case, rule_out=args.rule_out)
-    ready = [make_ready_case(evaluation, case, root, rule_out=args.rule_out) for case in cases]
+    every_case = {case.name: make_ready_case(evaluation, case, root, rule_out=args.rule_out) for case in evaluation.cases}  # a wrong case stops any run
+    ready = [every_case[case.name] for case in cases]
     results_file = paths.results_folder / f"{AGENT_EVAL_SUITE}.jsonl"
     output["model"] = evaluation.setup.model
     if args.dry_run:
