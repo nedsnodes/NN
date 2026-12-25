@@ -1,4 +1,4 @@
-"""Record a live-test or canary run and alert TEST_ALERT_RECIPIENT on failure (NN Test Systems__hld §4.3 and §5).
+"""Record a live-test or outside_dependency_test run and alert TEST_ALERT_RECIPIENT on failure (NN Test Systems__hld §4.3 and §5).
 
 Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl and rewrites RESULTS_FOLDER/SUITE.last-run.
 On fail, no_answer or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
@@ -30,7 +30,7 @@ def live_test_results_file(results_folder: Path, suite: str) -> Path:
 
 
 def live_test_last_run_stamp(results_folder: Path, suite: str) -> Path:
-    """Holds the started_at of the suite's last recorded run; the live-suite stamps canary reads it."""
+    """Holds the started_at of the suite's last recorded run; the live-suite stamps outside_dependency_test reads it."""
     return results_folder / f"{suite}.last-run"
 
 

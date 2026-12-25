@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily, run NN's canary tests
+Description=Daily, run NN's outside_dependency_tests
 
 [Timer]
 OnCalendar=*-*-* 07:00

@@ -6,14 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from nn.test_systems.canaries.canary_tests_run.canary_tests_run import CANARY_TEST_FILES, CanaryPaths, main
-
-PASS = '<testcase classname="github_tokens__canary_test" name="test_github_token[mac-claude]" />'
-FAIL = '<testcase classname="x.github_tokens__canary_test" name="test_github_token[x]"><failure message="nn.test_systems.canaries.canary__common.CanaryFailed: token gone">tb</failure></testcase>'
-NO_ANSWER = '<testcase classname="live_suite_stamps__canary_test" name="t"><failure message="nn.test_systems.canaries.canary__common.CanaryNoAnswer: HTTP 502">tb</failure></testcase>'
-NAMED_NO_ANSWER = (
-    '<testcase classname="c" name="n"><failure message="nn.test_systems.canaries.canary__common.CanaryFailed: about CanaryNoAnswer">tb</failure></testcase>'
+from nn.test_systems.outside_dependency_tests.outside_dependency_tests_run.outside_dependency_tests_run import (
+    OUTSIDE_DEPENDENCY_TEST_FILES,
+    OutsideDependencyPaths,
+    main,
 )
+
+PASS = '<testcase classname="github_tokens__outside_dependency_test" name="test_github_token[mac-claude]" />'
+FAIL = '<testcase classname="x.github_tokens__outside_dependency_test" name="test_github_token[x]"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: token gone">tb</failure></testcase>'
+NO_ANSWER = '<testcase classname="live_suite_stamps__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
+NAMED_NO_ANSWER = '<testcase classname="c" name="n"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: about OutsideDependencyNoAnswer">tb</failure></testcase>'
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 
 
@@ -41,12 +43,12 @@ class FakePytestAndGdocs:
 
 
 @pytest.fixture
-def paths(tmp_path: Path) -> CanaryPaths:
-    folder = tmp_path / "canaries"
+def paths(tmp_path: Path) -> OutsideDependencyPaths:
+    folder = tmp_path / "outside_dependency_tests"
     folder.mkdir()
-    for name in CANARY_TEST_FILES:
+    for name in OUTSIDE_DEPENDENCY_TEST_FILES:
         (folder / name).write_text("", encoding="utf-8")
-    return CanaryPaths(canary_folder=folder, results_folder=tmp_path / "results")
+    return OutsideDependencyPaths(outside_dependency_folder=folder, results_folder=tmp_path / "results")
 
 
 def _run(paths, fake, capsys, *args):
@@ -55,19 +57,19 @@ def _run(paths, fake, capsys, *args):
 
 
 def _lines(paths) -> list[dict]:
-    return [json.loads(line) for line in (paths.results_folder / "canaries.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [json.loads(line) for line in (paths.results_folder / "outside_dependency_tests.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> None:
     fake = FakePytestAndGdocs()
     code, out = _run(paths, fake, capsys)
     assert code == 0 and out["output_state"] == "pass" and out["dry_run"] is False
-    assert out["checks"] == {"github_tokens__canary_test::test_github_token[mac-claude]": "pass"}
+    assert out["checks"] == {"github_tokens__outside_dependency_test::test_github_token[mac-claude]": "pass"}
     command = fake.pytest_calls[0]
-    assert "addopts=--import-mode=importlib" in command and [arg for arg in command if arg.endswith("__canary_test.py")] == [
-        str(paths.canary_folder / name) for name in CANARY_TEST_FILES
+    assert "addopts=--import-mode=importlib" in command and [arg for arg in command if arg.endswith("__outside_dependency_test.py")] == [
+        str(paths.outside_dependency_folder / name) for name in OUTSIDE_DEPENDENCY_TEST_FILES
     ]
-    assert _lines(paths)[0]["output_state"] == "pass" and (paths.results_folder / "canaries.last-run").is_file()
+    assert _lines(paths)[0]["output_state"] == "pass" and (paths.results_folder / "outside_dependency_tests.last-run").is_file()
     assert not fake.posts and not (paths.results_folder / "alerts").exists()
 
 
@@ -81,7 +83,7 @@ def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases,
     assert exit_code == code and out["output_state"] == state and out["reasons"]
     assert len(list((paths.results_folder / "alerts").iterdir())) == 1
     post = fake.posts[0]
-    assert post[post.index("--to") + 1] == "maintenance_manager" and post[post.index("--from") + 1] == "canary-tests-run"
+    assert post[post.index("--to") + 1] == "maintenance_manager" and post[post.index("--from") + 1] == "outside-dependency-tests-run"
 
 
 @pytest.mark.parametrize(
@@ -91,7 +93,7 @@ def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases,
         (FakePytestAndGdocs(exit_code=5, cases=()), "pytest exited 5"),
         (FakePytestAndGdocs(exit_code=1, cases=()), "can't read pytest's report"),
         (FakePytestAndGdocs(report="<not xml"), "can't read pytest's report"),
-        (FakePytestAndGdocs(report="<testsuites />"), "lists no canary checks"),
+        (FakePytestAndGdocs(report="<testsuites />"), "lists no outside_dependency_test checks"),
         (FakePytestAndGdocs(exit_code=0, cases=(FAIL,)), "exited 0 but"),
         (FakePytestAndGdocs(exit_code=1, cases=(PASS,)), "exited 1 but"),
         (FakePytestAndGdocs(raises=subprocess.TimeoutExpired("pytest", 600)), "pytest failed to run"),
@@ -104,11 +106,11 @@ def test_no_verdict_from_pytest_is_an_error_and_alerts(paths, capsys, fake, need
     assert _lines(paths)[0]["output_state"] == "error" and fake.posts
 
 
-def test_a_missing_canary_file_is_an_error(paths, capsys) -> None:
-    (paths.canary_folder / CANARY_TEST_FILES[0]).unlink()
+def test_a_missing_outside_dependency_file_is_an_error(paths, capsys) -> None:
+    (paths.outside_dependency_folder / OUTSIDE_DEPENDENCY_TEST_FILES[0]).unlink()
     fake = FakePytestAndGdocs()
     code, out = _run(paths, fake, capsys)
-    assert code == 2 and "canary files missing" in out["reasons"][0] and not fake.pytest_calls
+    assert code == 2 and "outside_dependency_test files missing" in out["reasons"][0] and not fake.pytest_calls
 
 
 def test_an_alert_that_cant_be_posted_is_a_warning_and_the_alert_file_stays(paths, capsys) -> None:
@@ -130,5 +132,5 @@ def test_dry_run_reports_the_verdict_and_records_nothing(paths, capsys, cases, e
     assert not fake.posts and not paths.results_folder.exists()
 
 
-def test_the_real_canary_files_exist() -> None:
-    assert all(path.is_file() for path in CanaryPaths().canary_files())
+def test_the_real_outside_dependency_test_files_exist() -> None:
+    assert all(path.is_file() for path in OutsideDependencyPaths().outside_dependency_test_files())
