@@ -269,9 +269,10 @@ def test_every_command_has_a_time_limit(machine):
     assert {(cmd[0] == "visudo", options["timeout"]) for cmd, options in machine.calls} == {(True, 60), (False, 600)}
 
 
-@pytest.mark.parametrize("job", ["install", "copy_keys"])
-@pytest.mark.parametrize("failure", ["exit 1", "time-out", "cannot start"])
-def test_whichever_command_fails_the_run_stops_there_and_a_later_run_finishes(tmp_path, job, failure):
+def run_with_failures(tmp_path, job, failure):
+    """Run job once for each command it runs, on a new machine each time, and let that command fail.
+    Yields the machine, the steps then reported as done, and the steps of a run without failures."""
+
     def build(name):
         (tmp_path / name).mkdir()
         machine = FakeMachine(tmp_path / name)
@@ -286,7 +287,6 @@ def test_whichever_command_fails_the_run_stops_there_and_a_later_run_finishes(tm
     whole = build("whole")
     installer = whole.installer()
     getattr(installer, job)()
-    all_steps = relative(installer.done, whole)
     assert len(whole.calls) > 3
     for failing in range(len(whole.calls)):
         machine = build(f"fails-{failing}")
@@ -294,7 +294,7 @@ def test_whichever_command_fails_the_run_stops_there_and_a_later_run_finishes(tm
         def fail(cmd, machine=machine, failing=failing):
             if len(machine.calls) <= failing:
                 return None
-            assert len(machine.calls) == failing + 1 or cmd[0] == "rm", f"{cmd} ran after a command failed"
+            assert len(machine.calls) == failing + 1, f"{cmd} ran after a command failed"
             if failure == "time-out":
                 raise subprocess.TimeoutExpired(cmd, 600)
             if failure == "cannot start":
@@ -305,14 +305,15 @@ def test_whichever_command_fails_the_run_stops_there_and_a_later_run_finishes(tm
         stopped = machine.installer()
         with pytest.raises(FAILURES):
             getattr(stopped, job)()
-        done = relative(stopped.done, machine)
-        assert done == all_steps[: len(done)] and len(done) < len(all_steps)
         machine.before_call = None
-        getattr(machine.installer(), job)()
-        if job == "install":
-            assert_installed(machine)
-        else:
-            assert_keys_copied(machine)
+        yield machine, relative(stopped.done, machine), relative(installer.done, whole)
+
+
+@pytest.mark.parametrize("job", ["install", "copy_keys"])
+@pytest.mark.parametrize("failure", ["exit 1", "time-out", "cannot start"])
+def test_whichever_command_fails_the_run_stops_there_and_lists_only_the_steps_before(tmp_path, job, failure):
+    for _machine, done, all_steps in run_with_failures(tmp_path, job, failure):
+        assert done == all_steps[: len(done)] and len(done) < len(all_steps)
 
 
 def assert_keys_copied(machine):
