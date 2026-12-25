@@ -385,6 +385,12 @@ def test_export_leaves_pending_suggestions_out_unless_asked(google, run_command,
     assert "Text." in (folder / "old.md").read_text()
 
 
+def test_export_can_apply_the_pending_suggestions(google, run_command, doc) -> None:
+    google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
+    assert "Old gone." in run_command("export", google.doc_id).out["markdown"]
+    assert "Old new." in run_command("export", google.doc_id, "--pending-suggestions", "apply").out["markdown"]
+
+
 # Section 1: results and errors.
 
 
