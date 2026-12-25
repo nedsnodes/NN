@@ -157,8 +157,8 @@ def resolve_ignored_accounts(
     Accepts local ``nn-gdocs`` account names (e.g. ``agy``, ``claude``, ``codex``), email
     addresses, ``users/<id>`` IDs, or explicit ``name:<Display Name>`` specs. Unknown bare
     account names raise ``ValueError`` so typos are never silently treated as display names.
-    When neither ``raw_specs`` nor a config file provides entries, defaults to all locally
-    configured ``nn-gdocs`` accounts.
+    With no ``raw_specs`` and no config file, defaults to all locally configured ``nn-gdocs``
+    accounts; a config file that names no account raises ``ValueError``.
     """
     emails: set[str] = set()
     display_names: set[str] = set()
@@ -199,6 +199,8 @@ def resolve_ignored_accounts(
                     tokens.append(cleaned)
 
     if not tokens and not emails and not display_names and not user_ids and not permission_ids:
+        if cfg_file is not None:
+            raise ValueError(f"Ignore-accounts config names no account: {cfg_file}. Name the agent accounts in it, or delete it to use every local account.")
         tokens.extend(sorted(known_accounts))
 
     for tok in tokens:

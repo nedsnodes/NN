@@ -165,7 +165,7 @@ nn-gdocs -a agy export <DOC_ID> --output docs/my-doc.md
 nn-gdocs -a agy change-list-apply <DOC_ID> --changes changes.json
 #   changes.json: [{"op": "replace", "find": "old", "text": "new"}, {"op": "insert_after", "find": "x", "text": " y"},
 #                  {"op": "append", "text": "..."}, {"op": "comment", "find": "x", "text": "why?"},
-#                  {"op": "reply", "comment_id": "<ID>", "text": "done", "resolve": true}]
+#                  {"op": "reply", "comment_id": "<ID>", "text": "done", "resolve": true}]  (resolve: only a thread an agent started)
 #   A change may carry its own "doc"; a missing, repeated (without "occurrence") or suggestion-touching anchor
 #   is refused and listed while the rest apply; each applied text change returns its edited paragraph.
 #   Add a table row below the row holding some text: {"op": "table_row_insert", "find": "alpha", "cells": ["a", "b"]}
@@ -178,7 +178,7 @@ nn-gdocs -a agy suggest-replace <DOC_ID> --find "old phrase" --replace "better p
 # Add a native text-anchored inline comment:
 nn-gdocs -a agy comment <DOC_ID> --quote "exact phrase in doc" --text "Should we tighten this?"
 
-# Reply to (or resolve) a comment or suggestion thread:
+# Reply to a comment or suggestion thread; --resolve is refused unless an agent account started the thread:
 nn-gdocs -a agy reply <DOC_ID> --comment-id <COMMENT_ID> --text "Looks good!" --resolve
 nn-gdocs -a agy reply <DOC_ID> --suggestion-id <SUGGESTION_ID> --text "Accepting this wording."
 
@@ -186,7 +186,7 @@ nn-gdocs -a agy reply <DOC_ID> --suggestion-id <SUGGESTION_ID> --text "Accepting
 nn-gdocs -a agy edit-replace <DOC_ID> --find "TBD" --replace "[NN Naming Rules](https://docs.google.com/document/d/.../edit)"
 nn-gdocs -a agy edit-link <DOC_ID> --text "NN Naming Rules" --url "https://docs.google.com/document/d/.../edit"
 
-# Reject or delete your own bad/stale pending suggestion:
+# Reject an agent's bad/stale pending suggestion (refused for the user's), or delete your own:
 nn-gdocs -a agy reject-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 

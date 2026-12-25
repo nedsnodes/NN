@@ -60,6 +60,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
+    ThreadSettleRefusedError,
 )
 
 _TOOL_NAME = "nn-gdocs"
@@ -977,14 +978,14 @@ def build_parser() -> argparse.ArgumentParser:
     ry = sub.add_parser(
         "reply",
         help="Reply to (or resolve/reopen) an existing comment or suggestion thread.",
-        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if doc/thread not found, 2 on error.",
+        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if doc/thread not found or the resolve is refused, 2 on error.",
     )
     ry.add_argument("doc", help="Document ID or URL.")
     thread_group = ry.add_mutually_exclusive_group(required=True)
     thread_group.add_argument("--comment-id", help="Comment thread ID.")
     thread_group.add_argument("--suggestion-id", help="Suggestion thread ID.")
     ry.add_argument("--text", required=True, help="Reply body.")
-    ry.add_argument("--resolve", action="store_true", help="Resolve the thread with this reply.")
+    ry.add_argument("--resolve", action="store_true", help="Resolve the thread with this reply. Refused unless an agent account started the thread.")
     ry.add_argument("--reopen", action="store_true", help="Reopen the thread with this reply.")
     ry.add_argument("--assignee", help="Optional email address to reassign the thread to.")
 
@@ -1048,13 +1049,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     # reject-suggestion / delete-suggestion
     for name, desc in [
-        ("reject-suggestion", "Reject a pending suggestion via Google Docs API rejectSuggestion."),
+        ("reject-suggestion", "Reject an agent's pending suggestion (never the user's) via Google Docs API rejectSuggestion."),
         ("delete-suggestion", "Delete your own pending suggestion via Google Docs API deleteSuggestion."),
     ]:
         sp = sub.add_parser(
             name,
             help=desc,
-            description=f"{desc} Exit 0 if applied, 1 if doc/suggestion not found, 2 on error.",
+            description=f"{desc} Exit 0 if applied, 1 if doc/suggestion not found or refused, 2 on error.",
         )
         sp.add_argument("doc", help="Document ID or URL.")
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
@@ -1314,7 +1315,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         _print_json({"output_state": "conflict", "reasons": [msg]}, compact=compact)
         return 1
-    except (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ExportTargetExistsError) as exc:
+    except (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ThreadSettleRefusedError, ExportTargetExistsError) as exc:
         msg = _one_line(exc)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         _print_json({"output_state": "refused", "reasons": [msg]}, compact=compact)

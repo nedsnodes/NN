@@ -21,6 +21,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
     TargetNotFoundError,
+    ThreadSettleRefusedError,
 )
 
 
@@ -1053,3 +1054,18 @@ def test_check_cold_read_exit_codes(monkeypatch: pytest.MonkeyPatch, capsys: pyt
     captured = capsys.readouterr()
     assert json.loads(captured.out)["output_state"] == state
     assert captured.err.startswith("nn-gdocs: can't tell") is (state == "unknown")
+
+
+def test_a_refused_resolve_or_reject_is_reported_as_refused_by_the_cli_and_the_mcp(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    refusal = "Refusing to resolve comment thread c1: Human Reviewer started it."
+    stub = _StubClient(raise_exc=ThreadSettleRefusedError(refusal))
+    monkeypatch.setattr(cli, "GoogleDocsClient", lambda *_a, **_kw: stub)
+    monkeypatch.setattr(mcp_server, "_client", lambda: stub)
+    for argv in (["reply", "DOC_1", "--comment-id", "c1", "--text", "Done", "--resolve"], ["reject-suggestion", "DOC_1", "--suggestion-id", "suggest.1"]):
+        assert cli.run_nn_gdocs_cli(argv) == 1
+        assert json.loads(capsys.readouterr().out) == {"output_state": "refused", "reasons": [refusal]}
+    for result in (
+        mcp_server._agent_facing(mcp_server.gdocs_reply)("DOC_1", "Done", comment_id="c1", resolve=True),
+        mcp_server._agent_facing(mcp_server.gdocs_reject_suggestion)("DOC_1", "suggest.1"),
+    ):
+        assert result == {"output_state": "refused", "reasons": [refusal]}

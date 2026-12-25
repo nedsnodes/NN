@@ -11,6 +11,7 @@ import pytest
 
 from nn_gdocs.change_list_apply import apply_change_list, apply_doc_changes, plan_doc_changes, resolve_write_mode
 from nn_gdocs.google_docs_client import GoogleDocsClient, WriteResult
+from nn_gdocs.human_edits_watch import IgnoredAccounts
 from nn_gdocs.nn_gdocs_errors import ApiServerError, RevisionConflictError, WriteUnconfirmedError
 
 HEADER_EDIT = "Index: x · #edit · #last-edit: 2026-01-01\n"
@@ -170,9 +171,36 @@ def test_plan_stamps_last_edit_in_edit_mode_and_skips_the_stamp_when_an_edit_ove
 
 def test_plan_puts_replies_after_the_text_writes() -> None:
     raw = _doc(HEADER_SUGGEST, "Alpha.\n")
-    plan = plan_doc_changes(raw, [{"op": "reply", "comment_id": "c1", "text": "done", "resolve": True}, {"op": "replace", "find": "Alpha", "text": "A"}])
+    plan = plan_doc_changes(
+        raw, [{"op": "reply", "comment_id": "c1", "text": "done", "resolve": True}, {"op": "replace", "find": "Alpha", "text": "A"}], resolve_refusals={}
+    )
     assert "addCommentReply" in plan.requests[-1]
     assert plan.requests[-1]["addCommentReply"]["post"]["commentAction"] == "RESOLVE"
+
+
+def test_plan_refuses_a_resolve_whose_thread_starter_was_not_checked() -> None:
+    plan = plan_doc_changes(_doc(HEADER_SUGGEST, "Alpha.\n"), [{"op": "reply", "comment_id": "c1", "text": "done", "resolve": True}])
+    assert plan.requests == [] and plan.results[0]["status"] == "refused"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_apply_refuses_to_resolve_the_users_thread_and_applies_the_rest(monkeypatch: pytest.MonkeyPatch, dry_run: bool) -> None:
+    monkeypatch.setattr("nn_gdocs.google_docs_client.agent_account_matcher", lambda: IgnoredAccounts(display_names=frozenset({"agent beta"})))
+    comments = [{"commentId": cid, "headPost": {"author": {"displayName": name}}} for cid, name in (("c.agent", "Agent Beta"), ("c.user", "Human Reviewer"))]
+    before = {**_doc(HEADER_SUGGEST, "Alpha.\n"), "comments": comments}
+    client = _FakeClient([before, before])
+    changes = [
+        {"op": "reply", "comment_id": "c.user", "text": "Done", "resolve": True},
+        {"op": "reply", "comment_id": "c.agent", "text": "Done", "resolve": True},
+        {"op": "reply", "comment_id": "c.user", "text": "Done"},
+    ]
+    out = apply_doc_changes(client, "doc1", changes, dry_run=dry_run)  # type: ignore[arg-type]
+    assert client.comment_reads[0] is True
+    ok = "would_apply" if dry_run else "applied"
+    assert out["output_state"] == "partly_applied" and [r["status"] for r in out["changes"]] == ["refused", ok, ok]
+    assert "Human Reviewer started it" in out["reasons"][0] and "Reply without resolve" in out["reasons"][0]
+    posted = [(r["addCommentReply"]["commentId"], r["addCommentReply"]["post"].get("commentAction")) for w in client.writes for r in w["requests"]]
+    assert posted == ([] if dry_run else [("c.agent", "RESOLVE"), ("c.user", None)])
 
 
 class _FakeClient:
@@ -180,11 +208,13 @@ class _FakeClient:
         self.reads = reads
         self.conflicts = conflicts
         self.writes: list[dict[str, Any]] = []
+        self.comment_reads: list[bool] = []
 
     def _resolve_doc_and_tab(self, doc: str, tab: str | None) -> tuple[str, str | None, bool]:
         return doc, tab, False
 
     def get_raw_doc(self, doc_id: str, include_comments: bool = False) -> dict[str, Any]:
+        self.comment_reads.append(include_comments)
         return self.reads.pop(0)
 
     def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
