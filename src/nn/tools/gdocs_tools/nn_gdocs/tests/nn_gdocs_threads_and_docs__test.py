@@ -107,6 +107,14 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
 
 
+def test_with_an_empty_list_of_agents_nobody_counts_as_an_agent(google, run_command, doc) -> None:
+    _watch_file().write_text("{}")
+    before = doc.snapshot()
+    for argv in (["reply", "--comment-id", "comment.agent", "--text", "Done", "--resolve"], ["reject-suggestion", "--suggestion-id", "suggest.agent"]):
+        result = run_command(argv[0], google.doc_id, *argv[1:])
+        assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
 # Section 5: the sweep.
 
 SWEEP_TEXT = "Auto-resolved by comment-thread-sweep: settled."
@@ -202,6 +210,31 @@ def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_com
     result = run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.user")
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
     assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+    assert doc.view() == HEADER + "Text user's.\n"
+
+
+def test_on_a_suggest_doc_a_suggestion_in_both_header_and_text_is_refused(google, run_command) -> None:
+    doc = google.add(
+        google.text("Owner: x"),
+        google.text(" and y", inserted_by="suggest.both"),
+        google.text(" · #suggest\nBody"),
+        google.text(" more", inserted_by="suggest.both"),
+        google.text(".\n"),
+    )
+    doc.add_thread("suggestion", "suggest.both", AGENT)
+    before = doc.snapshot()
+    result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.both")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
+def test_delete_suggestion_withdraws_only_the_accounts_own(google, run_command, run_mcp_tool, doc) -> None:
+    before = doc.snapshot()
+    for suggestion in ("suggest.user", "suggest.gone"):
+        result = run_command("delete-suggestion", google.doc_id, "--suggestion-id", suggestion)
+        assert result.state in ("not_found", "error") and doc.snapshot() == before, result
+        out = run_mcp_tool("gdocs_delete_suggestion", doc_id_or_url=google.doc_id, suggestion_id=suggestion)
+        assert ("raised" in out or out["output_state"] == "not_found") and doc.snapshot() == before, out
+    assert run_command("delete-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
     assert doc.view() == HEADER + "Text user's.\n"
 
 
@@ -341,6 +374,15 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     assert sum(widths) <= 468 and doc.view() == words
     assert doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
     assert run_command("format-tables", google.doc_id).out["changed"] is False
+
+
+@pytest.mark.parametrize(("options", "limit"), [([], 648), (["--max-width", "300"], 300)], ids=["default", "max_width"])
+def test_format_tables_keeps_a_table_of_long_words_within_the_limit(google, run_command, options, limit) -> None:
+    words = ["Characteristics", "Responsibilities", "Internationally", "Administration", "Recommendations", "Representatives"]
+    doc = google.add(google.text(HEADER), google.table(words, words), google.text("End.\n"))
+    assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
+    widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert len(widths) == 6 and sum(widths) <= limit, widths
 
 
 # Section 8: commands that change nothing.

@@ -97,6 +97,23 @@ def test_a_suggested_row_is_gone_when_it_is_rejected(google, run_mcp_tool) -> No
     assert _rows(doc) == [["Name", "State"], ["one", "old"]]
 
 
+@pytest.mark.parametrize("last", ["two", "one"])
+def test_a_row_can_be_added_below_the_last_row(google, run_mcp_tool, last) -> None:
+    rows = [["Name", "State"], ["one", "old"], ["two", ""]][: 3 if last == "two" else 2]
+    doc = google.add(google.text(HEADER), google.table(*rows), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": last, "cells": ["new", "fresh"]})
+    assert out["output_state"] == "applied" and _rows(doc) == [*rows, ["new", "fresh"]], out
+
+
+def test_a_cell_with_a_link_and_several_lines_is_replaced_whole(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "first\nsecond"]), google.text("End.\n"))
+    for token in doc.tokens:
+        if token.get("unit") == "f":
+            token["text_style"] = {"link": {"url": "https://example.com/"}}
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc)[1] == ["one", "new"], out
+
+
 # archive-entries (section 7).
 
 
@@ -129,7 +146,7 @@ def test_old_entries_move_and_the_newest_stays(google, run_command, header) -> N
     assert _archive(run_command, google).state == "ok" and len(_archives(google)) == 1
 
 
-@pytest.mark.parametrize("why", ["young", "held", "suggestion"])
+@pytest.mark.parametrize("why", ["young", "held", "suggestion", "comment"])
 def test_moving_stops_at_the_first_entry_that_must_stay(google, run_command, why) -> None:
     entries = [*OLD]
     options = []
@@ -143,8 +160,39 @@ def test_moving_stops_at_the_first_entry_that_must_stay(google, run_command, why
     doc = google.add(*parts, google.text("\n" + "".join(entries[2:])))
     if why == "suggestion":
         doc.add_thread("suggestion", "suggest.a", "The user")
+    if why == "comment":
+        doc.comment_on("Entry 1", "comment.a", "The user")
     assert _archive(run_command, google, *options).state == "ok"
     assert doc.view(accepted=False) == HEADER + "".join(entries[1:])
+
+
+def test_an_entry_with_a_closed_comment_moves(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "".join(OLD)))
+    doc.comment_on("Entry 1", "comment.a", "The user", status="RESOLVED")
+    assert _archive(run_command, google).state == "ok" and doc.view(accepted=False) == HEADER + OLD[3]
+
+
+def test_a_full_archive_is_followed_by_a_new_one(google, run_command) -> None:
+    entries = [_entry(24 * (9 - n), f"Entry {n}.") for n in range(6)]
+    doc = google.add(google.text(HEADER + "".join(entries)))
+    limit = 2 * len(entries[0]) + 10
+    assert _archive(run_command, google, "--archive-max-chars", str(limit)).state == "ok"
+    archives = _archives(google)
+    assert doc.view() == HEADER + entries[5] and len(archives) > 1
+    for archive in archives:
+        held = [entry for entry in entries if entry.strip() in archive.view()]
+        assert held and archive.title == f"Archive {held[0][1:11]}" and len(archive.view()) <= limit, (archive.title, archive.view())
+    everything = "".join(archive.view() for archive in archives)
+    assert [everything.count(entry.strip()) for entry in entries] == [1] * 5 + [0]
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=["ReadTimeout", "503"])
+def test_an_archive_run_that_can_not_read_changes_nothing(google, run_command, failure) -> None:
+    doc = google.add(google.text(HEADER + "".join(OLD)))
+    before = doc.snapshot()
+    google.read_failure = failure
+    result = _archive(run_command, google)
+    assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
 
 
 @pytest.mark.parametrize("writes_before", [0, 1, 2, 3])

@@ -255,6 +255,34 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     assert "NEW" in doc.view() and "Owner: x" in doc.view()
 
 
+def test_a_header_write_that_keeps_meeting_other_changes_is_not_written(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    google.before_write = lambda: doc.someone_inserts("The end", "More. ") if google.writes_received > 1 else None
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([HEADER_CHANGE, TEXT_CHANGE]))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    assert [c["status"] for c in result.out["changes"]] == ["not_written", "applied"], result
+    assert "header" in result.reasons.lower() and "Owner: x" in doc.view() and "NEW" in doc.view(), result
+
+
+@pytest.mark.parametrize("with_text_change", [False, True], ids=["alone", "with_a_text_change"])
+def test_a_change_whose_line_has_left_the_header_is_not_made_directly(google, run_mcp_tool, with_text_change) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    header_write = 2 if with_text_change else 1
+
+    def someone_cuts_the_line_off_the_header() -> None:
+        if google.writes_received == header_write:
+            doc.someone_inserts("Related:", "A plain line.\n")
+
+    google.before_write = someone_cuts_the_line_off_the_header
+    change = {"op": "replace", "find": "other", "text": "another"}
+    out = _apply(run_mcp_tool, google, change, *([TEXT_CHANGE] if with_text_change else []))
+    assert "Related: other\n" in doc.view(accepted=False), (out, doc.view())
+    expected = (["not_in_header", "applied"], "partly_applied") if with_text_change else (["not_in_header"], "refused")
+    assert ([c["status"] for c in out["changes"]], out["output_state"]) == expected, out
+
+
 @pytest.mark.parametrize(("mode", "written"), [("edit", "EDIT"), ("suggest", "SUGGEST")])
 def test_a_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, written) -> None:
     doc = google.add(google.text(HEADER if mode == "edit" else EDIT_HEADER), google.text(BODY))

@@ -82,10 +82,12 @@ def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_com
     assert doc.snapshot() == before
 
 
-@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge"])
-def test_a_match_across_a_pending_deletion_or_a_cell_edge_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
+@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture"])
+def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
     if middle == "cell_edge":
         doc, find = google.add(google.text(HEADER), google.table(["one", "two"]), google.text("End.\n")), "one\ntwo"
+    elif middle == "picture":
+        doc, find = google.add(google.text(HEADER + "one "), google.picture(), google.text("two\nEnd.\n")), "one two"
     else:
         doc = google.add(google.text(HEADER + "one "), google.text("gone ", deleted_by="suggest.a"), google.text("two\nEnd.\n"))
         find = "one two"
@@ -400,3 +402,46 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     assert out["output_state"] == "partly_applied", out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
+
+
+def test_a_link_can_be_put_directly_after_another(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
+    assert run_command("edit-insert", google.doc_id, "--after", "beta", "--text", f"[new]({URL}new)").state == "ok"
+    assert doc.view() == f"{HEADER}A [beta]({URL})[new]({URL}new) b.\n"
+
+
+def test_changes_side_by_side_in_one_paragraph_all_land(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "one two three\n"))
+    changes = [
+        {"op": "replace", "find": " three", "text": " 3"},
+        {"op": "replace", "find": "one", "text": "a longer one"},
+        {"op": "replace", "find": " two", "text": ""},
+    ]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert out["output_state"] == "applied" and doc.view() == HEADER + "a longer one 3\n", (out, doc.view())
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_a_change_on_words_that_are_only_suggested_overlaps_a_pending_suggestion(google, run_command, tmp_path, header) -> None:
+    doc = google.add(google.text(header + "One "), google.text("beta", inserted_by="suggest.a"), google.text(" two.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}]))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(path), "--mode", "suggest")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+    assert result.out["changes"][0]["status"] == "overlaps_pending_suggestion", result
+
+
+def test_a_dry_run_of_a_partly_refused_list_foretells_the_real_run(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "Some beta.\n"))
+    before = doc.snapshot()
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}, {"op": "replace", "find": "absent", "text": "x"}]))
+    argv = ["change-list-apply", google.doc_id, "--changes", str(path)]
+    dry = run_command(*argv, "--dry-run")
+    assert doc.snapshot() == before and [c["status"] for c in dry.out["changes"]] == ["would_apply", "not_found"], dry
+    real = run_command(*argv)
+    assert [c["status"] for c in real.out["changes"]] == ["applied", "not_found"] and "NEW" in doc.view(), real
+    assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
+    assert [dry.out[f] for f in ("changed", "write_mode")] == [real.out[f] for f in ("changed", "write_mode")], (dry, real)

@@ -41,6 +41,10 @@ class NotFound(Exception):
     """A request that Google would answer with HTTP 404."""
 
 
+class Forbidden(Exception):
+    """A request that Google would answer with HTTP 403."""
+
+
 def _units(text: str) -> list[str]:
     """Split text into UTF-16 code units, because Google counts positions in them."""
     raw = text.encode("utf-16-le")
@@ -80,6 +84,10 @@ def horizontal_line() -> list[Token]:
     return [{"kind": "line"}, *text("\n")]
 
 
+def picture(object_id: str = "kix.picture") -> list[Token]:
+    return [{"kind": "picture", "object_id": object_id}]
+
+
 def table(*rows: list[str]) -> list[Token]:
     tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]]}]
     for row in rows:
@@ -103,7 +111,7 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "table"):
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "table"):
             read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
             element, position = read(position)
             elements.append(element)
@@ -116,6 +124,10 @@ class FakeTab:
             token = self.tokens[position]
             if token["kind"] == "line":
                 elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}}})
+                last_format = None
+            elif token["kind"] == "picture":
+                place = {"startIndex": position, "endIndex": position + 1}
+                elements.append(place | {"inlineObjectElement": {"inlineObjectId": token["object_id"], "textStyle": {}}})
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])
@@ -231,6 +243,31 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
+    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN") -> None:
+        """Add a comment thread on the first ``words`` in the first tab."""
+        units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
+        start = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
+        self.add_thread("comment", thread_id, author, status=status)
+        self._anchor_last_comment(self.tabs[0], start, start + len(wanted))
+
+    def _anchor_last_comment(self, tab: FakeTab, start: int, end: int) -> None:
+        thread = self.comments[-1]
+        thread["anchorId"] = f"kix.{thread['commentId']}"
+        thread["plainTextQuote"] = _join([t["unit"] for t in tab.tokens[start:end] if t["kind"] == "char"])
+        for token in tab.tokens[start:end]:
+            token["anchors"] = [*token.get("anchors", []), thread["anchorId"]]
+
+    def _comment_anchors(self, tab: FakeTab) -> dict[str, Any]:
+        """Where the comments are now: they move with their words."""
+        places: dict[str, list[int]] = {}
+        for position, token in enumerate(tab.tokens):
+            for anchor in token.get("anchors", []):
+                places.setdefault(anchor, []).append(position)
+        return {
+            anchor: {"anchorId": anchor, "ranges": [{"startIndex": found[0], "endIndex": found[-1] + 1, "tabId": tab.tab_id}]}
+            for anchor, found in places.items()
+        }
+
     # What Google does with a write.
 
     def batch_update(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +283,7 @@ class FakeDoc:
                 action = getattr(self, f"_do_{name}", None)
                 assert action, f"the fake Google can't do {name}"
                 action(arguments, suggestion)
-        except (BadRequest, NotFound):
+        except (BadRequest, NotFound, Forbidden):
             self.tabs, self.comments, self.suggestions = before
             raise
         if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in ("inserted_by", "deleted_by", "style_changes")):
@@ -287,7 +324,7 @@ class FakeDoc:
             index = len(tab.tokens) - 1
         else:
             tab, index = self._tab(arguments["location"]), arguments["location"]["index"]
-        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line"):
+        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "picture"):
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
@@ -300,7 +337,7 @@ class FakeDoc:
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         kinds = [t["kind"] for t in tab.tokens[start:end]]
-        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "table")
+        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "picture", "table")
         if end == len(tab.tokens) or not whole_tables:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
@@ -373,6 +410,7 @@ class FakeDoc:
         self.add_thread("comment", self.new_id("comment"), AGENT, arguments["content"])
         self.comments[-1]["quoted"] = _join([t["unit"] for t in tab.tokens[start:end] if t["kind"] == "char"])
         self.comments[-1]["quoted_from"] = start
+        self._anchor_last_comment(tab, start, end)
 
     def _do_addCommentReply(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         kind = "comment" if "commentId" in arguments else "suggestion"
@@ -420,7 +458,10 @@ class FakeDoc:
     def _do_rejectSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=False)
 
-    _do_deleteSuggestion = _do_rejectSuggestion
+    def _do_deleteSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        if not self._thread("suggestion", arguments["suggestionId"])["headPost"]["author"]["me"]:
+            raise Forbidden("Only the author of a suggestion can delete it.")
+        self._settle(arguments["suggestionId"], accept=False)
 
     # What Google answers to a read.
 
@@ -437,6 +478,10 @@ class FakeDoc:
         for index, tab in enumerate(self.tabs):
             level = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}]}}
             body = {"body": {"content": tab.content()}, "documentStyle": copy.deepcopy(tab.document_style), "lists": {"kix.list": level}}
+            pictures = [t["object_id"] for t in tab.tokens if t["kind"] == "picture"]
+            body["inlineObjects"] = {p: {"objectId": p, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}} for p in pictures}
+            if parameters.get("commentsViewMode"):
+                body["commentAnchors"] = self._comment_anchors(tab)
             tabs.append({"tabProperties": {"tabId": tab.tab_id, "title": tab.title, "index": index}, "documentTab": body})
         if parameters.get("includeTabsContent") == "true":
             out["tabs"] = tabs
@@ -465,7 +510,7 @@ class FakeGoogle:
     doc_id = DOC_ID
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
-    text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
+    text, table, horizontal_line, picture = staticmethod(text), staticmethod(table), staticmethod(horizontal_line), staticmethod(picture)
 
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
@@ -574,6 +619,8 @@ class FakeGoogle:
             return _error(400, str(error), "INVALID_ARGUMENT")
         except NotFound as error:
             return _error(404, str(error), "NOT_FOUND")
+        except Forbidden as error:
+            return _error(403, str(error), "PERMISSION_DENIED")
         if host == "www.googleapis.com" and request.method == "PATCH" and path.startswith("/drive/v3/files/"):
             doc = self.docs[path.rsplit("/", 1)[-1]]
             change = json.loads(request.content)
