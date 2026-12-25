@@ -11,9 +11,9 @@ Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
    It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead.
 2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`.
-3. **Open.** Write the description to a file, then:
+3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
-   Add `--draft` if the change waits on the user's ruling.
+   Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
 4. **Review and merge** with the merge skill.
 5. **Fix findings** in new commits, then `git push`.
 
@@ -21,6 +21,6 @@ Once a commit is pushed, never amend, rebase or force-push it: reviewers compare
 
 **If something is refused,** do what the message says. Don't get around it with --no-verify, a script or another agent. If the refusal is wrong, tell git_and_github_manager.
 
-**Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` shows who you are.
+**Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` shows who you are. If NN_GITHUB_APP is set, you act as your own GitHub App and that call fails; `gh api installation/repositories --jq .total_count` prints a number if your sign-in works.
 
 For subagents' branches, stacked pull requests and workflow files, read git_and_github_rules, section 1 (docs/git-and-github-rules.md).

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import AGENT_NAME_VARIABLE, run_task_to_pull_request_cli
+from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import AGENT_NAME_VARIABLE, GITHUB_APP_VARIABLE, run_task_to_pull_request_cli
 
 ME = "tools_manager"
 URL = "https://github.com/nedsnodes/NN/pull/7"
@@ -21,7 +21,7 @@ class Machine:
         monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
         self.home, self.capsys = home, capsys
         self.nn, self.worktree, self.origin = home / "NN", home / "NN-worktrees" / ME, home / "origin.git"
-        self.login, self.open_prs, self.calls, self.failing = "nn-claude", [], [], None
+        self.login, self.open_prs, self.calls, self.failing, self.environment = "nn-claude", [], [], None, {}
         self.git(home, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.git(home, "clone", "-q", str(self.origin), str(self.nn))
         self.git(self.nn, "config", "user.name", "nn-claude")
@@ -55,7 +55,7 @@ class Machine:
         return subprocess.CompletedProcess(command, 0, next((text for key, text in out.items() if tuple(command[: len(key)]) == key), ""), "")
 
     def tool(self, *argv: str, cwd: Path | None = None, agent: str | None = ME) -> tuple[int, dict]:
-        environment = {AGENT_NAME_VARIABLE: agent} if agent else {}
+        environment = self.environment | ({AGENT_NAME_VARIABLE: agent} if agent else {})
         code = run_task_to_pull_request_cli(list(argv), cwd or self.worktree, self.home, environment, self.run)
         return code, json.loads(self.capsys.readouterr().out)
 
@@ -114,10 +114,24 @@ def test_start_brings_uncommitted_changes_from_a_detached_head(machine):
 def test_start_dry_run_makes_no_branch(machine):
     code, result = machine.tool("start", "fix", "--dry-run")
     assert (code, result["dry_run"], result["changed"], machine.branch()) == (0, True, True, "")
+    assert result["planned_actions"] == [f"make {ME}/fix from origin/main and switch to it", "run uv sync"]
+
+
+def test_start_again_only_syncs(started):
+    started.calls.clear()
+    code, result = started.tool("start", "fix")
+    assert (code, result["output_state"], result["changed"]) == (0, "started", False)
+    assert started.called("uv", "sync") and (started.worktree / "mine").exists()
+
+
+def test_a_failed_uv_sync_says_the_branch_is_there(machine):
+    machine.failing = ["uv", "sync"]
+    code, result = machine.tool("start", "fix")
+    assert (code, result["output_state"], machine.branch()) == (2, "error", f"{ME}/fix")
+    assert f"You are on {ME}/fix, and only uv sync is left" in result["reasons"][0]
 
 
 def test_start_is_blocked_when_it_would_lose_or_mix_work(started):
-    blocked(started.tool("start", "fix"), "already on")
     (started.worktree / "f").write_text("edited\n")
     blocked(started.tool("start", "next"), "uncommitted changes")
     started.git(started.worktree, "restore", "f")
@@ -142,6 +156,9 @@ def test_start_refuses_a_bad_task_name(machine, task):
 def test_the_tool_runs_only_in_the_agents_own_worktree(machine):
     blocked(machine.tool("start", "fix", cwd=machine.nn), f"cd {machine.worktree}")
     blocked(machine.tool("start", "fix", agent="pia_manager"), "another agent's worktree")
+    helper = machine.home / "NN-worktrees" / f"{ME}_2"
+    machine.git(machine.nn, "worktree", "add", "-q", "--detach", str(helper))
+    blocked(machine.tool("start", "fix", cwd=helper), "another agent's worktree")
     assert machine.tool("start", "fix", agent=None)[1]["branch"] == f"{ME}/fix"
 
 
@@ -178,6 +195,7 @@ def test_open_again_pushes_new_commits_to_the_same_pull_request(started):
 def test_open_dry_run_changes_nothing(started):
     code, result = started.open("--dry-run")
     assert (code, result["changed"], result["pushed"], result["url"]) == (0, True, False, None)
+    assert result["planned_actions"] == [f"push {ME}/fix", f"open a pull request from {ME}/fix into main"]
     assert not started.git(started.origin, "branch", "--list", f"{ME}/fix") and not started.called("gh", "pr", "create")
 
 
@@ -189,7 +207,26 @@ def test_open_is_blocked_off_the_agents_own_branch(machine):
 
 def test_open_is_blocked_by_uncommitted_changes(started):
     (started.worktree / "f").write_text("edited\n")
-    blocked(started.open(), "uncommitted changes")
+    blocked(started.open(), "uncommitted changes, which the pull request would lack: f.")
+
+
+def test_open_stacks_on_another_branch(started):
+    started.open()
+    started.git(started.worktree, "switch", "-qc", f"{ME}/child")
+    started.commit(started.worktree, "more", "more")
+    blocked(started.open("--base", "missing"), "GitHub has no branch missing")
+    started.calls.clear()
+    assert started.open("--base", f"{ME}/fix")[0] == 0
+    create = next(call for call in started.calls if call[:3] == ["gh", "pr", "create"])
+    assert create[create.index("--base") + 1] == f"{ME}/fix"
+
+
+def test_open_works_for_an_agent_that_is_a_github_app(started):
+    started.environment = {GITHUB_APP_VARIABLE: "nn-tools-manager"}
+    started.failing = ["gh", "api", "user"]  # GitHub refuses this call to an App
+    assert started.open()[0] == 0
+    started.failing = ["gh", "api", "installation/repositories"]
+    assert started.open()[0] == 2
 
 
 def test_open_is_blocked_under_another_account(started):
