@@ -320,7 +320,7 @@ def stage_files(sources: list[Source], outbox: Path) -> None:
         shutil.rmtree(outbox)
     outbox.mkdir(parents=True, mode=0o700)
     for folder in (TRANSCRIPTS, STATE, CODEX_SESSIONS):
-        (outbox / folder).mkdir(parents=True, exist_ok=True)
+        (outbox / folder).mkdir(mode=0o700)  # some rsyncs give the copy this mode
     for source in sources:
         for name, content in source.files.items():
             target = outbox / name
@@ -336,13 +336,16 @@ def stage_files(sources: list[Source], outbox: Path) -> None:
 
 def build_push_steps(sources: list[Source], outbox: Path) -> list[tuple[str, list[str], str | None]]:
     """What each step does, its command and its stdin."""
-    # Without -p, a new copy gets the Mac file's mode less the umask, and an existing one keeps the mode set here.
+    # ned-box sets the modes itself, because rsync programs differ in the modes they give new files. The first step closes
+    # the top folders, so a new copy is never open to others, even before the last step.
     copies = f"{TRANSCRIPTS} {STATE} {CODEX_SESSIONS}"
-    prepare = f"umask 077 && mkdir -p {NED_BOX_STATE} && cd {NED_BOX_STATE} && mkdir -p {copies} && chmod -R u=rwX,go= {copies}"
+    make_private = f"chmod -R u=rwX,go= {copies}"
+    prepare = f"umask 077 && mkdir -p {NED_BOX_STATE} && cd {NED_BOX_STATE} && mkdir -p {copies} && {make_private}"
     folders = [str(outbox / folder) for folder in copies.split()]
     steps = [
         ("make the folders private", [*SSH.split(), NED_BOX, prepare], None),
-        ("copy the files", ["rsync", "-rt", "--rsync-path", "umask 077 && rsync", "-e", SSH, *folders, f"{NED_BOX}:{NED_BOX_STATE}/"], None),
+        ("copy the files", ["rsync", "-rt", "-e", SSH, *folders, f"{NED_BOX}:{NED_BOX_STATE}/"], None),
+        ("make the new copies private", [*SSH.split(), NED_BOX, f"cd {NED_BOX_STATE} && {make_private}"], None),
     ]
     refused = [name for source in sources for name in source.refused]
     if refused:
