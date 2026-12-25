@@ -7,7 +7,6 @@ import pytest
 
 from nn.operations.maintenance.github_workflow_push_audit.github_workflow_push_audit import (
     AuditPaths,
-    find_tree_change_problems,
     has_marker_approval,
     run_github_workflow_push_audit_cli,
 )
@@ -261,25 +260,44 @@ def test_a_marker_approval_counts_whether_approved_or_dismissed():
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "problem"),
+    ("before", "after", "valid"),
     [
-        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows/ci.yml": "1"}, None),  # added
-        ({".github/workflows-staged/ci.yml": "2", ".github/workflows/ci.yml": "1"}, {".github/workflows/ci.yml": "2"}, None),  # replaced
-        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows/ci.yml": "9"}, "isn't the staged .github/workflows-staged/ci.yml byte for byte"),
+        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows/ci.yml": "1"}, True),  # added
+        ({".github/workflows-staged/ci.yml": "2", ".github/workflows/ci.yml": "1"}, {".github/workflows/ci.yml": "2"}, True),  # replaced
+        (
+            {".github/workflows-staged/a.yml": "1", ".github/workflows-staged/b.yml": "2"},
+            {".github/workflows/a.yml": "1", ".github/workflows/b.yml": "2"},
+            True,
+        ),
+        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows/ci.yml": "9"}, False),  # other content
+        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows/other.yml": "1"}, False),  # another path
         (
             {".github/workflows-staged/a.yml": "1", ".github/workflows-staged/b.yml": "2"},
             {".github/workflows/a.yml": "1", ".github/workflows-staged/b.yml": "2"},
-            ".github/workflows-staged/b.yml is still staged",
+            False,  # one is still staged
         ),
-        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows-staged/ci.yml": "3"}, "changed but is still staged"),
-        ({".github/workflows/ci.yml": "1"}, {}, "isn't the staged"),  # a workflow deleted
-        ({"a": "1"}, {"a": "1"}, "the push changed no file"),
-        ({".github/workflows-staged/ci.yml": "1"}, {}, "the push moved no staged workflow"),  # staged file only deleted
+        ({".github/workflows-staged/ci.yml": "1"}, {".github/workflows-staged/ci.yml": "3"}, False),
+        ({".github/workflows/ci.yml": "1"}, {}, False),  # a workflow deleted
+        ({"a": "1"}, {"a": "1"}, False),  # no change
+        ({".github/workflows-staged/ci.yml": "1"}, {}, False),  # staged file only deleted
+        (
+            {".github/workflows-staged/a.yml": "1", ".github/workflows-staged/b.yml": "2"},
+            {".github/workflows/a.yml": "1"},
+            False,  # one moved, the other deleted
+        ),
+        (
+            {".github/workflows-staged/a.yml": "1", ".github/workflows-staged/b.yml": "2", ".github/workflows/b.yml": "2"},
+            {".github/workflows/a.yml": "1", ".github/workflows/b.yml": "2"},
+            True,  # the other already had the staged content
+        ),
     ],
 )
-def test_tree_change_rules(before, after, problem):
-    problems = find_tree_change_problems(before, after)
-    assert problems == [] if problem is None else any(problem in p for p in problems), problems
+def test_tree_change_rules(tmp_path, capsys, before, after, valid):
+    def change(github):
+        github.commits[f"{REPO}@{BEFORE}"]["blobs"] = before
+        github.commits[f"{REPO}@{AFTER}"]["blobs"] = after
+
+    assert _audit_push(tmp_path, capsys, change) == (VALID if valid else UNVERIFIED)
 
 
 def test_a_truncated_tree_is_an_error_never_clean(tmp_path, capsys):

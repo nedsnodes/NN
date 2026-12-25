@@ -9,10 +9,22 @@
       ]
     },
     "src/nn/PIA/PIA_prose_information_architecture__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.nbzgb8nj06wy"
+      ]
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.1kfekdov6xhx",
+        "suggest.2rm75lmmg451",
+        "suggest.9euvp1sazgix",
+        "suggest.duthmjqp60hn",
+        "suggest.dyarl7jpp8ym",
+        "suggest.kbcmh1ovy9je",
+        "suggest.oqad5742v00g",
+        "suggest.u7gzq757wyha",
+        "suggest.xcvvuxr25hdo"
+      ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
       "applied_suggestion_ids": []
@@ -21,11 +33,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.92y0uiyb8htq",
-        "suggest.eebj2hqo3krb",
-        "suggest.ufgv9ritj2zr"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -100,21 +108,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/named_agents/agents_roster.md": {
-      "applied_suggestion_ids": [
-        "suggest.39qdp43698gq",
-        "suggest.6oozt4ksnn75",
-        "suggest.7g5pdmhck7hn",
-        "suggest.bfux5lgj9xdm",
-        "suggest.c7sj80dwhgb4",
-        "suggest.hh6zfyh80jnl",
-        "suggest.m6kdnutl071v",
-        "suggest.o7v7eywnvpfw",
-        "suggest.o9irnsmi4wy8",
-        "suggest.sjf30xccq68x",
-        "suggest.vuqe8h4zk0vr",
-        "suggest.xan3ii2kpi1o",
-        "suggest.yiu6l2m0ppei"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
       "applied_suggestion_ids": []
@@ -193,7 +187,11 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.6ns1ic1zt14w",
+        "suggest.f4uf9af2kc4x",
+        "suggest.o66jg6ozx2ti"
+      ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_plans__HLD.md": {
       "applied_suggestion_ids": []

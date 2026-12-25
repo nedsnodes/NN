@@ -189,6 +189,7 @@ def _home(tmp_path: Path, errors) -> DigestPaths:
     config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
     return DigestPaths(home=tmp_path)
 
 
@@ -545,6 +546,11 @@ def test_a_repeat_that_an_unusable_answer_hides_is_reported_under_its_signature(
     assert (code, result["output_state"]) == (1, "posted")
     assert [(repeat["signatures"], repeat["count"]) for repeat in result["repeats"]] == [([LS_SIGNATURE], 2)]
     assert result["warnings"] and LS_SIGNATURE in runner.calls[0][-1]
+
+
+def test_a_good_answer_gives_no_warning(tmp_path, capsys):
+    _, result = _run(_home(tmp_path, REPEATED), capsys, runner=_Runner(), model=_Model(answer={"repeats": [GOOD_REPEAT]}))
+    assert not result["warnings"]
 
 
 TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]

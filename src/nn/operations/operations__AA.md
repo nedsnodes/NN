@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/operations/operations\_\_AA.md · Owner: operations\_manager, with maintenance\_manager and efficiency\_manager for their parts · Status: #raw · #edit · #last\_edit: 2026-12-25T05:55Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/operations/operations\_\_AA.md · Owner: operations\_manager, with maintenance\_manager and efficiency\_manager for their parts · Status: #raw · #edit · #last\_edit: 2026-12-25T05:57Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 ---
 
