@@ -12,6 +12,7 @@ from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
 ROSTER = "| Agent Name | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes |\n| tools_manager | Tools | yes |\n"
 BOTH = ("--field", "owner", "--field", "last_edit")
 DAY_1, DAY_2 = "2026-12-20T20:00:00.000Z", "2026-12-24T20:00:00.000Z"
+TIME_2 = "2026-12-24T20:00Z"  # DAY_2, as the tag holds it
 
 
 def page(owner="tools_manager", date="2026-12-20", text="Text.", tag="#last-edit") -> str:
@@ -107,16 +108,21 @@ def test_first_run_only_records_then_unmodified_docs_are_not_read(drive, apply):
 @pytest.mark.parametrize(
     ("modified", "date", "tag", "expected"),
     [
-        (DAY_2, "2026-12-20", "#last-edit", "2026-12-24"),
-        (DAY_2, "2026-12-20", "#last_edit", "2026-12-24"),
-        (DAY_2, "pending", "#last-edit", "2026-12-24"),
-        ("2026-12-25T07:59:00.000Z", "2026-12-20", "#last-edit", "2026-12-24"),  # 23:59 Pacific
-        ("2026-12-25T08:01:00.000Z", "2026-12-20", "#last-edit", "2026-12-25"),  # 00:01 Pacific
-        (DAY_2, "2026-12-24", "#last-edit", "2026-12-24"),
-        (DAY_2, "2026-12-26", "#last-edit", "2026-12-26"),  # never back
+        (DAY_2, "2026-12-20", "#last-edit", TIME_2),
+        (DAY_2, "2026-12-20", "#last_edit", TIME_2),
+        (DAY_2, "pending", "#last-edit", TIME_2),
+        (DAY_2, "2026-12-24", "#last-edit", TIME_2),
+        (DAY_2, "2026-12-20T09:00Z", "#last-edit", TIME_2),
+        (DAY_2, "2026-12-24T19:58Z", "#last-edit", TIME_2),
+        (DAY_2, "2026-12-24T19:59Z", "#last-edit", "2026-12-24T19:59Z"),  # nn-gdocs's own stamp, just before the minute changed
+        ("2026-12-25T07:59:59.000Z", "2026-12-24", "#last-edit", "2026-12-25T07:59Z"),  # still the 24th in Pacific time
+        # never back
+        (DAY_2, "2026-12-26", "#last-edit", "2026-12-26"),
+        ("2026-12-25T07:59:00.000Z", "2026-12-25", "#last-edit", "2026-12-25"),
+        (DAY_2, "2026-12-24T20:01Z", "#last-edit", "2026-12-24T20:01Z"),
     ],
 )
-def test_text_edit_moves_the_date_forward_once(drive, apply, modified, date, tag, expected):
+def test_text_edit_moves_the_time_forward_once(drive, apply, modified, date, tag, expected):
     apply(*BOTH)
     drive.edit("a__HLD", page(date=date, tag=tag, text="New text."), modified)
     code, output = apply(*BOTH)
@@ -127,50 +133,56 @@ def test_text_edit_moves_the_date_forward_once(drive, apply, modified, date, tag
     assert (code, output["changed"], output["docs_read"]) == (0, False, 1)
 
 
-@pytest.mark.parametrize(
-    ("value", "waits"),
-    [
-        ("2026-12-24T20:00Z", False),  # the minute of DAY_2
-        ("2026-12-24T20:01Z", False),
-        ("2026-12-24T19:59Z", False),  # stamped just before the minute changed
-        ("2026-12-24T19:58Z", True),
-        ("2026-12-23T23:59Z", True),
-        ("2026-12-24T20:00", True),  # no zone
-        ("2026-13-45T20:00Z", True),
-        ("2026-13-45", True),
-        ("soon", True),
-        ("", True),
-    ],
-)
-def test_time_or_unreadable_value_is_never_overwritten_and_a_later_edit_is_kept_on_file(drive, apply, value, waits):
+@pytest.mark.parametrize("value", ["2026-12-24T20:00", "2026-13-45T20:00Z", "2026-13-45", "soon", ""])
+def test_unreadable_value_is_kept_and_so_is_the_change_until_it_is_pending(drive, apply, value):
     apply(*BOTH)
     before = json.loads(apply.state.read_text())["a__HLD"]
     drive.edit("a__HLD", page(date=value, text="New text."))
     for _ in range(2):  # a doc that waits is read again by every run
         code, output = apply(*BOTH)
-        assert (code, output["output_state"], output["changed"]) == (0, "done", False)
-        assert [row["doc"] for row in output["waiting"]] == (["a__HLD"] if waits else [])
-        assert (json.loads(apply.state.read_text())["a__HLD"] == before) == waits
-    assert drive.texts["a__HLD"] == page(date=value, text="New text.")
+        assert (code, output["output_state"], output["changed"], [row["doc"] for row in output["waiting"]]) == (0, "done", False, ["a__HLD"])
+        assert json.loads(apply.state.read_text())["a__HLD"] == before
+    drive.edit("a__HLD", page(date="pending", text="New text."))
+    assert apply(*BOTH)[1]["waiting"] == [] and drive.texts["a__HLD"] == page(date=TIME_2, text="New text.")
+
+
+@pytest.mark.parametrize("tag", ["#last_user_approval", "#last-user-approval", "#last-fast-review", "#last_full_review"])
+@pytest.mark.parametrize(
+    ("review", "expected"),
+    [
+        ("2026-12-24T15:00Z", "2026-12-24T15:00Z"),  # since the last run: writing it may be what moved Drive's time
+        ("2026-12-20T19:00Z", TIME_2),  # before the last run, so the edit came after it
+        ("2026-12-24T23:00Z", TIME_2),  # later than Drive's time
+        ("2026-12-24", TIME_2),
+        ("pending", TIME_2),
+        ("2026-13-45T15:00Z", TIME_2),
+    ],
+)
+def test_edit_is_dated_after_a_review_only_if_it_surely_came_after(drive, apply, tag, review, expected):
+    apply(*BOTH)
+    header = page(text="New.").replace("#edit", f"#edit · {tag}: {review}")
+    drive.edit("a__HLD", header)
+    apply(*BOTH)
+    assert drive.texts["a__HLD"] == header.replace("#last-edit: 2026-12-20", f"#last-edit: {expected}")
+
+
+def test_edit_that_nn_gdocs_stamped_keeps_its_time_when_an_approval_follows(drive, apply):
+    apply(*BOTH)
+    header = page(date="2026-12-24T14:50Z", text="New.").replace("#edit", "#edit · #last_user_approval: 2026-12-24T14:51Z")
+    drive.edit("a__HLD", header)
+    assert apply(*BOTH)[1]["changed"] is False and drive.texts["a__HLD"] == header
 
 
 def test_punctuation_after_the_date_is_kept(drive, apply):
     apply(*BOTH)
     drive.edit("a__HLD", page(date="2026-12-20, checked", text="New."))
     apply(*BOTH)
-    assert drive.texts["a__HLD"] == page(date="2026-12-24, checked", text="New.")
+    assert drive.texts["a__HLD"] == page(date=f"{TIME_2}, checked", text="New.")
 
 
-def test_header_edit_beside_a_time_does_not_wait(drive, apply):
-    drive.edit("a__HLD", page(date="2026-12-20T20:00Z"), DAY_1)
+def test_owner_is_still_fixed_while_an_unreadable_value_waits(drive, apply):
     apply(*BOTH)
-    drive.edit("a__HLD", page(date="2026-12-20T20:00Z").replace("#raw", "#live"))
-    assert apply(*BOTH)[1]["waiting"] == []
-
-
-def test_owner_is_still_fixed_while_the_date_waits(drive, apply):
-    apply(*BOTH)
-    drive.edit("a__HLD", page("tools-manager", date="2026-12-24T19:00Z", text="New."))
+    drive.edit("a__HLD", page("tools-manager", date="soon", text="New."))
     output = apply(*BOTH)[1]
     assert (len(output["written"]), len(output["waiting"])) == (1, 1)
     output = apply(*BOTH)[1]
@@ -195,7 +207,7 @@ def test_owner_fix_and_date_go_in_one_write(drive, apply):
     drive.edit("a__HLD", page("tools-manager", text="New. Owner: tools-manager"))
     code, output = apply(*BOTH)
     assert code == 0 and drive.count("change-list-apply") == 1 and len(output["written"][0]["changes"]) == 2
-    assert drive.texts["a__HLD"] == page(date="2026-12-24", text="New. Owner: tools-manager")
+    assert drive.texts["a__HLD"] == page(date=TIME_2, text="New. Owner: tools-manager")
 
 
 @pytest.mark.parametrize("fields", [BOTH, ("--field", "owner")])
@@ -249,7 +261,8 @@ def test_owner_alone_keeps_no_state_so_no_text_edit_is_lost(drive, apply):
     drive.edit("a__HLD", page("tools-manager", text="New."))
     apply("--field", "owner")
     assert drive.texts["a__HLD"] == page(text="New.")
-    assert apply("--field", "last_edit")[1]["written"][0]["changes"] == ["#last-edit: 2026-12-20 -> #last-edit: 2026-12-24"]
+    # The Owner write moved Drive's time, so the edit is dated then.
+    assert apply("--field", "last_edit")[1]["written"][0]["changes"] == ["#last-edit: 2026-12-20 -> #last-edit: 2026-12-25T07:31Z"]
 
 
 def test_dry_run_writes_neither_docs_nor_state(drive, apply):
@@ -277,7 +290,7 @@ def test_refused_write_is_listed_and_tried_again(drive, apply, cause):
     for changed in (drive.write_modes, drive.paragraphs, drive.failures):
         changed.clear()
     drive.date_action = "skipped_header_only"
-    assert apply(*BOTH)[1]["changed"] is True and drive.texts["a__HLD"] == page(date="2026-12-24", text="New.")
+    assert apply(*BOTH)[1]["changed"] is True and drive.texts["a__HLD"] == page(date=TIME_2, text="New.")
 
 
 def test_unconfirmed_write_is_an_error_and_counts_toward_the_limit(drive, apply, monkeypatch):

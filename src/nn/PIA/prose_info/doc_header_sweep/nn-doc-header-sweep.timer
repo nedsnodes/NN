@@ -2,7 +2,7 @@
 Description=Late each evening, bring NN doc headers up to date
 
 [Timer]
-# Drive's modified time says which day an edit was made, so run before that day ends: a later comment would move it to the next day.
+# nn-doc-header-sweep-hourly.timer does the same work each hour; only this run messages prose_info_manager when it can't finish.
 OnCalendar=*-*-* 23:30:00 America/Los_Angeles
 Persistent=true
 
