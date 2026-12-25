@@ -609,3 +609,55 @@ def test_cli_reports_a_broken_or_malformed_answer_as_an_error_and_runs_nothing(t
     result = json.loads(captured.out)
     assert (code, result["output_state"], len(result["reasons"]), calls) == (2, "error", 1, [])
     assert captured.err.startswith("github_token_mint: ")
+
+
+# No secret in any message (contract, section 2.1)
+
+
+def assert_no_part_shown(secret: str, text: str, length: int = 16) -> None:
+    """A message that was cut short may still show part of a secret."""
+    shown = [secret[start : start + length] for start in range(len(secret) - length + 1) if secret[start : start + length] in text]
+    assert not shown
+
+
+@pytest.mark.parametrize("call", BOTH_CALLS)
+@pytest.mark.parametrize(
+    "answer_with",
+    [
+        pytest.param(lambda jwt: http_error(401, f"bad login {jwt}"), id="401"),
+        pytest.param(lambda jwt: http_error(403, f"Bearer {jwt}, {jwt}"), id="403, twice"),
+        pytest.param(lambda jwt: http_error(422, f"line\n{jwt}\nline"), id="422, between newlines"),
+        pytest.param(lambda jwt: http_error(502, jwt), id="502"),
+        pytest.param(lambda jwt: (401, f"<html>{jwt}".encode()), id="not JSON"),
+        *(
+            pytest.param(lambda jwt, before=before: http_error(401, "x" * before + jwt), id=f"after {before} letters")
+            for before in (50, 150, 250, 450, 950, 5000)
+        ),
+        pytest.param(lambda jwt: urllib.error.URLError(f"failed: {jwt}"), id="a connection reason"),
+    ],
+)
+def test_an_answer_that_repeats_the_signed_login_does_not_show_it(tmp_path, capsys, call, answer_with):
+    first = FakeGitHub()
+    mint_with(tmp_path, first)
+    jwt = first.requests[0].get_header("Authorization").removeprefix("Bearer ")  # the fake clock makes every mint's login the same
+    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({call: answer_with(jwt)}))
+    captured = assert_no_secret(capsys)
+    assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
+    assert_no_part_shown(jwt, captured.out + captured.err)
+    with pytest.raises(GitHubTokenMintError) as caught:
+        mint_with(tmp_path, FakeGitHub({call: answer_with(jwt)}))
+    assert_no_part_shown(jwt, str(caught.value) + repr(caught.value))
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+@pytest.mark.parametrize("stderr", ["unable to load key: {key}", "{key}\nunable to load key", "first line\n{key}"])
+def test_an_openssl_message_that_shows_the_key_does_not_reach_the_caller(tmp_path, capsys, returncode, stderr):
+    key = "SECRETkeyCONTENTfromTHEpemFILE"
+
+    def run(arguments, **options):
+        return subprocess.CompletedProcess(arguments, returncode, stdout=b"", stderr=stderr.format(key=key).encode())
+
+    code, _ = run_cli(tmp_path, ["nn-tools"], run=run)
+    captured = capsys.readouterr()
+    assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
+    assert_no_part_shown(key, captured.out + captured.err)

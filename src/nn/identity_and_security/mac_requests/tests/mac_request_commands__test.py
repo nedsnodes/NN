@@ -219,3 +219,17 @@ def test_bytes_that_are_not_utf_8_after_the_id_are_dropped_with_the_rest_of_the_
     code, result, _ = ned_box.run(OPEN, f"{DOC_URL}/edit#".encode() + b"\xff")
     assert (code, result["output_state"], result["request"]) == (0, "opened", OPEN.request)
     assert ned_box.requests_sent() == [OPEN.request]
+
+
+# Section 1.3: mac_ssh_destination is LOGIN@HOST
+
+
+@both_commands
+@pytest.mark.parametrize("destination", ["a@", "@b", "@"])
+def test_a_destination_without_a_login_or_a_host_is_an_error_and_sends_nothing(ned_box: NedBox, command: Command, destination: str) -> None:
+    config = ned_box.home / ".config" / "nn-agents" / "nn-agents.json"
+    config.write_text(json.dumps({"mac_ssh_destination": destination}), encoding="utf-8")
+    code, result, stderr = ned_box.run(command, command.good_argument)
+    assert (code, result["output_state"], result["request"]) == (2, "error", command.request)
+    assert stderr.startswith(command.name)
+    assert ned_box.requests_sent() == []
