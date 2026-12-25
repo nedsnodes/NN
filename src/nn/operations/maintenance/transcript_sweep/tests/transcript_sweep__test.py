@@ -317,7 +317,7 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
         ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-review1 -- gh api 'repos/o/r' -X PUT", GATE),
         (f"{MINT} nn-merge -- gh api -XPUT repos/o/r/pulls/1/merge", GATE),
-        # The mint's old path, which still forwards and is in older transcripts.
+        # The mint's old path, which is in older transcripts.
         ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", []),
         ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge", GATE),
         ("uv run python -m nn.elsewhere.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", GATE),

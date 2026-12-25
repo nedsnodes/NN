@@ -550,24 +550,6 @@ def test_an_unmarked_agy_approval_names_the_exact_command_for_the_prs_own_repo()
     assert len(blockers) == 1 and "python -P -m nn.design_to_main.code_review.pull_request_agy_review 7 --repo nedsnodes/nn-gdocs" in blockers[0]
 
 
-@pytest.mark.parametrize(
-    "module",
-    [
-        "nn.pull_requests.pull_request_merge",
-        "nn.pull_requests.pull_request_mini_agent_review",
-        "nn.pull_requests.pull_request_codex_review",
-        "nn.pull_requests.pull_request_agy_review",
-        "nn.pull_requests.pull_request_workflow_push",
-        "nn.merge_gate.merge_gate_app_keys_validate",
-        "nn.github_tokens.github_token_mint",
-    ],
-)
-def test_the_old_module_paths_still_run(module):
-    # The installed merge gate launcher, agy's instructions and the gh shims name these until they are changed.
-    done = subprocess.run([sys.executable, "-P", "-m", module, "--help"], capture_output=True, text=True, check=False, timeout=60)
-    assert done.returncode == 0 and done.stdout.startswith("usage:"), done.stderr
-
-
 def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
     # A change to anything the merge or review tool runs needs another model family's approval, so this list must stay complete.
     code = (
