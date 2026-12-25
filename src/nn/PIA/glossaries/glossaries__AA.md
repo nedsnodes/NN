@@ -1,4 +1,4 @@
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:49Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -15,7 +15,7 @@ Define each defined NN term in exactly one glossary, and link if that definition
 | **Kind** | **Meaning** | **Where it is defined** |
 | --- | --- | --- |
 | external-term | A term from an external system (Git, GitHub, Python, Google Docs), kept in its native spelling and meaning. Check our own terms against these so they don't conflict | Not defined by NN; link the external docs when helpful |
-| project-term | A term shared across systems | [NN\_glossary](./docs/NN_glossary.md), in the Shared section |
+| project-term | A term shared across systems | [NN\_glossary](./docs/NN_glossary.md), in the Common section |
 | SDLC-term | A standard software-engineering term used with its standard meaning | Listed only when NN gives it a specific meaning, or other words for the same thing appear in NN |
 | system-term | A term only one system's named agent needs | That system's section of [NN\_glossary](./docs/NN_glossary.md) |
 
@@ -31,9 +31,9 @@ Define each defined NN term in exactly one glossary, and link if that definition
 
 ## How NN\_glossary Is Organized
 
-- The Shared section, for project-wide terms, comes first.
+- The Common section, for project-wide terms, comes first.
 - Then one section per system, in alphabetical order. A system with no terms yet has no section.
-- Inside a section, related terms sit together.
+- Inside a section, terms are in alphabetical order, ignoring #, $ and \_\_.
 - [NN\_glossary](./docs/NN_glossary.md) links the companion lists, tools\_\_list and skills\_\_list, in its header.
 
 ## Writing an Entry
