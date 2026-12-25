@@ -16,6 +16,7 @@ open, 1 if it was left closed on purpose, 2 if it couldn't be opened or the job 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -31,8 +32,9 @@ ANSWERS = Path(".local") / "state" / "nn-agents" / "nn-leader-open.jsonl"  # und
 TMUX_SESSIONS = (AGENT, f"{AGENT}-park")
 MAXIMUM_STARTS_PER_HOUR = 3  # one that crashes at once would otherwise start again with every message
 COMMAND_TIMEOUT_S = 10
-START_TIMEOUT_S = 30
-RECORD_WAIT_S = 45
+# named_agent_start may wait 30 seconds each for a git fetch and for gh, and then starts the agent anyway.
+START_TIMEOUT_S = 75
+RECORD_WAIT_S = 40
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -80,17 +82,24 @@ def find_open_tmux_session(run: Runner) -> str | None:
 
 def count_starts_within_hour(answers: Path, now: datetime) -> int:
     try:
-        records = [json.loads(line) for line in answers.read_text(encoding="utf-8").splitlines()]
-        return sum(1 for record in records if record["start_tried"] and now - datetime.fromisoformat(record["time"]) < timedelta(hours=1))
+        lines = answers.read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         return 0
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except OSError as error:
         raise CannotTell(f"{answers}, which limits how often {AGENT} starts, can't be read ({type(error).__name__})") from None
+    starts = 0
+    for line in lines:
+        try:
+            record = json.loads(line)
+            starts += record["start_tried"] is True and now - datetime.fromisoformat(record["time"]) < timedelta(hours=1)
+        except (ValueError, KeyError, TypeError):  # a line cut short, however old, must not keep nn-leader closed for good
+            continue
+    return starts
 
 
 def build_start_command(home: Path) -> list[str]:
     """named_agent_start, with the dialog of nn-leader's newest session, since a session in the desktop app isn't recorded there."""
-    project = home / ".claude" / "projects" / str(home / "NN-worktrees" / AGENT).replace("/", "-")
+    project = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home / "NN-worktrees" / AGENT))
     transcripts = sorted(project.glob("*.jsonl"), key=lambda path: path.stat().st_mtime)
     follow = ["--previous_transcript", str(transcripts[-1])] if transcripts else ["--fresh"]
     return [sys.executable, "-m", START_MODULE, AGENT, GITHUB_ACCOUNT, *follow]
@@ -116,7 +125,10 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
         return {**answer, "reasons": [f"named_agent_start exited {started.returncode}: {started.stderr.strip()[-500:]}"]}
     deadline = now() + timedelta(seconds=RECORD_WAIT_S)
     while now() < deadline:
-        session = find_open_session(home, run)
+        try:
+            session = find_open_session(home, run)
+        except CannotTell:  # a record that is being written
+            session = None
         if session and session.get("bridgeSessionId"):
             return {**answer, "output_state": "opened", "bridge_session_id": str(session["bridgeSessionId"])}
         sleep(1)

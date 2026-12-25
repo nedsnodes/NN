@@ -96,7 +96,7 @@ OPEN_NN_LEADER_REQUEST = "wake nn-leader"
 OPEN_NN_LEADER_ACK = "nn-leader-open-ack"
 OPEN_NN_LEADER_JOB = "com.nedsnodes.nn-leader-open"
 OPEN_NN_LEADER_ANSWERS_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "nn-leader-open.jsonl"
-OPEN_NN_LEADER_TIMEOUT_SECONDS = 100
+OPEN_NN_LEADER_TIMEOUT_SECONDS = 125
 LAUNCHCTL_PROGRAM = "/bin/launchctl"
 UTC_STAMP_PATTERN = re.compile(r"[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}\.[0-9]{6}Z")  # the form utc_stamp writes
 
