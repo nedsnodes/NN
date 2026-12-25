@@ -148,7 +148,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     if not owner:
         raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from agents_roster, or "unclaimed".')
     state = _unlink(raw_state).removeprefix("$")
-    if state not in AGENT_TASK_STATES:
+    if _unlink(raw_state) != f"${state}" or state not in AGENT_TASK_STATES:
         raise AgentTasksError(f'Task {task_id}: $task_progress "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
     blocked_by_cell = _unlink(raw_blocked_by)
     if blocked_by_cell.lower() in _NO_BLOCKERS:
@@ -223,9 +223,9 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
     """Whether named agent name may take task unasked: its own row, or an unclaimed, priced row that passes."""
     if task.owner == name:
         return True
-    return (
-        task.owner == AGENT_TASK_UNCLAIMED_OWNER and task.state != "agent_task_proposed" and task.ratio is not None and task.ratio >= AGENT_TASK_PICK_MIN_RATIO
-    )
+    if task.owner != AGENT_TASK_UNCLAIMED_OWNER or task.state == "agent_task_proposed" or task.ratio is None:
+        return False
+    return round(task.ratio, 9) >= AGENT_TASK_PICK_MIN_RATIO  # rounded, because 0.35 / 0.07 is just under 5 in floating point
 
 
 def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:
