@@ -1,5 +1,5 @@
 {
-  "name": "nedsnodes-site",
+  "name": "nedsnodes_website",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -7,9 +7,9 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
-    "predev": "python3 build.py",
+    "predev": "uv run python build_nedsnodes_website.py",
     "dev": "vite",
-    "prebuild": "python3 build.py",
+    "prebuild": "uv run python build_nedsnodes_website.py",
     "build": "vite build",
     "preview": "vite preview"
   },
