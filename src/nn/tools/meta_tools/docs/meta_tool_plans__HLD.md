@@ -1,4 +1,4 @@
-Parent: meta\_tools\_\_AA (Drive only) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_plans\_\_HLD.md · Parent: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T22:55Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_plans\_\_HLD.md · Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T22:55Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 ---
 

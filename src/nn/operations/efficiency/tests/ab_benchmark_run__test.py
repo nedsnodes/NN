@@ -6,6 +6,7 @@ program" in the contract.
 """
 
 import copy
+import itertools
 import json
 import subprocess
 import sys
@@ -338,6 +339,29 @@ def test_exception_stops_the_benchmark_and_keeps_finished_runs(tmp_path, log, br
             reader=lambda path, since=None: step("reader", reading()),
             scorer=lambda t, text: step("scorer", RunQuality("probe", 1)),
         )
+    assert [r.run_index for r in saved(tmp_path)] == [1]
+
+
+@pytest.mark.parametrize("broken", ["executor", "reader", "scorer"])
+def test_invalid_value_from_the_callers_function_stops_the_benchmark(tmp_path, log, broken):
+    def bad(name, run_index):
+        return name == broken and run_index == 2
+
+    runs = []
+
+    def executor(v, t, run_index, logs_dir, sha):
+        runs.append(run_index)
+        return outcome(log_path=log, cost_usd=-1 if bad("executor", run_index) else 1)
+
+    with pytest.raises(Exception):  # noqa: B017  the contract doesn't name the exception
+        benchmark(
+            tmp_path,
+            plan_data(runs_per_cell=3),
+            executor,
+            reader=lambda path, since=None: reading(calls=-1 if bad("reader", runs[-1]) else 1),
+            scorer=lambda t, text: RunQuality("probe", -1 if bad("scorer", runs[-1]) else 1),
+        )
+    assert runs == [1, 2]
     assert [r.run_index for r in saved(tmp_path)] == [1]
 
 
@@ -745,14 +769,16 @@ def program(tmp_path, monkeypatch):
 
 @pytest.fixture
 def run_variant(tmp_path):
-    def run(harness, *, runs=1, prompt="THE PROMPT", **variant):
+    def run(harness, *, runs=1, prompt="THE PROMPT", expected="one\ntwo", names=("A",), **variant):
         (tmp_path / "work").mkdir(exist_ok=True)
         data = {
             "name": "demo",
             "runs_per_cell": runs,
             "order": "grouped",
-            "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": "one\ntwo"}],
-            "variants": [{"name": "A", "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant],
+            "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": expected}],
+            "variants": [
+                {"name": name, "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant for name in names
+            ],
         }
         return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs", base_dir=tmp_path)
 
@@ -806,6 +832,16 @@ def test_claude_run_without_a_log_uses_printed_usage_only_for_one_turn(program, 
     one_turn, ten_turns = run_variant("claude-code", runs=2)
     assert (one_turn.status, one_turn.source_log, one_turn.tokens.input_uncached) == ("ok", "claude-cli-json", 7)
     assert (ten_turns.status, ten_turns.tokens.input_uncached, ten_turns.context.filled_end) == ("error", 0, 0)
+
+
+@pytest.mark.parametrize("session", [MISSING, None], ids=str)
+@pytest.mark.parametrize("turns, status, source, tokens", [(1, "ok", "claude-cli-json", 7), (2, "error", "", 0)])
+def test_claude_run_that_prints_no_id_has_no_log(program, run_variant, session, turns, status, source, tokens):
+    answer = claude_answer(session, num_turns=turns)
+    program("claude", [reply(answer, logs=claude_log("None", ("NOW", 100)) | claude_log("s1", ("NOW", 100)))])
+    (record,) = run_variant("claude-code")
+    assert (record.status, record.tokens.input_uncached) == (status, tokens)
+    assert source in record.source_log and "jsonl" not in record.source_log
 
 
 NOT_COSTS = [MISSING, None, -1, "1", True, float("nan"), float("inf"), 10**400]
@@ -956,6 +992,30 @@ def test_claude_fork_has_no_cost_when_its_own_or_its_base_cost_is_not_a_number(p
     assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("ok", None, 100)
 
 
+@pytest.mark.parametrize("fork_cost, recorded", [(0.1, 0.1), (0.25, 0)], ids=["less than the base", "same as the base"])
+def test_claude_fork_that_cost_less_than_its_base_is_recorded_as_it_is(program, run_variant, fork_cost, recorded):
+    costs = {"base": 0.25, "fork": fork_cost}
+    program("claude", [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("NOW", 100))) for s, cost in costs.items()])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
+    assert (record.status, record.cost_usd) == ("ok", recorded)
+
+
+def test_claude_base_session_that_fails_is_made_again_at_the_next_run_and_then_kept(program, run_variant):
+    replies = [reply(claude_answer("bad", is_error=True, total_cost_usd=0.25))]
+    replies += [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("NOW", 100))) for s, cost in [("base", 0.5), ("f1", 0.75), ("f2", 1.5)]]
+    calls = program("claude", replies)
+    records = run_variant("claude-code", runs=3, prefix_text="x", warm_mode="fork")
+    assert [(r.status, r.cost_usd) for r in records] == [("error", 0.25), ("ok", 0.25), ("ok", 1.0)]
+    assert [option(call["argv"], "--resume") for call in calls()] == [None, None, ["base"], ["base"]]
+
+
+def test_each_claude_variant_has_its_own_base_session(program, run_variant):
+    calls = program("claude", [reply(claude_answer(s), logs=claude_log(s, ("NOW", 100))) for s in ("base-a", "fork-a", "base-b", "fork-b")])
+    records = run_variant("claude-code", names=("A", "B"), prefix_text="x", warm_mode="fork")
+    assert [(r.variant, r.status) for r in records] == [("A", "ok"), ("B", "ok")]
+    assert [option(call["argv"], "--resume") for call in calls()] == [None, ["base-a"], None, ["base-b"]]
+
+
 def option(argv, name):
     """The values that follow an option, or None when it is absent."""
     if name not in argv:
@@ -993,10 +1053,17 @@ def test_claude_gets_only_the_tools_its_mode_allows_and_keeps_its_log(program, r
     check_claude_arguments(run, allowed)
 
 
-def test_claude_fork_with_the_base_session_id_is_an_error(program, run_variant):
-    program("claude", [reply(claude_answer("base")), reply(claude_answer("base"))])
+def test_claude_fork_with_the_base_session_id_is_an_error_without_a_cost(program, run_variant):
+    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75))])
     (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert record.status == "error" and record.error
+    assert (record.status, record.cost_usd) == ("error", None) and record.error
+
+
+def test_claude_base_session_that_prints_no_id_fails_and_keeps_its_cost(program, run_variant):
+    calls = program("claude", [reply(claude_answer(MISSING, total_cost_usd=0.25)), reply(claude_answer("fork"))])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
+    assert len(calls()) == 1
 
 
 def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, run_variant):
@@ -1014,11 +1081,20 @@ def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(pr
     assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0)
 
 
+# Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
+LINE_SEPARATORS = ["\u2028", "\u2029", "\u0085"]
+
+
+def unescaped(lines):
+    """The lines as a program prints them when it doesn't escape characters outside ASCII."""
+    return "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
+
+
 # codex
 
 
-def codex_answer(thread):
-    messages = [{"type": "item.completed", "item": {"type": "agent_message", "text": text}} for text in ("one", "two")]
+def codex_answer(thread, texts=("one", "two")):
+    messages = [{"type": "item.completed", "item": {"type": "agent_message", "text": text}} for text in texts]
     return [{"type": "thread.started", "thread_id": thread}, messages[0], {"type": "item.completed", "item": {"type": "reasoning", "text": "x"}}, messages[1]]
 
 
@@ -1042,6 +1118,64 @@ def test_codex_run_joins_its_messages_and_passes_effort(program, run_variant):
     (call,) = calls()
     assert "exec" in call["argv"] and "--json" in call["argv"] and "THE PROMPT" in call["stdin"]
     assert any("xhigh" in word for word in call["argv"])
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_codex_message_with_a_line_separator_is_in_the_answer_whole(program, run_variant, separator):
+    texts = (f"one{separator}more", "two")
+    program("codex", [reply(unescaped(codex_answer("t1", texts)), logs=codex_log("t1"))])
+    (record,) = run_variant("codex", expected="\n".join(texts))
+    assert (record.status, record.quality.value) == ("ok", 1)
+
+
+def check_codex_arguments(argv, effort):
+    assert argv[0] == "exec" and "--json" in argv
+    assert argv[argv.index("-m") + 1] == MODELS["codex"]
+    settings = [value for name, value in itertools.pairwise(argv) if name == "-c" and value.startswith("model_reasoning_effort")]
+    assert settings == ([f'model_reasoning_effort="{effort}"'] if effort else [])
+
+
+@pytest.mark.parametrize("warm_mode", ["stateless", "fork"])
+@pytest.mark.parametrize("effort", ["", "xhigh"])
+def test_codex_gets_its_model_and_its_effort_unless_empty(program, run_variant, warm_mode, effort):
+    replies = [reply(codex_answer("base"), logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))]
+    calls = program("codex", replies)
+    run_variant("codex", prefix_text="x", warm_mode=warm_mode, effort=effort)
+    arguments = [call["argv"] for call in calls()]
+    assert len(arguments) == (2 if warm_mode == "fork" else 1)
+    for argv in arguments:
+        check_codex_arguments(argv, effort)
+
+
+def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):
+    program("codex", [reply(codex_answer("t1")[1:], logs=codex_log("t1") | codex_log("None"))])
+    (record,) = run_variant("codex")
+    assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
+
+
+def test_codex_base_session_over_the_time_limit_makes_the_run_timed_out(program, run_variant):
+    calls = program("codex", [reply(sleep=25)])
+    started = time.monotonic()
+    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork", timeout_s=1)
+    assert time.monotonic() - started < 15
+    assert record.status == "timed_out" and record.error
+    assert len(calls()) == 1
+
+
+def test_codex_base_session_that_prints_no_id_fails(program, run_variant):
+    calls = program("codex", [reply(codex_answer("base")[1:], logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))])
+    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork")
+    assert record.status == "error" and record.error
+    assert len(calls()) == 1
+
+
+def test_codex_base_session_that_fails_is_made_again_at_the_next_run_and_then_kept(program, run_variant):
+    replies = [reply(codex_answer("bad"), exit=1), reply(codex_answer("base"), logs=codex_log("base"))]
+    replies += [reply(codex_answer(thread), logs=codex_log(thread, "base")) for thread in ("f1", "f2")]
+    calls = program("codex", replies)
+    records = run_variant("codex", runs=3, prefix_text="x", warm_mode="fork")
+    assert [(r.status, r.cost_usd) for r in records] == [("error", None), ("ok", None), ("ok", None)]
+    assert ["fork" in call["argv"] for call in calls()] == [False, False, True, True]
 
 
 def test_codex_failure_or_missing_log_is_an_error(program, run_variant):
@@ -1076,6 +1210,26 @@ def test_agy_run_saves_its_stream_as_its_log(program, run_variant, tmp_path):
     assert Path(record.source_log).is_relative_to(tmp_path / "logs")
     message = json.loads(calls()[0]["stdin"])
     assert message["event"] == "user" and "THE PROMPT" in message["message"]["content"]
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_agy_answer_with_a_line_separator_is_whole_and_its_log_is_read(program, run_variant, separator):
+    text = f"one{separator}more"
+    program("agy", [reply(unescaped(agy_answer(response=text)))])
+    (record,) = run_variant("agy", expected=text)
+    assert (record.status, record.quality.value, record.tokens.input_uncached) == ("ok", 1, 100)
+
+
+def test_agy_gets_its_model_and_only_the_mcp_tools_its_mode_allows(program, run_variant):
+    calls = program("agy", [reply(agy_answer()), reply(agy_answer())])
+    run_variant("agy")
+    run_variant("agy", tool_mode="read_only_mcp", allowed_mcp_tools=["docs/read", "docs/list"])
+    argvs = [call["argv"] for call in calls()]
+    for argv in argvs:
+        assert argv[argv.index("--model") + 1] == MODELS["agy"]
+    no_tools, some_tools = (json.loads(argv[argv.index("--settings") + 1])["permissions"] for argv in argvs)
+    assert "mcp(*)" in no_tools["deny"]
+    assert sorted(some_tools["allow"]) == ["mcp(docs/list)", "mcp(docs/read)"]
 
 
 LARGE = "x" * 180_000  # more than a pipe holds, so a program that doesn't read it blocks the writer, but within agy's limit

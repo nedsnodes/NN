@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-24T23:42Z · #last\_fast\_review: 2026-12-24T19:29Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-24T23:42Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -48,7 +48,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
-| `#suggest` | Agents may only suggest changes or comment. `one_of` `edit_permission`. |
+| `#suggest` | Agents may only suggest changes or comment, except in the header, which they edit directly. Only the user changes the #edit or #suggest tag. `one_of` `edit_permission`. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
 | `trivial_change, #trivial_change` | A change to a single line. `any_of` `PAC`. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
@@ -164,6 +164,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__contract` | The list of everything a system promises to do. Cold read: full. |
 | `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
 | `__test` | A Python file of tests that run by default. |
+| `end_to_end_test` | A test that runs a whole NN tool against the real programs, on test copies of docs and worktrees. Not run by default. |
 | `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
 | `__test_plan` | How a system is tested, with all of its test cases. Cold read: full. |
 | `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |
@@ -176,7 +177,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | --- | --- |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
-| `__common` | A Python file of code that several files in a system use. |
+| `__common` | A Python file of code that several files use, either in one system or, in src/nn/common/, in several systems. |
 | `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
 | `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |

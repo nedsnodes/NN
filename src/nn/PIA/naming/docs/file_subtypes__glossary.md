@@ -1,4 +1,4 @@
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/naming/docs/file\_subtypes\_\_glossary.md · Owner: pia\_manager · Status: #placeholder · #edit
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/naming/docs/file\_subtypes\_\_glossary.md · Owner: pia\_manager · Status: #placeholder · #edit
 
 ---
 
