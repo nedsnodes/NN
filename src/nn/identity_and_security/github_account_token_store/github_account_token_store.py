@@ -1,10 +1,11 @@
 """Store a new personal token of an agent family's GitHub account on this machine, once GitHub shows that it works.
 
-The user makes the token on GitHub and runs this once on each machine (github_accounts_and_tokens__HLD, section 5).
+The user makes the token on GitHub and runs this on the Mac with --also_on, which stores it on ned-box too, by running
+this tool there over ssh (github_accounts_and_tokens__HLD, section 5).
 No agent runs it, except with --check, which reads no token aloud: it lists what on this machine still uses another
 token of the account, so that the user knows when the old one can be deleted on GitHub.
 
-The token is asked for without showing it. It never goes into an argument list, a message or a log. Nothing is
+The token is asked for without showing it, or read from standard input when that isn't a terminal. It never goes into an argument list, a message or a log. Nothing is
 written before GitHub has answered that the token acts as ACCOUNT and may push and open pull requests.
 """
 
@@ -29,7 +30,8 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 TOOL_NAME = "github_account_token_store"
-COMMAND = "uv run --project ~/NN python -m nn.identity_and_security.github_account_token_store"
+MODULE = "nn.identity_and_security.github_account_token_store"
+COMMAND = f"uv run --project ~/NN python -m {MODULE}"
 ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
 # A token that can't push to these or open pull requests there is useless to an agent.
 REPOSITORIES = ("NN", "nn-gdocs")
@@ -37,6 +39,7 @@ TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]{20,}")
 GH_TIMEOUT_S = 60
+SSH_TIMEOUT_S = 300  # the other machine's uv may have to install packages first
 
 # open_url(request, timeout) -> (HTTP status, headers, body bytes), for error statuses too; raises OSError when there is no answer.
 UrlOpener = Callable[[urllib.request.Request, float], tuple[int, Mapping[str, str], bytes]]
@@ -49,6 +52,10 @@ class TokenRefusedError(Exception):
 
 class TokenStoreError(Exception):
     """The tool couldn't finish."""
+
+
+def read_new_token(prompt: str) -> str:
+    return getpass.getpass(prompt) if sys.stdin.isatty() else sys.stdin.readline()
 
 
 def open_github_url(request: urllib.request.Request, timeout: float) -> tuple[int, Mapping[str, str], bytes]:
@@ -90,7 +97,7 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
         raise TokenRefusedError("GitHub doesn't accept this token (HTTP 401). Copy it again; if that fails too, make a new one.")
     if status != 200:
         raise TokenStoreError(f"GitHub answered HTTP {status} when asked whose token this is. Nothing was changed. Run this again once, then tell nn-leader.")
-    login = answer.get("login")
+    login = str(answer.get("login")).replace(token, "[token]")
     if login != account:
         raise TokenRefusedError(f"this token belongs to {login}, not {account}. Delete it on GitHub, sign in there as {account}, and make a new one.")
     for repository in REPOSITORIES:
@@ -114,7 +121,7 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
                 raise TokenStoreError(
                     f"GitHub answered HTTP {status}, not 422, to the test of {permission} on {repository}. Nothing was changed. Tell nn-leader this message."
                 )
-    return headers.get("github-authentication-token-expiration") or "never"
+    return (headers.get("github-authentication-token-expiration") or "never").replace(token, "[token]")
 
 
 def read_token_file(path: Path) -> str | None:
@@ -191,9 +198,8 @@ def list_other_token_files(token_folder: Path, account: str, old_token: str | No
 
 
 def store_token(
-    account: str, dry_run: bool, token_folder: Path, read_token: Callable[[str], str], open_url: UrlOpener, run: Runner, environment: Mapping[str, str]
+    account: str, dry_run: bool, token: str, token_folder: Path, open_url: UrlOpener, run: Runner, environment: Mapping[str, str]
 ) -> dict[str, Any]:
-    token = read_token(f"Paste {account}'s new GitHub token (it won't be shown), then press Return: ").strip()
     expires_at = check_token_at_github(token, account, open_url)
     token_file = token_folder / f"{account}.token"
     old_token = read_token_file(token_file)
@@ -222,6 +228,23 @@ def store_token(
     return result
 
 
+def store_token_on_other_machine(destination: str, account: str, dry_run: bool, token: str, run: Runner) -> dict[str, Any]:
+    """Run this tool on another machine, with the token on ssh's standard input; return its result."""
+    remote = f"~/.local/bin/uv run --project ~/NN python -m {MODULE} {'--dry-run ' if dry_run else ''}{account}"
+    try:
+        done = run(["ssh", "--", destination, remote], input=token + "\n", capture_output=True, text=True, timeout=SSH_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise TokenStoreError(f"ssh to {destination} didn't finish ({type(error).__name__})") from None
+    try:
+        answer = json.loads(done.stdout.replace(token, "[token]"))
+        state, reasons = answer["output_state"], answer["reasons"]
+    except (ValueError, KeyError, TypeError):
+        raise TokenStoreError(f"{destination} gave no result (exit {done.returncode}): {done.stderr.replace(token, '[token]').strip()[-300:]}") from None
+    if done.returncode != 0 or state != "stored":
+        raise TokenStoreError(f"{destination} answered {state}: {' '.join(map(str, reasons))}")
+    return answer
+
+
 def list_other_token_users(account: str, token_folder: Path, process_folder: Path, run: Runner, environment: Mapping[str, str]) -> list[str]:
     """What on this machine holds a personal token that is in none of the token files: programs, by their environment, and gh's saved login."""
     token = read_token_file(token_folder / f"{account}.token")
@@ -247,7 +270,7 @@ def list_other_token_users(account: str, token_folder: Path, process_folder: Pat
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
-        usage=f"{COMMAND} [--dry-run | --check] ACCOUNT",
+        usage=f"{COMMAND} [--dry-run | --check] [--also_on LOGIN@HOST] ACCOUNT",
         description=(
             "Ask for ACCOUNT's new GitHub token without showing it, check with GitHub that it works, and store it on this machine: in "
             "~/.config/nedsnodes/ACCOUNT.token and, if ACCOUNT is signed in to gh here, in gh's saved login. Only the user runs this. "
@@ -259,6 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="ask for the token and check it, but store nothing")
     mode.add_argument("--check", action="store_true", help="list this Unix user's programs, and gh's saved login, that hold a token other than the stored one")
+    parser.add_argument("--also_on", metavar="LOGIN@HOST", help="then store the same token on this machine too, over ssh")
     return parser
 
 
@@ -267,12 +291,15 @@ def run_github_account_token_store_cli(
     *,
     token_folder: Path = TOKEN_FOLDER,
     process_folder: Path = PROCESS_FOLDER,
-    read_token: Callable[[str], str] = getpass.getpass,
+    read_token: Callable[[str], str] = read_new_token,
     open_url: UrlOpener = open_github_url,
     run: Runner = subprocess.run,
     environment: Mapping[str, str] | None = None,
 ) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.check and args.also_on:
+        parser.error("--check looks at this machine only, so leave out --also_on")
     environment = os.environ if environment is None else environment
     result: dict[str, Any] = {"output_state": "error", "account": args.account, "reasons": [], "warnings": []}
     if args.dry_run:
@@ -283,7 +310,17 @@ def run_github_account_token_store_cli(
             result.update(output_state="still_used" if found else "unused", reasons=[f"{item} holds another token" for item in found])
             exit_code = 1 if found else 0
         else:
-            result.update(store_token(args.account, args.dry_run, token_folder, read_token, open_url, run, environment), output_state="stored")
+            token = read_token(f"Paste {args.account}'s new GitHub token (it won't be shown), then press Return: ").strip()
+            result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment))
+            if args.also_on:
+                try:
+                    result["also_on"] = {args.also_on: store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run)}
+                except TokenStoreError as error:
+                    raise TokenStoreError(
+                        f"this machine is done, but {args.also_on} isn't: {error}. Run the same command again with the same token, which is safe; "
+                        "if it fails the same way, tell nn-leader."
+                    ) from None
+            result["output_state"] = "stored"
             exit_code = 0
     except TokenRefusedError as error:
         result.update(output_state="refused", changed=False, reasons=[str(error)])
