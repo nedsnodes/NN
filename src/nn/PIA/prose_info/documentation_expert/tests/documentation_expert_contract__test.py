@@ -459,7 +459,7 @@ def failed_git(world: World) -> None:
         (compacted_session, "compacted"),
         (compacted_copy, "compacted"),
         (compacted_build, "compacted"),
-        (damaged_record, ""),
+        (damaged_record, "--rebuild"),
         (no_git, ""),
         (failed_git, ""),
     ],
@@ -555,9 +555,10 @@ def test_an_open_question_goes_to_the_manager_with_what_was_found(expert: World,
     expert.asker, expert.agents = asker, agents
     code, output = expert.ask("Where do logs go?")
     assert (code, output["passed_on"], len(expert.spawned)) == (1, True, 1)
-    message = " ".join(expert.spawned[0])
+    _python, *options, message = expert.spawned[0]  # Python's path holds the worktree's name, which can be an agent's
+    assert "prose_info_manager" in options
     found = ["Only 0, 1 and 2.", "docs/rules.md", "3. Exit Codes", *(["One says 2."] if kind == "docs-conflict" else [])]
-    assert all(part in message for part in ("prose_info_manager", "Where do logs go?", *found))
+    assert all(part in message for part in ("Where do logs go?", *found))
     will_come = asker in agents
     assert ("tools_manager" in message) is will_come
     assert ("will message you" in output["reasons"][-1], "You will get no message" in output["reasons"][-1]) == (will_come, not will_come)
@@ -668,6 +669,6 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     assert [citation["verified"] for citation in output["citations"]] == [True, False]
     (warning,) = output["warnings"]
     assert "unverified citation" in warning and "no quote to check" in warning
-    assert output["passed_on"] is True and "code_review_manager" in " ".join(world.spawned[0])
+    assert output["passed_on"] is True and "code_review_manager" in world.spawned[0][1:]
     world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
     assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
