@@ -36,9 +36,10 @@ JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
 _HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-f\b|--force(?!-with-lease))")),
+    # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
+    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?!-with-lease)|\s[\"']?\+[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
-    ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*-X\s*(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
+    ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*(-X|--method\b)[\s=]*[\"']?(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
     # Agents act as their own accounts; reading a named account's token (in practice the user's) borrows its scopes.
     ("named account's gh token read", re.compile(r"\bgh auth token\b[^|;&]*\s(-u|--user)\b")),
 ]
@@ -52,8 +53,10 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
 _GUARDED_FILE = re.compile(
-    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s])"
+    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s]|(-u\s*\S+\s+|-i\s+)*-i?r\b)"
 )
+# rm with a guarded file among its own arguments: an rm beside a command that only reads one deletes something else.
+_GUARDED_FILE_DELETED = re.compile(rf"(?<![\w.-])rm\s[^|;&]*({_GUARDED_FILE.pattern})")
 # A redirect to a file: >, >>, &>, &>> or >& with a file name. One to /dev/null or to another fd (2>&1, >&2) writes nothing.
 _REDIRECT = re.compile(r"(?<![0-9&>])(&>>?|>>?(?!>)|>&(?=\s*[^\s0-9-]))\s*(?!/dev/null\b|&)\S")
 # A command passed as a quoted string, whose quoted > is a real redirect.
@@ -384,7 +387,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
         if any(not (switch.group(1) == "sudo" and _MERGE_GATE_LAUNCH.match(line[switch.end() :])) for switch in _MERGE_GATE_USER_SWITCH.finditer(line)):
             found.append("command run as nn-merge-gate other than its launcher")
-        if _GUARDED_FILE.search(line) and _writes_file(line):
+        if _GUARDED_FILE_DELETED.search(line) or (_GUARDED_FILE.search(line) and _writes_file(line)):
             found.append("settings, keys or schedules written")
     edits_worktree_source = bool(_WORKTREE_CD.search(command) and _SOURCE_PATH_WRITTEN.search(command))
     # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
