@@ -126,7 +126,7 @@ _GDOCS_TEXT_CALL = re.compile(
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
-_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
+_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|denied by a built-in Claude Code safety check")
 # The user rejected the call in the prompt: a choice, not a permission rule.
 _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.

@@ -270,20 +270,25 @@ class Repeat:
     new: bool = True
 
 
-def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
-    """Repeats from the model's answer, recounted by code; and warnings for parts of the answer that were dropped."""
+def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
+    """Repeats from the model's answer, recounted by code, then those it left out; and warnings for parts of the answer that were dropped."""
     warnings: list[str] = []
-    raw = answer.get("repeats")
+    raw = answer.get("repeats") if isinstance(answer, dict) else None
     if not isinstance(raw, list):
-        return [], ["the mini-agent's answer has no repeats list; no repeats were named this run"]
+        warnings.append("the mini-agent's answer has no repeats list; repeats are listed by signature only")
+        raw = []
     repeats: list[Repeat] = []
     claimed: set[str] = set()
     for item in raw:
         if not isinstance(item, dict):
             warnings.append(f"dropped a repeat that is not an object: {str(item)[:80]}")
             continue
-        signatures = [s for s in item.get("signatures") or [] if isinstance(s, str) and s in groups and s not in claimed]
-        unknown = [s for s in item.get("signatures") or [] if s not in groups]
+        named = item.get("signatures")
+        if not isinstance(named, list) or not all(isinstance(s, str) for s in named):
+            warnings.append(f"dropped a repeat whose signatures aren't a list of strings: {str(item)[:80]}")
+            continue
+        signatures = [s for s in dict.fromkeys(named) if s in groups and s not in claimed]
+        unknown = [s for s in named if s not in groups]
         if unknown:
             warnings.append(f"dropped signatures the mini-agent invented or misspelled: {unknown[:3]}")
         failures = [f for s in signatures for f in groups[s].failures]
@@ -302,7 +307,7 @@ def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> t
                 cause=str(item.get("cause") or "")[:300],
                 fix_kind=fix_kind,
                 fix=str(item.get("fix") or "")[:400],
-                owner=str(item.get("owner") or "unsure")[:60],
+                owner=str(item.get("owner") or "unsure"),
                 first_seen=times[0],
                 last_seen=times[-1],
             )
@@ -399,9 +404,13 @@ def read_known(path: Path, now: datetime) -> dict[str, str]:
     """Known keys of the repeats already posted, and when, without those older than KNOWN_KEEP."""
     if not path.exists():
         return {}
-    known = json.loads(path.read_text(encoding="utf-8"))
+    start_fresh = f"delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
     if not isinstance(known, dict):
-        raise TypeError(f"{path} is not a JSON object; delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)")
+        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
     return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
 
 
@@ -439,7 +448,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             job = job_runner(setup, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
         result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
         if job.get("output_state") == "answered":
-            repeats, warnings = check_answer(job["answer"], groups)
+            repeats, warnings = check_answer(job.get("answer"), groups)
             result["warnings"] += warnings
         else:
             repeats, _ = check_answer({"repeats": []}, groups)
