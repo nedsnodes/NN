@@ -161,6 +161,15 @@ def test_everything_around_a_citation_stays_exactly_the_same() -> None:
     assert rewrite(f"{before}PR 12{after}").text == f"{before}{PR}{after}"
 
 
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_a_citation_after_a_code_block_is_rewritten_and_one_inside_is_not(fence: str, line_end: str) -> None:
+    lines = ["PR 12", "", f"{fence}python", "PR 12", fence, "PR 12", "", fence, "PR 12", fence, "", "GHI 7", ""]
+    result = rewrite(line_end.join(lines))
+    expected = [PR, "", f"{fence}python", "PR 12", fence, PR, "", fence, "PR 12", fence, "", GHI, ""]
+    assert (result.output_state, result.text) == ("fixed", line_end.join(expected))
+
+
 @pytest.mark.parametrize("end", [".", ",", ";", ":", "!", "?", ")", "**", "\n"])
 @pytest.mark.parametrize("bare, citation", [("PR 12", PR), (f"{SITE}/pull/12", PR), ("o/r#7", GHI), ("commit 1a2b3c4", COMMIT)])
 def test_what_follows_a_citation_is_not_taken_into_it(bare: str, citation: str, end: str) -> None:
@@ -179,6 +188,10 @@ def test_what_follows_a_citation_is_not_taken_into_it(bare: str, citation: str, 
         "Fixes o/r#7",
         f"Copy {DOC} and {SITE}/pull/12",
         "Stars *a* _b_ <c> (d",
+        "12",
+        "#12",
+        "B2B",
+        "abc1234",
     ],
 )
 @pytest.mark.parametrize("bare", ["PR 12", "GHI 7", "commit 1a2b3c4", "Fixes #7", f"[#12]({SITE}/pull/12)"])
@@ -187,7 +200,7 @@ def test_a_second_run_changes_nothing_whatever_the_title(title: str, bare: str) 
     first = rewrite(f"First {bare}, then `PR 12` and more.", github=github)
     assert first.output_state == "fixed"
     second = rewrite(first.text, github=github)
-    assert (second.output_state, second.text) == ("pass", first.text)
+    assert (second.output_state, second.text, second.rewrites) == ("pass", first.text, [])
 
 
 def test_each_item_is_looked_up_once_even_when_it_is_not_found() -> None:
