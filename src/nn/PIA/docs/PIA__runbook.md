@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-25T00:13Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-25T06:03Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
 
 `PIA` runbook: what a system's page contains, how to find something, and where to put it
 
@@ -29,7 +29,7 @@ The first line of every doc links to its parent, the doc above it. Only the home
 
 ## Find Something
 
-Agents ask documentation\_expert first, because it answers questions from all the docs. If it can't answer, its manager messages you the answer. [AGENTS](../../../../AGENTS.md) has the command. To look for yourself:
+Agents ask documentation\_expert first, because it answers questions from all the docs. If the docs don't settle your question, its manager messages you the answer. If the command itself fails, look for yourself. [AGENTS](../../../../AGENTS.md) has the command. How to look for yourself:
 
 1. Start at [NN\_\_AA](../../../../NN__AA.md), the home page. It lists the systems and the agent that manages each.
 2. Open the page of the system your question is about, and go to the section that would hold the answer.
@@ -52,7 +52,7 @@ If something isn't where you expected it, tell the manager of the system where y
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
 | A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now and why |
-| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. user\_tasks\_\_list (Drive only) also needs an item from you: a few words on what it is, with a link to the comment, placed by importance. If no doc fits, put the question or job itself in the list |
+| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. user\_tasks\_\_list (Drive only) also needs an item: a few words on what it is, with a link to the comment. Send the item to nn-leader, who alone edits the list ([user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md)). If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
 | What a named agent must remember between sessions | Its handoff doc, named NN AGENT\_\_handoff |
 | A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |

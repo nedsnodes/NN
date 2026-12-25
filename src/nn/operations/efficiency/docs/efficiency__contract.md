@@ -1,4 +1,4 @@
-Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:49Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
+Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:12Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
 
 Covers: src/nn/operations/efficiency/ and its daily\_spend\_cap/
 
@@ -164,7 +164,7 @@ It really runs `claude`, `codex` or `agy`, found on PATH, and spends money. It d
 - `tokens`, `context`, `turns` (the reading's `calls`), `model` and `started_at` come from the reading of the harness's log, never from what the agent says. If the log has no model or start time, the plan's model and the outcome's start time are used.
 - An `ok` run whose log is missing or unreadable becomes an `error`, except that a claude-code run of one turn with no log file uses the usage claude itself printed, if that is valid; a `timed_out` run stays `timed_out`. Without a reading, tokens, context and `turns` are 0, except `context.window`.
 - context.window comes from resolve\_context\_window, below, given the record's model: the log's, or the plan's if the log names none. If it can't tell, `ABPlanError` stops the benchmark, and that run isn't recorded.
-- A program or `cwd` that is missing makes that run an `error`, and so does a program that fails, claude reporting an error, or agy giving no answer because an action was denied. The remaining runs still go ahead. A failed claude-code run keeps the cost claude reported, and its tokens if its log can be read; if making its base session failed, it keeps only the cost. †
+- A program or `cwd` that is missing makes that run an `error`, and so does a program that fails, claude reporting an error, or agy giving no answer because an action was denied. The remaining runs still go ahead. A failed claude-code run keeps the cost claude reported (unless it is a fork that printed its base's ID), and its tokens if its log can be read; if making its base session failed, it keeps only the cost. †
 - `prereq_sha256` is null without `prereq_files`. Otherwise it is the same for the same files in the same order, and changes when their content does.
 - `inter_call_elapsed_s` is the seconds from the end of the same variant's previous run to the start of this one, and null for its first.
 
@@ -177,11 +177,11 @@ Functions, in `nn.operations.efficiency.ab_benchmark_run`:
   - `scorer(task, response_text) -> RunQuality` replaces the quality rule. It is called only for `ok` runs.
   - `window_overrides` maps a model to its context window.
   - `clock() -> float` gives the seconds used for `inter_call_elapsed_s`.
-- `ExecutionOutcome(status, started_at, wall_s, log_path=None, response_text="", error=None, cost_usd=None, session_id=None, parent_session_id=None, fallback_reading=None)`: `wall_s` and `cost_usd` go into the record. The reading comes from `log_path`, or from `fallback_reading` (a `HarnessLogReading`) when `log_path` is `None`. An `ok` outcome with neither becomes an `error`. If the status isn't ok and error is empty, the record's error says that no reason was given. `session_id` is not used.
+- `ExecutionOutcome(status, started_at, wall_s, log_path=None, response_text="", error=None, cost_usd=None, session_id=None, parent_session_id=None, fallback_reading=None)`: `wall_s` and `cost_usd` go into the record. The reading comes from `log_path`, or from `fallback_reading` (a `HarnessLogReading`) when `log_path` is `None`. An `ok` outcome with neither becomes an `error`. If the status isn't ok and error is empty, the record's error says that no reason was given. session\_id is not used in the record.
 - `resolve_context_window(model, log_window, overrides=None) -> int` returns `log_window` if it is above 0, else the model's override, else the built-in window for the model. With none of these, or if it reaches an override of 0 or less, it raises `ABPlanError`. A built-in window also covers names that start with its model's name (`gemini-4-neon-high`). There are built-in windows for `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `opus`, `sonnet`, `haiku`, `fable`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gpt-6.2-sol` and `gpt-6.2-astra`. The command has no way to add one.
 - `run_ab_benchmark_cli(argv=None) -> int` is the command.
 
-What it reads from each program. Each program gets its prompt on stdin and is run once per run, plus once to make each fork base session. Other output fields are ignored. ID stands for the session's ID. A run that prints no ID has no log.
+What it reads from each program. Each program gets its prompt on stdin and is run once per run, plus once to make each fork base session. Other output fields are ignored. ID stands for the session's ID. A run that prints no ID has no log, and a fork base session that prints none fails.
 
 - claude, run with -p --output-format json. Stdout is one JSON object: session\_id, result (the answer), num\_turns, total\_cost\_usd, usage (the fields of a claude log's usage), is\_error, and errors (list of strings).
 - claude's log is any \~/.claude/projects/\*\*/ID.jsonl. With no such file, a run that prints a num\_turns of 1 uses usage instead (a missing or null num\_turns doesn't count as 1), and its source\_log is claude-cli-json.
@@ -197,7 +197,7 @@ What it reads from each program. Each program gets its prompt on stdin and is ru
 
 `efficiency_report RUNS.jsonl [--later-calls N] [--json]`
 
-N is how many later model calls are expected to re-read the context a run leaves behind: an integer, 0 or more, default 10.
+N is how many later model calls are expected to re-read the context a run leaves behind: an integer, 0 or more, default 10. N and the file's counts must fit in a float.
 
 | **Case** | **Exit** | **Stdout** |
 | --- | --- | --- |
