@@ -3,7 +3,7 @@
 Usage, from the root of an NN worktree:
     uv run python -m nn.test_systems.agent_eval_run CASES_FILE [--case NAME]... [--runs N] [--max_usd USD] [--rule_out] [--dry-run]
 
-It covers prompts that run as one mini-agent job (mini_agent_start). CASES_FILE is NAME__agent_eval.json, beside the prompt:
+It covers prompts that run as one mini-agent job without tools (mini_agent_start). CASES_FILE is NAME__agent_eval.json, beside the prompt:
     {"setup": "PATH__mini_agent_setup.json", "brief_files": ["PROMPT.md"],
      "cases": [{"name": "...", "brief": "..." or "brief_file": "PATH", "right_if": "a rule" or {"FIELD": VALUE},
                 "file_edits": [{"file": "PATH", "text": "...", "replace_with": "..."}], "rule_out": {"file": "PATH", "text": "..."}}]}
@@ -162,6 +162,8 @@ def read_agent_eval(cases_file: Path, root: Path) -> AgentEval:
         setup = read_mini_agent_setup(root / _check_path(data["setup"], "setup"))
     except MiniAgentStartError as error:
         raise AgentEvalError(str(error)) from error
+    if setup.tools:
+        raise AgentEvalError(f"{data['setup']} gives the model tools {list(setup.tools)}, with which it could read the right answers in the cases file")
     brief_files = data.get("brief_files", [])
     if not isinstance(brief_files, list):
         raise AgentEvalError("brief_files must be a list")
@@ -177,8 +179,6 @@ def read_agent_eval(cases_file: Path, root: Path) -> AgentEval:
 def make_ready_case(evaluation: AgentEval, case: AgentEvalCase, root: Path, *, rule_out: bool) -> ReadyCase:
     """Make the case's edits on copies of the prompt's files, and build the pack and the brief from the copies. A rule_out is checked in every run."""
     edits = [*case.file_edits, *([case.rule_out] if case.rule_out else [])]
-    if edits and evaluation.setup.tools:
-        raise AgentEvalError(f"case {case.name!r} edits files, but its setup gives the model tools that could read the unedited ones in the repo")
     texts = {name: _read_text(root, name) for name in (*evaluation.setup.files, *evaluation.brief_files)}
     for edit in edits:
         if edit.file not in texts:
@@ -205,20 +205,24 @@ class Spending:
 
     def __init__(self, max_usd: float) -> None:
         self.max_usd, self.spent, self.dearest, self.running = max_usd, 0.0, 0.0, 0
-        self.lock = threading.Lock()
+        self.changed = threading.Condition()
 
     def start(self) -> bool:
-        with self.lock:
-            if self.spent + (self.running + 1) * self.dearest > self.max_usd:
-                return False
+        """Wait while the runs under way may still turn out cheap enough; False if another run doesn't fit."""
+        with self.changed:
+            while self.spent + (self.running + 1) * self.dearest > self.max_usd + 1e-9:  # 1e-9: float rounding
+                if not self.running:
+                    return False
+                self.changed.wait()
             self.running += 1
             return True
 
     def finish(self, cost: float) -> None:
-        with self.lock:
+        with self.changed:
             self.running -= 1
             self.spent += cost
             self.dearest = max(self.dearest, cost)
+            self.changed.notify_all()
 
 
 def _cost(record: dict) -> float:
@@ -248,7 +252,7 @@ def judge_answer(ready: ReadyCase, record: dict, call: Callable[[MiniAgentSetup,
     verdict = judged.get("answer", {}).get("output_state")
     if verdict in ("right", "wrong"):
         return verdict, str(judged["answer"].get("reason", "")), _cost(judged)
-    return "no_verdict", f"the judge gave no verdict: {judged.get('answer') or judged.get('reasons')}", _cost(judged)
+    return "no_verdict", f"the judge gave no verdict: {judged.get('result') or judged.get('reasons')}", _cost(judged)
 
 
 def case_outcome(right: int, wrong: int, runs: int) -> str:
