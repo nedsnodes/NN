@@ -2588,7 +2588,7 @@ def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_co
     res_live = _make_mock_client(append_live_400_handler).append_text("DOC12345678901234567", text="New entry", write_mode="EDIT")
     assert live_gets == 2 and live_posts == 2 and res_live.revision_id == "rev-after-retry"
 
-    # Stamped replace_text surfaces FAILED_PRECONDITION without silently retrying
+    # Stamped replace_text reports the conflict without silently retrying
     replace_posts = 0
 
     def replace_conflict_handler(request: httpx.Request) -> httpx.Response:
@@ -2604,7 +2604,7 @@ def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_co
         raise AssertionError(f"Unexpected {request.method} {request.url}")
 
     client2 = _make_mock_client(replace_conflict_handler)
-    with pytest.raises(RuntimeError, match="FAILED_PRECONDITION"):
+    with pytest.raises(RevisionConflictError, match="nothing was written"):
         client2.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
     assert replace_posts == 1
 

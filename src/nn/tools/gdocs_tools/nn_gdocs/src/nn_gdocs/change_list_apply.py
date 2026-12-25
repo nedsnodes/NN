@@ -26,14 +26,13 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
-
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     ChangeMode,
     TextRange,
+    _all_positions,
     _build_char_index_map_with_links,
     body_end_index,
     body_ends_in_link,
@@ -43,6 +42,7 @@ from nn_gdocs.doc_text_index import (
     paragraph_at,
     resolve_write_mode,
     select_tab,
+    text_snippet,
 )
 from nn_gdocs.google_docs_client import (
     GoogleDocsClient,
@@ -60,10 +60,9 @@ from nn_gdocs.google_docs_client import (
     plan_last_edit_stamp,
     thread_settle_refusals,
 )
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, ApiServerError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
 CHANGE_OPS = ("replace", "insert_after", "append", "comment", "reply", "table_row_insert", "table_cell_set")
-_CONTEXT_CHARS = 60
 _PARAGRAPH_CLIP = 240
 
 
@@ -130,15 +129,31 @@ def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
     return s1 < e2 and s2 < e1
 
 
-def _snippet(text: str, pos: int, length: int) -> str:
-    return text[max(0, pos - _CONTEXT_CHARS) : pos + length + _CONTEXT_CHARS].replace("\n", " ⏎ ")
-
-
 def _paragraph_at(text: str, pos: int) -> str:
     start = text.rfind("\n", 0, pos) + 1
     end = text.find("\n", pos)
     para = text[start : end if end != -1 else len(text)]
     return para if len(para) <= _PARAGRAPH_CLIP else para[:_PARAGRAPH_CLIP] + "…"
+
+
+def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | None:
+    """Return where the edit planned at pos in expected sits in after, or None if after doesn't show it.
+
+    Another writer's edit higher up moves it, so its whole paragraph is looked for. An older copy of the same paragraph
+    elsewhere doesn't count: after must hold as many copies as expected does.
+    """
+    if new_text and after[pos : pos + len(new_text)] == new_text:
+        return pos
+    if not new_text and _paragraph_at(after, pos) == _paragraph_at(expected, pos):
+        return pos
+    start = expected.rfind("\n", 0, pos) + 1
+    end = expected.find("\n", pos + len(new_text))
+    paragraph = expected[start : end if end != -1 else len(expected)]
+    line = f"\n{paragraph}\n"  # whole lines only, so a line that still has words the edit removed doesn't count
+    copies = _all_positions(f"\n{after}\n", line) if paragraph.strip() else []
+    if not copies or len(copies) < len(_all_positions(f"\n{expected}\n", line)):
+        return None
+    return min((copy + pos - start for copy in copies), key=lambda found: abs(found - pos))
 
 
 def _refuse(index: int, op: str, status: str, reason: str, **extra: Any) -> dict[str, Any]:
@@ -233,7 +248,7 @@ def plan_doc_changes(
                     plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} is not in the doc as it reads now"))
                     continue
                 if occurrence is None and len(hits) > 1:
-                    matches = [_snippet(full_text, p, n) for p, n in hits[:3]]
+                    matches = [text_snippet(full_text, p, n) for p, n in hits[:3]]
                     reason = f"find text {find!r} occurs {len(hits)} times; pass occurrence (1-based) or a longer find"
                     plan.results.append(_refuse(i, op, "ambiguous", reason, matches=matches))
                     continue
@@ -503,7 +518,7 @@ def _apply_in_one_mode(
             break
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
         try:
-            write_result = client.batch_update(doc_id, payload, map_revision_conflict=True)
+            write_result = client.batch_update(doc_id, payload)
             break
         except ApiNotFoundError as exc:
             threads = [c.get("comment_id") or c.get("suggestion_id") for c in changes if c.get("op") == "reply"]
@@ -513,11 +528,6 @@ def _apply_in_one_mode(
                 f"Doc {doc_id} was read but Google refused the write as not found, so a reply's thread ID is probably wrong "
                 f"(this batch replies to {', '.join(map(str, threads))}); nothing from this batch was written. Read the doc "
                 "with include_comments to get the right IDs, then send the batch again."
-            ) from exc
-        except (httpx.TransportError, ApiServerError) as exc:
-            raise WriteUnconfirmedError(
-                f"Google gave no clear answer to the write to doc {doc_id} ({type(exc).__name__}: {' '.join(str(exc).split())}), so it may have "
-                "landed; read the doc before sending any of these changes again, or they may be made twice."
             ) from exc
         except RevisionConflictError:
             if attempt == 2:
@@ -562,11 +572,9 @@ def _apply_in_one_mode(
             res["status"] = "unverified"
             continue
         pos = where[local]
-        landed_here = (
-            after_text[pos : pos + len(loc.new_text)] == loc.new_text if loc.new_text else _paragraph_at(after_text, pos) == _paragraph_at(expected, pos)
-        )
-        if whole_doc_matches or landed_here:
-            res["paragraph"] = _paragraph_at(after_text, pos + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
+        found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
+        if found is not None:
+            res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
         else:
             res["status"] = "unverified"
             warnings.append(

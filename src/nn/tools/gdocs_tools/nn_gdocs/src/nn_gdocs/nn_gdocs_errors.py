@@ -15,6 +15,10 @@ class TargetNotFoundError(ValueError):
     """A requested tab, text span, occurrence, or section heading was not found (exit 1)."""
 
 
+class AmbiguousTextError(ValueError):
+    """The text to find occurs more than once and the caller didn't say which one it means (exit 1)."""
+
+
 class ApiNotFoundError(RuntimeError):
     """Google Docs or Drive API returned HTTP 404 for the requested resource (exit 1)."""
 
@@ -24,7 +28,7 @@ class ApiPreconditionError(RuntimeError):
 
 
 class ApiServerError(RuntimeError):
-    """Google answered with HTTP 5xx, so a write may or may not have landed (exit 2)."""
+    """Google answered a read with HTTP 5xx (exit 2)."""
 
 
 class WriteUnconfirmedError(RuntimeError):
@@ -40,7 +44,7 @@ class EntriesArchiveError(RuntimeError):
 
 
 class RevisionConflictError(ValueError):
-    """An expected_revision_id guard failed because the document changed (exit 1)."""
+    """The doc changed after it was read, so a write tied to that read wasn't made (exit 1)."""
 
 
 class SoleEditorRefusedError(PermissionError):

@@ -46,7 +46,7 @@ class _ArchiveClient(Protocol):
 
     def create_doc(self, title: str, *, folder_id_or_url: str | None = None) -> dict[str, Any]: ...
 
-    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult: ...
+    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult: ...
 
 
 @dataclass(frozen=True)
@@ -263,7 +263,6 @@ def archive_entries(
                         "requests": [{"deleteContentRange": {"range": {"startIndex": batch[0].start_index, "endIndex": batch[-1].end_index}}}],
                         "writeControl": {"requiredRevisionId": raw["revisionId"]},
                     },
-                    map_revision_conflict=True,
                 )
             except RevisionConflictError as exc:
                 conflicts += 1

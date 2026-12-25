@@ -53,6 +53,7 @@ from nn_gdocs.human_edits_watch import (
     watch_human_edits,
 )
 from nn_gdocs.nn_gdocs_errors import (
+    AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
@@ -84,6 +85,7 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
     return {"output_state": state, **data}
 
 
+OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
 EDIT_MODE_HELP = (
     "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
     "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; only for a direct edit "
@@ -759,12 +761,12 @@ def build_parser() -> argparse.ArgumentParser:
         rp = sub.add_parser(
             name,
             help=mode_desc,
-            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/text not found, 2 on error.",
+            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
         )
         rp.add_argument("doc", help="Document ID or URL.")
         rp.add_argument("--find", required=True, help="Exact substring to replace.")
         rp.add_argument("--replace", required=True, help="Replacement text.")
-        rp.add_argument("--occurrence", type=int, default=1, help="1-based occurrence (default: 1).")
+        rp.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
         rp.add_argument("--tab", help="Optional tab ID or title.")
         if name == "edit-replace":
             rp.add_argument(
@@ -795,12 +797,12 @@ def build_parser() -> argparse.ArgumentParser:
         ins = sub.add_parser(
             name,
             help=mode_desc,
-            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/anchor not found, 2 on error.",
+            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/anchor not found, the anchor occurs more than once, or the doc changed, 2 on error.",
         )
         ins.add_argument("doc", help="Document ID or URL.")
         ins.add_argument("--after", required=True, help="Exact substring to insert after.")
         ins.add_argument("--text", required=True, help="Text to insert.")
-        ins.add_argument("--occurrence", type=int, default=1, help="1-based occurrence (default: 1).")
+        ins.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
         ins.add_argument("--tab", help="Optional tab ID or title.")
         if name == "edit-insert":
             ins.add_argument(
@@ -917,12 +919,12 @@ def build_parser() -> argparse.ArgumentParser:
     lk = sub.add_parser(
         "edit-link",
         help="Turn an existing text span into a clickable hyperlink.",
-        description="Turn an existing text span into a hyperlink. Exit 0 if linked, 1 if doc/tab/text not found, 2 on error.",
+        description="Turn an existing text span into a hyperlink. Exit 0 if linked, 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
     )
     lk.add_argument("doc", help="Document ID or URL.")
     lk.add_argument("--text", required=True, help="Exact text to hyperlink.")
     lk.add_argument("--url", required=True, help="Target URL.")
-    lk.add_argument("--occurrence", type=int, default=1, help="1-based occurrence (default: 1).")
+    lk.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
     lk.add_argument("--tab", help="Optional tab ID or title.")
     lk.add_argument(
         "--mode",
@@ -984,12 +986,12 @@ def build_parser() -> argparse.ArgumentParser:
     cm = sub.add_parser(
         "comment",
         help="Add a native text-anchored inline comment.",
-        description="Add a native text-anchored inline comment. Exit 0 if added, 1 if doc/tab/quote not found, 2 on error.",
+        description="Add a native text-anchored inline comment. Exit 0 if added, 1 if doc/tab/quote not found, the quote occurs more than once, or the doc changed, 2 on error.",
     )
     cm.add_argument("doc", help="Document ID or URL.")
     cm.add_argument("--quote", required=True, help="Exact text in doc to highlight and anchor to.")
     cm.add_argument("--text", required=True, help="Comment body.")
-    cm.add_argument("--occurrence", type=int, default=1, help="1-based occurrence (default: 1).")
+    cm.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
     cm.add_argument("--assignee", help="Optional email address to assign the comment to.")
     cm.add_argument("--tab", help="Optional tab ID or title.")
 
@@ -1338,6 +1340,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         _print_json({"output_state": "conflict", "reasons": [msg]}, compact=compact)
         return 1
     except (
+        AmbiguousTextError,
         SoleEditorRefusedError,
         RenameRefusedError,
         SuggestionAcceptRefusedError,
