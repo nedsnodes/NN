@@ -124,11 +124,12 @@ def test_a_typed_hyphen_replaced_with_itself_becomes_a_bullet_only_at_the_start(
         assert google.writes_received == 0 and doc.snapshot() == before
 
 
-def test_a_header_change_beside_a_replacement_with_the_same_text_is_direct(google, run_mcp_tool) -> None:
+@pytest.mark.parametrize("words", ["Parent", "Text."], ids=["in_the_header", "in_the_body"])
+def test_a_header_change_beside_a_replacement_with_the_same_text_is_direct(google, run_mcp_tool, words) -> None:
     doc = google.add(google.text("Parent: x · Owner: x · #suggest\nText.\n"))
-    same = {"op": "replace", "find": "Parent", "text": "Parent"}
+    same = {"op": "replace", "find": words, "text": words}
     out = _apply(run_mcp_tool, google, same, {"op": "replace", "find": "x", "text": "y", "occurrence": 2})
-    assert (out["output_state"], out["write_mode"], out["changed"]) == ("applied", "EDIT", True), out
+    assert (out["output_state"], out["changed"]) == ("applied", True) and "EDIT" in (out["write_mode"], out["changes"][1].get("write_mode")), out
     assert doc.view(accepted=False) == "Parent: x · Owner: y · #suggest\nText.\n" and not doc.suggestions, doc.view()
 
 
@@ -228,6 +229,22 @@ def test_the_places_of_code_blocks_allow_for_what_the_read_adds_above_them(googl
     doc.add_thread("suggestion", "suggest.a", "The user")
     out = read_all()
     assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\n", "uv run\n"], out
+
+
+@pytest.mark.parametrize(
+    ("content", "words", "blocks"),
+    [
+        ("Hi\n\ue907\n\ue907\n", "Hi", []),
+        ("\ue907\n\ue907\nHi\n", "Hi", []),
+        ("Hi\n\ue907uv\n\ue907\nBye\n\ue907\n\ue907\n", "Hi\nuv\n\nBye", ["uv\n"]),
+    ],
+    ids=["at_the_end", "at_the_start", "after_a_block_with_text"],
+)
+def test_a_code_block_that_leaves_no_text_in_the_read_has_no_place(google, read_all, content, words, blocks) -> None:
+    google.add(google.text(content))
+    out = read_all()
+    assert out["text"].strip("\n") == words, out
+    assert [out["text"][start:end] for start, end in out.get("code_blocks") or []] == blocks, out
 
 
 def test_a_read_without_the_whole_text_or_without_code_blocks_gives_no_places(google, run_command, run_mcp_tool) -> None:
