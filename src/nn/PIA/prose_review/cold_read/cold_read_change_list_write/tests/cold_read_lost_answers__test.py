@@ -153,7 +153,7 @@ def test_a_google_doc_with_no_words_is_an_error_before_any_reader_runs(tool, tex
     assert set(result) == {"output_state", "reasons"}
     reasons = " ".join(result["reasons"])
     assert "DOC9" in reasons or "a__HLD" in reasons
-    assert "no words" in reasons and "tab" in reasons and "right doc" in reasons and "write" in reasons
+    assert all(fact in reasons for fact in ("no words", "tab", "check", "write"))
     assert (tool.out.read_text(encoding="utf-8") if tool.out.exists() else None) == earlier
     assert not has_snapshots or list(tool.snapshots.iterdir()) == []
 
