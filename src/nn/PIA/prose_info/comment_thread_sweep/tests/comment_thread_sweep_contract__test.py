@@ -280,10 +280,12 @@ def test_threads_over_the_limit_say_how_they_qualified_too(drive: Drive) -> None
 
 def older(comment: dict[str, Any], hours: float) -> dict[str, Any]:
     """The same thread with every time in it moved back, and with its text still in the doc."""
+
+    def move_back(time: re.Match[str]) -> str:
+        return (datetime.fromisoformat(time[0]) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+
     text = json.dumps({**comment, "text_gone": False})
-    for time in set(re.findall(r"2026-12-\d\dT[\d:.]+Z", text)):
-        text = text.replace(time, "@" + (datetime.fromisoformat(time) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z"))
-    return json.loads(text.replace("@", ""))
+    return json.loads(re.sub(r"2026-12-\d\dT[\d:.]+Z", move_back, text))
 
 
 @pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
@@ -322,9 +324,9 @@ def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tupl
     assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
 
 
-@pytest.mark.parametrize("hours, qualifies", [(47.9, False), (48, True)])
-def test_the_wait_starts_again_when_the_last_suggestion_is_accepted(drive: Drive, hours: float, qualifies: bool) -> None:
-    suggestions = (suggestion("suggest.one", 80), suggestion("suggest.two", hours))
+@pytest.mark.parametrize("first, second, qualifies", [(80, 47.9, False), (47.9, 80, False), (80, 48, True), (48, 80, True)])
+def test_the_wait_starts_again_when_the_last_suggestion_is_accepted(drive: Drive, first: float, second: float, qualifies: bool) -> None:
+    suggestions = (suggestion("suggest.one", first), suggestion("suggest.two", second))
     drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=90, text_gone=False), suggestion_threads=suggestions)
     assert (how_it_qualified(drive.sweep()) == "age") is qualifies
 
@@ -353,7 +355,7 @@ def test_docs_it_never_touches_and_docs_it_does(drive: Drive, tmp_path: Path) ->
     (tmp_path / "skips.json").write_text(json.dumps(config))
     drive.config = load_sweep_config(tmp_path / "skips.json")
     for doc_id, title in [("SKIPPED", "x"), ("DOC_1", "Private page"), ("SHEET", "A sheet"), ("OLD", "An old page"), ("DEEP", "A deep page")]:
-        drive.add(thread(doc_id), doc_id=doc_id, title=title)
+        drive.add(thread(doc_id, hours=60), doc_id=doc_id, title=title)
     drive.docs["SHEET"]["mimeType"] = "application/vnd.google-apps.spreadsheet"
     drive.docs["OLD"]["folder"], drive.docs["DEEP"]["folder"] = "archived/x", "a/b/c"
     output = drive.sweep(dry_run=False)
@@ -363,7 +365,7 @@ def test_docs_it_never_touches_and_docs_it_does(drive: Drive, tmp_path: Path) ->
 
 def test_one_failure_does_not_stop_the_others(drive: Drive) -> None:
     for number in range(4):
-        drive.add(thread(f"THREAD_{number}"), doc_id=f"DOC_{number}", title=f"Page {number}")
+        drive.add(thread(f"THREAD_{number}", hours=60), doc_id=f"DOC_{number}", title=f"Page {number}")
     drive.fails = {"THREAD_1", "DOC_2"}
     closed_out: list[dict[str, Any]] = []
     output = drive.sweep(dry_run=False, closed_out=closed_out)
@@ -380,7 +382,7 @@ def test_one_failure_does_not_stop_the_others(drive: Drive) -> None:
 
 
 def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
-    drive.add(thread("ONE"), thread("TWO"), thread("THREE", last="Later."))
+    drive.add(thread("ONE", hours=60), thread("TWO", hours=60), thread("THREE", last="Later."))
     drive.add(thread(), doc_id="MANIFESTO", title="M")
     output = drive.sweep(dry_run=False, max_close=1, min_age_hours=50)
     assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
@@ -392,13 +394,15 @@ def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
     assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
 
 
-def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive) -> None:
-    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=72), suggestion_threads=ACCEPTED)
+@pytest.mark.parametrize("hours, replied, elapsed", [(72, "2026-12-17", "50.0"), (49, "2026-12-18", "49.0")])
+def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive, hours: float, replied: str, elapsed: str) -> None:
+    """The suggestions were accepted 60 and 50 hours ago. The hours count from the last reply or the last acceptance, whichever is later."""
+    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=hours), suggestion_threads=ACCEPTED)
     drive.sweep(dry_run=False)
     (call,) = drive.resolved
     reply = option(call, "--text")
-    assert all(part in reply for part in ("12:00", "2026-12-20", "2026-12-17", "claude", "suggest.one", "suggest.two", "UTC"))
-    assert re.search(r"\b(72|50)(\.0)?\b", reply)
+    assert all(part in reply for part in ("12:00", "2026-12-20", replied, "claude", "suggest.one", "suggest.two", "UTC", elapsed))
+    assert not any(other in reply for other in {"72.0", "60.0", "50.0", "49.0"} - {elapsed})
 
 
 # The command
