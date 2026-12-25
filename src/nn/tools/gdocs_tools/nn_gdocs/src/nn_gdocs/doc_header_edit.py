@@ -47,8 +47,8 @@ def header_lines(body: list[dict[str, Any]]) -> list[dict[str, Any]]:
     lines: list[dict[str, Any]] = []
     for text, elements in find_header_lines(body):
         tagged = tagged or bool(_HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text))
-        if tagged and len(elements) > 1:
-            break  # a pending suggestion splits this line, so its place in the doc isn't certain
+        if tagged and (len(elements) > 1 or not _is_plain_paragraph(elements[0])):
+            break  # a pending suggestion splits this line, or it shares its paragraph with a rule, so its place isn't certain
         if tagged:
             lines += elements
     if not lines:
