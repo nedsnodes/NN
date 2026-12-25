@@ -784,9 +784,11 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
         return "EDIT", "mode=edit was passed"
     if mode == "suggest":
         return "SUGGEST", "mode=suggest was passed"
-    text = _tab_header_text(select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0])
-    if tab_id is not None and not _EDIT_TAG_RE.search(text) and not _SUGGEST_TAG_RE.search(text):
-        text = _tab_header_text(select_tab(raw)[0])  # a tab without a tag of its own follows the doc's, in the first tab
+    doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
+    text = _tab_header_text(doc_tab)
+    # A tab follows the first tab's tag unless its own metadata line says #edit; prose that mentions #edit doesn't count.
+    if tab_id is not None and not (_SUGGEST_TAG_RE.search(text) or _EDIT_TAG_RE.search(_header_line_text(doc_tab.get("body", {}).get("content", [])))):
+        text = _tab_header_text(select_tab(raw)[0])
     if _SUGGEST_TAG_RE.search(text):
         return "SUGGEST", "the doc's header carries #suggest"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
@@ -803,14 +805,25 @@ def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     if header_block:
         text, *_ = _build_char_index_map_with_links(header_block, skip_suggested_deletions=False, skip_suggested_insertions=True)
         return text
-    return _header_line_text([el for el in body if "paragraph" in el][:_MAX_HEADER_PARAGRAPHS])
+    return _header_line_text(body)
 
 
-def _header_line_text(paragraphs: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag, or "" when there is none."""
-    for el in paragraphs:
+def _header_line_text(body: list[dict[str, Any]]) -> str:
+    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag, or "" when there is none.
+
+    Only the first few paragraphs with accepted text are searched, so pending insertions above the line can't hide it.
+    """
+    non_empty = 0
+    for el in body:
+        if "paragraph" not in el:
+            continue
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()
+        if not text:
+            continue
+        non_empty += 1
+        if non_empty > _MAX_HEADER_PARAGRAPHS:
+            break
         if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
             return text
     return ""

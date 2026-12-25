@@ -3775,3 +3775,44 @@ def test_a_header_edit_in_an_untagged_tab_of_a_suggest_doc_is_direct() -> None:
     client = _tag_client({**first, "tabs": tabs}, sent)
     assert client.replace_text("DOC12345678901234567", find="bob", replace="carol", write_mode="AUTO", tab_id="t.2").write_mode == "EDIT"
     assert client.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="AUTO", tab_id="t.2").write_mode == "SUGGEST"
+
+
+def _tag_body(*paragraphs: tuple[str, bool]) -> dict[str, Any]:
+    """Build a tab body of (text, is a pending insertion) paragraphs; "<hr>" is a horizontal rule."""
+    content, idx = [], 1
+    for text, pending in paragraphs:
+        run: dict[str, Any] = {"horizontalRule": {}} if text == "<hr>" else {"textRun": {"content": text}}
+        if pending:
+            run["textRun"]["suggestedInsertionIds"] = ["suggest.new"]
+        end = idx + (1 if text == "<hr>" else len(text))
+        content.append({"startIndex": idx, "endIndex": end, "paragraph": {"elements": [{"startIndex": idx, "endIndex": end, **run}]}})
+        idx = end
+    return {"body": {"content": content}}
+
+
+def test_prose_that_mentions_edit_does_not_override_the_first_tabs_suggest_tag() -> None:
+    from nn_gdocs.doc_text_index import resolve_write_mode
+
+    def mode(*second: tuple[str, bool]) -> str:
+        bodies = {"t.1": _tag_body(("Owner: x · #suggest\n", False)), "t.2": _tag_body(*second)}
+        raw = {"tabs": [{"tabProperties": {"tabId": tid, "title": tid}, "documentTab": body} for tid, body in bodies.items()]}
+        return resolve_write_mode(raw, "auto", "t.2", True)[0]
+
+    assert mode(("Do not use #edit here.\n", False), ("<hr>", False), ("Body.\n", False)) == "SUGGEST"
+    assert mode(("Owner: x · #edit\n", False), ("<hr>", False), ("Body.\n", False)) == "EDIT"
+
+
+def test_pending_insertions_above_the_header_line_do_not_hide_its_tag() -> None:
+    from nn_gdocs.doc_text_index import resolve_write_mode
+
+    raw = _tag_body(*[("New line.\n", True)] * 12, ("Owner: x · #suggest\n", False), ("Body.\n", False))
+    assert resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST"
+
+
+def test_link_text_on_a_suggest_doc_skips_a_pending_copy_of_its_target() -> None:
+    sent: list[dict[str, Any]] = []
+    raw = {**_tag_body(("Owner: x · #suggest\n", False), ("Title\n", True), ("Title\n", False)), "documentId": "D", "revisionId": "rev-1"}
+    _tag_client(raw, sent).link_text("DOC12345678901234567", text="Title", url="https://example.com/")
+    accepted = raw["body"]["content"][2]
+    assert sent[0]["requests"][0]["updateTextStyle"]["range"]["startIndex"] == accepted["startIndex"]
+    assert sent[0]["writeControl"]["writeMode"] == "SUGGEST"

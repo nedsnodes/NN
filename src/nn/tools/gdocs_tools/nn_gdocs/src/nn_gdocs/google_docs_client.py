@@ -2928,16 +2928,11 @@ class GoogleDocsClient:
             occurrence=occurrence,
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
-            skip_suggested_insertions=(write_mode == "EDIT"),
+            skip_suggested_insertions=True,  # never link text that is still only suggested
         )
         main_range = (target.start_index, target.end_index)
         body = _tab_body(raw, effective_tab, tab_id_only)
-        if (
-            requested == "AUTO"
-            and write_mode == "SUGGEST"
-            and _same_in_accepted_text(raw, text, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
-            and may_edit_header_directly(body, [(*main_range, text)])
-        ):
+        if requested == "AUTO" and write_mode == "SUGGEST" and may_edit_header_directly(body, [(*main_range, text)]):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         payload = build_link_requests(target, url, write_mode=write_mode, required_revision_id=raw.get("revisionId"))
         stamp_info: LastEditStamp | None = None
