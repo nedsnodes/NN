@@ -316,11 +316,12 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     gate_files = tuple(
         sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
     )
-    return pr, find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+    # The second reading: GitHub may have found a conflict in the meantime.
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
-    """Every check run on the head commit; GitHub gives 30 per page."""
+    """The latest run of every check on the head commit; GitHub gives 30 per page."""
     checks: list[dict] = []
     page = 1
     while True:
