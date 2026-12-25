@@ -82,11 +82,12 @@ def find_open_tmux_session(run: Runner) -> str | None:
 
 def count_starts_within_hour(answers: Path, now: datetime) -> int:
     try:
-        lines = answers.read_text(encoding="utf-8", errors="replace").splitlines()
-    except FileNotFoundError:
-        return 0
+        answers.parent.mkdir(parents=True, exist_ok=True)
+        with answers.open("a+", encoding="utf-8", errors="replace") as file:  # a try that couldn't be noted wouldn't count
+            file.seek(0)
+            lines = file.read().splitlines()
     except OSError as error:
-        raise CannotTell(f"{answers}, which limits how often {AGENT} starts, can't be read ({type(error).__name__})") from None
+        raise CannotTell(f"{answers}, which limits how often {AGENT} starts, can't be read and written ({type(error).__name__})") from None
     starts = 0
     for line in lines:
         try:
@@ -141,6 +142,15 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
     return {**answer, "reasons": [reason]}
 
 
+def add_answer(answers: Path, line: str) -> None:
+    answers.parent.mkdir(parents=True, exist_ok=True)
+    with answers.open("a+b") as file:
+        size = file.seek(0, 2)
+        file.seek(max(size - 1, 0))
+        cut_off = file.read() not in (b"", b"\n")  # a write that a full disk or a power loss stopped
+        file.write((b"\n" if cut_off else b"") + line.encode() + b"\n")
+
+
 def run_nn_leader_open_job(
     *,
     home: Path | None = None,
@@ -160,9 +170,11 @@ def run_nn_leader_open_job(
         answer = {"output_state": "not_opened", "bridge_session_id": "", "reasons": [reason], "start_tried": False}
     line = json.dumps({**answer, "time": now().isoformat(timespec="microseconds")})
     print(line)
-    (home / ANSWERS).parent.mkdir(parents=True, exist_ok=True)
-    with (home / ANSWERS).open("a", encoding="utf-8") as answers:
-        answers.write(line + "\n")
+    try:
+        add_answer(home / ANSWERS, line)
+    except OSError as error:
+        print(f"nn_leader_open_job: the answer couldn't be added to {home / ANSWERS} ({type(error).__name__})", file=sys.stderr)
+        return 2
     return exit_code
 
 

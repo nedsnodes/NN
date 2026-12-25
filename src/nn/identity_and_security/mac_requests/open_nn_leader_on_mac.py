@@ -24,6 +24,8 @@ from nn.identity_and_security.mac_requests.mac_agent_wake import send_checked_re
 
 PROGRAM = "open_nn_leader_on_mac"
 TIMEOUT_SECONDS = 138.0  # longer than the forced command waits for the Mac's job
+# send_checked_request's own reasons speak of a wake, and may say to tell nn-leader.
+FAILURE_ADVICE = "Nothing retries this: run open_nn_leader_on_mac again later. If it fails the same way, tell the user, because nn-leader may be closed."
 _EXIT_BY_STATE = {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}
 
 
@@ -53,9 +55,6 @@ def open_nn_leader(dry_run: bool = False) -> dict[str, object]:
         if not bridge and not reasons:
             reasons = ["nn-leader is open on the Mac, but the Mac named no Remote Control session for it"]
         sent.update(output_state=state, bridge_session_id=bridge, reasons=reasons)
-    else:  # the shared reasons above speak of a wake, and may say to tell nn-leader
-        advice = "Nothing retries this: run open_nn_leader_on_mac again later. If it fails the same way, tell the user, because nn-leader may be closed."
-        sent["reasons"] = [*sent["reasons"], advice]
     return sent
 
 
@@ -74,6 +73,8 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         result = {"output_state": "error", "bridge_session_id": "", "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     exit_code = _EXIT_BY_STATE[str(result["output_state"])]
     if exit_code:
+        if not dry_run:
+            result["reasons"] = [*result["reasons"], FAILURE_ADVICE]
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
     print(json.dumps(result), file=out)
     return exit_code
