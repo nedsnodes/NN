@@ -344,6 +344,8 @@ def test_an_edited_case_needs_a_setup_without_tools(folder, start, change) -> No
     folder.setup(tools=["Read"])
     folder.cases(_case(**change))
     _assert_error_without_a_call(folder, start)
+    if "rule_out" in change:
+        _assert_error_without_a_call(folder, start, "--rule-out")
 
 
 @pytest.mark.parametrize(
@@ -357,6 +359,15 @@ def test_options_that_name_no_usable_case_are_an_error(folder, start, options) -
 def test_rule_out_with_a_case_that_has_none_is_an_error_though_another_has_one(folder, start) -> None:
     folder.cases(_case(), _case("b", rule_out=_rule_out()))
     _assert_error_without_a_call(folder, start, "--rule-out", "--case", "a")
+
+
+@pytest.mark.parametrize(
+    "change", [{"brief": ""}, {"file_edits": [_edit(text="absent")]}, {"rule_out": _rule_out(text="absent")}], ids=["brief", "file_edits", "rule_out"]
+)
+def test_a_wrong_case_that_case_leaves_out_is_still_an_error(folder, start, change) -> None:
+    folder.cases(_case("a", rule_out=_rule_out()), _case("b", **change))
+    _assert_error_without_a_call(folder, start, "--case", "a")
+    _assert_error_without_a_call(folder, start, "--case", "a", "--rule-out")
 
 
 def test_case_picks_the_cases_that_run(folder, start) -> None:
