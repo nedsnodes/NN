@@ -592,7 +592,7 @@ def test_missing_inputs_are_refused(paths, capsys, missing) -> None:
     if missing == "instructions":
         (paths.instructions_folder / f"{NAME}__instructions.md").unlink()
     elif missing == "worktree":
-        shutil.rmtree((paths.worktrees_folder / NAME))
+        shutil.rmtree(paths.worktrees_folder / NAME)
     else:
         (paths.checkout.parent / "test.json").unlink()
     out = _input_error(paths, capsys)
