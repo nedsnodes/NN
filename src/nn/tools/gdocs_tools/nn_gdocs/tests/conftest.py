@@ -84,10 +84,6 @@ def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
     return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
 
 
-def picture(object_id: str = "kix.picture") -> list[Token]:
-    return [{"kind": "picture", "object_id": object_id}]
-
-
 def chip(kind: str, words: str) -> list[Token]:
     """A smart chip: a person, a link to a file (richLink) or a date (dateElement), which shows ``words``."""
     properties = {
@@ -136,7 +132,7 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table"):
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "chip", "table"):
             read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
             element, position = read(position)
             elements.append(element)
@@ -152,10 +148,6 @@ class FakeTab:
                 last_format = None
             elif token["kind"] == "chip":
                 elements.append({"startIndex": position, "endIndex": position + 1} | copy.deepcopy(token["element"]))
-                last_format = None
-            elif token["kind"] == "picture":
-                place = {"startIndex": position, "endIndex": position + 1}
-                elements.append(place | {"inlineObjectElement": {"inlineObjectId": token["object_id"], "textStyle": {}}})
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])
@@ -352,7 +344,7 @@ class FakeDoc:
             index = len(tab.tokens) - 1
         else:
             tab, index = self._tab(arguments["location"]), arguments["location"]["index"]
-        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "picture", "chip"):
+        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "chip"):
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
@@ -365,7 +357,7 @@ class FakeDoc:
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         kinds = [t["kind"] for t in tab.tokens[start:end]]
-        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "picture", "chip", "table")
+        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "chip", "table")
         if end == len(tab.tokens) or not whole_tables:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
@@ -508,8 +500,6 @@ class FakeDoc:
             level = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}]}}
             body = {"body": {"content": tab.content()}, "documentStyle": copy.deepcopy(tab.document_style), "lists": {"kix.list": level}}
             body |= tab.segments_as_json()
-            pictures = [t["object_id"] for t in tab.tokens if t["kind"] == "picture"]
-            body["inlineObjects"] = {p: {"objectId": p, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}} for p in pictures}
             if parameters.get("commentsViewMode"):
                 body["commentAnchors"] = self._comment_anchors(tab)
             tabs.append({"tabProperties": {"tabId": tab.tab_id, "title": tab.title, "index": index}, "documentTab": body})
@@ -544,7 +534,7 @@ class FakeGoogle:
     doc_id = DOC_ID
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
-    text, table, horizontal_line, picture = staticmethod(text), staticmethod(table), staticmethod(horizontal_line), staticmethod(picture)
+    text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
     chip = staticmethod(chip)
 
     def __init__(self) -> None:
@@ -555,14 +545,11 @@ class FakeGoogle:
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        self.writing_to = ""  # the ID of the doc that the write is for, while before_write and after_write run
-        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
-        # With write_lands, it carries the write out first.
-        self.write_failure: int | str | type[httpx.TransportError] | None = None
+        # How Google answers writes: an HTTP status, or an exception for no answer. With write_lands, it carries the write out first.
+        self.write_failure: int | type[httpx.TransportError] | None = None
         self.write_lands = False
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
-        self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -594,7 +581,6 @@ class FakeGoogle:
                 return self._fail(self.read_failure, request)
             return self._answer_read(request)
         self.writes_received += 1
-        self.writing_to = request.url.path.rsplit("/", 1)[-1].removesuffix(":batchUpdate")
         if self.before_write:
             self.before_write()
         if self.write_failure is None:
@@ -607,9 +593,7 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(self.write_failure, request)
 
-    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
-        if failure == "FULL":
-            return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
+    def _fail(self, failure: int | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
@@ -630,17 +614,10 @@ class FakeGoogle:
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
-        if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:
-            user = self.users.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
-            return httpx.Response(200, json={"user": user}) if user else _error(401, "Invalid Credentials", "UNAUTHENTICATED")
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
-            for clause, value in re.findall(r"\b(name\s*=|name\s+contains|mimeType\s*=)\s*'((?:[^'\\]|\\.)*)'", query):
-                wanted = re.sub(r"\\(.)", r"\1", value)
-                key = "mimeType" if clause.startswith("mimeType") else "name"
-                files = [f for f in files if (f[key].startswith(wanted) if "contains" in clause else f[key] == wanted)]
             return httpx.Response(200, json={"files": [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]})
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")
