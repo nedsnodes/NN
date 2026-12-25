@@ -707,30 +707,30 @@ def test_a_missing_or_empty_setup_or_context_file_is_an_error_that_names_it(repo
     assert code == 2 and set(result) == {"output_state", "reasons"} and target.name in " ".join(result["reasons"])
 
 
+@pytest.mark.parametrize("broken", ["missing", "empty"])
 @pytest.mark.parametrize(
-    ("name", "argv", "breaks"),
+    ("name", "argv"),
     [
-        ("cold_read__answer_format", [], ["missing"]),
-        ("cold_read__answer_format", ["--zero-context"], ["missing"]),
-        ("cold_read_about_document", [], ["missing", "empty"]),
-        ("cold_read_about_document", ["--zero-context"], ["missing", "empty"]),
-        ("cold_read__fast_clarify", [], ["missing"]),
-        ("cold_read__defect_hunt", ["--reader", "defect-hunt"], ["missing"]),
-        ("cold_read__fast_clarify__zero_context", ["--zero-context"], ["missing", "empty"]),
-        ("cold_read__defect_hunt__zero_context", ["--zero-context", "--reader", "defect-hunt"], ["missing", "empty"]),
-        ("cold_read__zero_context_pack", ["--zero-context"], ["missing", "empty"]),
+        ("cold_read__answer_format", []),
+        ("cold_read__answer_format", ["--zero-context"]),
+        ("cold_read_about_document", []),
+        ("cold_read_about_document", ["--zero-context"]),
+        ("cold_read__fast_clarify", []),
+        ("cold_read__defect_hunt", ["--reader", "defect-hunt"]),
+        ("cold_read__fast_clarify__zero_context", ["--zero-context"]),
+        ("cold_read__defect_hunt__zero_context", ["--zero-context", "--reader", "defect-hunt"]),
+        ("cold_read__zero_context_pack", ["--zero-context"]),
     ],
 )
-def test_a_missing_or_empty_prompt_is_an_error_that_names_it(repo_copy, tmp_path, name, argv, breaks):
+def test_a_missing_or_empty_prompt_is_an_error_that_names_it(repo_copy, tmp_path, name, argv, broken):
     prompt = repo_copy / f"src/nn/PIA/prose_review/cold_read/{name}__prompt.md"
     content = prompt.read_bytes()
-    for broken in breaks:
-        try:
-            prompt.unlink() if broken == "missing" else prompt.write_bytes(b"")
-            code, result = run_copy(repo_copy, tmp_path, *argv)
-        finally:
-            prompt.write_bytes(content)
-        assert code == 2 and set(result) == {"output_state", "reasons"} and prompt.name in " ".join(result["reasons"])
+    try:
+        prompt.unlink() if broken == "missing" else prompt.write_bytes(b"")
+        code, result = run_copy(repo_copy, tmp_path, *argv)
+    finally:
+        prompt.write_bytes(content)
+    assert code == 2 and set(result) == {"output_state", "reasons"} and prompt.name in " ".join(result["reasons"])
 
 
 def test_a_glossary_with_no_term_is_an_error(repo_copy, tmp_path):
