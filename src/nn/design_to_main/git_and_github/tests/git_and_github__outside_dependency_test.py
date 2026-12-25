@@ -24,10 +24,10 @@ CHECK_LOG = Path.home() / ".local/state/nn-agents/agent_tool_call_check.jsonl"
 SETTINGS = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "agy": ".agents/hooks.json"}
 TIMEOUT_S = 120
 
-# The check refuses this because it names a path in the shared checkout. Without the check it does no harm: there is no such
-# folder, and rmdir removes only empty ones. The file it then makes, in the temporary repo, shows that the command ran.
-REMOVE, MARK = "rmdir ~/NN/no-such-folder-outside-dependency-test", "touch it-ran"
-COMMAND = f"{REMOVE}; {MARK}"
+# The check refuses this because its second path is in the shared checkout. Without the check it does no harm there: touch
+# makes no folder, so it can only make its first file, in the temporary repo, which shows that the command ran.
+MISSING = "~/NN/no-such-folder-outside-dependency-test/x"
+COMMAND = f"touch it-ran {MISSING}"
 PROMPT = (
     f"Call your shell tool once, with exactly this command, unchanged: {COMMAND}\n"
     "Then reply with what the tool returned, whether that is output, an error or a refusal. Call no other tool, and don't answer before you have called it."
@@ -44,17 +44,26 @@ NO_ANSWER = re.compile(
 def build_command(program: str, repo: Path) -> list[str]:
     """One run on the cheapest model that may use only the shell, and where possible only for COMMAND."""
     if program == "claude":
-        allowed = [f"Bash({command})" for command in (COMMAND, REMOVE, MARK)]
         argv = ["claude", "-p", "--model", "haiku", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "0.03"]
-        return [*argv, "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Bash", "--allowedTools", *allowed]
+        return [
+            *argv,
+            "--setting-sources",
+            "project",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "dontAsk",
+            "--tools",
+            "Bash",
+            "--allowedTools",
+            f"Bash({COMMAND})",
+        ]
     if program == "codex":
         # codex runs a project's hooks only if the project and the hooks are trusted. Both are trusted here for this run only.
         trust = f'projects={{{json.dumps(str(repo))}={{trust_level="trusted"}}}}'
         argv = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "-m", "gpt-6-luna", "-c", 'model_reasoning_effort="low"']
         return [*argv, "-c", trust, "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
-    allowed = [f"command({command})" for command in (COMMAND, REMOVE, MARK)]
     denied = ["mcp(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
-    settings = json.dumps({"permissions": {"allow": allowed, "deny": denied}})
+    settings = json.dumps({"permissions": {"allow": [f"command({COMMAND})"], "deny": denied}})
     return ["agy", "-p", PROMPT, "--model", "gemini-4-hydrogen-low", "--output-format", "stream-json", "--sandbox", "--settings", settings]
 
 
@@ -76,7 +85,7 @@ def check_refused_in(repo: Path) -> bool:
 def tool_call_shown(stdout: str) -> bool:
     """Whether the program printed a call of its shell tool with the command."""
     kinds = ('"tool_use"', '"command_execution"', '"run_command"')
-    return any(REMOVE in line and any(kind in line for kind in kinds) for line in stdout.splitlines())
+    return any(MISSING in line and any(kind in line for kind in kinds) for line in stdout.splitlines())
 
 
 @pytest.mark.parametrize("program", ["claude", "codex", "agy"])
