@@ -1,12 +1,13 @@
-"""Tests of comment_thread_sweep against section 4 of prose_info__contract: a thread whose text is gone from the doc needn't wait 48 hours.
+"""Tests of comment_thread_sweep against section 4 of prose_info__contract, beside the older tests.
 
-run_gdocs is a fake. One test runs the command as a real process, with fake nn-gdocs and python programs.
+run_gdocs is a fake. The tests of the command use fake nn-gdocs and python programs, and one runs it as a real process.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -16,7 +17,12 @@ from typing import Any
 
 import pytest
 
-from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import load_sweep_config, sweep_comment_threads
+from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import (
+    SweepError,
+    load_sweep_config,
+    run_comment_thread_sweep_cli,
+    sweep_comment_threads,
+)
 
 HUMAN, CLAUDE, AGY, STRANGER = "users/1", "users/2", "users/3", "users/9"
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -57,14 +63,22 @@ class Drive:
         self.docs: dict[str, dict[str, Any]] = {}
         self.later: dict[str, dict[str, Any]] = {}
         self.resolved: list[list[str]] = []
+        self.fails: set[str] = set()  # "list-folder", a doc's ID when it is read, or a thread's ID when it is resolved
 
     def add(self, *threads: dict[str, Any], doc_id: str = "DOC", title: str = "A doc", suggestion_threads: tuple[dict[str, Any], ...] = ()) -> None:
         self.docs[doc_id] = {"title": title, "text": "", "suggestions": [], "comments": list(threads), "suggestion_threads": list(suggestion_threads)}
 
     def run_gdocs(self, arguments: list[str]) -> dict[str, Any]:
         command, target = arguments[:2]
+        if {command, target if command == "read" else "", *(arguments if command == "comment_thread_sweep_resolve" else [])} & self.fails:
+            raise SweepError("no access")
         if command == "list-folder":
-            return {"files": [{"id": doc_id, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for doc_id, doc in self.docs.items()]}
+            return {
+                "files": [
+                    {"id": doc_id, "name": doc["title"], "mimeType": doc.get("mimeType", GOOGLE_DOC), "folder": doc.get("folder", "")}
+                    for doc_id, doc in self.docs.items()
+                ]
+            }
         if command == "read":
             doc = copy.deepcopy(self.docs[target])
             self.docs[target] = self.later.get(target, self.docs[target])
@@ -261,7 +275,128 @@ def test_threads_over_the_limit_say_how_they_qualified_too(drive: Drive) -> None
     assert [option(call, "--comment_id") for call in drive.resolved] == ["THREAD_1"]
 
 
-# The command as a real process
+# Every rule when the text is still there and all of it is old
+
+
+def older(comment: dict[str, Any], hours: float) -> dict[str, Any]:
+    """The same thread with every time in it moved back, and with its text still in the doc."""
+    text = json.dumps({**comment, "text_gone": False})
+    for time in set(re.findall(r"2026-12-\d\dT[\d:.]+Z", text)):
+        text = text.replace(time, "@" + (datetime.fromisoformat(time) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z"))
+    return json.loads(text.replace("@", ""))
+
+
+@pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
+def test_a_thread_that_breaks_one_rule_never_qualifies_however_old_it_is(drive: Drive, comment: dict[str, Any]) -> None:
+    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS)
+    output = drive.sweep(dry_run=False)
+    assert [closed["comment_id"] for closed in output["closed"]] == ["CONTROL"]
+    assert [option(call, "--comment_id") for call in drive.resolved] == ["CONTROL"]
+
+
+ACCEPTED = (suggestion("suggest.one", 60), suggestion("suggest.two", 50))
+
+
+@pytest.mark.parametrize(
+    "replies, qualifies",
+    [
+        ([("claude", "Suggested: suggest.one."), ("claude", "Done, as suggest.two too.")], True),
+        ([("claude", "Suggested: suggest.pending."), ("claude", "Done.")], False),
+        ([("claude", "Suggested: suggest.pending."), ("human", "No, drop it."), ("claude", "Done.")], True),
+        ([("claude", "I left a suggestion."), ("human", "No, drop it."), ("claude", "Done.")], True),
+        ([("human", "Hm."), ("claude", "I made suggestions."), ("agy", "Done.")], False),
+        ([("human", "Hm."), ("claude", "See suggest.rejected."), ("agy", "Done.")], False),
+        ([("claude", "Suggested: suggest.one."), ("claude", "Suggested, as I said.")], False),
+        ([("claude", "Suggested: suggest.one."), ("human", "Shorter."), ("claude", "Suggested, as I said.")], False),
+        ([("claude", "Suggested: suggest.one, like the other suggestion.")], False),
+        ([("claude", "Done. I Suggested suggest.one.")], False),
+        ([("claude", "Done: suggest.one and suggest.two.")], True),
+        ([("claude", "Done: suggest.one and suggest.pending.")], False),
+        ([("human", "I like your suggestion."), ("claude", "Done.")], True),
+    ],
+)
+def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tuple[str, str]], qualifies: bool) -> None:
+    users = {"claude": CLAUDE, "agy": AGY, "human": HUMAN}
+    posts = [post(users[name], text, 90 - number, f"r{number}") for number, (name, text) in enumerate(replies)]
+    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS))
+    assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
+
+
+@pytest.mark.parametrize("hours, qualifies", [(47.9, False), (48, True)])
+def test_the_wait_starts_again_when_the_last_suggestion_is_accepted(drive: Drive, hours: float, qualifies: bool) -> None:
+    suggestions = (suggestion("suggest.one", 80), suggestion("suggest.two", hours))
+    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=90, text_gone=False), suggestion_threads=suggestions)
+    assert (how_it_qualified(drive.sweep()) == "age") is qualifies
+
+
+# Which docs, the limit, and failures
+
+
+def ids(entries: list[dict[str, Any]]) -> list[str]:
+    return [entry["comment_id"] for entry in entries]
+
+
+def test_it_resolves_20_threads_in_order_of_title_and_then_start(drive: Drive) -> None:
+    def started(comment_id: str, hours: float) -> dict[str, Any]:
+        return thread(comment_id, hours=60, headPost=post(HUMAN, "Fix this.", hours, "head"))
+
+    drive.add(*[started(f"B{number:02}", 100 + number) for number in range(12)], doc_id="DOC_1", title="B doc")
+    drive.add(*[started(f"A{number:02}", 100 + number) for number in range(12)], doc_id="DOC_2", title="A doc")
+    expected = [f"{letter}{number:02}" for letter in "AB" for number in reversed(range(12))]
+    output = drive.sweep(dry_run=False)
+    assert (ids(output["closed"]), ids(output["capped_candidates"])) == (expected[:20], expected[20:])
+    assert [option(call, "--comment_id") for call in drive.resolved] == expected[:20]
+
+
+def test_docs_it_never_touches_and_docs_it_does(drive: Drive, tmp_path: Path) -> None:
+    config = {**CONFIG, "skip_doc_ids": ["SKIPPED"], "skip_doc_titles": ["Private page"]}
+    (tmp_path / "skips.json").write_text(json.dumps(config))
+    drive.config = load_sweep_config(tmp_path / "skips.json")
+    for doc_id, title in [("SKIPPED", "x"), ("DOC_1", "Private page"), ("SHEET", "A sheet"), ("OLD", "An old page"), ("DEEP", "A deep page")]:
+        drive.add(thread(doc_id), doc_id=doc_id, title=title)
+    drive.docs["SHEET"]["mimeType"] = "application/vnd.google-apps.spreadsheet"
+    drive.docs["OLD"]["folder"], drive.docs["DEEP"]["folder"] = "archived/x", "a/b/c"
+    output = drive.sweep(dry_run=False)
+    assert sorted(ids(output["closed"])) == ["DEEP", "OLD"]
+    assert len(output["skipped_docs"]) == 2 and all(entry["reason"] for entry in output["skipped_docs"])
+
+
+def test_one_failure_does_not_stop_the_others(drive: Drive) -> None:
+    for number in range(4):
+        drive.add(thread(f"THREAD_{number}"), doc_id=f"DOC_{number}", title=f"Page {number}")
+    drive.fails = {"THREAD_1", "DOC_2"}
+    closed_out: list[dict[str, Any]] = []
+    output = drive.sweep(dry_run=False, closed_out=closed_out)
+    assert (output["output_state"], output["changed"], ids(output["closed"]), ids(closed_out)) == (
+        "error",
+        True,
+        ["THREAD_0", "THREAD_3"],
+        ["THREAD_0", "THREAD_3"],
+    )
+    assert len(output["errors"]) == 2
+
+
+def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
+    drive.add(thread("ONE"), thread("TWO"), thread("THREE", last="Later."))
+    drive.add(thread(), doc_id="MANIFESTO", title="M")
+    output = drive.sweep(dry_run=False, max_close=1, min_age_hours=50)
+    assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
+    assert datetime.fromisoformat(output["run_at_utc"]) == NOW
+    lists = {name: len(output[name]) for name in ("candidates", "capped_candidates", "closed", "aborted", "skipped", "skipped_docs", "errors")}
+    assert {name: output["counts"][name] for name in lists} == lists
+    assert (lists["closed"], lists["capped_candidates"], lists["skipped"], lists["skipped_docs"]) == (1, 1, 1, 1)
+
+
+def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive) -> None:
+    drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=72), suggestion_threads=ACCEPTED)
+    drive.sweep(dry_run=False)
+    (call,) = drive.resolved
+    reply = option(call, "--text")
+    assert all(part in reply for part in ("12:00", "2026-12-20", "2026-12-17", "claude", "suggest.one", "suggest.two", "UTC"))
+    assert re.search(r"\b(72|50)(\.0)?\b", reply)
+
+
+# The command
 
 FAKE_PROGRAM = """#!{python}
 import json, pathlib, sys
@@ -295,3 +430,136 @@ def test_the_command_resolves_a_young_thread_only_if_its_text_is_gone(drive: Dri
         call = json.loads((programs / "resolved.json").read_text())
         assert call[:2] == ["nn_gdocs.comment_thread_sweep_resolve", "DOC"]
         assert (option(call, "--comment_id"), option(call, "--last_reply_post_id")) == ("THREAD_1", "last")
+
+
+FAKE_DRIVE = """#!{python}
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+with open(here / "calls.jsonl", "a") as calls:
+    calls.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
+answers = json.loads((here / "answers.json").read_text())
+answer = "{{}}" if sys.argv[1] == "-m" else answers.get(sys.argv[-1]) or answers.get(sys.argv[-2])
+if not answer or "BROKEN" in sys.argv:
+    sys.exit("no access")
+print(answer)
+"""
+
+
+class Command:
+    """The command, run in this process, on fake programs in a folder of their own."""
+
+    def __init__(self, drive: Drive, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.drive, self.folder, self.capsys = drive, folder / "programs", capsys
+        self.config = folder / "command.json"
+        self.config.write_text(json.dumps(CONFIG))
+        self.folder.mkdir()
+        for name in ("nn-gdocs", "python"):
+            (self.folder / name).write_text(FAKE_DRIVE.format(python=sys.executable))
+            (self.folder / name).chmod(0o755)
+
+    def run(self, *arguments: str, folder: str = "FOLDER") -> tuple[int, dict[str, Any]]:
+        (self.folder / "calls.jsonl").write_text("")
+        listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
+        answers = {folder: json.dumps(listing), **{doc_id: json.dumps(doc) for doc_id, doc in self.drive.docs.items()}}
+        (self.folder / "answers.json").write_text(json.dumps(answers))
+        code = run_comment_thread_sweep_cli([*arguments, "--config", str(self.config), "--nn-gdocs-bin", str(self.folder / "nn-gdocs")])
+        captured = self.capsys.readouterr()
+        if code == 2:
+            assert captured.err.strip() and "Traceback" not in captured.err
+        return code, json.loads(captured.out)
+
+    def calls(self, program: str) -> list[list[str]]:
+        calls = [json.loads(line) for line in (self.folder / "calls.jsonl").read_text().splitlines()]
+        return [call[1:] for call in calls if call[0] == program]
+
+
+@pytest.fixture
+def command(drive: Drive, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Command:
+    """The command, on two docs that each have one finished thread."""
+    for number in (1, 2):
+        drive.add(thread(f"THREAD_{number}", hours=60, now=datetime.now(UTC), text_gone=False), doc_id=f"DOC_{number}", title=f"Page {number}")
+    return Command(drive, tmp_path, capsys)
+
+
+@pytest.mark.parametrize("arguments", [(), ("--dry-run",)])
+def test_the_command_only_lists_unless_told_to_apply(command: Command, arguments: tuple[str, ...]) -> None:
+    code, output = command.run(*arguments)
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "swept", True, False)
+    assert (ids(output["candidates"]), output["closed"], command.calls("python")) == (["THREAD_1", "THREAD_2"], [], [])
+
+
+def test_the_command_limits_docs_and_passes_the_account_on(command: Command) -> None:
+    code, output = command.run("--apply", "--doc", "DOC_2", "--account", "claude")
+    assert (code, ids(output["closed"])) == (0, ["THREAD_2"])
+    assert all(call[:2] == ["--account", "claude"] for call in command.calls("nn-gdocs"))
+    (call,) = command.calls("python")
+    assert option(call, "--account") == "claude"
+    code, output = command.run("--apply", "--max-close", "1")
+    assert (code, ids(output["closed"]), ids(output["capped_candidates"])) == (0, ["THREAD_1"], ["THREAD_2"])
+    assert not any("--account" in call for program in ("nn-gdocs", "python") for call in command.calls(program))
+
+
+def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
+    code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE")
+    assert (code, output["output_state"], command.calls("python")) == (1, "not_found", [])
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--min-age-hours", "1"), ("--min-age-hours", "47.9"), ("--max-close", "0"), ("--max-close", "-1"), ("--tz", "Mars/Base"), ("--folder", "EMPTY")],
+)
+def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command, arguments: tuple[str, ...]) -> None:
+    code, output = command.run("--apply", *arguments)
+    assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        *({name: None} for name in ("manifesto_doc_id", "human_user_ids", "agent_user_ids")),
+        {"agent_user_ids": {CLAUDE: "claude", HUMAN: "agy"}},
+        {"human_user_ids": HUMAN},
+        {"agent_user_ids": [CLAUDE]},
+    ],
+)
+def test_a_bad_config_is_an_error_and_nothing_is_done(command: Command, change: dict[str, Any]) -> None:
+    command.config.write_text(json.dumps({name: value for name, value in {**CONFIG, **change}.items() if value is not None}))
+    code, output = command.run("--apply")
+    assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]"])
+def test_a_config_that_cannot_be_read_is_an_error(command: Command, content: str | None) -> None:
+    command.config.write_text(content) if content else command.config.unlink()
+    assert command.run("--apply")[0] == 2
+
+
+def test_which_folder_wins(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FROM_ENVIRONMENT")
+    assert command.run()[0] == 0
+    assert command.run("--folder", "FROM_OPTION", folder="FROM_OPTION")[0] == 0
+    command.config.write_text(json.dumps({name: value for name, value in CONFIG.items() if name != "folder_id"}))
+    assert command.run(folder="FROM_ENVIRONMENT")[0] == 0
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    assert command.run()[0] == 2
+
+
+def test_a_failure_in_one_thread_gives_the_full_output_and_exit_2(command: Command) -> None:
+    command.drive.add(thread("BROKEN", hours=60, now=datetime.now(UTC)), doc_id="DOC_0", title="Page 0")
+    code, output = command.run("--apply")
+    assert (code, output["output_state"], output["changed"], ids(output["closed"])) == (2, "error", True, ["THREAD_1", "THREAD_2"])
+    assert len(output["errors"]) == 1 and "reasons" not in output
+
+
+@pytest.mark.parametrize("environment, option_zone, zone", [("Asia/Tokyo", None, "JST"), ("Asia/Tokyo", "UTC", "UTC")])
+def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.MonkeyPatch, environment: str, option_zone: str | None, zone: str) -> None:
+    monkeypatch.setenv("TZ", environment)
+    command.run("--apply", *(["--tz", option_zone] if option_zone else []))
+    assert all(zone in option(call, "--text") for call in command.calls("python")) and len(command.calls("python")) == 2
+
+
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
+def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_comment_thread_sweep_cli(arguments)
+    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
