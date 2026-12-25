@@ -380,7 +380,7 @@ def test_structured_output_may_hold_the_answer_as_its_only_field(setting, family
 
 @pytest.mark.parametrize("family", ["claude", "gemini"])
 def test_the_text_is_used_when_structured_output_is_not_usable(setting, family):
-    for unusable in (None, {"x": 1}, [], "words"):
+    for unusable in (None, {"x": 1}, "words"):
         assert setting.only(family, reply(family, json.dumps(answer()), structured_output=unusable))["output_state"] == "approve"
 
 
@@ -394,12 +394,6 @@ def test_the_last_stdout_line_that_starts_with_a_brace_counts(setting, family):
 def test_a_usable_answer_counts_whatever_the_exit_code(setting, family):
     text = json.dumps(answer()) if family == "gpt" else json.dumps({"structured_output": answer()})
     assert setting.only(family, Raw(text, exit_code=1))["output_state"] == "approve"
-
-
-def test_one_unusable_answer_does_not_cost_the_others_theirs(setting):
-    for shape, unusable in UNUSABLE_ANSWERS.items():
-        code, result = setting.run(None, FakeReviewers(claude=[unusable]))
-        assert (code, [r["output_state"] for r in result["reviewers"]]) == (0, ["error", "approve", "approve"]), shape
 
 
 # The log

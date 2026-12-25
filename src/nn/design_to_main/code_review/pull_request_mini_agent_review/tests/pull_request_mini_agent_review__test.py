@@ -250,6 +250,13 @@ def test_an_answer_of_another_shape_is_unusable(world, shape):
     assert world.run()[0] == 2 and world.github.posts == []
 
 
+def test_a_finding_without_a_line_counts_as_one_with_line_null(world):
+    world.claude = answer("request_changes", {key: value for key, value in finding("important").items() if key != "line"})
+    code, result = world.run()
+    body = world.github.posts[0]["body"]
+    assert code == 1 and result["findings"][0].get("line") is None and "The name is unclear." in body and "None" not in body
+
+
 @pytest.mark.parametrize("place", USABLE_TEXTS)
 def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     world.claude = Raw(USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2)))
