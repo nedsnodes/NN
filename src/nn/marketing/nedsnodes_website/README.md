@@ -1,0 +1,15 @@
+# NedsNodes website
+
+The project overview is served at `/`. `build.py` renders the Google Docs export `google-export.html` and applies the site styles from `layout.css`.
+The React starter is served at `/app/`. Add components to `src/App.jsx` and remove the
+`noindex` tag in `app/index.html` when the app is ready to share.
+
+Use Node.js 22.12 or newer and Python 3. Then run:
+
+```sh
+npm ci
+npm run dev
+```
+
+Run `npm run build` to generate both pages in `dist/`. Use `npm run preview` to view
+the production build locally.

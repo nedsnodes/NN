@@ -22,7 +22,8 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/nn"]
 # nn_gdocs is its own uv project: NN never installs its dependencies.
-exclude = ["*__test.py", "*__outside_dependency_test.py", "src/nn/tools/gdocs_tools/nn_gdocs"]
+# The websites are source for our public sites, not part of the nn package.
+exclude = ["*__test.py", "*__outside_dependency_test.py", "src/nn/tools/gdocs_tools/nn_gdocs", "src/nn/marketing/nedsnodes_website", "src/nn/marketing/lerner1_website"]
 
 [tool.pytest.ini_options]
 testpaths = ["src"]
