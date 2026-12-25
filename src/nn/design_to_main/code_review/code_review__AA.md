@@ -1,4 +1,4 @@
-Parent: design\_to\_main\_\_AA (Drive only) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: 2026-12-25T04:41Z · #last\_full\_review: pending
+Parent: design\_to\_main\_\_AA (Drive only) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:49Z · #last\_fast\_review: 2026-12-25T04:41Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -6,7 +6,7 @@ Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__H
 
 ## Summary
 
-Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: one that passes review and CI merges without asking the user.
+Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: one that passes review and CI merges without asking the user, except that a change to AGENTS.md needs the user's yes (merge\_\_HLD §2.3).
 
 Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
@@ -80,7 +80,7 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 | **Guard** | **What it stops** |
 | --- | --- |
 | pull\_request\_merge | Merging without nn-review1's approval of the latest commit and green CI, or a gate file without nn-agy's or nn-codex's approval of that commit as well. The account that opened the PR can't approve it |
-| main's ruleset | Any account except the App nn-merge updating main |
+| main's ruleset | Any account except the App nn-merge and the user (admin bypass) updating main |
 | The Unix user nn-merge-gate | Agents on ned-box posting an approval as nn-review1 by accident, because only this user holds its key there. It doesn't stop a determined agent, since agents have passwordless sudo |
 | Size limit | Reviewing a diff over 200 KB. The PR can't merge until it is split |
 

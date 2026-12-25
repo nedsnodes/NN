@@ -138,12 +138,14 @@ class ColdReadAbout:
 
 
 def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str]:
-    """Each term in the glossary's tables, in lower case, with its meaning."""
+    """Each term in the glossary's tables, in lower case, with its meaning. A row may name several forms: `NN_handoff, __handoff`."""
     try:
         text = glossary_file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ColdReadChangeListWriteError(f"can't read the glossary {glossary_file}: {exc}; restore it from main") from exc
-    meanings = {term.lower(): meaning for terms, meaning in GLOSSARY_ROW.findall(text) for term in re.findall(r"`([^`]+)`", terms)}
+    meanings = {
+        term.strip().lower(): meaning for terms, meaning in GLOSSARY_ROW.findall(text) for span in re.findall(r"`([^`]+)`", terms) for term in span.split(",")
+    }
     if not meanings:
         raise ColdReadChangeListWriteError(f"found no terms in the glossary {glossary_file}; restore it from main")
     return meanings

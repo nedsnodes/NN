@@ -1,16 +1,16 @@
-Index: [documentation\_\_aa](../../documentation__AA.md) (this doc exports to docs/documentation-expert\_\_hld.md) · Owner: documentation-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:30Z · #last\_fast\_review: 2026-12-25T00:15Z · #last\_full\_review: pending
 
-Related: [mini\_agents\_\_hld](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_aa](../../../../benchmark_systems/benchmark_systems__AA.md)
+Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
 ---
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_aa](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
-Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, documentation\_expert\_refresh (NN PR 55) and the 10-minute user timer nn-documentation-expert-refresh.timer, on Opus 5.5. The numbers in sections 3 to 7 were measured on ned-box that day, on the origin/main of that day.
+Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, documentation\_expert\_refresh (NN PR 55) and the 10-minute user timer nn-documentation-expert-refresh.timer, now on Opus 5.6. The numbers in sections 3 to 7 were measured on ned-box that day, on the origin/main of that day.
 
 ## 2. Components
 
@@ -41,7 +41,7 @@ Measured: a rebuild costs $0.74 on Sonnet 5.5 (184,000 tokens written to the 1-h
 
 An agent runs, on ned-box:
 
-uv run --project \~/NN python -m nn.documentation\_expert.documentation\_expert\_ask "QUESTION"
+uv run --project \~/NN python -m nn.PIA.prose\_info.documentation\_expert.documentation\_expert\_ask "QUESTION"
 
 From the Mac, the same command goes through ssh ned-box. A question is one question. Several questions in one ask are slower and are what timed out in the old project's equivalent.
 
@@ -70,29 +70,31 @@ The schema has no oneOf, anyOf or allOf at its top level, because the API refuse
 
 The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
 
-documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../../../../tools/tool_and_meta_tool_writing__AA.md):
+documentation\_expert\_ask turns the expert's kind into output\_state, spelled with underscores, and prints one JSON object, per [tool\_and\_meta\_tool\_writing\_\_AA](../../../../tools/tool_and_meta_tool_writing__AA.md):
 
 | **output\_state** | **Exit** | **Meaning** |
 | --- | --- | --- |
 | answered | 0 | The docs answer the question; answer and citations follow |
-| not\_in\_docs | 1 | The docs do not answer it. The caller searches elsewhere or asks the owner, and documentation-manager may add it |
-| docs\_conflict | 1 | The docs disagree with themselves. The answer gives both sides, and the tool records the conflict (below) |
+| not\_in\_docs | 1 | The docs do not answer it. The tool passes the question on (below) |
+| docs\_conflict | 1 | The docs disagree with themselves. The answer gives both sides, and the tool records the conflict and passes the question on (below) |
 | error | 2 | No answer: the fork failed, timed out or broke the schema |
 
 The JSON also holds corpus\_commit, stale\_files, warnings, the fork's session ID, its duration and its real cost (section 7).
 
-A docs-conflict answer is a bug report about the docs. The tool appends it to conflicts.jsonl in the expert's home folder, one line per conflict, skipping a pair of citations already recorded. documentation-manager reads that file at each checkpoint and fixes the docs or asks the owner. The ask tool itself writes to no Google Doc and holds no Docs or GitHub login.
+A docs-conflict answer is a bug report about the docs. The tool appends it to conflicts.jsonl in the expert's home folder, one line per conflict, skipping a pair of citations already recorded. The ask tool itself writes to no Google Doc and holds no Docs or GitHub login.
+
+When the docs don't answer a question, or conflict on it, the tool passes it on to the expert's manager, prose\_info\_manager (the user, 2026-12-24: "let the doc expert ask the doc manager"). It sends a message in the background with the question, what the expert found and who asked, which starts the manager if it is parked. The asker gets the expert's result at once and carries on. The manager messages the answer to an asker that is a named agent, and has the docs fixed, so that the expert knows it after the next docs export. A question about where something belongs that the manager can't settle goes to pia\_manager. The tool doesn't pass on the manager's own questions, or a test question asked with --no-pass-on. It finds the asker's name from the tmux session it runs in. An asker that isn't a named agent, such as a mini-agent, is told that no message will come. The asker is also told to message the manager if it hears nothing, since a failed send shows only in pass\_on.log in the expert's home folder.
 
 ## 6. Staying Current
 
 documentation\_expert\_refresh runs whenever a commit on origin/main touches the corpus. A user systemd timer on ned-box checks every 10 minutes, and an ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock.
 
-There are two kinds of refresh. The user, 2026-12-08: past the 800,000-token line, "we essentially reincarnate it ... and have it start by reading all the docs again", so the expert is not "polluted with old versions of docs".
+There are two kinds of refresh. The user, 2026-12-08: past a set size, "we essentially reincarnate it ... and have it start by reading all the docs again", so the expert is not "polluted with old versions of docs".
 
 - Diff refresh (the default): fork the warm session with the changed files' full new text. Each file replaces its earlier version whole, and a deleted file is named as deleted. The fork becomes the new warm session, and the state file records its commit and the old versions it still holds. Measured: $0.036 for one changed runbook. The next answer cited the new version and noted the old one.
-- Rebuild (section 3): a fresh warm session from the full corpus. It runs when the changed files would take the warm session's context past 300,000 tokens, when Claude Code has compacted the warm session or a diff refresh's fork, when the model, system prompt or schema changes, or by hand with --rebuild.
+- Rebuild (section 3): a fresh warm session from the full corpus. It runs when the changed files would take the warm session's context past 400,000 tokens, when Claude Code has compacted the warm session or a diff refresh's fork, when the model, system prompt or schema changes, or by hand with --rebuild.
 
-Ruled (user, 2026-12-08, declining the 200,000-token proposal): "I would rebuild the documentation later after like 800K. It's all about having a big cache." Measured on 2026-12-10: Claude Code auto-compacted the warm session at 369,437 tokens into a 5,000-token summary, and for four hours its answers came from that summary plus the files changed since (two of them wrongly said not-in-docs). Size alone was not the trigger: a 424,000-token test session did not compact when resumed fresh. The likely trigger is resuming a large session after a long idle period (the warm session had been idle for about 40 hours), which a test is checking now. Until then the line is 300,000 tokens. Every expert session runs with DISABLE\_AUTO\_COMPACT=1. A refresh that finds a compacted session rebuilds it, and an ask whose fork compacted exits 2 instead of answering. If the test shows the switch prevents compaction, the line goes back to the user's 800,000.
+Ruled (user, 2026-12-08, declining the 200,000-token proposal): "I would rebuild the documentation later after like 800K. It's all about having a big cache." Changed to 400,000 tokens (the user, 2026-12-24): "our normal 400k would be fine", as "probably the same sweet spot for all named agents". It is a guess, not a tested best size, and is one number in the code; asks.jsonl, the log of asks in the expert's home folder, records how full the expert was at each question, to compare with any wrong answers. Measured on 2026-12-10: Claude Code auto-compacted the warm session at 369,437 tokens into a 5,000-token summary, and for four hours its answers came from that summary plus the files changed since (two of them wrongly said not-in-docs). By default, Claude Code compacts a headless session on a 1M-token model at about 367,000 tokens; one resumed when it is already past 400,000 keeps the whole 1M window, which is why an earlier 424,000-token test did not compact. Every expert session therefore runs with DISABLE\_AUTO\_COMPACT=1. Tested on 2026-12-24 with the window set to 100,000 tokens: a 127,000-token session compacted without the switch, and not with it. A real session past 367,000 tokens has not been tested. A refresh that finds a compacted session rebuilds it, and an ask whose fork compacted exits 2 instead of answering.
 
 ## 7. Cost
 
@@ -136,13 +138,7 @@ The user plans "similar systems experts" for other systems (#aspirational: none 
 2. A system prompt naming the system and its boundaries.
 3. An answer schema, which can be the one above.
 
-The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. The test in section 8 decides whether the pattern is worth repeating before a second expert is added.
-
-## 11. What Was Kept From ghi-guide
-
-The old project's ghi-guide, a knowledge agent over GitHub issues, is this design's predecessor. Kept: the context window as the database (no vector store); a JSON-schema answer with a kind; outcomes the caller can act on without parsing text; a failed ask never blocks; each ask in a discarded fork of a stored session.
-
-Left out: the issue mirror and its refresh script (the corpus is git files); write adjudication and link repair (the expert never writes); the drift notice and its second model call (a code check of citations replaces it); and exit codes above 2 (NN tools put those outcomes in output\_state).
+The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. The second will be for code\_review, after the directory move and the docs export that follows it. Two weeks later its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). An expert's manager gets the questions that it can't settle.
 
 ## Gotchas
 

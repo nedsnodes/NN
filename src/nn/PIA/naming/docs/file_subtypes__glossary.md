@@ -1,4 +1,4 @@
-Index: [NN\_\_AA](../../../../../NN__AA.md) (this doc exports to docs/file-subtypes\_\_glossary.md) · Owner: information\_architecture\_manager · Status: #placeholder · #edit
+Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/naming/docs/file\_subtypes\_\_glossary.md · Owner: pia\_manager · Status: #placeholder · #edit
 
 ---
 

@@ -1,6 +1,6 @@
-Index: [NN\_\_AA](../../../../../NN__AA.md) (this doc exports to docs/citations.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending
+Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/citations\_\_best\_practices.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_rules](../../naming/naming__AA.md)
+Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_\_AA](../../naming/naming__AA.md)
 
 ---
 
@@ -16,9 +16,9 @@ Write the citation-type, then the item's title or name, and make it a clickable 
 | --- | --- | --- |
 | commit | commit + short hash + subject line | commit b2caf54 "Tighten Git and GitHub multi-agent anti-collision rules in AGENTS.md" |
 | definition | the term, linked to its glossary | NN-costly in [NN\_glossary](../../glossaries/docs/NN_glossary.md) |
-| file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | docs/naming-rules.md › 4. A name is good, plain English: "starts with its verb" |
+| file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | src/nn/PIA/naming/naming\_\_AA.md › 4. A name is good, plain English: "starts with its verb" |
 | GHI | GHI + linked title | GHI \<linked issue title\> |
-| Google Doc | linked doc title › section heading | [NN Goals](../../../common/docs/NN_principles.md) › NN\_principles |
+| Google Doc | linked doc title › section heading | [NN\_principles](../../../common/docs/NN_principles.md) › NN\_principles |
 | PR | PR + linked title | PR \<linked PR title\> |
 | session | agent handle + session ID + turn, until session-snapshots exist | #open-question |
 | skill | the skill name with its leading slash | /cold-read |
@@ -36,7 +36,7 @@ Line numbers drift with every edit, so prefer the nearest section heading or anc
 
 ## 5. Bare-Citation Rewrite (#aspirational)
 
-- Nothing in this section is live yet. The bare-citation rewrite (node bare\_citation\_rewrite, in src/nn/citations/) is a planned meta-tool node. Its first version is written and awaiting review: code only (no prompt step yet), GitHub PRs, GHIs and commits only, run by hand. Hooks and Drive lookups come next. It checks any text an agent is about to publish (a chat reply, a PR title or body, a commit message, a GHI, a review finding, or a Google Docs edit) and fixes bare citations before a reader sees them.
+- Nothing in this section is live yet. The bare-citation rewrite (node bare\_citation\_rewrite, in src/nn/PIA/prose\_info/bare\_citation\_rewrite/) is a planned meta-tool node. Its first version is written and awaiting review: code only (no prompt step yet), GitHub PRs, GHIs and commits only, run by hand. Hooks and Drive lookups come next. It checks any text an agent is about to publish (a chat reply, a PR title or body, a commit message, a GHI, a review finding, or a Google Docs edit) and fixes bare citations before a reader sees them.
 - Code, step 1 (detect): find candidate bare citations: #123, PR 123, GHI 123, issue 123, a 7- to 40-character hex string that looks like a commit hash, a bare Google Docs URL or Drive ID, and a link whose text is its own URL. Skip #kebab-case tags, $states and code blocks.
 - Code, step 2 (resolve): look each one up (gh for PR and GHI titles and URLs, git log for a commit's subject line, the Drive API for a doc's title) and rewrite it in the format in section 2.
 - Prompt, only when code can't decide: which repo a bare #123 belongs to, whether a hex string is really a commit, and whether a number is a citation at all ("3 docs" is not).

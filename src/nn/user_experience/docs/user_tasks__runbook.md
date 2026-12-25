@@ -1,4 +1,4 @@
-Parent: user\_experience\_\_AA (Drive only) · Exports To: src/nn/user\_experience/docs/user\_tasks\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-25T04:42Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: user\_experience\_\_AA (Drive only) · Exports To: src/nn/user\_experience/docs/user\_tasks\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-25T04:48Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Related: user\_tasks\_\_list (Drive only) · [runbook\_writing\_\_runbook](../../PIA/prose_info/docs/runbook_writing__runbook.md) · [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)
 
@@ -64,7 +64,7 @@ Why: a plain list is the fastest to scan.
 
 ## 5. Steps
 
-1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops, defined here: unrestorable deletes, force-push or history rewrite on a shared branch, secrets, tokens or scopes, and admin changes outside a reviewed PR (rulesets, App permissions, keys). A merge-gate change isn't one: it needs a second model family's approval, not the user's (merge\_\_HLD). No spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Everything else: do it, without asking. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not waiting on something else, and not already listed.
+1\. Before adding an item, apply the test: only their hands or credentials can do it, or it is a hard stop. The hard stops, defined here: unrestorable deletes, force-push or history rewrite on a shared branch, secrets, tokens or scopes, and admin changes outside a reviewed PR (rulesets, App permissions, keys). A merge-gate change isn't one: it needs a second model family's approval, not the user's (merge\_\_HLD), except that a change to AGENTS.md also needs the user's yes (merge\_\_HLD §2.3). No spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Everything else: do it, without asking. The user, 2026-12-08: "I would get rid of the wait for Neds, except for those places." Then check it's ready now: research done, not waiting on something else, and not already listed.
 
 2\. Post the detail as a comment in the doc it is about, then add the item to the list in the position its importance earns.
 
