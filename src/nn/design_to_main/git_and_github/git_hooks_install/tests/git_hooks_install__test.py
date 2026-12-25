@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
-from nn.design_to_main.git_and_github.tests.scratch_repo_copy import copy_scratch_repos
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 
 ME, OTHER = "tools_manager", "pia_manager"
 SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
@@ -466,12 +466,15 @@ def run_advice(machine: Machine, done: subprocess.CompletedProcess) -> None:
 
 
 @pytest.mark.parametrize("push", [["-f", "HEAD"], ["--force-with-lease", f"{ME}/task"], [f"+HEAD:{ME}/task"]])
-def test_every_way_to_force_a_push_that_drops_ones_own_commits_is_refused(machine, push):
+def test_every_way_to_force_a_push_that_drops_ones_own_commits_is_refused_and_its_advice_works(machine, push):
     machine.commit(machine.worktree, "x")
     machine.push(f"{ME}/task")
     pushed = machine.remote()
     machine.commit(machine.worktree, "y", "--amend")
-    assert refused(machine.push(*push, check=False), "pre-push") and machine.remote() == pushed
+    done = machine.push(*push, check=False)
+    assert refused(done, "pre-push") and machine.remote() == pushed
+    run_advice(machine, done)
+    assert machine.remote_has(pushed) and machine.git(machine.origin, "show", f"{ME}/task:f").stdout == "y\n"
 
 
 @pytest.mark.parametrize("rewrite", ["amend", "reset", "rebase"])

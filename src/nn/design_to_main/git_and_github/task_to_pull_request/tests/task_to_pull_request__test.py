@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import run_task_to_pull_request_cli
-from nn.design_to_main.git_and_github.tests.scratch_repo_copy import copy_scratch_repos
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 
 ME = "tools_manager"
 MODULE = "nn.design_to_main.git_and_github.task_to_pull_request"

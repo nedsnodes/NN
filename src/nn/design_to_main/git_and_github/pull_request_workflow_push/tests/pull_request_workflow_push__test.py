@@ -16,7 +16,7 @@ from nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_wo
     run_git,
     run_pull_request_workflow_push_cli,
 )
-from nn.design_to_main.git_and_github.tests.scratch_repo_copy import copy_scratch_repos
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError
 
