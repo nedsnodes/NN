@@ -512,3 +512,10 @@ def test_cli_keeps_the_steps_done_before_a_failure(capsys, as_root, error):
     code, output, _ = run_cli(capsys, [])
     assert code == 2 and output["output_state"] == "error" and "it broke" in output["reasons"][0]
     assert output["steps"] == ["a step"] and output["changed"] is True
+
+
+@pytest.mark.parametrize("job", ["install", "copy_keys"])
+def test_a_second_run_finishes_the_job_whichever_command_failed_in_the_first(tmp_path, job):
+    for machine, *_ in run_with_failures(tmp_path, job, "exit 1"):
+        getattr(machine.installer(), job)()
+        (assert_installed if job == "install" else assert_keys_copied)(machine)
