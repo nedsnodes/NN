@@ -292,11 +292,11 @@ def test_the_diff_starts_where_the_head_left_the_base(world):
 
 
 def test_a_pr_against_another_branch_is_compared_with_it_and_its_marker_names_it(world):
-    git(world.origin, "switch", "--quiet", "--create", "some_agent/base")
-    world.commit({"on_base.py": "on_base = 1\n"}, "On the other base")
-    git(world.origin, "switch", "--quiet", "main")
+    git(world.origin, "branch", "--quiet", "some_agent/base", world.head)
+    world.push_to_pr({"stacked.py": "stacked = 1\n"})
     world.github.base = "some_agent/base"
     assert world.run()[0] == 0
+    assert len(world.reviews) == 2 and all("+stacked = 1" in call.request and "+x = 1" not in call.request for call in world.reviews)
     assert world.github.posts[0]["body"].splitlines()[-1] == marker(world.head, base="some_agent/base")
 
 
