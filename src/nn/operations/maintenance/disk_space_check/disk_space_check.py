@@ -84,16 +84,15 @@ def build_warning_message(warnings_due: list[dict[str, Any]]) -> str:
             f"{due['disk']} on ned-box is {due['percent']}% full, counting {measure}: {format_amount(measure, due['used'])} of {format_amount(measure, due['limit'])}. When it is full, programs that write there fail."
         )
         if due["largest_folders"]:
-            lines.append("Largest folders (one may be inside another):")
+            lines.append("Largest folders (one may be inside another; any that this job may not read, such as root's, are missing or shown too small):")
             lines += [f"- {found['folder']}: {format_amount(measure, found['used'])}" for found in due["largest_folders"]]
         else:
             lines.append("Its largest folders couldn't be listed; use du to find them.")
         lines.append("")
     lines.append("Find out whose the large folders are and ask each owner to clear what is no longer needed. Nothing was deleted.")
-    next_levels = (
-        f"You'll hear again about the same disk and measure only if it reaches {WARNING_LEVELS[-1]}%, or drops below {WARNING_LEVELS[0]}% and fills up again."
+    lines.append(
+        f"You'll hear again about the same disk and measure only at {WARNING_LEVELS[-1]}%, if it isn't there yet, or once it drops below {WARNING_LEVELS[0]}% and fills up again."
     )
-    lines.append(next_levels)
     return "\n".join(lines)
 
 
@@ -181,8 +180,8 @@ def run_disk_space_check_cli(
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.operations.maintenance.disk_space_check",
         description=(
-            f"Check how full {' and '.join(DISKS)} are, and message {RECIPIENT} when one first reaches {WARNING_LEVELS[0]}%% and again at "
-            f"{WARNING_LEVELS[1]}%%. Exit 0 if all are under {WARNING_LEVELS[0]}%%, 1 if any isn't, 2 if it could not check or send."
+            f"Check how full {' and '.join(DISKS)} are, and message {RECIPIENT} when one first reaches {WARNING_LEVELS[0]}% and again at "
+            f"{WARNING_LEVELS[1]}%. Exit 0 if all are under {WARNING_LEVELS[0]}%, 1 if any isn't, 2 if it could not check or send."
         ),
         allow_abbrev=False,
     )
