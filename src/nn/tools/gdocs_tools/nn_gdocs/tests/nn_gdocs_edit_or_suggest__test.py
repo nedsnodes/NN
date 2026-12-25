@@ -1,0 +1,382 @@
+"""tools__contract, section 3: when a change is made directly, when it becomes a suggestion, and the #last_edit time."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+EDIT_HEADER = "Owner: x · #edit\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+BODY = "Some beta text.\nThe end.\n"
+OLD_TIME = "2020-01-02T03:04Z"
+
+
+def _apply(run_mcp_tool, google, *changes, **more):
+    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
+
+
+def _replace_beta(run_command, google, *more: str):
+    return run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW", *more)
+
+
+def _assert_only_suggested(doc, before: str) -> None:
+    """The user can still reject the change and get the old text back."""
+    assert doc.view(accepted=False) == before and doc.view() != before
+    assert doc.suggestions
+
+
+# Which docs are #suggest docs. Each case is the text above the body, and whether the doc is a #suggest doc.
+HEADERS = {
+    "first_line": ([("text", SUGGEST_HEADER)], True),
+    "index_line": ([("text", "Index: x · #suggest\n")], True),
+    "after_a_title_and_empty_lines": ([("text", "Title\n\n\nParent: x · Status: #raw · #suggest\n")], True),
+    "fifth_line_with_text": ([("text", "One\nTwo\n\nThree\nFour\n" + SUGGEST_HEADER)], True),
+    "sixth_line_with_text": ([("text", "One\nTwo\nThree\nFour\nFive\n" + SUGGEST_HEADER)], False),
+    "a_later_header_line": ([("text", "Parent: x · #raw\nOwner: y\nStatus: #live · #suggest\n")], True),
+    "both_tags_edit_first": ([("text", "Owner: x · #edit · #suggest\n")], True),
+    "both_tags_suggest_first": ([("text", "Owner: x · #suggest · #edit\n")], True),
+    "edit_tag_above_the_suggest_tag": ([("text", "Parent: x · #edit\nStatus: #raw · #suggest\n")], True),
+    "suggest_tag_above_the_edit_tag": ([("text", "Parent: x · #suggest\nStatus: #raw · #edit\n")], True),
+    "above_a_horizontal_line": ([("text", "Notes · #suggest\n"), ("line", "")], True),
+    "with_a_horizontal_line_below": ([("text", SUGGEST_HEADER), ("line", "")], True),
+    "edit_tag": ([("text", EDIT_HEADER)], False),
+    "no_header": ([("text", "Just text.\n")], False),
+    "only_in_the_text": ([("text", EDIT_HEADER + "\nDocs with #suggest are different.\n")], False),
+    "only_a_pending_insertion": ([("text", "Owner: x · #edit"), ("inserted", " · #suggest"), ("text", "\n")], False),
+    "a_pending_deletion": ([("text", "Owner: x"), ("deleted", " · #suggest"), ("text", "\n")], True),
+}
+
+
+def _tokens(google, parts):
+    tokens = []
+    for kind, words in parts:
+        if kind == "line":
+            tokens += google.horizontal_line()
+        else:
+            tokens += google.text(words, inserted_by="suggest.a" if kind == "inserted" else None, deleted_by="suggest.a" if kind == "deleted" else None)
+    return tokens
+
+
+@pytest.mark.parametrize(("parts", "is_suggest_doc"), HEADERS.values(), ids=HEADERS)
+def test_the_header_tag_decides_whether_an_edit_is_direct(google, run_command, parts, is_suggest_doc) -> None:
+    doc = google.add(_tokens(google, parts), google.text(BODY))
+    if any(kind in ("inserted", "deleted") for kind, _ in parts):
+        doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.view(accepted=False)
+    result = _replace_beta(run_command, google)
+    assert result.state == "ok" and result.out["write_mode"] == ("SUGGEST" if is_suggest_doc else "EDIT"), result
+    assert result.out["mode_reason"], result
+    assert doc.view(accepted=False) == (before if is_suggest_doc else before.replace("beta", "NEW"))
+    assert "Some NEW text." in doc.view()
+
+
+@pytest.mark.parametrize("second_header", ["", EDIT_HEADER], ids=["no_header", "edit_header"])
+def test_a_suggest_tag_in_the_first_tab_covers_the_other_tabs(google, run_command, second_header) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("First tab.\n"))
+    google.add_tab(doc, google.text(second_header + BODY))
+    result = _replace_beta(run_command, google, "--tab", "Second")
+    assert result.out["write_mode"] == "SUGGEST", result
+    assert doc.text(1, accepted=False) == second_header + BODY
+    assert "NEW" in doc.text(1, accepted=True)
+
+
+def test_a_suggest_tag_in_a_later_tab_covers_that_tab_only(google, run_command) -> None:
+    doc = google.add(google.text(EDIT_HEADER), google.text(BODY))
+    google.add_tab(doc, google.text(SUGGEST_HEADER + BODY))
+    assert _replace_beta(run_command, google, "--tab", "t.second").out["write_mode"] == "SUGGEST"
+    assert doc.text(1, accepted=False) == SUGGEST_HEADER + BODY
+    assert _replace_beta(run_command, google).out["write_mode"] == "EDIT"
+
+
+TEXT_COMMANDS = {
+    "edit-insert": ["--after", "beta", "--text", " NEW"],
+    "edit-link": ["--text", "beta", "--url", "https://example.com/"],
+    "edit-append": ["--text", "NEW"],
+}
+
+
+@pytest.mark.parametrize("name", TEXT_COMMANDS)
+def test_the_other_edit_commands_follow_the_tag_too(google, run_command, name) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text(BODY))
+    result = run_command(name, google.doc_id, *TEXT_COMMANDS[name])
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, SUGGEST_HEADER + BODY)
+
+
+@pytest.mark.parametrize("name", TEXT_COMMANDS)
+@pytest.mark.parametrize(("header", "options"), [(EDIT_HEADER, []), (SUGGEST_HEADER, ["--mode", "edit"])], ids=["edit_doc", "mode_edit"])
+def test_the_other_edit_commands_are_direct_on_an_edit_doc_or_with_mode_edit(google, run_command, name, header, options) -> None:
+    doc = google.add(google.text(header), google.text(BODY))
+    result = run_command(name, google.doc_id, *TEXT_COMMANDS[name], *options)
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
+    assert doc.view(accepted=False) == doc.view() != header + BODY and not doc.suggestions
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["suggest-replace", "--find", "beta", "--replace", "NEW"],
+        ["suggest-insert", "--after", "beta", "--text", " NEW"],
+        ["edit-append", "--suggest", "--text", "NEW"],
+    ],
+    ids=lambda argv: argv[0],
+)
+def test_a_suggestion_command_only_suggests_on_an_edit_doc(google, run_command, argv) -> None:
+    doc = google.add(google.text(EDIT_HEADER), google.text(BODY))
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, EDIT_HEADER + BODY)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_commands_that_can_not_suggest_are_refused_on_a_suggest_doc(google, run_command, run_mcp_tool, dry_run) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    before = doc.snapshot()
+    options = ["--dry-run"] if dry_run else []
+    for argv in (["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id", "rev-1"], ["format-tables", google.doc_id]):
+        result = run_command(*argv, *options)
+        assert (result.state, result.exit_code) == ("refused", 1), result
+    for tool, arguments in (("gdocs_replace_all", {"text": "NEW", "expected_revision_id": "rev-1"}), ("gdocs_format_tables", {})):
+        assert run_mcp_tool(tool, doc_id_or_url=google.doc_id, dry_run=dry_run, **arguments).get("output_state") == "refused"
+    assert doc.snapshot() == before
+
+
+def test_commands_that_can_not_suggest_work_with_mode_edit(google, run_command) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    result = run_command("format-tables", google.doc_id, "--mode", "edit")
+    assert result.state == "ok" and result.out["changed"] is True, result
+    # The layout is right now, so there is nothing left to refuse.
+    again = run_command("format-tables", google.doc_id)
+    assert (again.state, again.exit_code, again.out["changed"]) == ("ok", 0, False), again
+    result = run_command("edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id", doc.revision_id, "--mode", "edit")
+    assert result.state == "ok" and "NEW" in doc.view(accepted=False) and "beta" not in doc.view(accepted=False), result
+
+
+def test_entry_post_is_direct_on_a_suggest_doc(google, run_command) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text(BODY))
+    result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
+    assert result.state == "ok" and "NEW" in doc.view(accepted=False) and not doc.suggestions, result
+
+
+# Changes to the header of a #suggest doc.
+
+HEADER = "Parent: up · Owner: x · Status: #raw · #suggest\nRelated: other\n"
+
+
+@pytest.mark.parametrize(("find", "new"), [("Owner: x", "Owner: somebody"), ("#raw", "#live"), ("other", "[another](https://example.com/)")])
+def test_a_change_inside_one_header_line_is_direct(google, run_command, find, new) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
+    assert doc.view(accepted=False) == (HEADER + BODY).replace(find, new) and not doc.suggestions
+
+
+@pytest.mark.parametrize(
+    ("find", "new"),
+    [
+        (" · #suggest", ""),
+        ("#suggest", "#edit"),
+        ("#raw", "#raw · #edit"),
+        ("Owner: x", "Owner: x\nmore"),
+        ("other\nSome", "other\nAny"),
+        ("Related: other", "See also: other"),
+        ("other", "other\n- one"),
+        ("Parent: up · Owner: x", "up x"),
+    ],
+    ids=[
+        "removes_the_tag",
+        "alters_the_tag",
+        "adds_a_tag",
+        "adds_a_line_break",
+        "reaches_the_text",
+        "drops_a_header_line",
+        "adds_a_bullet",
+        "drops_the_first_line",
+    ],
+)
+def test_any_other_header_change_is_a_suggestion(google, run_command, find, new) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, HEADER + BODY)
+
+
+def test_two_header_changes_that_together_change_the_tag_are_never_made(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("Owner: x · #e12t · #suggest\n"), google.text(BODY))
+    before = doc.view(accepted=False)
+    halves = [{"op": "replace", "find": "1", "text": "d"}, {"op": "replace", "find": "2", "text": "i"}]
+    out = _apply(run_mcp_tool, google, *halves)
+    assert out["output_state"] == "refused" and [c["status"] for c in out["changes"]] == ["refused"] * 2, out
+    assert doc.view(accepted=False) == before
+
+
+# Change lists on a #suggest doc.
+
+HEADER_CHANGE = {"op": "replace", "find": "Owner: x", "text": "Owner: y"}
+TEXT_CHANGE = {"op": "replace", "find": "beta", "text": "NEW"}
+
+
+def test_a_mixed_change_list_edits_the_header_and_suggests_the_rest(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    doc.add_thread("comment", "comment.a", "The user")
+    comment = {"op": "comment", "find": "end", "text": "Why?"}
+    reply = {"op": "reply", "comment_id": "comment.a", "text": "Done"}
+    out = _apply(run_mcp_tool, google, HEADER_CHANGE, TEXT_CHANGE, comment, reply, {"op": "append", "text": "LAST"})
+    assert (out["output_state"], out["write_mode"]) == ("applied", "MIXED"), out
+    assert [c["status"] for c in out["changes"]] == ["applied"] * 5 and [c["index"] for c in out["changes"]] == list(range(5)), out
+    assert out["changes"][0]["write_mode"] == "EDIT" and out["changes"][1]["write_mode"] == "SUGGEST", out
+    assert doc.view(accepted=False).replace("{end: Why?}", "") == HEADER.replace("Owner: x", "Owner: y") + BODY
+    assert "NEW" in doc.text(accepted=True) and "LAST" in doc.text(accepted=True)
+    assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
+
+
+def test_when_the_suggestions_fail_the_header_is_not_changed(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    before = doc.snapshot()
+    google.write_failure = 403
+    out = _apply(run_mcp_tool, google, HEADER_CHANGE, TEXT_CHANGE)
+    assert out.get("output_state", "error") == "error" and google.writes_received == 1, out
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize(("failure", "state", "status"), [(403, "error", "not_written"), (503, "error", "unverified")])
+def test_when_only_the_header_write_fails_the_result_says_so(google, run_command, tmp_path, failure, state, status) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    google.after_write = lambda: setattr(google, "write_failure", failure)
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([HEADER_CHANGE, TEXT_CHANGE]))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == (state, 2), result
+    assert [c["status"] for c in result.out["changes"]] == [status, "applied"], result
+    assert "header" in result.reasons.lower() and (status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons)), result
+    assert "NEW" in doc.view() and "Owner: x" in doc.view()
+
+
+@pytest.mark.parametrize(("mode", "written"), [("edit", "EDIT"), ("suggest", "SUGGEST")])
+def test_a_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, written) -> None:
+    doc = google.add(google.text(HEADER if mode == "edit" else EDIT_HEADER), google.text(BODY))
+    before = doc.view()
+    out = _apply(run_mcp_tool, google, TEXT_CHANGE, mode=mode)
+    assert (out["output_state"], out["write_mode"]) == ("applied", written), out
+    assert ("beta" in doc.view(accepted=False)) == (mode == "suggest") and doc.view() == before.replace("beta", "NEW")
+
+
+@pytest.mark.parametrize("rest", ["\n", " · #last_edit: 2020-01-02T03:04Z\n"], ids=["no_time", "time"])
+@pytest.mark.parametrize(("options", "is_suggestion"), [([], True), (["--mode", "edit"], False), (["--suggest"], True)], ids=["tag", "mode_edit", "suggest"])
+def test_an_append_follows_the_tag_as_it_is_when_the_write_lands(google, run_command, rest, options, is_suggestion) -> None:
+    doc = google.add(google.text("Owner: x · #edit" + rest + BODY))
+
+    def the_user_changes_the_tag() -> None:
+        if google.writes_received == 1:
+            doc.someone_deletes("edit")
+            doc.someone_inserts(rest, "suggest")
+
+    google.before_write = the_user_changes_the_tag
+    result = run_command("edit-append", google.doc_id, "--text", "NEW", *options)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST" if is_suggestion else "EDIT"), result
+    assert doc.view().endswith("The end.NEW\n") and ("NEW" in doc.view(accepted=False)) != is_suggestion
+
+
+# The #last_edit time.
+
+
+def _minutes(start: datetime) -> set[str]:
+    first = start.replace(second=0, microsecond=0)
+    return {(first + timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%MZ") for m in range(int((datetime.now(UTC) - first).total_seconds() // 60) + 1)}
+
+
+@pytest.mark.parametrize("old", [OLD_TIME, "2020-01-02", "pending"])
+@pytest.mark.parametrize("tag", ["#last_edit", "#last-edit"])
+def test_a_direct_edit_sets_the_time_and_keeps_the_tags_spelling(google, run_command, tag, old) -> None:
+    start = datetime.now(UTC)
+    doc = google.add(google.text(f"Owner: x · #edit · {tag}: {old} · #last_fast_review: 2020-05-05\n"), google.text(BODY))
+    result = _replace_beta(run_command, google)
+    found = re.match(rf"Owner: x · #edit · {tag}: (\S+) · #last_fast_review: 2020-05-05\n", doc.view())
+    assert found and found[1] in _minutes(start), doc.view()
+    last_edit = result.out["last_edit"]
+    assert (last_edit["action"], last_edit["previous"], last_edit["stamped"], last_edit["date"]) == ("stamp", old, True, found[1]), result
+    assert google.writes_received == 1
+
+
+STAMPED_HEADER = f"Owner: x · #edit · #last_edit: {OLD_TIME}\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["edit-insert", "--after", "beta", "--text", " NEW"],
+        ["edit-link", "--text", "beta", "--url", "https://example.com/"],
+        ["edit-append", "--text", "NEW"],
+        ["entry-post", "--to", "agy", "NEW"],
+        ["edit-replace-all", "--text", "NEW", "--expected-revision-id", "rev-1"],
+        ["format-tables"],
+        ["accept-suggestion", "--suggestion-id", "suggest.a"],
+    ],
+    ids=lambda argv: argv[0],
+)
+def test_every_direct_change_of_text_or_layout_sets_the_time(google, run_command, argv) -> None:
+    doc = google.add(
+        google.text(STAMPED_HEADER), google.horizontal_line(), google.table(["a"], ["b"]), google.text("More.", inserted_by="suggest.a"), google.text(BODY)
+    )
+    doc.add_thread("suggestion", "suggest.a", "Agent")
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.state == "ok" and OLD_TIME not in doc.view() and "#last_edit: 20" in doc.view(), (result, doc.view())
+    assert google.writes_received == 1
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["suggest-replace", "--find", "beta", "--replace", "NEW"],
+        ["comment", "--quote", "beta", "--text", "Why?"],
+        ["reply", "--comment-id", "comment.a", "--text", "Done"],
+        ["edit-replace", "--find", "beta", "--replace", "NEW", "--dry-run"],
+        ["edit-replace", "--find", "Owner: x", "--replace", "Owner: y"],
+        ["rename", "--title", "New title"],
+    ],
+    ids=["suggestion", "comment", "reply", "dry_run", "header_change", "rename"],
+)
+def test_other_changes_leave_the_time_alone(google, run_command, argv) -> None:
+    doc = google.add(google.text(STAMPED_HEADER), google.text(BODY))
+    doc.add_thread("comment", "comment.a", "The user")
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.exit_code == 0 and f"#last_edit: {OLD_TIME}\n" in doc.view(), result
+    if argv[0] in ("suggest-replace", "comment", "reply"):
+        assert result.out["last_edit"] is None, result
+    if "--dry-run" in argv:
+        assert result.out["last_edit"]["action"] == "would_stamp" and result.out["last_edit"]["stamped"] is False, result
+    if "Owner: x" in argv:
+        assert result.out["last_edit"]["action"].startswith("skipped_"), result
+
+
+def test_a_change_to_the_times_own_value_is_kept(google, run_command) -> None:
+    doc = google.add(google.text(STAMPED_HEADER), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", OLD_TIME, "--replace", "2021-01-01T00:00Z")
+    assert result.state == "ok" and "#last_edit: 2021-01-01T00:00Z\n" in doc.view(), result
+
+
+def test_a_header_without_the_tag_does_not_get_one(google, run_command) -> None:
+    doc = google.add(google.text(EDIT_HEADER), google.text("Mentions #last_edit: 2020-01-01 here. " + BODY))
+    result = _replace_beta(run_command, google)
+    assert result.out["last_edit"]["action"] == "missing" and result.out["last_edit"]["stamped"] is False, result
+    assert doc.view().startswith(EDIT_HEADER + "Mentions #last_edit: 2020-01-01 here. ")
+
+
+def test_a_time_that_is_already_this_minute_is_unchanged(google, run_command) -> None:
+    google.add(google.text(STAMPED_HEADER), google.text(BODY))
+    _replace_beta(run_command, google)
+    again = run_command("edit-append", google.doc_id, "--text", "x").out["last_edit"]
+    if again["action"] != "unchanged":  # the minute changed between the two commands
+        assert again["action"] == "stamp" and again["previous"] != again["date"], again
+
+
+def test_on_a_suggest_doc_the_header_time_changes_only_with_mode_edit(google, run_command) -> None:
+    header = f"Owner: x · #suggest · #last_edit: {OLD_TIME}\n"
+    doc = google.add(google.text(header), google.text(BODY))
+    _replace_beta(run_command, google)
+    assert doc.view(accepted=False) == header + BODY and OLD_TIME in doc.view()
+    run_command("edit-replace", google.doc_id, "--find", "The end", "--replace", "Done", "--mode", "edit")
+    assert OLD_TIME not in doc.view(accepted=False)

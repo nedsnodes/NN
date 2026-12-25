@@ -184,6 +184,26 @@ def test_a_change_list_reports_repeated_text_as_ambiguous(google, run_mcp_tool, 
     assert doc.view() == f"{HEADER}One beta, two {new}.\n"
 
 
+def test_edit_link_never_counts_a_pending_insertion_even_when_it_suggests(google, run_command, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("Added "), google.text("beta", inserted_by="suggest.a"), google.text(", old beta.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    result = run_command("edit-link", google.doc_id, "--text", "beta", "--url", URL)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    assert doc.view() == f"{SUGGEST_HEADER}Added beta, old [beta]({URL}).\n"
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_edit_links_occurrence_skips_pending_insertions(google, run_command, header) -> None:
+    doc = google.add(google.text(header), google.text("beta", inserted_by="suggest.a"), google.text(" one beta, two beta.\n"))
+    doc.add_thread("suggestion", "suggest.a", "Reviewer")
+    argv = ["edit-link", google.doc_id, "--text", "beta", "--url", URL]
+    repeated = run_command(*argv)
+    assert repeated.state == "refused" and re.search(r"\b2\b", repeated.reasons), repeated
+    assert run_command(*argv, "--occurrence", "3").state == "not_found"
+    assert run_command(*argv, "--occurrence", "2").state == "ok"
+    assert doc.view() == f"{header}beta one beta, two [beta]({URL}).\n"
+
+
 @pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
 def test_a_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
     google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))

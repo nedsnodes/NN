@@ -96,7 +96,8 @@ class _StubClient:
 
     def append_text(self, _doc: str, **kw: Any) -> WriteResult:
         self._maybe_raise()
-        self.append_calls.append(kw["text"])
+        if not kw.get("dry_run"):
+            self.append_calls.append(kw["text"])
         return self._write(kw.get("write_mode", "EDIT"))
 
     def replace_all(self, _doc: str, **_kw: Any) -> WriteResult:

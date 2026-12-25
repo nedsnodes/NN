@@ -14,17 +14,7 @@
       ]
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.1kfekdov6xhx",
-        "suggest.2rm75lmmg451",
-        "suggest.9euvp1sazgix",
-        "suggest.duthmjqp60hn",
-        "suggest.dyarl7jpp8ym",
-        "suggest.kbcmh1ovy9je",
-        "suggest.oqad5742v00g",
-        "suggest.u7gzq757wyha",
-        "suggest.xcvvuxr25hdo"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
       "applied_suggestion_ids": []
@@ -33,7 +23,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.56yp7lo8lmwr",
+        "suggest.875ue7nwt1tr"
+      ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -46,7 +39,8 @@
     },
     "src/nn/PIA/naming/naming__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.ohk2ykvg7mfm"
+        "suggest.ohk2ykvg7mfm",
+        "suggest.ojuwbohh258l"
       ]
     },
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
@@ -76,10 +70,10 @@
     "src/nn/agent_systems/agent_instructions/docs/wcrc_and_gbir__best_practices.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/agent_systems/agent_memory/docs/agent_memory__HLD.md": {
+    "src/nn/agent_systems/agent_memory/docs/agent_memory_to_docs__HLD.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/agent_systems/agent_memory/docs/project_and_agent_state__HLD.md": {
+    "src/nn/agent_systems/agent_memory/docs/agent_session_continuity__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_systems__AA.md": {
@@ -108,7 +102,16 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/named_agents/agents_roster.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.126o2ohwd4du",
+        "suggest.35tmk5m2oamj",
+        "suggest.de6f7b80bb11",
+        "suggest.e8ia37g324vp",
+        "suggest.p78xkmaxykr1",
+        "suggest.t3j6rucguguc",
+        "suggest.vmgd2q8dkyt9",
+        "suggest.vof0lg1x7m3z"
+      ]
     },
     "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
       "applied_suggestion_ids": []
@@ -117,15 +120,16 @@
       "applied_suggestion_ids": []
     },
     "src/nn/benchmark_systems/benchmark_systems__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.2w8d8tqxngd4"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/code_to_design/code_to_design__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.96njinhix6ar",
+        "suggest.jxczj8olozkr"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
@@ -134,6 +138,7 @@
     },
     "src/nn/design_to_main/code_review/code_review__AA.md": {
       "applied_suggestion_ids": [
+        "suggest.iq3m2vemhj65",
         "suggest.jgam4kz1k5u7",
         "suggest.w8upy672bkdj"
       ]
@@ -189,8 +194,10 @@
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.6ns1ic1zt14w",
+        "suggest.aw3vv1gwsm5p",
         "suggest.f4uf9af2kc4x",
-        "suggest.o66jg6ozx2ti"
+        "suggest.o66jg6ozx2ti",
+        "suggest.yqj29usdp7p0"
       ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_plans__HLD.md": {

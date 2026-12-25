@@ -55,7 +55,9 @@ class _FakeDocStoreClient:
         text: str,
         write_mode: Any = "EDIT",
         tab_id: str | None = None,
+        dry_run: bool = False,
     ) -> WriteResult:
+        assert not dry_run, "these tests only post for real"
         self.calls.append(
             {
                 "doc": doc_id_or_url,

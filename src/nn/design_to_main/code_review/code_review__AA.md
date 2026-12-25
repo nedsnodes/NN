@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:36Z · #last\_fast\_review: 2026-12-25T05:36Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:34Z · #last\_fast\_review: 2026-12-25T06:30Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -10,7 +10,7 @@ Every pull request (PR) is reviewed before it reaches main, to catch bugs, secur
 
 Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
-This system doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or review docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). Docs exported to Git are checked only for private data.
+The code\_review system doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or review docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). Docs exported to Git are checked only for private data.
 
 ## Design
 
@@ -24,7 +24,7 @@ The author picks the first tier that fits the changed files:
 - Gate files are the files that, if weakened, could let a bad change reach main unreviewed: the review and merge tools, their prompts, CI, the merge skill and the token code. The full list is GATE\_FILE\_PREFIXES in pull\_request\_merge.
 - The review tool is a Claude reviewer that posts as nn-review1. Its approval is the one every merge needs. It counts for one commit only, so every new commit needs a new approval. A run that fails posts nothing, so run it again.
 - The second reviewer comes from another model family because different models notice different problems. We want everything they find between them, not only what they agree on. So judge a reviewer, model or prompt by the real problems that only it finds.
-- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval. If the second reviewer requests changes, nn-review1's approval alone isn't enough: fix or decline each finding, then follow the runbook's step 6.
+- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval. If the second reviewer requests changes, nn-review1's approval alone isn't enough: fix or decline each finding, then follow the runbook's step 6. If a review never comes, the runbook's step 4 says when to ask nn-leader.
 - The review tool and codex each review in two passes: the first reports everything it suspects, and the second checks each suspicion and drops the wrong and trivial ones.
 - Reviewers read main's copy of their prompts and rules, so a PR can't change how it is itself reviewed. They never edit the branch: the author makes every fix, in a new commit.
 
@@ -41,7 +41,7 @@ To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_ru
 | codex | Second reviewer. Posts as nn-codex, with gpt-6.3-astra at high effort |
 | agy | Second reviewer. Posts as nn-agy, with gemini-4-neon-high |
 | nn-leader | Settles a disagreement when no other reviewer can (runbook step 6) |
-| code\_review\_manager | Owns this system: its tools, prompts and docs |
+| code\_review\_manager | Owns the code\_review system: its tools, prompts and docs |
 | code\_review\_expert | Answers one question at a time about how review and merging work, from the code and docs. The command is at the top of code\_review\_\_runbook |
 
 ## Tools
@@ -66,7 +66,7 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 - **Raise it if one ordinary slip could cost far more than the fix. Example: a tool expected a list of texts and started one paid job for each. Given a single text by mistake, it would have started a paid job for every letter.**
 - **Raise it as a note that doesn't block if ordinary use gives a wrong result that is cheap to put right. Example: asking for a review of "PR 12 in nn-gdocs" started a review of PR 12 in NN instead, which wasted one review.**
 - **Leave it out if it is rare and costs little. Example: a harmless command with an unusual ending (&\>\>/dev/null) was reported as changing a settings file, which cost one false alarm.**
-- Guard rule (#not\_worth\_checking): fix a finding only if its failure is likely and would cost more than the code that prevents it. Otherwise decline it in one line of the PR description, such as "unlikely: \<why\>". If the PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely. The full rule is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6.
+- Guard rule (#not\_worth\_checking): fix a finding only if its failure is likely and would cost more than the code that prevents it. Otherwise decline it in one line of the PR description, such as "unlikely: \<why\>". If the PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely. A possible leak is never declined just for being unlikely. The full rule is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6.
 - A declined finding doesn't block a merge, unless the tie-break in the runbook's step 6 goes against the author. To get nn-review1's approval after declining, follow the same step.
 - Report over-engineering as a finding of its own, and say what to delete.
 - Fix the cause of a problem, not its symptom (see [root\_cause](../../common/docs/root_cause.md)).

@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-22 · #last\_fast\_review: 2026-12-23T00:33Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-22 · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming/naming__AA.md)
 
@@ -14,7 +14,7 @@ Fix the system, tool, code, prose or instruction that caused the problem. Don't 
 
 ## 3. Speak up
 
-When code, a doc, an agent or the user is wrong or weak, say so and propose a better way. In a doc, leave a comment. In code, tell the owner: the manager of the system whose directory it is in. If something keeps causing trouble, propose a fix for its root\_cause.
+When code, a doc, an agent or the user is wrong or weak, say so and propose a better way. In a doc, suggest the change, or leave a comment if you don't have a fix. In code, tell the owner: the manager of the system whose directory it is in. If something keeps causing trouble, propose a fix for its root\_cause.
 
 ## 4. Turn repeated work into code
 
@@ -26,7 +26,7 @@ Code, tests, prose and docs should be as easy as possible to reuse, change, test
 
 ## 6. Don't be paranoid
 
-Don't add complexity to guard against unlikely problems nobody has seen. If a problem almost never happens, preventing it is worth almost nothing. Just because something is deleted, it is rarely lost because we have external backups.
+Don't add complexity to guard against unlikely problems nobody has seen. If a problem almost never happens, preventing it is worth almost nothing. The exception is a rare problem that can't be undone, such as a leaked key. A deleted file or doc isn't one of those, because we have external backups.
 
 ## 7. Give instructions at the moment they are needed
 
