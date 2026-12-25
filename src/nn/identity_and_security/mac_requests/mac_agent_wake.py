@@ -163,9 +163,10 @@ def send_checked_request(
                 *mac_said,
             ],
         }
-    if done.returncode == forced_command.EXIT_REFUSED:
+    # Python exits 2 too, when it can't open the forced command's file, so a refusal counts only in the forced command's own words.
+    if done.returncode == forced_command.EXIT_REFUSED and any(line.startswith(f"{forced_command.PROGRAM}: ") for line in done.stderr.splitlines()):
         return {**result, "output_state": "refused", "reasons": mac_said}
-    return {**result, "reasons": [f"The Mac's forced command exited {done.returncode}.", *mac_said]}
+    return {**result, "reasons": [f"The Mac's side exited {done.returncode}, so {maybe_not_done}.", *mac_said]}
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
@@ -182,7 +183,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         result = {"output_state": "error", "agent": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "woken":
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
-    print(json.dumps(result, ensure_ascii=False), file=out)
+    print(json.dumps(result), file=out)
     return _EXIT_BY_STATE[str(result["output_state"])]
 
 

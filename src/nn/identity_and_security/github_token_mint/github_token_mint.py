@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -165,10 +166,10 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
     return f"{header}.{payload}.{encode_base64url(completed.stdout)}"
 
 
-def describe_github_error_body(body: bytes) -> str:
+def describe_github_error_body(error: urllib.error.HTTPError) -> str:
     try:
-        message = json.loads(body).get("message")
-    except (ValueError, AttributeError):
+        message = json.loads(error.read()).get("message")
+    except (ValueError, AttributeError, OSError, http.client.HTTPException):
         message = None
     return message if isinstance(message, str) and message else "no message"
 
@@ -185,7 +186,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         _status, response_body = open_url(request, GITHUB_API_TIMEOUT_S)
     except urllib.error.HTTPError as error:
         status = error.code
-        message = describe_github_error_body(error.read() or b"")
+        message = describe_github_error_body(error)
         if status == 401:
             raise GitHubTokenMintError(
                 f"GitHub rejected {slug}'s JWT on {what} (HTTP 401: {message}). Either this machine's clock is off by more than a minute "
@@ -212,7 +213,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
                 f"if it fails the same way, tell tools_manager."
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (OSError, http.client.HTTPException) as error:  # OSError covers URLError and TimeoutError
         reason = getattr(error, "reason", None) or type(error).__name__
         raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
@@ -268,14 +269,22 @@ def mint_github_token(
         raise GitHubTokenMintError(
             f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools_manager."
         )
+    granted_permissions = answer.get("permissions") or {}
     granted_repositories = answer.get("repositories")
+    if not isinstance(granted_permissions, dict) or not (
+        granted_repositories is None or (isinstance(granted_repositories, list) and all(isinstance(repository, dict) for repository in granted_repositories))
+    ):
+        raise GitHubTokenMintError(
+            f"GitHub's access-token answer for App {role} described its permissions or repositories in an unknown form. "
+            "Run it again once; if it fails the same way, tell tools_manager."
+        )
     return GitHubToken(
         role=role,
         token=token,
         expires_at=str(answer.get("expires_at", "")),
-        permissions={str(key): str(value) for key, value in (answer.get("permissions") or {}).items()},
+        permissions={str(key): str(value) for key, value in granted_permissions.items()},
         repository_selection=str(answer.get("repository_selection", "")),
-        repositories=tuple(str(repository.get("name", "")) for repository in granted_repositories) if isinstance(granted_repositories, list) else None,
+        repositories=tuple(str(repository.get("name", "")) for repository in granted_repositories) if granted_repositories is not None else None,
     )
 
 

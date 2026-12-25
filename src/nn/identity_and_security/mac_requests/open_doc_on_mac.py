@@ -81,7 +81,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         result = {"output_state": "error", "url": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "opened":
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
-    print(json.dumps(result, ensure_ascii=False), file=out)
+    print(json.dumps(result), file=out)
     return _EXIT_BY_STATE[str(result["output_state"])]
 
 
