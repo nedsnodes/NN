@@ -268,8 +268,6 @@ def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int
         return run_mini_agent_job(setup, pack, brief, cwd=root, pack_dir=pack_dir, runner=run)
 
     def one(ready: ReadyCase) -> dict:
-        if not spending.start():
-            return {"case": ready.case.name, "verdict": "no_verdict", "reason": f"not started: it could pass the ${max_usd:g} cap", "cost_usd": 0.0}
         cost = 0.0
         try:
             record = call(evaluation.setup, ready.pack, ready.brief)
@@ -282,9 +280,13 @@ def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int
 
     jobs = [ready for _ in range(runs) for ready in ready_cases]
     # The first run goes alone: it shows what a run costs, and it puts the context pack in the provider's cache for the others.
+    spending.start()
     done = [one(jobs[0])]
     with ThreadPoolExecutor(AGENT_EVAL_PARALLEL) as pool:
-        done += pool.map(one, jobs[1:])
+        # This thread admits the runs in order, so the ones that fit the cap are spread evenly over the cases.
+        started = [(ready, pool.submit(one, ready) if spending.start() else None) for ready in jobs[1:]]
+    not_started = {"verdict": "no_verdict", "reason": f"not started: it could pass the ${max_usd:g} cap", "cost_usd": 0.0}
+    done += [future.result() if future else {"case": ready.case.name, **not_started} for ready, future in started]
     cases = {}
     for ready in ready_cases:
         mine = [result for result in done if result["case"] == ready.case.name]
