@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 from nn.PIA.prose_review.cold_read import cold_read_linked_docs_hook as hook
 from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
 
@@ -130,6 +131,27 @@ def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
     before = home.tree()
     assert home.stop(link("DOC1"), project=project, by_cwd=by_cwd) is None
     assert home.calls == [] and home.tree() == before
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a_manager",
+        "a_b_expert_12",
+        "a1_tester",
+        "nn-leader",
+        "nn-leader-2",
+        "nn_leader",
+        "a-manager_2",
+        "a-b_manager",
+        "a_manager_",
+        "a__manager",
+        "_manager",
+        "A_manager",
+    ],
+)
+def test_the_hook_and_named_agent_create_agree_on_which_names_are_named_agents(home, name):
+    assert bool(home.stop(link("DOC1"), project=f"NN-worktrees/{name}")) == bool(NAMED_AGENT_NAME_PATTERN.fullmatch(name))
 
 
 def test_the_project_directory_counts_before_cwd(home):
