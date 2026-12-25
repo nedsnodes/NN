@@ -381,3 +381,249 @@ def test_running_the_module_directly_says_how_to_run_the_package():
     module = Path(__file__).parents[1] / "github_workflow_push_audit.py"
     done = subprocess.run(["uv", "run", "python", str(module)], capture_output=True, text=True, check=False)
     assert done.returncode == 2 and "python -m nn.operations.maintenance.github_workflow_push_audit" in done.stderr
+
+
+# --- promises of the contract that the tests above leave out ---
+
+REPO, BEFORE, AFTER, NUMBER, BRANCH = GDOCS_PUSH
+KEY = (REPO, NUMBER)
+OTHER_SHA = "e" * 40
+
+
+def _audit_push(tmp_path, capsys, change=lambda github: None):
+    """Audit one logged push of nn-gdocs, valid unless change alters what GitHub says."""
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    change(github)
+    code = _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github)
+    return code, [flag["kind"] for flag in _out(capsys)["flags"]]
+
+
+VALID, UNVERIFIED = (0, []), (1, ["nn_tools_push_unverified"])
+
+
+def _review(login, state, at, sha=BEFORE, review_id=9):
+    return _agy_review(sha, state, at=f"2026-12-10T{at}Z", review_id=review_id, login=login)
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        ([_review("nn-agy", "APPROVED", "23:30:00"), _review("nn-codex", "CHANGES_REQUESTED", "23:35:00")], VALID),  # what the other said doesn't matter
+        ([_review("nn-agy", "APPROVED", "23:30:00"), _review("nn-agy", "COMMENTED", "23:35:00")], VALID),  # comments aside
+        ([_review("nn-agy", "CHANGES_REQUESTED", "23:30:00"), _review("nn-agy", "APPROVED", "23:35:00")], VALID),
+        ([_review("nn-agy", "APPROVED", "23:35:00"), _review("nn-agy", "CHANGES_REQUESTED", "23:30:00")], VALID),  # the latest by time, not by place
+        ([_review("nn-agy", "APPROVED", "23:30:00"), _review("nn-agy", "CHANGES_REQUESTED", "23:50:00")], VALID),  # it changed its mind after the push
+        ([_review("nn-agy", "APPROVED", "23:30:00"), _review("nn-agy", "CHANGES_REQUESTED", "23:35:00")], UNVERIFIED),
+        ([_review("nn-agy", "APPROVED", "23:30:00"), _review("nn-agy", "CHANGES_REQUESTED", "23:35:00", sha=OTHER_SHA)], UNVERIFIED),
+        ([_review("nn-agy", "COMMENTED", "23:30:00")], UNVERIFIED),
+    ],
+)
+def test_only_the_latest_review_of_each_family_up_to_the_push_counts(tmp_path, capsys, reviews, expected):
+    def change(github):
+        github.reviews[KEY] = [_marker_review(BEFORE), *reviews]
+
+    assert _audit_push(tmp_path, capsys, change) == expected
+
+
+@pytest.mark.parametrize(("association", "expected"), [("OWNER", VALID), ("MEMBER", VALID), ("COLLABORATOR", VALID), ("CONTRIBUTOR", UNVERIFIED)])
+def test_a_family_review_counts_only_from_a_member_of_the_repository(tmp_path, capsys, association, expected):
+    def change(github):
+        github.reviews[KEY] = [_marker_review(BEFORE), {**_review("nn-codex", "APPROVED", "23:30:00"), "author_association": association}]
+
+    assert _audit_push(tmp_path, capsys, change) == expected
+
+
+def test_the_other_familys_approval_counts_when_one_is_the_author(tmp_path, capsys):
+    def change(github):
+        github.pulls[AFTER][0]["user"]["login"] = "nn-agy"
+        github.reviews[KEY].append(_review("nn-codex", "APPROVED", "23:30:00"))
+
+    assert _audit_push(tmp_path, capsys, change) == VALID
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"<!-- pull_request_mini_agent_review sha={BEFORE} base=release verdict=approve -->",  # another base branch
+        f"<!-- pull_request_mini_agent_review sha={BEFORE[:7]} base=main verdict=approve -->",
+        f"<!-- pull_request_mini_agent_review sha={BEFORE} base=main verdict=approve -->\nOn second thought, no.",  # not the last line
+        "Approved.",
+    ],
+)
+def test_a_marker_that_does_not_match_the_head_and_base_in_its_last_line_is_no_approval(tmp_path, capsys, body):
+    def change(github):
+        github.reviews[KEY][0] = {**_marker_review(BEFORE, state="APPROVED"), "body": body}
+
+    assert _audit_push(tmp_path, capsys, change) == UNVERIFIED
+
+
+def _pull(number, repo=REPO, ref=BRANCH):
+    return {"number": number, "user": {"login": "nn-claude"}, "head": {"ref": ref, "repo": {"full_name": repo}}, "base": {"ref": "main"}}
+
+
+@pytest.mark.parametrize(
+    ("pulls", "expected"),
+    [
+        ([_pull(NUMBER), _pull(99)], VALID),
+        ([_pull(99), _pull(NUMBER)], UNVERIFIED),  # the approvals are not on the first that GitHub lists
+        ([_pull(NUMBER, repo="someone/nn-gdocs")], UNVERIFIED),  # a fork's branch of the same name
+        ([_pull(NUMBER, ref="another-branch")], UNVERIFIED),
+    ],
+)
+def test_the_approvals_must_be_on_the_first_pull_request_of_the_branch(tmp_path, capsys, pulls, expected):
+    def change(github):
+        github.pulls = {AFTER: pulls}
+
+    assert _audit_push(tmp_path, capsys, change) == expected
+
+
+@pytest.mark.parametrize("parents", [[BEFORE, OTHER_SHA], []])
+def test_a_push_must_add_one_commit_whose_only_parent_is_the_previous_head(tmp_path, capsys, parents):
+    def change(github):
+        github.commits[f"{REPO}@{AFTER}"]["parents"] = parents
+
+    assert _audit_push(tmp_path, capsys, change) == UNVERIFIED
+
+
+@pytest.mark.parametrize(
+    "extra", [{".github/workflows/other.yml": "abc"}, {".github/workflows-staged/late.yml": "abc"}, {"README.md": "changed"}, {".github/CODEOWNERS": "abc"}]
+)
+def test_a_push_that_does_anything_besides_the_move_is_unverified(tmp_path, capsys, extra):
+    def change(github):
+        github.commits[f"{REPO}@{AFTER}"]["blobs"].update(extra)
+
+    assert _audit_push(tmp_path, capsys, change) == UNVERIFIED
+
+
+def test_problems_lists_every_reason(tmp_path, capsys):
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    github.commits[f"{REPO}@{AFTER}"]["parents"] = [OTHER_SHA]
+    github.commits[f"{REPO}@{AFTER}"]["blobs"]["extra.py"] = "abc"
+    github.reviews = {}
+    _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github)
+    (flag,) = _out(capsys)["flags"]
+    assert (flag["repo"], flag["after"]) == (REPO, AFTER) and flag["at"]
+    assert len(flag["problems"]) >= 4  # the parent, the extra file, and both missing approvals
+
+
+ZEROS = "0" * 40
+
+
+@pytest.mark.parametrize(
+    ("activity_type", "before", "after"),
+    [("force_push", BEFORE, AFTER), ("pr_merge", BEFORE, AFTER), ("something_new", BEFORE, AFTER), ("push", ZEROS, AFTER), ("push", BEFORE, ZEROS)],
+)
+def test_anything_but_a_push_to_an_existing_branch_is_unexpected(tmp_path, capsys, activity_type, before, after):
+    def change(github):
+        github.activity[REPO][0].update(activity_type=activity_type, before=before, after=after)
+
+    code, kinds = _audit_push(tmp_path, capsys, change)
+    assert code == 1 and "nn_tools_activity_unexpected" in kinds
+
+
+@pytest.mark.parametrize(
+    ("age", "flagged"),
+    [
+        (timedelta(minutes=9), False),
+        (timedelta(minutes=11), True),
+        (timedelta(days=6, hours=22, minutes=59), True),
+        (timedelta(days=6, hours=23, minutes=1), False),
+    ],
+)
+def test_the_ages_at_which_a_logged_push_must_be_on_github(tmp_path, capsys, age, flagged):
+    code = _run(_paths(tmp_path, logged=(GDOCS_PUSH,), at=NOW - age), _GitHub(activity={}))
+    assert (code, [flag["kind"] for flag in _out(capsys)["flags"]]) == ((1, ["workflow_push_log_unmatched"]) if flagged else (0, []))
+
+
+@pytest.mark.parametrize("change", [{"dry_run": True}, {"changed": False}, {"output_state": "blocked"}])
+def test_a_log_line_that_is_not_a_real_push_does_not_log_one(tmp_path, capsys, change):
+    paths = _paths(tmp_path, logged=(GDOCS_PUSH,))
+    line = json.loads(paths.push_log.read_text().splitlines()[0])
+    paths.push_log.write_text(json.dumps({**line, **change}) + "\n")
+    _run(paths, _GitHub(activity=_push_only(GDOCS_PUSH)))
+    assert [flag["kind"] for flag in _out(capsys)["flags"]] == ["nn_tools_push_unlogged"]
+
+
+def test_a_missing_log_means_that_no_push_is_logged(tmp_path, capsys):
+    assert _run(AuditPaths(home=tmp_path), _GitHub(activity=_push_only(GDOCS_PUSH))) == 1
+    assert [flag["kind"] for flag in _out(capsys)["flags"]] == ["nn_tools_push_unlogged"]
+
+
+@pytest.mark.parametrize("text", ["{oops\n", "[1]\n", "\xff"])
+def test_an_unreadable_log_is_an_error_with_no_flags(tmp_path, capsys, text):
+    paths = _paths(tmp_path)
+    paths.push_log.write_bytes(text.encode("latin-1"))
+    assert _run(paths, _GitHub()) == 2
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert (out["output_state"], out["flags"]) == ("error", []) and out["reasons"]
+    assert captured.err.startswith("github_workflow_push_audit") and "Traceback" not in captured.err
+
+
+@pytest.mark.parametrize("failure", ["missing", "timeout", "not JSON"])
+@pytest.mark.parametrize("path", ["orgs/", f"repos/{REPO}/activity"])
+def test_a_gh_that_is_missing_slow_or_garbled_is_an_error_never_clean(tmp_path, capsys, failure, path):
+    github = _GitHub(activity=_push_only(NN_PUSH))
+
+    def run(argv, **kwargs):
+        if argv[0] == "gh" and argv[-1].startswith(path):
+            if failure == "missing":
+                raise FileNotFoundError("gh")
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired("gh", 60)
+            return subprocess.CompletedProcess(argv, 0, stdout="{oops", stderr="")
+        return github(argv, **kwargs)
+
+    assert _run(_paths(tmp_path), run) == 2
+    out = _out(capsys)
+    assert (out["output_state"], out["flags"]) == ("error", []) and out["reasons"]
+    if path != "orgs/":
+        assert out["checked_pushes"] == ["nedsnodes/NN@35496ae"]
+
+
+def test_every_page_of_a_paged_answer_is_read(tmp_path, capsys):
+    github = _GitHub(activity=_push_only(GDOCS_PUSH))
+    github.activity[REPO].append({**github.activity[REPO][0], "id": 2, "activity_type": "force_push"})
+
+    def run(argv, **kwargs):
+        done = github(argv, **kwargs)
+        if "--paginate" not in argv:
+            return done
+        (items,) = json.loads(done.stdout)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps([[item] for item in items] or [[]]), stderr="")
+
+    assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), run) == 1
+    out = _out(capsys)
+    assert [flag["kind"] for flag in out["flags"]] == ["nn_tools_activity_unexpected"] and len(out["repos"]) == 3
+    assert out["checked_pushes"] == [f"{REPO}@{AFTER[:7]}"]
+
+
+def _messages(github):
+    return [call for call in github.calls if call[0] != "gh"]
+
+
+def test_a_flag_is_sent_again_only_after_8_days(tmp_path, capsys):
+    paths, github = _paths(tmp_path, logged=()), _GitHub(activity=_push_only(GDOCS_PUSH))
+    for days, messages in ((0, 1), (7, 1), (9, 2)):
+        assert _run(paths, github, ["--post-new"], now=NOW + timedelta(days=days)) == 1
+        assert _out(capsys)["changed"] is (days != 7)
+        assert len(_messages(github)) == messages
+
+
+@pytest.mark.parametrize("text", ["[]", "null", "{oops", ""])
+def test_a_broken_seen_file_sends_nothing_and_is_named(tmp_path, capsys, text):
+    paths, github = _paths(tmp_path), _GitHub()
+    seen = tmp_path / ".local/state/nn-agents/maintenance_manager/github-workflow-push-audit-seen.json"
+    seen.parent.mkdir(parents=True)
+    seen.write_text(text)
+    assert _run(paths, github, ["--post-new"]) == 2
+    assert _messages(github) == [] and any(str(seen) in reason for reason in _out(capsys)["reasons"])
+    assert seen.read_text() == text
+
+
+@pytest.mark.parametrize(("argv", "code"), [(["--post"], 2), (["extra"], 2), (["--help"], 0)])
+def test_options_cannot_be_shortened_and_help_exits_0(capsys, argv, code):
+    with pytest.raises(SystemExit) as exit_info:
+        run_github_workflow_push_audit_cli(argv)
+    captured = capsys.readouterr()
+    assert exit_info.value.code == code and (captured.out == "") is (code == 2)

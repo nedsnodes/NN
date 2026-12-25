@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 
@@ -692,3 +693,180 @@ def test_a_review_with_no_user_field_is_still_an_error():
 
 def test_a_pr_by_a_deleted_account_is_still_judged():
     assert find_merge_blockers(pr() | {"user": None}, [review(BOT, "APPROVED")], [check()]) == []
+
+
+class PagingGh(FakeGh):
+    """Gives check runs in pages, as GitHub does: 30 per page, or as many as per_page asks, up to 100."""
+
+    def __init__(self, the_pr, reviews, checks, total_count=None):
+        super().__init__(the_pr, reviews, checks)
+        self.checks = checks
+        self.total_count = len(checks) if total_count is None else total_count
+
+    def __call__(self, args, env):
+        path = next(a for a in args if a.startswith("repos/"))
+        if "/check-runs" not in path:
+            return super().__call__(args, env)
+        self.calls.append((args, env.get("GH_TOKEN")))
+        asked = " ".join(args)
+        size = min(int(found[1]) if (found := re.search(r"\bper_page=(\d+)", asked)) else 30, 100)
+        first = int(found[1]) if (found := re.search(r"\bpage=(\d+)", asked)) else 1
+        last = max(first, -(-len(self.checks) // size)) if "--paginate" in args else first
+        pages = [{"total_count": self.total_count, "check_runs": self.checks[(n - 1) * size : n * size]} for n in range(first, last + 1)]
+        return json.dumps(pages) if "--slurp" in args else "".join(json.dumps(page) for page in pages)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("base", ["main", "release"])
+def test_a_pr_that_conflicts_with_its_base_is_blocked_and_told_to_merge_it(combined_tests, base, dry_run):
+    the_pr = pr() | {"mergeable": False}
+    the_pr["base"]["ref"] = base
+    gh = FakeGh(the_pr, [review(BOT, "APPROVED", body=marker(base=base))], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "blocked" and result.changed is False
+    assert len(result.reasons) == 1 and base in result.reasons[0] and "merge" in result.reasons[0] and "into the branch" in result.reasons[0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_conflict_is_named_too_when_github_started_no_checks_for_it():
+    """GitHub starts no checks for a PR that conflicts. The missing checks alone would send its author the wrong way."""
+    gh = FakeGh(pr() | {"mergeable": False}, [review(BOT, "APPROVED")], [])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked"
+    assert any("main" in reason and "into the branch" in reason for reason in result.reasons)
+    assert any("check" in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize("mergeable", [True, None])
+def test_a_pr_that_github_does_not_say_conflicts_goes_on_to_the_combined_test(combined_tests, mergeable):
+    gh = FakeGh(pr() | {"mergeable": mergeable}, [review(BOT, "APPROVED")], [check()])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+    assert len(combined_tests["calls"]) == 1
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("base", ["main", "release"])
+def test_without_checks_a_pr_that_may_conflict_is_told_so(combined_tests, base, dry_run):
+    """GitHub starts no checks for a PR that conflicts, and may not know yet that it does."""
+    the_pr = pr() | {"mergeable": None}
+    the_pr["base"]["ref"] = base
+    gh = FakeGh(the_pr, [review(BOT, "APPROVED", body=marker(base=base))], [])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "blocked" and result.changed is False
+    assert any("check" in reason for reason in result.reasons)
+    assert any("conflict" in reason and base in reason for reason in result.reasons)
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_pr_that_needs_no_checks_and_may_conflict_goes_on_to_the_combined_test(combined_tests):
+    gh = FakeGh(pr() | {"mergeable": None}, [review(BOT, "APPROVED")], [])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh, checks_required=False).output_state == "merged"
+    assert len(combined_tests["calls"]) == 1
+
+
+@pytest.mark.parametrize("checks", [[check()], []])
+@pytest.mark.parametrize(("first", "second", "conflicts"), [(None, False, True), (True, False, True), (False, True, False)])
+def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_tests, first, second, conflicts, checks):
+    """GitHub often works out whether a PR conflicts only after the first question."""
+
+    class TwoReadingsGh(FakeGh):
+        def __call__(self, args, env):
+            answer = super().__call__(args, env)
+            if f"repos/{REPO}/pulls/7" in args:
+                self.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": second}
+            return answer
+
+    gh = TwoReadingsGh(pr() | {"mergeable": first}, [review(BOT, "APPROVED")], checks)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, checks_required=False)
+    assert result.output_state == ("blocked" if conflicts else "merged")
+    assert any("main" in reason and "into the branch" in reason for reason in result.reasons) is conflicts
+    assert len(combined_tests["calls"]) == (0 if conflicts else 1)
+
+
+def test_a_failed_run_that_was_repeated_and_passed_does_not_block():
+    """GitHub leaves out the earlier run, unless it is asked for all runs with filter=all."""
+
+    class RepeatedRunGh(PagingGh):
+        def __call__(self, args, env):
+            self.checks = [check(), check(conclusion="failure")] if "filter=all" in " ".join(args) else [check()]
+            self.total_count = len(self.checks)
+            return super().__call__(args, env)
+
+    gh = RepeatedRunGh(pr(), [review(BOT, "APPROVED")], [])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+
+
+def test_a_conflict_that_appears_while_the_tests_run_blocks_the_merge(monkeypatch):
+    gh = FakeGh(pr() | {"mergeable": True}, [review(BOT, "APPROVED")], [check()])
+
+    def start_to_conflict(*_args, **_options):
+        gh.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": False}
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", start_to_conflict)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and any("into the branch" in reason for reason in result.reasons)
+    assert not is_merge_called(gh)
+
+
+@pytest.mark.parametrize("checks_required", [True, False])
+@pytest.mark.parametrize("bad", [{"conclusion": "failure"}, {"conclusion": "cancelled"}, {"status": "in_progress", "conclusion": None}])
+@pytest.mark.parametrize("passed_before", [30, 100, 250])
+def test_a_check_run_on_a_later_page_blocks(combined_tests, passed_before, bad, checks_required):
+    checks = [*(check(f"passed-{n}") for n in range(passed_before)), check("the-late-one", **bad)]
+    gh = PagingGh(pr(), [review(BOT, "APPROVED")], checks)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, checks_required=checks_required)
+    assert result.output_state == "blocked" and result.changed is False
+    assert len(result.reasons) == 1 and "the-late-one" in result.reasons[0] and (bad["conclusion"] or bad["status"]) in result.reasons[0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+@pytest.mark.parametrize("count", [30, 31, 100, 101, 250])
+def test_a_pr_with_many_passed_check_runs_merges(count):
+    gh = PagingGh(pr(), [review(BOT, "APPROVED")], [check(f"passed-{n}") for n in range(count)])
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(("listed", "total_count"), [(1, 2), (0, 1), (100, 101)])
+def test_fewer_check_runs_than_github_counts_is_an_error(token_file, capsys, listed, total_count, dry_run):
+    gh = PagingGh(pr(), [review(BOT, "APPROVED")], [check(f"passed-{n}") for n in range(listed)], total_count=total_count)
+    argv = [REPO, "7", "--token-file", token_file, *(["--dry-run"] if dry_run else [])]
+    code, output, _ = run_cli(capsys, argv, gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is False and output["reasons"]
+    assert not is_merge_called(gh)
+
+
+def codex_marker(sha=HEAD, base="main", verdict="approve", model=" model=some-model"):
+    return f"**Codex review.**\n<!-- pull_request_codex_review sha={sha} base={base} verdict={verdict}{model} -->"
+
+
+@pytest.mark.parametrize(
+    ("approval", "expected"),
+    [
+        ({"body": codex_marker()}, "merged"),
+        ({"body": codex_marker(model="")}, "merged"),
+        ({"body": "Looks good, no marker."}, "merged"),
+        ({"body": codex_marker(sha="b" * 40)}, "merged"),  # only the marker's base matters
+        ({"body": codex_marker(verdict="request_changes")}, "merged"),
+        ({"body": codex_marker(base="design_to_main_manager/stack-base")}, "blocked"),
+        ({"body": codex_marker(base="design_to_main_manager/stack-base", model="")}, "blocked"),
+        ({"body": codex_marker(base="main-2")}, "blocked"),
+        ({"body": codex_marker(), "commit": "b" * 40}, "blocked"),
+    ],
+)
+def test_codexs_approval_of_a_gate_file_counts_only_for_this_head_and_base(approval, expected):
+    """An approval given while the PR was based on another branch covered other changes."""
+    gh = FakeGh(pr(), [review(BOT, "APPROVED"), review("nn-codex", "APPROVED", **approval)], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == expected and is_merge_called(gh) is (expected == "merged")
+    if expected == "blocked":
+        assert len(result.reasons) == 1 and all(name in result.reasons[0] for name in ("uv.lock", "nn-agy", "nn-codex"))
+
+
+def test_codexs_approval_against_another_base_does_not_hide_agys():
+    reviews = [review(BOT, "APPROVED"), review("nn-codex", "APPROVED", body=codex_marker(base="old")), review("nn-agy", "APPROVED", body=agy_marker())]
+    gh = FakeGh(pr(), reviews, [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
