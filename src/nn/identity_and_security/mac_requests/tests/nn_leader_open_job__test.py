@@ -471,6 +471,7 @@ def test_the_limit_does_not_hide_that_it_is_open(leader_mac: LeaderMac) -> None:
 
 
 def test_the_forced_command_understands_the_jobs_answer(leader_mac: LeaderMac, mac: Mac) -> None:
+    leader_mac.time = datetime.now(UTC) + timedelta(minutes=1)  # the forced command has the real clock, and wants an answer later than its request
     leader_mac.job()
     mac.answer_leader(leader_mac.answers.read_text(encoding="utf-8").strip())
     result = mac.run("wake nn-leader")
