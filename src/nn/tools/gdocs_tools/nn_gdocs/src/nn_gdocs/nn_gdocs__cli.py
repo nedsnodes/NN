@@ -24,6 +24,7 @@ from nn_gdocs.agent_oauth_tokens import (
 )
 from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.check_table_widths import check_table_widths
+from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
 from nn_gdocs.coordination_doc_entries_archive import DEFAULT_ARCHIVE_MAX_CHARS, DEFAULT_MIN_AGE_HOURS, archive_entries
 from nn_gdocs.coordination_doc_entries_watch import WatchState, watch
 from nn_gdocs.coordination_doc_entries_watch import default_state_file_path as default_watch_state_file_path
@@ -79,6 +80,13 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
     if "output_state" in data:
         return data
     return {"output_state": state, **data}
+
+
+EDIT_MODE_HELP = (
+    "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
+    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; only for a direct edit "
+    "the user approved on a #suggest doc."
+)
 
 
 def _edit_write_mode(mode: str) -> str:
@@ -453,6 +461,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Widest allowed table in points (default: {WIDE_MAX_TABLE_WIDTH_PT:g}, the most format-tables gives a Pageless table).",
     )
 
+    # check_cold_read
+    crc = sub.add_parser(
+        "check_cold_read",
+        help="Say whether a doc has changed since its last cold read.",
+        description=(
+            f"Compare a doc with the record of its last cold read, kept on ned-box in {RECORDS_FOLDER}. Prints output_state: current, "
+            f"changed (more than {MAX_WORDS_CHANGED} words, counting pending suggestions but not the header), never, exempt (a kind of doc that "
+            "needs no cold read, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
+            "decided first, before the record is read, and the NN folder is looked up only for changed or never. "
+            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}) and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "
+            "Exit 0 if current or exempt, 1 if changed or never (or the doc isn't found), 2 if unknown or on error."
+        ),
+    )
+    crc.add_argument("doc", help="Document ID or URL.")
+    crc.add_argument("--with_text", action="store_true", help="Add text: what a cold read covers, with suggestions applied and the header left out.")
+
     # read
     rd = sub.add_parser(
         "read",
@@ -728,7 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
     # suggest-replace / edit-replace
     for name, mode_desc in [
         ("suggest-replace", "Submit a native Suggested Edit replacing text."),
-        ("edit-replace", "Replace live text directly (a Suggested Edit on a #suggest doc unless --mode edit)."),
+        ("edit-replace", "Replace live text directly (on a #suggest doc, a Suggested Edit unless only its header changes or --mode edit is passed)."),
     ]:
         rp = sub.add_parser(
             name,
@@ -745,7 +769,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--mode",
                 choices=("auto", "edit"),
                 default="auto",
-                help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+                help=EDIT_MODE_HELP,
             )
         rp.add_argument(
             "--no-preserve-link",
@@ -761,7 +785,10 @@ def build_parser() -> argparse.ArgumentParser:
     # suggest-insert / edit-insert
     for name, mode_desc in [
         ("suggest-insert", "Submit a native Suggested Insertion after anchor text."),
-        ("edit-insert", "Insert text after anchor text directly (a Suggested Edit on a #suggest doc unless --mode edit)."),
+        (
+            "edit-insert",
+            "Insert text after anchor text directly (on a #suggest doc, a Suggested Edit unless only its header changes or --mode edit is passed).",
+        ),
     ]:
         ins = sub.add_parser(
             name,
@@ -778,7 +805,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--mode",
                 choices=("auto", "edit"),
                 default="auto",
-                help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+                help=EDIT_MODE_HELP,
             )
         ins.add_argument(
             "--dry-run",
@@ -850,7 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
-            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc). Exit 0 if every change was applied (or would be, with --dry-run), '
+            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
@@ -865,7 +892,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit", "suggest"),
         default="auto",
-        help="auto (default): Suggested Edits if the doc's header line carries #suggest, else direct edits.",
+        help=(
+            "auto (default): direct edits, except on a doc whose header carries #suggest: there, a change wholly inside one header line "
+            "is direct, unless it touches the #edit or #suggest tag, and every other change is a Suggested Edit. A list with both kinds "
+            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change.'
+        ),
     )
     ca.add_argument("--tab", help="Optional tab ID or title.")
     ca.add_argument(
@@ -1004,8 +1035,9 @@ def build_parser() -> argparse.ArgumentParser:
         "accept-suggestion",
         help="Accept agents' pending suggestions via Google Docs API acceptSuggestion.",
         description=(
-            "Accept one or more pending suggestions, all or none, pinned to one read. Refused (exit 1) on a #suggest doc, "
-            "where only the user accepts, and when any suggestion isn't pending or wasn't made by an agent account. "
+            "Accept one or more pending suggestions, all or none, pinned to one read. Refused (exit 1) when any suggestion isn't "
+            "pending or wasn't made by an agent account, and, on a #suggest doc, when any reaches outside the header or changes the "
+            "#edit or #suggest tag, since only the user accepts those. "
             "Agent accounts are the ones human-edits-watch ignores: ~/.config/nedsnodes/human-edits-watch.json "
             "(ignore_display_names, ignore_user_ids, ...) if present, else every locally configured nn-gdocs account."
         ),
@@ -1092,6 +1124,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
             _print_json(_with_output_state(result))
+        elif args.command == "check_cold_read":
+            checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
+            _print_json(checked)
+            if checked["output_state"] == "unknown":
+                sys.stderr.write(f"nn-gdocs: can't tell whether the doc needs a cold read: {'; '.join(checked['reasons'])}\n")
+            return {"current": 0, "exempt": 0, "unknown": 2}.get(checked["output_state"], 1)
         elif args.command == "probe-doc":
             _print_json(
                 _with_output_state(

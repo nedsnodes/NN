@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
@@ -2119,10 +2120,87 @@ def _build_header_doc(
     }
 
 
+@pytest.mark.parametrize("tag", ["#last_edit", "#last-edit"])
+def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
+    from nn_gdocs.change_list_apply import plan_doc_changes
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
+    raw = _build_header_doc(f"Owner: alice · {tag}: 2026-12-04 · #edit\n")
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=raw)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"writeControl": {"requiredRevisionId": "rev-11"}, "replies": []})
+
+    res = _make_mock_client(handler).replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
+    assert res.last_edit is not None and res.last_edit.action == "stamp"
+    initial = f"Owner: alice · {tag}: 2026-12-04 · #edit\n\x01\nBody line alpha\n"
+    stamped = f"Owner: alice · {tag}: 2026-12-08T09:05Z · #edit\n\x01\nBody line beta\n"
+    assert _apply_utf16_text_requests(initial, sent[0]["requests"]) == stamped
+    plan = plan_doc_changes(raw, [{"op": "replace", "find": "alpha", "text": "beta"}])
+    assert plan.last_edit is not None and plan.last_edit.action == "stamp"
+
+
+def test_current_UTC_minute_is_the_time_tags_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            assert tz is UTC
+            return cls(2026, 12, 8, 9, 5, 59, tzinfo=tz)
+
+    monkeypatch.setattr(google_docs_client, "datetime", FixedClock)
+    assert google_docs_client._current_UTC_minute() == "2026-12-08T09:05Z"
+
+
+@pytest.mark.parametrize(
+    ("value", "action"),
+    [
+        ("2026-12-08", "would_stamp"),  # a plain date of the same day gets the time
+        ("2026-12-08T09:04Z", "would_stamp"),
+        ("2026-12-08T09:05Z", "unchanged"),
+        ("pending", "would_stamp"),
+        # Any other form is left alone whole, never half replaced.
+        ("2026-12-08T09:04", "missing"),
+        ("2026-12-08T09:04:30Z", "missing"),
+        ("2026-12-08T09:04+00:00", "missing"),
+        ("2026-12-08T09:04Zx", "missing"),
+        ("2026-12-08T09:04Z+00:00", "missing"),
+        ("2026-12-08 09:04", "missing"),
+    ],
+)
+def test_stamp_reads_a_time_a_date_or_pending(monkeypatch: pytest.MonkeyPatch, value: str, action: str) -> None:
+    from nn_gdocs.google_docs_client import plan_last_edit_stamp
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
+    stamp, _, _ = plan_last_edit_stamp(_build_header_doc(f"Owner: alice · #last_edit: {value} · #edit\n"), dry_run=True)
+    assert (stamp.action, stamp.previous) == (action, None if action == "missing" else value)
+
+
+def test_a_time_is_replaced_whole_by_a_later_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nn_gdocs.change_list_apply import plan_doc_changes
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
+    header = "Owner: alice · #last_edit: {} · #last_fast_review: 2026-12-08T08:00Z · #edit\n"
+    raw = _build_header_doc(header.format("2026-12-08T09:04Z"))
+    plan = plan_doc_changes(raw, [{"op": "replace", "find": "alpha", "text": "beta"}])
+    before, after = header.format("2026-12-08T09:04Z"), header.format("2026-12-08T09:05Z")
+    assert _apply_utf16_text_requests(before + "\x01\nBody line alpha\n", plan.requests) == after + "\x01\nBody line beta\n"
+
+
+@pytest.mark.parametrize("tag", ["#last_fast_review", "#last-full-review", "#last_user_approval"])
+def test_a_time_in_another_header_tag_is_a_direct_edit_on_a_suggest_doc(tag: str) -> None:
+    raw = _build_header_doc(f"Owner: alice · #suggest · #last_edit: 2026-12-04 · {tag}: 2026-12-04\n")
+    client = _make_mock_client(lambda _request: httpx.Response(200, json=raw))
+    res = client.replace_text("DOC12345678901234567", find=f"{tag}: 2026-12-04", replace=f"{tag}: 2026-12-08T09:05Z", write_mode="AUTO", dry_run=True)
+    assert res.write_mode == "EDIT" and res.last_edit is not None and res.last_edit.action == "skipped_header_only"
+
+
 def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
 
@@ -2142,22 +2220,28 @@ def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     assert res.last_edit.model_dump() == {
         "action": "stamp",
         "previous": "2026-12-04",
-        "date": "2026-12-08",
+        "date": "2026-12-08T09:05Z",
         "stamped": True,
     }
     reqs = sent[-1]["requests"]
     assert reqs[0]["insertText"]["text"] == "beta"
-    assert reqs[2]["insertText"]["text"] == "2026-12-08"
+    assert reqs[2]["insertText"]["text"] == "2026-12-08T09:05Z"
 
-    # 2. Edit BEFORE #last-edit on Line 1 (Owner: alice -> bob) -> stamp first (higher indices), main edit second
-    current_doc = _build_header_doc("Owner: alice · #last-edit: pending · #edit\n")
+    # 2. Edit BEFORE #last-edit, on a first line that isn't a header field line -> stamp first (higher indices), main edit second
+    current_doc = _build_header_doc("Draft by alice · #last-edit: pending · #edit\n")
     res_before = client.replace_text("DOC12345678901234567", find="alice", replace="bob", write_mode="EDIT")
     assert res_before.last_edit is not None
     assert res_before.last_edit.action == "stamp"
     assert res_before.last_edit.previous == "pending"
     reqs_before = sent[-1]["requests"]
-    assert reqs_before[0]["insertText"]["text"] == "2026-12-08"
+    assert reqs_before[0]["insertText"]["text"] == "2026-12-08T09:05Z"
     assert reqs_before[2]["insertText"]["text"] == "bob"
+
+    # 2b. An edit of the header alone leaves the date as it is
+    current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
+    res_header = client.replace_text("DOC12345678901234567", find="alice", replace="bob", write_mode="EDIT")
+    assert res_header.last_edit is not None and res_header.last_edit.action == "skipped_header_only"
+    assert len(sent[-1]["requests"]) == 2
 
     # 3. Direct edit overlapping #last-edit value -> skipped_overlap, only caller's edit sent
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
@@ -2168,7 +2252,7 @@ def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     assert len(sent[-1]["requests"]) == 2
 
     # 4. Already today -> unchanged, no stamp requests added
-    current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-08 · #edit\n")
+    current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-08T09:05Z · #edit\n")
     res_same = client.replace_text("DOC12345678901234567", find="alpha", replace="gamma", write_mode="EDIT")
     assert res_same.last_edit is not None
     assert res_same.last_edit.action == "unchanged"
@@ -2194,7 +2278,7 @@ def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
     assert res_dry.last_edit.model_dump() == {
         "action": "would_stamp",
         "previous": "2026-12-04",
-        "date": "2026-12-08",
+        "date": "2026-12-08T09:05Z",
         "stamped": False,
     }
 
@@ -2202,7 +2286,7 @@ def test_direct_edit_replace_stamps_last_edit_and_orders_requests_safely(
 def test_direct_edit_insert_append_link_replace_all_stamp_last_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n")
 
@@ -2227,24 +2311,24 @@ def test_direct_edit_insert_append_link_replace_all_stamp_last_edit(
     # insert_after EDIT stamps
     res_ins = client.insert_after("DOC12345678901234567", after="alpha", text=" more", write_mode="EDIT")
     assert res_ins.last_edit is not None and res_ins.last_edit.action == "stamp"
-    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08"
+    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08T09:05Z"
 
     # append_text EDIT stamps and pins requiredRevisionId
     res_app = client.append_text("DOC12345678901234567", text="Appended line", write_mode="EDIT")
     assert res_app.last_edit is not None and res_app.last_edit.action == "stamp"
     assert sent[-1]["writeControl"]["requiredRevisionId"] == "rev-10"
-    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08"
+    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08T09:05Z"
 
     # link_text stamps
     res_lnk = client.link_text("DOC12345678901234567", text="alpha", url="https://example.com")
     assert res_lnk.last_edit is not None and res_lnk.last_edit.action == "stamp"
     assert sent[-1]["requests"][0]["updateTextStyle"]["textStyle"]["link"]["url"] == "https://example.com"
-    assert sent[-1]["requests"][1]["insertText"]["text"] == "2026-12-08"
+    assert sent[-1]["requests"][1]["insertText"]["text"] == "2026-12-08T09:05Z"
 
     # replace_all WITH HR stamps header atomically
     res_ra = client.replace_all("DOC12345678901234567", text="## New Body\nUpdated", expected_revision_id="rev-10")
     assert res_ra.last_edit is not None and res_ra.last_edit.action == "stamp"
-    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08"
+    assert sent[-1]["requests"][-2]["insertText"]["text"] == "2026-12-08T09:05Z"
 
     # replace_all dry_run previews would_stamp with zero writes
     before = len(sent)
@@ -2257,13 +2341,13 @@ def test_direct_edit_insert_append_link_replace_all_stamp_last_edit(
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n", with_hr=False)
     res_ra_no_hr = client.replace_all("DOC12345678901234567", text="Fresh full doc", expected_revision_id="rev-10")
     assert res_ra_no_hr.last_edit is not None and res_ra_no_hr.last_edit.action == "skipped_overlap"
-    assert not any(r.get("insertText", {}).get("text") == "2026-12-08" for r in sent[-1]["requests"])
+    assert not any(r.get("insertText", {}).get("text") == "2026-12-08T09:05Z" for r in sent[-1]["requests"])
 
 
 def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     current_doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n", with_table=True, table_widths=(250.0, 250.0))
 
@@ -2284,7 +2368,7 @@ def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_ru
     assert dry["last_edit"] == {
         "action": "would_stamp",
         "previous": "2026-12-04",
-        "date": "2026-12-08",
+        "date": "2026-12-08T09:05Z",
         "stamped": False,
     }
 
@@ -2294,12 +2378,12 @@ def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_ru
     assert live["last_edit"] == {
         "action": "stamp",
         "previous": "2026-12-04",
-        "date": "2026-12-08",
+        "date": "2026-12-08T09:05Z",
         "stamped": True,
     }
     assert len(sent) == 1
     assert sent[0]["writeControl"]["writeMode"] == "EDIT"
-    assert sent[0]["requests"][-2]["insertText"]["text"] == "2026-12-08"
+    assert sent[0]["requests"][-2]["insertText"]["text"] == "2026-12-08T09:05Z"
 
     # 3. Already-formatted tables (no changes) -> skipped_no_changes, zero writes
     fitted = tuple(live["tables"][0]["widths_pt"])
@@ -2310,13 +2394,13 @@ def test_format_tables_stamps_last_edit_only_when_changed_and_previews_in_dry_ru
     assert noop["last_edit"] == {
         "action": "skipped_no_changes",
         "previous": "2026-12-04",
-        "date": "2026-12-08",
+        "date": "2026-12-08T09:05Z",
         "stamped": False,
     }
 
 
 def test_suggestions_and_comments_never_stamp_last_edit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #suggest\n")
 
@@ -2342,7 +2426,7 @@ def test_suggestions_and_comments_never_stamp_last_edit(monkeypatch: pytest.Monk
     for res in results:
         assert res.last_edit is None
     for payload in sent:
-        assert not any(r.get("insertText", {}).get("text") == "2026-12-08" for r in payload.get("requests", []))
+        assert not any(r.get("insertText", {}).get("text") == "2026-12-08T09:05Z" for r in payload.get("requests", []))
 
 
 def _apply_utf16_text_requests(initial_text: str, requests: list[dict[str, Any]]) -> str:
@@ -2366,9 +2450,9 @@ def _apply_utf16_text_requests(initial_text: str, requests: list[dict[str, Any]]
 def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overlap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
-    tab0_doc = _build_header_doc("Owner: alice · #last-edit: pending · #edit\n", body_line="Body alpha\n")
+    tab0_doc = _build_header_doc("Draft by alice · #last-edit: pending · #edit\n", body_line="Body alpha\n")
     tab1_doc = _build_header_doc("Owner: bob · #last-edit: 2026-12-01 · #edit\n", body_line="Tab1 alpha\n")
     multi_tab_doc = {
         "documentId": "DOC12345678901234567",
@@ -2393,11 +2477,11 @@ def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overla
 
     client = _make_mock_client(handler)
 
-    # 1. Replace BEFORE length-changing #last-edit (pending -> 2026-12-08) yields exact resulting text
+    # 1. Replace BEFORE length-changing #last-edit (pending -> 2026-12-08T09:05Z) yields exact resulting text
     res1 = client.replace_text("DOC12345678901234567", find="alice", replace="alicia", write_mode="EDIT")
     assert res1.last_edit is not None and res1.last_edit.action == "stamp"
-    initial0 = "Owner: alice · #last-edit: pending · #edit\n\x01\nBody alpha\n"
-    assert _apply_utf16_text_requests(initial0, sent[-1]["requests"]) == ("Owner: alicia · #last-edit: 2026-12-08 · #edit\n\x01\nBody alpha\n")
+    initial0 = "Draft by alice · #last-edit: pending · #edit\n\x01\nBody alpha\n"
+    assert _apply_utf16_text_requests(initial0, sent[-1]["requests"]) == ("Draft by alicia · #last-edit: 2026-12-08T09:05Z · #edit\n\x01\nBody alpha\n")
 
     # 2. Replace AFTER #last-edit on non-default tab t.1 stamps with tabId="t.1" and exact text
     res2 = client.replace_text("DOC12345678901234567", find="alpha", replace="omega", write_mode="EDIT", tab_id="t.1")
@@ -2406,7 +2490,7 @@ def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overla
     assert reqs2[2]["insertText"]["location"]["tabId"] == "t.1"
     assert reqs2[3]["deleteContentRange"]["range"]["tabId"] == "t.1"
     initial1 = "Owner: bob · #last-edit: 2026-12-01 · #edit\n\x01\nTab1 alpha\n"
-    assert _apply_utf16_text_requests(initial1, reqs2) == ("Owner: bob · #last-edit: 2026-12-08 · #edit\n\x01\nTab1 omega\n")
+    assert _apply_utf16_text_requests(initial1, reqs2) == ("Owner: bob · #last-edit: 2026-12-08T09:05Z · #edit\n\x01\nTab1 omega\n")
 
     # 3. insert_after at exact start of #last-edit value -> skipped_overlap
     res3 = client.insert_after("DOC12345678901234567", after="#last-edit: ", text="X", write_mode="EDIT")
@@ -2418,7 +2502,7 @@ def test_last_edit_simulated_result_text_non_default_tab_and_insert_start_overla
 def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     get_count = 0
     post_payloads: list[dict[str, Any]] = []
 
@@ -2431,7 +2515,7 @@ def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_co
                 doc["revisionId"] = "rev-stale"
                 return httpx.Response(200, json=doc)
             # Concurrent writer already bumped revision and stamped today
-            doc2 = _build_header_doc("Owner: alice · #last-edit: 2026-12-08 · #edit\n")
+            doc2 = _build_header_doc("Owner: alice · #last-edit: 2026-12-08T09:05Z · #edit\n")
             doc2["revisionId"] = "rev-fresh"
             return httpx.Response(200, json=doc2)
         if request.method == "POST" and ":batchUpdate" in str(request.url):
@@ -2463,7 +2547,9 @@ def test_stamped_append_retries_once_on_conflict_and_stamped_replace_surfaces_co
         nonlocal live_gets, live_posts
         if request.method == "GET":
             live_gets += 1
-            doc = _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #edit\n" if live_gets == 1 else "Owner: alice · #last-edit: 2026-12-08 · #edit\n")
+            doc = _build_header_doc(
+                "Owner: alice · #last-edit: 2026-12-04 · #edit\n" if live_gets == 1 else "Owner: alice · #last-edit: 2026-12-08T09:05Z · #edit\n"
+            )
             doc["revisionId"] = "rev-stale" if live_gets == 1 else "rev-fresh"
             return httpx.Response(200, json=doc)
         if request.method == "POST" and ":batchUpdate" in str(request.url):
@@ -3157,7 +3243,7 @@ def test_client_append_gives_up_after_repeated_revision_conflicts() -> None:
 
 
 def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nn_gdocs.google_docs_client._local_today_iso", lambda: "2026-12-08")
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     sent: list[dict[str, Any]] = []
     docs = {
         "suggest": _build_header_doc("Owner: alice · #last-edit: 2026-12-04 · #suggest\n"),
@@ -3198,14 +3284,8 @@ def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypat
 
 
 def _accept_doc(header: str, threads: list[dict[str, Any]]) -> dict[str, Any]:
-    para = {"paragraph": {"elements": [{"startIndex": 1, "textRun": {"content": header + "\n"}}]}}
-    body = {"paragraph": {"elements": [{"startIndex": 2 + len(header), "textRun": {"content": "Body text.\n"}}]}}
-    return {
-        "documentId": "DOC12345678901234567",
-        "revisionId": "rev-7",
-        "tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": {"body": {"content": [para, body]}}}],
-        "suggestions": threads,
-    }
+    raw = _build_header_doc(header + "\n", "Body text.\n", with_hr=False)
+    return {**raw, "documentId": "DOC12345678901234567", "revisionId": "rev-7", "suggestions": threads}
 
 
 def _thread(sid: str, name: str, status: str = "OPEN") -> dict[str, Any]:
@@ -3216,8 +3296,8 @@ def _thread(sid: str, name: str, status: str = "OPEN") -> dict[str, Any]:
     ("header", "sids", "refusal"),
     [
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.agent"], None),
-        ("Index: NN Working Docs · Owner: x · Status: #live · #suggest", ["suggest.agent"], "carries #suggest"),
-        ("Parent: NN__AA · Owner: x · Status: #live · #suggest", ["suggest.agent"], "carries #suggest"),
+        ("Index: NN Working Docs · Owner: x · Status: #live · #suggest", ["suggest.agent"], "only the user accepts changes outside the header"),
+        ("Parent: NN__AA · Owner: x · Status: #live · #suggest", ["suggest.agent"], "only the user accepts changes outside the header"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.agent", "suggest.human"], "made by Human Reviewer, not an agent"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.gone"], "not a pending suggestion"),
         ("Index: NN Working Docs · Owner: x · Status: #live · #edit", ["suggest.done"], "not a pending suggestion"),
@@ -3251,7 +3331,7 @@ def test_accept_suggestions_accepts_agent_suggestions_and_refuses_the_rest(
 
     with GoogleDocsClient("claude", http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
         if refusal is None:
-            assert client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent, dry_run=True).dry_run is True
+            assert client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent, dry_run=True).changed is True
             assert batches == []
             client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=is_agent)
             assert batches == [{"requests": [{"acceptSuggestion": {"suggestionId": "suggest.agent"}}], "writeControl": {"requiredRevisionId": "rev-7"}}]
@@ -3317,3 +3397,177 @@ def test_add_threads_awaiting_agent_survives_a_failed_account_lookup(monkeypatch
     assert [t["id"] for t in out["threads_awaiting_agent"]] == ["c1"]
     assert out["threads_awaiting_agent_warning"].endswith("codex's sign-in expired")
     assert out["text"] == "Body"
+
+
+def _suggest_doc(*, header_id: str = "suggest.head", body_id: str = "suggest.body") -> dict[str, Any]:
+    """A #suggest doc with one pending header replacement (the owner) and one pending insertion in the text."""
+    runs = [
+        [("Parent: NN__AA · Owner: ", {}), ("old", {"suggestedDeletionIds": [header_id]}), ("new", {"suggestedInsertionIds": [header_id]}), (" · ", {})],
+        [("Body", {}), (" text", {"suggestedInsertionIds": [body_id]}), (".\n", {})],
+    ]
+    runs[0].append(("#suggest · #last-edit: 2026-12-01\n", {}))
+    content: list[dict[str, Any]] = []
+    idx = 1
+    for para in runs:
+        start, elements = idx, []
+        for text, extra in para:
+            elements.append({"startIndex": idx, "endIndex": idx + len(text), "textRun": {"content": text, **extra}})
+            idx += len(text)
+        content.append({"startIndex": start, "endIndex": idx, "paragraph": {"elements": elements}})
+    return {
+        "documentId": "DOC12345678901234567",
+        "revisionId": "rev-7",
+        "tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": {"body": {"content": content}}}],
+        "suggestions": [_thread(header_id, "Agent Beta"), _thread(body_id, "Agent Beta")],
+    }
+
+
+def _recording_client(raw: dict[str, Any], sent: list[dict[str, Any]]) -> GoogleDocsClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=raw)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"writeControl": {"requiredRevisionId": "rev-8"}, "replies": []})
+
+    return _make_mock_client(handler)
+
+
+def test_accept_on_a_suggest_doc_takes_header_suggestions_only() -> None:
+    from nn_gdocs.nn_gdocs_errors import SuggestionAcceptRefusedError
+
+    sent: list[dict[str, Any]] = []
+    client = _recording_client(_suggest_doc(), sent)
+    agent = lambda author: author.get("displayName") == "Agent Beta"
+    res = client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=agent)
+    assert sent == [{"requests": [{"acceptSuggestion": {"suggestionId": "suggest.head"}}], "writeControl": {"requiredRevisionId": "rev-7"}}]
+    assert res.last_edit is not None and res.last_edit.action == "skipped_header_only"
+    for sids in (["suggest.body"], ["suggest.head", "suggest.body"]):
+        with pytest.raises(SuggestionAcceptRefusedError, match=r"outside the header \(suggest.body\)"):
+            client.accept_suggestions("DOC12345678901234567", suggestion_ids=sids, is_agent=agent)
+    with pytest.raises(SuggestionAcceptRefusedError, match="not an agent account"):
+        client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=lambda _a: False)
+    # A change to the tag lies wholly in the header, and still only the user accepts it.
+    tagged = _suggest_doc()
+    runs = tagged["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"]
+    runs[1]["textRun"]["content"], runs[2]["textRun"]["content"] = "#suggest", "#edit"
+    runs[4]["textRun"]["content"] = "#last-edit: 2026-12-01\n"
+    with pytest.raises(SuggestionAcceptRefusedError, match="change its #suggest tag"):
+        _recording_client(tagged, sent).accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=agent)
+    # One suggestion with a part in the header and a part in the text counts as text.
+    both = _recording_client(_suggest_doc(header_id="suggest.same", body_id="suggest.same"), sent)
+    with pytest.raises(SuggestionAcceptRefusedError, match="outside the header"):
+        both.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.same"], is_agent=agent)
+    assert len(sent) == 1
+
+
+def test_accept_on_an_edit_doc_stamps_the_date_only_when_the_text_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
+    raw = _suggest_doc()
+    raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][-1]["textRun"]["content"] = "#draftxx · #last-edit: 2026-12-01\n"
+    sent: list[dict[str, Any]] = []
+    client = _recording_client(raw, sent)
+    res = client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.body"], is_agent=lambda _a: True)
+    assert res.last_edit is not None and res.last_edit.action == "stamp"
+    assert sent[-1]["requests"][-1] == {"acceptSuggestion": {"suggestionId": "suggest.body"}}
+    assert sent[-1]["requests"][0]["insertText"]["text"] == "2026-12-08T09:05Z"
+    res = client.accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.head"], is_agent=lambda _a: True)
+    assert res.last_edit is not None and res.last_edit.action == "skipped_header_only" and len(sent[-1]["requests"]) == 1
+
+
+def test_auto_suggests_a_header_change_when_a_pending_insertion_shifts_the_match() -> None:
+    raw = _suggest_doc()
+    runs = raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"]
+    runs[2]["textRun"]["content"], runs[3]["textRun"]["content"] = "a q", " q "  # a pending "q", then a live one
+    raw_text_doc = "DOC12345678901234567"
+    client = _recording_client(raw, [])
+    assert client.replace_text(raw_text_doc, find="q", replace="x", occurrence=2, write_mode="AUTO", dry_run=True).write_mode == "SUGGEST"
+    assert client.replace_text(raw_text_doc, find="NN__AA", replace="x", write_mode="AUTO", dry_run=True).write_mode == "EDIT"
+
+
+def test_auto_still_suggests_when_an_earlier_match_is_split_by_a_pending_insertion() -> None:
+    raw = _suggest_doc()
+    body = raw["tabs"][0]["documentTab"]["body"]["content"][1]["paragraph"]["elements"]
+    first = body[0]["startIndex"]
+    texts = [("the ", {}), ("new ", {"suggestedInsertionIds": ["suggest.body"]}), ("doc, and the doc.\n", {})]
+    body[:] = []
+    for text, extra in texts:
+        body.append({"startIndex": first, "endIndex": first + len(text), "textRun": {"content": text, **extra}})
+        first += len(text)
+    raw["tabs"][0]["documentTab"]["body"]["content"][1]["endIndex"] = first
+    client = _recording_client(raw, [])
+    assert client.replace_text("DOC12345678901234567", find="the doc", replace="it", write_mode="AUTO", dry_run=True).write_mode == "SUGGEST"
+
+
+def test_accepting_text_in_another_tab_leaves_the_first_tabs_date() -> None:
+    raw = _suggest_doc(body_id="suggest.first")
+    raw["tabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][-1]["textRun"]["content"] = "#draftxx · #last-edit: 2026-12-01\n"
+    raw["tabs"].append(
+        {"tabProperties": {"tabId": "t.1"}, "documentTab": _suggest_doc(header_id="suggest.x", body_id="suggest.other")["tabs"][0]["documentTab"]}
+    )
+    raw["suggestions"].append(_thread("suggest.other", "Agent Beta"))
+    sent: list[dict[str, Any]] = []
+    res = _recording_client(raw, sent).accept_suggestions("DOC12345678901234567", suggestion_ids=["suggest.other"], is_agent=lambda _a: True)
+    assert res.last_edit is not None and res.last_edit.action == "skipped_header_only" and len(sent[0]["requests"]) == 1
+
+
+def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> None:
+    sent: list[dict[str, Any]] = []
+    client = _recording_client(_build_header_doc("Parent: NN__AA · Owner: alice · #suggest\n"), sent)
+    doc = "DOC12345678901234567"
+    cases = [
+        (client.replace_text(doc, find="alice", replace="bob", write_mode="AUTO"), "EDIT"),
+        (client.insert_after(doc, after="alice", text=" · Status: #raw", write_mode="AUTO"), "EDIT"),
+        (client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO"), "SUGGEST"),
+        (client.replace_text(doc, find="#suggest", replace="#edit", write_mode="AUTO"), "SUGGEST"),
+        (client.insert_after(doc, after="#suggest", text="\nBody text", write_mode="AUTO"), "SUGGEST"),
+        (client.replace_text(doc, find="alice", replace="bob", write_mode="SUGGEST"), "SUGGEST"),
+    ]
+    for (res, mode), payload in zip(cases, sent, strict=True):
+        assert res.write_mode == mode == payload["writeControl"]["writeMode"]
+    assert cases[0][0].mode_reason is not None and "wholly inside the header" in cases[0][0].mode_reason
+
+
+def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, cold_read_records: Path) -> None:
+    from nn_gdocs import google_docs_client
+    from nn_gdocs.change_list_apply import apply_doc_changes
+    from nn_gdocs.doc_read_trim import trim_doc_read
+    from nn_gdocs.google_docs_client import add_threads_awaiting_agent
+
+    doc = "DOC12345678901234567"
+    client = _recording_client({**_build_header_doc("Owner: a · #edit\n"), "documentId": doc, "suggestions": [_thread("suggest.a", "Agent Beta")]}, [])
+    change = [{"op": "replace", "find": "alpha", "text": "beta"}]
+    assert "cold_read" not in client.read_doc(doc) and "cold_read" not in apply_doc_changes(client, doc, change)
+    assert client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO").cold_read is None
+
+    cold_read_records.mkdir()
+    read = client.read_doc(doc)
+    assert read["cold_read"].startswith("No cold read on record.")
+    monkeypatch.setattr(google_docs_client, "agent_account_matcher", lambda: google_docs_client.IgnoredAccounts())
+    keys = list(add_threads_awaiting_agent(read))
+    assert keys.index("cold_read") < keys.index("text")
+    assert trim_doc_read(read, tail_chars=5)["cold_read"] == read["cold_read"]
+    assert apply_doc_changes(client, doc, change)["cold_read"] == read["cold_read"]
+    for res in (
+        client.replace_text(doc, find="alpha", replace="beta", write_mode="AUTO"),
+        client.insert_after(doc, after="alpha", text="x", write_mode="AUTO"),
+        client.append_text(doc, text="x", write_mode="AUTO"),
+        client.link_text(doc, text="alpha", url="https://example.com"),
+        client.accept_suggestions(doc, suggestion_ids=["suggest.a"], is_agent=lambda _a: True),
+    ):
+        assert res.cold_read == read["cold_read"]
+
+
+@pytest.mark.parametrize(("folder", "state"), [("FOLDER_NN_12345", "never"), ("FOLDER_OTHER_12", "exempt"), (None, "unknown")])
+def test_cold_read_check_looks_up_the_docs_folder(cold_read_records: Path, folder: str | None, state: str) -> None:
+    cold_read_records.mkdir()
+    doc = "DOC12345678901234567"
+    raw = {**_build_header_doc("Owner: a · #edit\n"), "documentId": doc}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/drive/" not in str(request.url):
+            return httpx.Response(200, json=raw)
+        return httpx.Response(200, json={"parents": ["FOLDER_NN_12345"] if str(request.url).split("?")[0].endswith(doc) else []})
+
+    got = _make_mock_client(handler).cold_read_check(doc, folder_id_or_url=folder, with_text=True)
+    assert got["output_state"] == state and got["doc_id"] == doc and got["revision_id"] == raw["revisionId"]
+    assert got["text"].strip() == "Body line alpha"

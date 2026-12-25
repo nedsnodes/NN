@@ -20,6 +20,8 @@ import httpx
 from pydantic import BaseModel
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
+from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
+from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
     LIST_MARKER,
@@ -198,6 +200,7 @@ LastEditAction = Literal[
     "missing",
     "skipped_overlap",
     "skipped_no_changes",
+    "skipped_header_only",
 ]
 
 
@@ -216,6 +219,26 @@ def _pick_write_mode(raw: dict[str, Any], requested: RequestedWriteMode, tab_id:
     return ("SUGGEST" if mode == "SUGGEST" else "EDIT"), reason
 
 
+def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> list[dict[str, Any]]:
+    body: list[dict[str, Any]] = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+    return body
+
+
+def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, at_start: bool, tab_id: str | None, tab_id_only: bool) -> bool:
+    """Return whether writing text over [start, end) is a header change an agent may make directly on a #suggest doc."""
+    plain, _links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start)
+    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
+
+
+def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int, tab_id: str | None, tab_id_only: bool) -> bool:
+    """Return whether find is at the same place when pending insertions are left out, as a direct edit reads the doc."""
+    try:
+        live = find_text_range(raw, find, occurrence=occurrence, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True)
+    except ValueError:  # not there, or split by a pending insertion
+        return False
+    return (live.start_index, live.end_index) == (target.start_index, target.end_index)
+
+
 class WriteResult(BaseModel):
     output_state: str = "ok"
     changed: bool = True
@@ -227,12 +250,13 @@ class WriteResult(BaseModel):
     comment_update_state: str | None = None
     replies: list[dict[str, Any]] = []
     last_edit: LastEditStamp | None = None
+    cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
 
 
-def _local_today_iso() -> str:
-    """Return today's local calendar date as ``YYYY-MM-DD``."""
-    return datetime.now().astimezone().date().isoformat()
+def _current_UTC_minute() -> str:
+    """Return the current UTC time to the minute, as NN's time tags write it: ``YYYY-MM-DDTHH:MMZ``."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
 
 
 def plan_last_edit_stamp(
@@ -240,32 +264,33 @@ def plan_last_edit_stamp(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    today: str | None = None,
     main_range: tuple[int, int] | None = None,
     has_doc_changes: bool = True,
+    header_only: bool = False,
     dry_run: bool = False,
 ) -> tuple[LastEditStamp, TextRange | None, list[dict[str, Any]]]:
-    """Plan an atomic header ``#last-edit`` date stamp for a direct-edit write.
+    """Plan an atomic header ``#last-edit`` time stamp for a direct-edit write.
 
-    Never adds ``#last-edit`` when missing. Skips stamping when the header date
-    already equals ``today``, when ``has_doc_changes`` is False, or when
-    ``main_range`` overlaps the ``#last-edit`` value span.
+    Never adds ``#last-edit`` when missing. Skips stamping when the header
+    already has the current minute, when ``has_doc_changes`` is False, when
+    ``main_range`` overlaps the ``#last-edit`` value span, or when the write is
+    ``header_only``: the time says when the doc's text last changed.
     """
-    target_date = _local_today_iso() if today is None else today
+    now = _current_UTC_minute()
     found = find_header_last_edit_range(raw_doc, tab_id=tab_id, tab_id_only=tab_id_only)
     if found is None:
-        return LastEditStamp(action="missing", previous=None, date=target_date, stamped=False), None, []
+        return LastEditStamp(action="missing", previous=None, date=now, stamped=False), None, []
 
     stamp_range, previous = found
-    if previous == target_date:
+    if previous == now:
         return (
-            LastEditStamp(action="unchanged", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="unchanged", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
     if not has_doc_changes:
         return (
-            LastEditStamp(action="skipped_no_changes", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="skipped_no_changes", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
@@ -278,26 +303,29 @@ def plan_last_edit_stamp(
             overlaps = not (main_start >= stamp_range.end_index or main_end <= stamp_range.start_index)
         if overlaps:
             return (
-                LastEditStamp(action="skipped_overlap", previous=previous, date=target_date, stamped=False),
+                LastEditStamp(action="skipped_overlap", previous=previous, date=now, stamped=False),
                 stamp_range,
                 [],
             )
 
+    if header_only:
+        return LastEditStamp(action="skipped_header_only", previous=previous, date=now, stamped=False), stamp_range, []
+
     if dry_run:
         return (
-            LastEditStamp(action="would_stamp", previous=previous, date=target_date, stamped=False),
+            LastEditStamp(action="would_stamp", previous=previous, date=now, stamped=False),
             stamp_range,
             [],
         )
 
     stamp_requests = build_replace_requests(
         stamp_range,
-        target_date,
+        now,
         write_mode="EDIT",
         preserve_link=False,
     )["requests"]
     return (
-        LastEditStamp(action="stamp", previous=previous, date=target_date, stamped=True),
+        LastEditStamp(action="stamp", previous=previous, date=now, stamped=True),
         stamp_range,
         stamp_requests,
     )
@@ -314,7 +342,7 @@ def merge_last_edit_stamp_requests(
 
     Google Docs executes ``batchUpdate`` requests sequentially. Running the
     higher-index mutation first ensures lower-index UTF-16 positions never shift
-    even when the replacement length differs (e.g. ``pending`` -> ``YYYY-MM-DD``).
+    even when the replacement length differs (e.g. ``pending`` -> a time).
     """
     if not stamp_requests or stamp_range is None:
         return list(main_requests)
@@ -2040,7 +2068,29 @@ class GoogleDocsClient:
         out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
+        if line := cold_read_line(raw):
+            out["cold_read"] = line
         return out
+
+    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
+        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt."""
+        doc_id = extract_doc_id(doc_id_or_url)
+        raw = self.get_raw_doc(doc_id, include_comments=True)
+
+        def in_nn_folder() -> bool | None:
+            if not folder_id_or_url:
+                return None
+            fields = {"fields": "parents", "supportsAllDrives": "true"}
+            meta = self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(cold-read check)", params=fields)
+            return self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder_id_or_url))
+
+        result = {
+            **check_cold_read(raw, in_nn_folder=in_nn_folder),
+            "doc_id": doc_id,
+            "title": raw.get("title"),
+            "revision_id": raw.get("revisionId"),
+        }
+        return {**result, "text": cold_read_text(raw)} if with_text else result
 
     def create_doc(
         self,
@@ -2182,6 +2232,7 @@ class GoogleDocsClient:
         """Replace text either as a native Suggested Edit (default) or direct Edit."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        requested = write_mode
         write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         target = find_text_range(
             raw,
@@ -2191,13 +2242,21 @@ class GoogleDocsClient:
             tab_id_only=tab_id_only,
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
+        at_start = paragraph_at(raw, target.start_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
+        if (
+            requested == "AUTO"
+            and write_mode == "SUGGEST"
+            and _same_in_accepted_text(raw, find, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
+            and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
+        ):
+            write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         payload = build_replace_requests(
             target,
             replace,
             write_mode=write_mode,
             required_revision_id=raw.get("revisionId"),
             preserve_link=preserve_link,
-            at_paragraph_start=paragraph_at(raw, target.start_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start,
+            at_paragraph_start=at_start,
             at_paragraph_end=paragraph_at(raw, target.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_text_end,
         )
         stamp_info: LastEditStamp | None = None
@@ -2208,6 +2267,7 @@ class GoogleDocsClient:
                 tab_id=effective_tab,
                 tab_id_only=tab_id_only,
                 main_range=main_range,
+                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, replace),
                 dry_run=dry_run,
             )
             payload["requests"] = merge_last_edit_stamp_requests(
@@ -2228,7 +2288,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def insert_after(
         self,
@@ -2244,6 +2304,7 @@ class GoogleDocsClient:
         """Insert text immediately after ``after`` as a Suggested Edit (default) or direct Edit."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        requested = write_mode
         write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         anchor = find_text_range(
             raw,
@@ -2253,12 +2314,20 @@ class GoogleDocsClient:
             tab_id_only=tab_id_only,
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
+        at_start = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
+        if (
+            requested == "AUTO"
+            and write_mode == "SUGGEST"
+            and _same_in_accepted_text(raw, after, anchor, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
+            and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
+        ):
+            write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         payload = build_insert_after_requests(
             anchor,
             text,
             write_mode=write_mode,
             required_revision_id=raw.get("revisionId"),
-            at_paragraph_start=paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start,
+            at_paragraph_start=at_start,
             at_paragraph_end=paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_text_end,
         )
         stamp_info: LastEditStamp | None = None
@@ -2269,6 +2338,7 @@ class GoogleDocsClient:
                 tab_id=effective_tab,
                 tab_id_only=tab_id_only,
                 main_range=main_range,
+                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, text),
                 dry_run=dry_run,
             )
             payload["requests"] = merge_last_edit_stamp_requests(
@@ -2289,7 +2359,7 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def _build_append_payload(
         self,
@@ -2403,7 +2473,7 @@ class GoogleDocsClient:
                     tab_id_only=tab_id_only,
                     dry_run=False,
                 )
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def _verify_sole_editor(self, doc_id: str, *, action: str = "replace_all") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
@@ -2734,7 +2804,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
             )
         result = self.batch_update(doc_id, payload, map_revision_conflict=True)
-        return result.model_copy(update={"last_edit": stamp_info})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def accept_suggestions(
         self,
@@ -2746,17 +2816,15 @@ class GoogleDocsClient:
     ) -> WriteResult:
         """Accept agent suggestions via Google Docs API v1 ``acceptSuggestion``, all or none.
 
-        Refuses (``SuggestionAcceptRefusedError``) on a #suggest doc, where only the user accepts,
-        and when any ID isn't pending or its author fails ``is_agent``. Pinned to the read's revision.
+        Refuses (``SuggestionAcceptRefusedError``) when any ID isn't pending or its author fails ``is_agent``. On a
+        #suggest doc it also refuses any suggestion not wholly inside the header, or that would change the edit-mode tag:
+        only the user accepts those. Stamps #last-edit unless only the header changes. Pinned to the read's revision.
         """
         sids = list(dict.fromkeys(s.strip() for s in suggestion_ids))
         if not sids or "" in sids:
             raise ValueError("Pass one or more non-empty suggestion IDs.")
         doc_id = extract_doc_id(doc_id_or_url)
         raw = self.get_raw_doc(doc_id, include_comments=True)
-        mode, _reason = resolve_write_mode(raw, "auto", None, False)
-        if mode == "SUGGEST":
-            raise SuggestionAcceptRefusedError(f"Refusing to accept suggestions on {doc_id}: its header carries #suggest, so only the user accepts them.")
         authors = {
             str(t.get("suggestionId")): (t.get("headPost") or {}).get("author") or {}
             for t in raw.get("suggestions") or []
@@ -2768,13 +2836,42 @@ class GoogleDocsClient:
             if not is_agent(authors[sid]):
                 who = authors[sid].get("displayName") or "an unknown account"
                 raise SuggestionAcceptRefusedError(f"Refusing: {sid} was made by {who}, not an agent account; only its author or the user settles it.")
+        body = _tab_body(raw, None, False)
+        in_text = [sid for sid in sids if not suggestion_is_header_only(raw, body, sid)]
+        mode, reason = resolve_write_mode(raw, "auto", None, False)
+        if mode == "SUGGEST":
+            if in_text:
+                raise SuggestionAcceptRefusedError(
+                    f"Refusing to accept suggestions on {doc_id}: its header carries #suggest, so only the user accepts changes outside the header "
+                    f"({', '.join(in_text)})."
+                )
+            if not may_accept_in_header(body, sids):
+                raise SuggestionAcceptRefusedError(
+                    f"Refusing to accept suggestions on {doc_id}: together they would change its #suggest tag or its header lines, which only the user does."
+                )
+            reason = HEADER_DIRECT_REASON
+        # The date stamped is the first tab's, so only text accepted in that tab counts.
+        first_tab_ids = collect_tab_suggestion_ids(raw)
+        header_only = not any(sid in first_tab_ids for sid in in_text)
+        stamp_info, _stamp_range, stamp_reqs = plan_last_edit_stamp(raw, header_only=header_only, dry_run=dry_run)
         if dry_run:
-            return WriteResult(changed=False, dry_run=True, document_id=doc_id, url=doc_url(doc_id), write_mode="EDIT", revision_id=raw.get("revisionId"))
+            return WriteResult(
+                changed=True,
+                dry_run=True,
+                document_id=doc_id,
+                url=doc_url(doc_id),
+                write_mode="EDIT",
+                revision_id=raw.get("revisionId"),
+                last_edit=stamp_info,
+                mode_reason=reason,
+            )
         payload = {
-            "requests": [{"acceptSuggestion": {"suggestionId": sid}} for sid in sids],
+            # The stamp's positions come from the read, so it goes in before an accept can move them.
+            "requests": [*stamp_reqs, *({"acceptSuggestion": {"suggestionId": sid}} for sid in sids)],
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
-        return self.batch_update(doc_id, payload, map_revision_conflict=True)
+        result = self.batch_update(doc_id, payload, map_revision_conflict=True)
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
         """Reject a pending suggestion via Google Docs API v1 ``rejectSuggestion``."""
@@ -2814,6 +2911,7 @@ class GoogleDocsClient:
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
             main_range=main_range,
+            header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, ""),
             dry_run=dry_run,
         )
         payload["requests"] = merge_last_edit_stamp_requests(
@@ -2833,7 +2931,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def comment(
         self,
@@ -3021,7 +3119,7 @@ def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:
     added: dict[str, Any] = {"threads_awaiting_agent": threads_awaiting_agent(result, is_agent)}
     if warning:
         added["threads_awaiting_agent_warning"] = warning
-    before_text = {k: result[k] for k in ("output_state", "document_id", "title", "revision_id", "tab_id", "tabs", "url") if k in result}
+    before_text = {k: result[k] for k in ("output_state", "document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read") if k in result}
     return {**before_text, **added, **{k: v for k, v in result.items() if k not in before_text}}
 
 

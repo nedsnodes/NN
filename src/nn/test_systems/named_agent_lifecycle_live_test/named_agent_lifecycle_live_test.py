@@ -22,7 +22,7 @@ into the agent's tmux session, so the agent only runs a command it was given and
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
 last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
-agent_systems_manager. On pass, nobody is told.
+TEST_ALERT_RECIPIENT. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
 code or setup is wrong), "no_answer" (something outside was unavailable, such as Drive or git fetch, so no
@@ -679,7 +679,7 @@ def run_named_agent_lifecycle_live_test(settings: LiveTestSettings, paths: LiveT
 
 
 def record_live_test_result(output: dict, paths: LiveTestPaths, run: Runner) -> None:
-    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell agent_systems_manager."""
+    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
     alert = write_test_result(output, paths.results_folder, LIVE_TEST_SUITE)
     if alert is None:
         return

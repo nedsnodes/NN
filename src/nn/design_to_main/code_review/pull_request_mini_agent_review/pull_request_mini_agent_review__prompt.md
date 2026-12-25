@@ -6,7 +6,7 @@ What to look for, per your standing context (AGENTS.md, code_review__runbook, to
 - practical bugs: wrong results, crashes, data loss, a write that can clobber state it did not read;
 - missing tests: normal behavior, or an error path NN will likely hit, with no test;
 - over-engineering: code, state or tests in the diff that guard against failures unlikely in NN's real use, such as extra state, locking, retries or validation for a case nobody has seen. Name what to delete;
-- security and privacy: secrets on a command line or in logs, personal email addresses, local home paths or private Drive IDs added to this public repo;
+- security and privacy: secrets on a command line or in logs, personal email addresses or local home paths added to this public repo. Don't report Google Doc or Drive IDs: they aren't private, unless the doc is open to anyone with its link (the user, 2026-12-20);
 - broken NN rules a merge would make permanent: tool output and exit codes, names, Python run without uv run.
 - Git & GitHub docs out of date: the PR changes how NN uses Git or GitHub (branches, worktrees, merging, the review or merge tools, CI, GitHub accounts, Apps, tokens or rulesets), but its description doesn't name the Git & GitHub doc it updated (git_and_github_rules, merge__HLD or github_accounts_and_tokens__HLD, all in Google Drive) and the diff doesn't update the merge skill. This is always blocking; say in the finding that the author names the doc in the description and pushes a new commit, since an unchanged head isn't reviewed again.
 

@@ -9,6 +9,7 @@ import pytest
 from nn.PIA.prose_info.documentation_expert import documentation_expert_ask, documentation_expert_refresh
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CONFIG,
+    DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
     DocumentationExpertError,
     DocumentationExpertPaths,
     build_refresh_prompt,
@@ -23,6 +24,8 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
 
 MANIFEST = DOCUMENTATION_EXPERT_CONFIG.corpus_manifest
 RUNBOOK = "# NN Tool Writing\n\nOwner: tools_manager\n\n## 3. Output and Exit Codes\n\nNo tool uses a code above 2.\n"
+# At 2.5 bytes a token this alone reaches the line, so with any warm context it passes it.
+BIG_DOC = "word " * (DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS // 2)
 GLOSSARY = "# NN Glossary\n\n## Terms\n\nA \\_\\_hld is a design page.\n"
 
 
@@ -99,6 +102,10 @@ class FakeClaude:
     def __call__(self, command, **options):
         if command[0] == "git":
             return subprocess.run(command, check=False, **options)
+        if command[0] == "tmux":
+            if self.tmux_session == "gone":
+                raise FileNotFoundError("tmux")
+            return subprocess.CompletedProcess(command, 0, f"{self.tmux_session}\n", "")
         assert command[0] == "claude"
         self.calls.append(command)
         self.environments.append(options.get("env") or {})
@@ -128,15 +135,19 @@ def refresh(paths, run, *arguments):
     return documentation_expert_refresh.main(["--no-fetch", *arguments], paths=paths, run=run, environment={})
 
 
-def ask(paths, run, *arguments, spawned=None):
+def ask(paths, run, *arguments, spawned=None, asker=None):
     spawned = spawned if spawned is not None else []
+    run.tmux_session = asker
+    agents_config = paths.home.parent / "nn-agents.json"
+    agents_config.write_text(json.dumps({"agents": {"tools_manager": {}, "prose_info_manager": {}}}))
     return documentation_expert_ask.main(
         list(arguments),
         paths=paths,
         run=run,
-        environment={},
+        environment={"TMUX_PANE": "%1"} if asker else {},
         spawn=lambda command, log: spawned.append(command),
         now=lambda: datetime(2026, 12, 8, tzinfo=UTC),
+        agents_config=agents_config,
     )
 
 
@@ -290,11 +301,11 @@ def test_refresh_rebuilds_when_the_model_changes(paths, capsys):
 def test_refresh_rebuilds_when_the_changed_files_would_pass_the_context_line(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
-    target = commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "a 250,000-byte doc, about 100,000 tokens")
+    target = commit_corpus(paths.repo, {"docs/big.md": BIG_DOC}, "big")
     capsys.readouterr()
     assert refresh(paths, run) == 0
     output = last_json(capsys)
-    assert output["action"] == "rebuild" and "past 300000" in output["why"]
+    assert output["action"] == "rebuild" and f"past {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}" in output["why"]
     assert len(run.calls) == 2 and "--resume" not in run.calls[-1]
     state = read_state(paths)
     assert state["warm_session_id"] == "session-2" and state["corpus_commit"] == target and (paths.corpus / "docs/big.md").exists()
@@ -329,7 +340,7 @@ def test_refresh_rebuilds_a_compacted_warm_session_even_when_current(paths, caps
 def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
     run = FakeClaude(paths)
     refresh(paths, run)
-    commit_corpus(paths.repo, {"docs/big.md": "word " * 50_000}, "big")
+    commit_corpus(paths.repo, {"docs/big.md": BIG_DOC}, "big")
     capsys.readouterr()
     assert refresh(paths, run, "--dry-run") == 0
     output = last_json(capsys)
@@ -337,9 +348,9 @@ def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
 
 
 def test_a_fresh_build_over_the_line_warns_and_is_not_rebuilt_again(paths, capsys):
-    run = FakeClaude(paths, build_tokens=320_000)
+    run = FakeClaude(paths, build_tokens=DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS + 20_000)
     assert refresh(paths, run) == 0
-    assert "past the 300000-token rebuild line" in last_json(capsys)["warnings"][0]
+    assert f"past the {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}-token rebuild line" in last_json(capsys)["warnings"][0]
     assert refresh(paths, run) == 0
     assert last_json(capsys)["output_state"] == "current" and len(run.calls) == 1
 
@@ -480,14 +491,60 @@ def test_ask_flags_an_unverified_citation(paths, capsys):
     assert output["citations"][0]["verified"] is False and "unverified citation" in output["warnings"][0]
 
 
-def test_ask_not_in_docs_exits_1(paths, capsys):
+NOT_IN_DOCS = {"kind": "not-in-docs", "answer": "The docs don't say.", "citations": []}
+
+
+@pytest.fixture
+def unsure(paths, capsys):
+    """An expert whose docs don't answer the question."""
     run = FakeClaude(paths)
     refresh(paths, run)
-    run.answer = {"kind": "not-in-docs", "answer": "The docs don't say.", "citations": []}
+    run.answer = NOT_IN_DOCS
     capsys.readouterr()
-    assert ask(paths, run, "q") == 1
+    return run
+
+
+def test_question_not_in_docs_goes_to_the_manager_who_is_told_whom_to_answer(paths, unsure, capsys):
+    spawned = []
+    assert ask(paths, unsure, "Where do logs go?", spawned=spawned, asker="tools_manager") == 1
     output = last_json(capsys)
-    assert output["output_state"] == "not_in_docs" and "ask prose_info_manager to add it" in output["reasons"][0]
+    assert output["output_state"] == "not_in_docs" and output["passed_on"] is True and "will message you" in output["reasons"][1]
+    [command] = spawned
+    assert command[-3:-1] == ["--to", "prose_info_manager"]
+    assert "Question from tools_manager: Where do logs go?" in command[-1] and "Send tools_manager the answer" in command[-1]
+    assert "The docs don't say." in command[-1]
+
+
+@pytest.mark.parametrize("asker", [None, "fleet-anchor", "gone"])
+def test_asker_that_is_no_named_agent_is_told_that_no_message_comes(paths, unsure, capsys, asker):
+    spawned = []
+    assert ask(paths, unsure, "q", spawned=spawned, asker=asker) == 1
+    assert "You will get no message" in last_json(capsys)["reasons"][1] and "Nobody waits for the answer" in spawned[0][-1]
+
+
+def test_managers_own_question_and_a_test_question_are_not_passed_on(paths, unsure, capsys):
+    spawned = []
+    ask(paths, unsure, "q", spawned=spawned, asker="prose_info_manager")
+    assert "Settle it" in last_json(capsys)["reasons"][1]
+    ask(paths, unsure, "--no-pass-on", "q", spawned=spawned)
+    assert len(last_json(capsys)["reasons"]) == 1 and spawned == []
+
+
+def test_answered_question_is_not_passed_on(paths, unsure, capsys):
+    unsure.answer, spawned = DEFAULT_ANSWER, []
+    assert ask(paths, unsure, "q", spawned=spawned, asker="tools_manager") == 0 and spawned == []
+    assert last_json(capsys)["passed_on"] is False
+
+
+@pytest.mark.parametrize("error", [OSError("no more processes"), ValueError("embedded null byte")])
+def test_failed_pass_on_keeps_what_the_expert_found(paths, unsure, capsys, error):
+    class Broken(list):
+        def append(self, _):
+            raise error
+
+    assert ask(paths, unsure, "q", spawned=Broken()) == 1
+    output = last_json(capsys)
+    assert output["output_state"] == "not_in_docs" and output["passed_on"] is False and "Couldn't pass it on" in output["reasons"][1]
 
 
 def test_ask_records_a_docs_conflict_once(paths, capsys):
@@ -500,10 +557,10 @@ def test_ask_records_a_docs_conflict_once(paths, capsys):
         "citations": [{"doc": "docs/glossary.md", "section": "Terms"}, {"doc": "README.md", "section": "NN"}],
     }
     capsys.readouterr()
-    assert ask(paths, run, "q1") == 1
-    assert "recorded in" in last_json(capsys)["reasons"][0]
-    assert ask(paths, run, "q2") == 1
-    assert "already recorded" in last_json(capsys)["reasons"][0]
+    spawned = []
+    assert ask(paths, run, "q1", spawned=spawned) == 1
+    assert last_json(capsys)["passed_on"] and "The conflict: A says x; B says y." in spawned[0][-1]
+    assert ask(paths, run, "q2", spawned=spawned) == 1
     assert len(paths.conflicts_file.read_text().splitlines()) == 1
 
 
