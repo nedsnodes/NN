@@ -723,6 +723,7 @@ class Daemon:
         self.scratchpad = OLD
         self.down = False  # reads of the scratchpad fail
         self.reads = 0
+        self.suspended = 0.0  # seconds that the wall clock is ahead of box.now
         self.failing: set[str] = set()  # the agents that can't be started
         self.starts: list[tuple[float, str]] = []
         self.events: list[dict] = []
@@ -748,7 +749,7 @@ class Daemon:
         if name in self.failing:
             raise NamedAgentStartError("tmux failed")
         if not dry_run:
-            self.starts.append((self.box.now, name))
+            self.starts.append((self.box.now + self.suspended, name))
             self.box.tmux.add(name)
         return ["tmux", "new-session", "-d", "-s", name]
 
@@ -764,7 +765,7 @@ class Daemon:
             return run_named_agent_resume_daemon(
                 config=load_named_agent_resume_daemon_config(self.box.config), read_scratchpad=self.read, start=self.start, run=self.box.run,
                 alert=lambda title, message: self.alerts.append((title, message)), state_file=self.state_file if state else None, out=out, err=io.StringIO(),
-                sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now, **options,
+                sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now + self.suspended, **options,
             )  # fmt: skip
         except KeyboardInterrupt:
             return None
@@ -774,6 +775,10 @@ class Daemon:
 
     def post(self, moment, text) -> None:
         self.box.at(moment, lambda: setattr(self, "scratchpad", self.scratchpad + text))
+
+    def suspend(self, moment, seconds) -> None:
+        """The machine sleeps, and the wall clock is that much later when it wakes. It saves a test from running through a long wait."""
+        self.box.at(moment, lambda: setattr(self, "suspended", self.suspended + seconds))
 
     def park(self, moment, name) -> None:
         self.box.at(moment, lambda: self.box.tmux.discard(name))
@@ -798,8 +803,8 @@ class Daemon:
 
 
 @pytest.fixture
-def daemon(box):
-    return Daemon(box)
+def daemon(box_without_git):
+    return Daemon(box_without_git)
 
 
 # --- entries
@@ -984,7 +989,7 @@ def test_the_default_limits_on_starts(daemon, key, limit):
         daemon.box.at(daemon.box.now + 10, next_message)
 
     daemon.box.at(5, next_message)
-    daemon.run(HOUR - 100, interval=10)
+    daemon.run(HOUR - 100, interval=10, state=False)
     assert len(daemon.starts) == limit
 
 
@@ -1006,7 +1011,9 @@ def test_a_start_over_a_cap_waits_and_happens_when_the_cap_allows_it(daemon, cap
     daemon.post(40, entry(2, "a"))
     if restart:
         daemon.run(75)
-    daemon.run(second_start + 200)
+    asleep = max(0, second_start - 400)
+    daemon.suspend(100, asleep)
+    daemon.run(second_start + 200 - asleep)
     [(first, _), (second, _)] = daemon.starts
     assert first == 30 and second_start <= second <= second_start + 30
     blocked = [told for told in daemon.told() if told[0] == "blocked"]
@@ -1052,12 +1059,24 @@ def test_a_start_for_a_message_counts_for_the_limits_on_starts(daemon, caps):
     assert daemon.names() == ["a"] and daemon.kinds() == ["woke", "blocked"]
 
 
+def test_the_cooldown_counts_from_a_start_for_a_message_too(daemon):
+    daemon.ask(5, "a")
+    daemon.box.at(15, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
+    daemon.park(20, "a")
+    daemon.post(40, entry(1, "a"))
+    daemon.run(500)
+    [(first, _), (second, _)] = daemon.starts
+    assert first <= 7 and first + 300 <= second <= first + 330
+    assert [told[3] for told in daemon.told() if told[0] == "blocked"] == ["cooldown"]
+
+
 def test_the_daily_cap_is_alerted_and_reported_once_in_24_hours(daemon):
     daemon.caps(max_starts_per_day_total=1, cooldown_seconds=0)
     daemon.post(10, entry(1, "a"))
     daemon.post(100, entry(2, "b"))
     daemon.post(200, entry(3, "c"))
-    daemon.run(DAY - 100, interval=60)
+    daemon.suspend(300, DAY - 1_000)
+    daemon.run(900)
     assert daemon.names() == ["a"] and len(daemon.alerts) == 1
     assert daemon.kinds().count("blocked") == 1
 
@@ -1300,7 +1319,8 @@ def test_a_request_over_a_cap_is_refused_at_once_and_not_kept(daemon, caps, minu
     daemon.box.at(12, lambda: setattr(daemon, "answered", daemon.reason("r2")))
     daemon.box.at(13, lambda: (daemon.requests / "r2.request.json").unlink(missing_ok=True))
     daemon.park(14, "a")
-    daemon.run(DAY + 1_000, interval=300)
+    daemon.suspend(100, minutes * 60 - 400 if minutes else 0)
+    daemon.run(1_000)
     assert daemon.answered and daemon.names() == ["a"]
     if minutes:
         assert re.search(rf"\b({minutes}|{minutes - 1}) min", daemon.answered)
@@ -1363,7 +1383,8 @@ def cli(daemon):
     def start_process(command):
         if command[1:3] == ["-m", START_MODULE]:
             daemon.processes.append(command[3:])
-            daemon.box.tmux.add(command[3])
+            if "--dry-run" not in command:
+                daemon.box.tmux.add(command[3])
             return subprocess.CompletedProcess(command, 0, json.dumps({"output_state": "started", "tmux_command": ["tmux"], "warnings": [], "reasons": []}), "")
 
     daemon.box.answers.append(start_process)
@@ -1415,6 +1436,16 @@ def test_the_command_starts_an_agent_in_a_new_process(daemon, cli):
     code, events, _ = cli("--once")
     assert code == 0 and [event["kind"] for event in events] == ["woke"] and events[0]["agent"] == "a"
     assert daemon.processes == [["a", ACCOUNT]]
+
+
+def test_a_dry_run_of_the_command_says_whom_it_would_start_and_starts_no_one(daemon, cli):
+    cli("--once")
+    daemon.scratchpad += entry(1, "a")
+    before = daemon.box.files_and_contents()
+    code, events, _ = cli("--once", "--dry-run")
+    assert code == 0 and [(event["kind"], event["output_state"], event["agent"]) for event in events] == [("woke", "ok", "a")]
+    assert all("--dry-run" in process for process in daemon.processes) and daemon.box.tmux == set()
+    assert daemon.box.files_and_contents() == before and daemon.box.alerts == []
 
 
 def test_a_start_that_takes_over_180_seconds_has_failed(daemon, cli, monkeypatch):

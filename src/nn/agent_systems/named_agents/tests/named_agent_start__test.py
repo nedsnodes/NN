@@ -417,6 +417,49 @@ def test_the_theme_becomes_light_only_if_none_is_set(box, start):
     assert json.loads(box.claude_json.read_text())["theme"] == "light"
 
 
+def test_claude_json_that_has_every_preset_is_not_written_again(box, start):
+    start()
+    box.tmux.clear()
+    before = box.claude_json.read_bytes(), box.claude_json.stat().st_mtime_ns, box.claude_json.stat().st_ino
+    assert start("--fresh")[0] == 0
+    assert (box.claude_json.read_bytes(), box.claude_json.stat().st_mtime_ns, box.claude_json.stat().st_ino) == before
+
+
+@pytest.mark.parametrize(
+    ("change", "needed"),
+    [
+        (lambda settings, folder: None, False),
+        (lambda settings, folder: settings.update(theme="dark", other=1), False),
+        (lambda settings, folder: settings.pop("theme"), True),
+        (lambda settings, folder: settings.pop("hasCompletedOnboarding"), True),
+        (lambda settings, folder: settings["projects"].pop(folder), True),
+        (lambda settings, folder: settings.clear(), True),
+    ],
+    ids=["all there", "another theme", "no theme", "no onboarding", "no trust", "empty"],
+)
+def test_a_dry_run_says_whether_a_real_run_would_write_claude_json(box, start, change, needed):
+    start()
+    box.tmux.clear()
+    settings = json.loads(box.claude_json.read_text())
+    change(settings, str(box.worktree))
+    box.claude_json.write_text(json.dumps(settings))
+    before = box.claude_json.read_bytes(), box.claude_json.stat().st_mtime_ns, box.claude_json.stat().st_ino
+    assert start("--dry-run")[1]["presets_needed"] is needed
+    assert start("--fresh")[0] == 0
+    written = (box.claude_json.read_bytes(), box.claude_json.stat().st_mtime_ns, box.claude_json.stat().st_ino) != before
+    assert written is needed
+
+
+def test_presets_needed_is_only_in_a_dry_run_that_would_start(box, start):
+    box.claude_json.unlink(missing_ok=True)
+    assert start("--dry-run")[1]["presets_needed"] is True
+    assert "presets_needed" not in start()[1]
+    assert "presets_needed" not in start("--dry-run")[1]  # already running
+    box.tmux.clear()
+    box.token.unlink()
+    assert "presets_needed" not in start("--dry-run")[1]  # an error
+
+
 def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     newest = box.move_main()
     assert start()[0] == 0
@@ -719,6 +762,12 @@ def test_a_new_session_is_told_who_it_is_its_handoff_doc_and_its_new_entries(box
     assert all(entry in text for entry in NEW) and not any(entry in text for entry in OLD_OR_FOR_OTHERS)
 
 
+def test_the_docs_are_read_as_claude(box, prompt):
+    prompt()
+    accounts = [command[command.index("--account") + 1] for command in box.commands if is_gdocs(command)]
+    assert accounts and set(accounts) == {"claude"}
+
+
 def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, prompt):
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     last_line = prompt().splitlines()[-1]
@@ -842,7 +891,8 @@ def test_entries_that_do_not_fit_are_counted_and_named(box, prompt, is_resume):
     assert len(text.encode()) < 48_000
     left_out = [minute for minute in range(40) if f"TAIL{minute}." not in text]
     assert left_out and re.search(rf"\b{len(left_out)}\b", re.sub(r"\[2026-[^\]]*\]", "", text))  # not counting the headers' minutes
-    assert f"16:{left_out[0]:02d} PST" in text
+    [line] = [line for line in text.splitlines() if f"[2026-12-08 16:{left_out[0]:02d} PST — agy → trial]" in line]
+    assert len(line.encode()) <= 400
     assert "launch command" in text.splitlines()[-1]
 
 

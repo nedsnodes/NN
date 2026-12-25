@@ -5,6 +5,7 @@ A command that the contract doesn't list fails the test."""
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -102,6 +103,14 @@ class Machine:
         self.commit("first", self.repository)
         self.git("push", "-q", "origin", "main", folder=self.repository)
         self.git("worktree", "add", "-q", "--detach", str(self.worktree), "origin/main", folder=self.repository)
+
+    def copy_repository(self, template: "Machine") -> None:
+        """What make_repository made on another machine. Copying it is much quicker, because it runs no git."""
+        self.origin, self.repository = self.folder / "origin.git", self.folder / "NN"
+        for source, target in ((template.origin, self.origin), (template.repository, self.repository), (template.worktree, self.worktree)):
+            shutil.copytree(source, target, symlinks=True)
+        for file in (self.worktree / ".git", self.repository / ".git" / "config", self.repository / ".git" / "worktrees" / NAME / "gitdir"):
+            file.write_text(file.read_text().replace(str(template.folder), str(self.folder)))
 
     def move_main(self) -> str:
         """A commit reaches origin's main that this machine hasn't fetched."""
@@ -253,14 +262,34 @@ def done(command, returncode, stdout="", stderr=""):
     return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
 
-@pytest.fixture
-def box(tmp_path, monkeypatch):
+def set_git_environment(monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.fixture(scope="session")
+def machine_with_a_repository(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("template")
+    machine = Machine(folder, folder)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        set_git_environment(monkeypatch)
+        machine.make_repository()
+    return machine
+
+
+@pytest.fixture
+def box(box_without_git, machine_with_a_repository):
+    box_without_git.copy_repository(machine_with_a_repository)
+    return box_without_git
+
+
+@pytest.fixture
+def box_without_git(tmp_path, monkeypatch):
+    """For the daemon and the message hook, which use no repository."""
+    set_git_environment(monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
     with tempfile.TemporaryDirectory() as sockets:  # a socket's path must be short, and tmp_path may not be
         machine = Machine(tmp_path, Path(sockets))
-        machine.make_repository()
         yield machine
         for name in list(machine.listeners):
             machine.end_session(name)
