@@ -69,6 +69,7 @@ class Drive:
                     {"id": f"id-{title}", "name": title, "mimeType": GOOGLE_DOC, "folder": folder, "modifiedTime": stamp[title]}
                     for title, folder in self.folders.items()
                 ]
+                + [{"id": "id-sheet", "name": "sheet", "mimeType": "application/vnd.google-apps.spreadsheet", "folder": "tools", "modifiedTime": tag(START)}]
             }
         title = arguments[1].removeprefix("id-")
         if arguments[0] in ("read", "export"):
@@ -87,17 +88,22 @@ class Drive:
         assert command == "dry run" or self.write_mode.get(title, "EDIT") == "EDIT", "it wrote a suggestion"
         lines = []
         text = self.texts[title]
+        stamp = "skipped_header_only"
         for change in json.loads(Path(arguments[arguments.index("--changes") + 1]).read_text(encoding="utf-8")):
             assert change["op"] == "replace" and change["occurrence"] == 1
-            lines.append({"paragraph": text[: text.index(change["find"])].rpartition("\n")[2] + text[text.index(change["find"]) :].partition("\n")[0]})
-            text = text.replace(change["find"], change["text"], 1)
+            before, _, after = text.partition(change["find"])
+            assert before != text
+            text = before + change["text"] + after
+            lines.append({"paragraph": before.rpartition("\n")[2] + (change["text"] + after).partition("\n")[0]})
+            if "last" in change["find"]:
+                stamp = "skipped_overlap"
         if command == "write":
             self.texts[title] = text
             if self.write_moves_the_time:
                 self.modified[title] += timedelta(hours=1)
             if self.write_lands_but_fails:
                 raise DocsExportError("nn-gdocs ran past 120 seconds")
-        answer = {"write_mode": self.write_mode.get(title, "EDIT"), "changes": lines, "last_edit": {"action": "skipped_header_only"}}
+        answer = {"write_mode": self.write_mode.get(title, "EDIT"), "changes": lines, "last_edit": {"action": stamp}}
         return {**answer, **self.dry_run_answers.get(title, {})} if command == "dry run" else answer
 
     def _fail_if_told(self, command: str, title: str) -> None:
@@ -563,6 +569,18 @@ def change_the_header(drive: Drive) -> None:
     drive.edit("a__HLD", page().replace("#raw", "#placeholder"))
 
 
+def embolden_a_word(drive: Drive) -> None:
+    drive.edit("a__HLD", page(text="**Text**."))
+
+
+def italicize_a_word(drive: Drive) -> None:
+    drive.edit("a__HLD", page(text="*Text*."))
+
+
+def code_a_word(drive: Drive) -> None:
+    drive.edit("a__HLD", page(text="`Text`."))
+
+
 def add_a_comment(drive: Drive) -> None:
     drive.edit("a__HLD", page())
 
@@ -572,7 +590,7 @@ def add_a_suggestion(drive: Drive) -> None:
     drive.with_suggestions["a__HLD"] = page(text="Suggested text.")
 
 
-@pytest.mark.parametrize("change", [change_the_header, add_a_comment, add_a_suggestion])
+@pytest.mark.parametrize("change", [change_the_header, embolden_a_word, italicize_a_word, code_a_word, add_a_comment, add_a_suggestion])
 def test_only_accepted_text_below_the_header_counts_as_an_edit(sweep: Sweep, change: Callable[[Drive], None]) -> None:
     sweep.run(*LAST_EDIT)
     change(sweep.drive)
@@ -586,9 +604,9 @@ def test_without_a_line_only_text_below_the_header_lines_counts_as_an_edit(sweep
     doc = page(text="Text.\n\nOwner: quoted").replace("\n\n---", "")
     sweep.drive.add("a__HLD", doc)
     sweep.run(*LAST_EDIT)
-    for header_edit in ("#placeholder", "#live · #last_user_approval: 2026-12-20"):
+    for hours, header_edit in enumerate(("#placeholder", "#live · #last_user_approval: 2026-12-20"), start=1):
         edited = doc.replace("#raw", header_edit)
-        sweep.drive.edit("a__HLD", edited)
+        sweep.drive.edit("a__HLD", edited, timedelta(hours=hours))
         assert sweep.run(*LAST_EDIT)[1]["changed"] is False
         assert sweep.drive.texts["a__HLD"] == edited
     for days, (old, new) in enumerate([("Text.", "New."), ("Owner: quoted", "Owner: changed")], start=2):
@@ -645,6 +663,14 @@ def test_an_approval_still_limits_the_time_after_the_owner_was_corrected(sweep: 
     sweep.drive.edit("a__HLD", page(text="New.", more=more))
     sweep.run(*BOTH)
     assert sweep.drive.texts["a__HLD"] == page(edited=tag(approved), text="New.", more=more)
+
+
+def test_the_time_is_cut_to_the_minute_and_not_rounded(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    modified = datetime(2026, 12, 25, 7, 59, 59, 900_000, tzinfo=UTC)
+    sweep.drive.edit("a__HLD", page(edited="2026-12-24", text="New."), modified - START)
+    sweep.run(*LAST_EDIT)
+    assert sweep.drive.texts["a__HLD"] == page(edited="2026-12-25T07:59Z", text="New.")
 
 
 @pytest.mark.parametrize("edited", ["2026-12-30", "2026-12-30T09:00Z"])
