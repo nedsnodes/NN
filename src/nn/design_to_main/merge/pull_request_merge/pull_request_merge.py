@@ -403,7 +403,7 @@ def merge_tested_pull_request(
             if deletes_branch:
                 keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
                 if keep:
-                    result.warnings.append(f"a real run would keep the branch {pr['head']['ref']}: {keep}")
+                    result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
                 else:
                     result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
             result.changed = True
