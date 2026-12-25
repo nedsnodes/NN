@@ -642,10 +642,11 @@ def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call
     ("answer", "cause"),
     [
         (subprocess.CompletedProcess([], 2, "", "a warning\nthe doc is gone\n"), "the doc is gone"),
+        (subprocess.CompletedProcess([], 2, '{"output_state": "error", "reasons": ["Token expired"]}', "Token expired\n"), "Token expired"),
         (FileNotFoundError("no such file"), "start|no such file"),
         (subprocess.TimeoutExpired("nn-gdocs", 120), "120|too long|timed out"),
     ],
-    ids=["fails", "missing", "slow"],
+    ids=["fails", "fails with JSON", "missing", "slow"],
 )
 def test_the_reasons_give_the_cause_of_a_failed_nn_gdocs_call(tool, call, answer, cause):
     tool.snapshots.mkdir()
