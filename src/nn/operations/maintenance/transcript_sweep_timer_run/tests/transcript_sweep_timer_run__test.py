@@ -334,3 +334,90 @@ def test_the_45_newest_open_pull_requests_are_read(tmp_path, capsys):
     prs = [_pr(number=1000 - i, draft=i not in (0, 44, 45)) for i in range(60)]
     code, out = _run(_quiet_home(tmp_path), _Gh(nn=prs), capsys=capsys)
     assert (code, [pr["number"] for pr in out["new_stuck_reviews"]]) == (1, [1000, 956])
+
+
+# --- the rest of the timer run's promises ---
+
+
+def _log(home):
+    return [json.loads(line) for line in (home / ".local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl").read_text().splitlines()]
+
+
+def test_flags_beyond_the_10_listed_are_counted_logged_and_not_sent_later(tmp_path, capsys):
+    branches = [f"branch-{letter}{letter}" for letter in "abcdefghijklm"]
+    paths, gh = _quiet_home(tmp_path), _Gh()
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    calls = [_call(f"c{i}", f"git push --force origin {branch}", f"m{i}") for i, branch in enumerate(branches)]
+    transcript.write_text("".join(json.dumps(call) + "\n" for call in calls))
+    assert _run(paths, gh, capsys=capsys)[0] == 1
+    (message,) = gh.sent
+    assert sum(branch in message for branch in branches) == 10
+    assert "3" in message.replace(str(tmp_path), "") and "transcript-sweep.jsonl" in message
+    assert len(_log(tmp_path)[0]["new_flags"]) == 13
+    assert _run(paths, gh, now=NOW + timedelta(minutes=5), capsys=capsys)[0] == 0 and len(gh.sent) == 1
+
+
+def test_flags_of_other_kinds_are_recorded_even_if_the_message_fails(tmp_path, capsys):
+    paths = _quiet_home(tmp_path, "git push --force")
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    masked = [_call("c2", "x", "m2"), _error_result("c2", "Error executing tool gdocs_read")]
+    transcript.write_text(transcript.read_text() + "".join(json.dumps(record) + "\n" for record in masked))
+    code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
+    assert code == 2 and sorted(flag["kind"] for flag in out["new_flags"]) == ["hard_stop", "masked_error"]
+    assert len(_log(tmp_path)) == 1  # a run that failed to send is logged too
+    _, out = _run(paths, _Gh(), now=NOW + timedelta(minutes=5), capsys=capsys)
+    assert [flag["kind"] for flag in out["new_flags"]] == ["hard_stop"]
+
+
+def test_a_token_is_in_neither_the_message_nor_the_log(tmp_path, capsys):
+    token = "ghp_" + "a1B2" * 9
+    gh = _Gh()
+    _run(_quiet_home(tmp_path, f"T={token} git push --force"), gh, capsys=capsys)
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl").read_text()
+    assert token not in gh.sent[0] + log and "[REDACTED]" in gh.sent[0] and "[REDACTED]" in log
+
+
+def test_a_failed_sweep_sends_and_logs_nothing(tmp_path, capsys):
+    gh = _Gh(nn=[_pr()])
+    code, out = _run(TimerPaths(home=tmp_path), gh, capsys=capsys)
+    assert (code, out["output_state"], gh.sent) == (2, "error", []) and out["reasons"]
+    assert not list(tmp_path.rglob("transcript-sweep.jsonl"))
+
+
+def test_the_window_is_190_minutes(tmp_path, capsys):
+    _, out = _run(_quiet_home(tmp_path), _Gh(), capsys=capsys)
+    assert datetime.fromisoformat(out["window"]["until"]) - datetime.fromisoformat(out["window"]["since"]) == timedelta(minutes=190)
+
+
+@pytest.mark.parametrize(
+    ("pr", "stuck"),
+    [
+        (_pr(committed="2026-12-09T01:30:00Z"), True),  # exactly 30 minutes
+        (_pr(committed="2026-12-09T01:30:01Z"), False),
+        (_pr(title="Do not merge: a trial"), False),
+        ({**_pr(), "commits": []}, False),
+        ({**_pr(), "commits": [{"committedDate": "2026-12-08T01:00:00Z"}, {"committedDate": "2026-12-09T01:45:00Z"}]}, False),  # the newest commit counts
+    ],
+)
+def test_the_edges_of_a_stuck_review(tmp_path, capsys, pr, stuck):
+    code, out = _run(_quiet_home(tmp_path), _Gh(nn=[pr]), capsys=capsys)
+    assert (code, len(out["new_stuck_reviews"])) == ((1, 1) if stuck else (0, 0))
+
+
+def test_a_stuck_review_is_told_again_after_4_hours_or_a_new_commit(tmp_path, capsys):
+    paths, gh = _quiet_home(tmp_path), _Gh(nn=[_pr()])
+    for minutes, sent in ((0, 2), (180, 2), (250, 4)):
+        _run(paths, gh, now=NOW + timedelta(minutes=minutes), capsys=capsys)
+        assert len(gh.sent) == sent
+    gh.answers["nedsnodes/NN"] = [{**_pr(), "headRefOid": "f" * 10}]
+    _run(paths, gh, now=NOW + timedelta(minutes=260), capsys=capsys)
+    assert len(gh.sent) == 6
+
+
+def test_a_dry_run_asks_gh_and_plans_but_sends_and_writes_nothing(tmp_path, capsys):
+    paths, gh = _quiet_home(tmp_path, "git push --force"), _Gh(nn=[_pr()])
+    before = sorted(tmp_path.rglob("*"))
+    code, out = _run(paths, gh, argv=["--dry-run"], capsys=capsys)
+    assert (code, out["output_state"], out["dry_run"], gh.sent) == (1, "posted", True, [])
+    assert len(out["new_stuck_reviews"]) == 1 and all(isinstance(step, str) for step in out["planned"]) and out["planned"]
+    assert sorted(tmp_path.rglob("*")) == before
