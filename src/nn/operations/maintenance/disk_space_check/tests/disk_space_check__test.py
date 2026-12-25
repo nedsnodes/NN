@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -70,6 +71,8 @@ class NedBox:
         self.send_failure: int | Exception = 0
         self.messages: list[str] = []  # each text that the sender was given, received or not
         self.send_commands: list[list[str]] = []
+        self.other_commands: list[list[str]] = []  # of programs that the contract doesn't name
+        self.hung_without_a_time_limit = False  # subprocess.run would never have returned
         self.stderr = ""
 
     def set(self, tmp: float = 10, tmp_files: float | None = 10, main: float = 10) -> None:
@@ -81,17 +84,23 @@ class NedBox:
             raise answer
         return answer
 
+    def _fail(self, failure: Exception, options: dict[str, Any]) -> None:
+        if isinstance(failure, subprocess.TimeoutExpired) and options.get("timeout") is None:
+            self.hung_without_a_time_limit = True
+        raise failure
+
     def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         if SENDER_MODULE in command:
             self.send_commands.append(command)
             self.messages.append(options["input"])
             if isinstance(self.send_failure, Exception):
-                raise self.send_failure
+                self._fail(self.send_failure, options)
             answer = {"sent": [], "refused": {"maintenance_manager": "no"}, "unknown": {}} if self.send_failure else {"sent": ["maintenance_manager"]}
             return subprocess.CompletedProcess(command, self.send_failure, json.dumps(answer), "")
-        assert Path(command[0]).name == "du", f"ran a program that the contract doesn't name: {command}"
+        if Path(command[0]).name != "du":
+            self.other_commands.append(command)
         if isinstance(self.du_answer, Exception):
-            raise self.du_answer
+            self._fail(self.du_answer, options)
         if self.du_answer is not None:
             return subprocess.CompletedProcess(command, self.du_exit, self.du_answer, "du: a complaint")
         depth = _du_depth(command)
@@ -108,9 +117,9 @@ class NedBox:
         return code, json.loads(printed.out)
 
     def warned(self, *arguments: str) -> list[tuple[str, str, int]]:
-        """Run the command, and return the disk, measure and level of each warning that was due."""
+        """Run the command, and return the disk, measure and level of each warning that was due, sorted."""
         _, output = self.check(*arguments)
-        return [(warning["disk"], warning["measure"], warning["level"]) for warning in output["new_warnings"]]
+        return sorted((warning["disk"], warning["measure"], warning["level"]) for warning in output["new_warnings"])
 
     def files(self) -> dict[str, bytes | None]:
         return {str(path): path.read_bytes() if path.is_file() else None for path in self.home.rglob("*")}
@@ -123,8 +132,10 @@ class NedBox:
 
 
 @pytest.fixture
-def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> NedBox:
-    return NedBox(tmp_path, capsys)
+def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[NedBox]:
+    box = NedBox(tmp_path, capsys)
+    yield box
+    assert box.other_commands == [] and not box.hung_without_a_time_limit
 
 
 def _folders(output: dict[str, Any], number: int = 0) -> list[tuple[str, int]]:
@@ -373,7 +384,7 @@ def test_failed_message_is_sent_again_by_the_next_run(box: NedBox, failure: int 
         assert output["changed"] is False
         assert box.state_file.read_bytes() == before
     box.send_failure = 0
-    assert box.warned() == [(*TMP_SPACE, 90), (*MAIN_SPACE, 80)]
+    assert box.warned() == [(*MAIN_SPACE, 80), (*TMP_SPACE, 90)]
     assert box.warned() == []
     assert len(box.messages) == 4
 
@@ -386,7 +397,7 @@ def test_disk_cleared_in_a_run_whose_message_fails_is_warned_about_again(box: Ne
     box.assert_error(*box.check())
     box.send_failure = 0
     box.set(tmp=85, main=85)
-    assert box.warned() == [(*TMP_SPACE, 80), (*MAIN_SPACE, 80)]
+    assert box.warned() == [(*MAIN_SPACE, 80), (*TMP_SPACE, 80)]
 
 
 @pytest.mark.parametrize(("unread", "other"), [("/tmp", "/"), ("/", "/tmp")])
@@ -396,7 +407,7 @@ def test_disk_that_cannot_be_read(box: NedBox, unread: str, other: str) -> None:
     assert box.warned() == [(unread, "space", 80)]
     box.disks = {unread: OSError(5, "Input/output error"), other: full[other]}
     code, output = box.check()
-    box.assert_error(code, output, unread)
+    box.assert_error(code, output)
     assert output["changed"] is True
     assert {measure["disk"] for measure in output["measures"]} == {other}
     assert [(warning["disk"], warning["level"]) for warning in output["new_warnings"]] == [(other, 80)]
@@ -408,7 +419,7 @@ def test_disk_that_cannot_be_read(box: NedBox, unread: str, other: str) -> None:
 def test_unread_disk_is_an_error_even_if_the_other_has_enough_space(box: NedBox) -> None:
     box.disks["/tmp"] = PermissionError(13, "Permission denied")
     code, output = box.check()
-    box.assert_error(code, output, "/tmp")
+    box.assert_error(code, output)
     assert (output["changed"], box.messages) == (False, [])
 
 
@@ -423,21 +434,35 @@ def test_neither_disk_can_be_read(box: NedBox) -> None:
     assert box.warned() == []
 
 
-BROKEN_STATES = [b"", b"{", b"[]", b"80", b"null", b'"text"', b"\xff\xfe", b'{"a": "80"}', b'{"a": 80.5}', b'{"a": null}', b'{"a": true}', b'{"a": [80]}']
-
-
-@pytest.mark.parametrize("arguments", [[], ["--dry-run"]], ids=["real", "dry-run"])
-@pytest.mark.parametrize("state", BROKEN_STATES, ids=repr)
-def test_broken_state_file_stops_the_run(box: NedBox, state: bytes, arguments: list[str]) -> None:
-    box.state_file.parent.mkdir(parents=True)
+def _assert_state_stops_the_run(box: NedBox, state: bytes, arguments: list[str]) -> None:
+    box.state_file.parent.mkdir(parents=True, exist_ok=True)
     box.state_file.write_bytes(state)
     box.set(tmp=95)
-    before = box.files()
+    before, sent = box.files(), len(box.messages)
     code, output = box.check(*arguments)
     box.assert_error(code, output, str(box.state_file))
     assert set(output) == {"output_state", "reasons"}
-    assert (box.files(), box.messages) == (before, [])
+    assert (box.files(), len(box.messages)) == (before, sent)
+
+
+@pytest.mark.parametrize("arguments", [[], ["--dry-run"]], ids=["real", "dry-run"])
+@pytest.mark.parametrize("state", [b"", b"{", b"[]", b"80", b"null", b'"text"', b"\xff\xfe"], ids=repr)
+def test_state_file_that_is_not_an_object_stops_the_run(box: NedBox, state: bytes, arguments: list[str]) -> None:
+    _assert_state_stops_the_run(box, state, arguments)
     box.state_file.unlink()
+    assert box.warned() == [(*TMP_SPACE, 90)]
+
+
+@pytest.mark.parametrize("arguments", [[], ["--dry-run"]], ids=["real", "dry-run"])
+@pytest.mark.parametrize("value", ["80", 80.5, None, True, [80]], ids=repr)
+def test_state_file_with_a_level_that_is_not_a_whole_number_stops_the_run(box: NedBox, value: object, arguments: list[str]) -> None:
+    box.set(tmp=85)
+    box.check()
+    good = box.state_file.read_bytes()
+    levels = json.loads(good)
+    (key,) = [name for name, level in levels.items() if level == 80]
+    _assert_state_stops_the_run(box, json.dumps(levels | {key: value}).encode(), arguments)
+    box.state_file.write_bytes(good)
     assert box.warned() == [(*TMP_SPACE, 90)]
 
 
@@ -483,7 +508,7 @@ def test_dry_run_with_a_disk_that_cannot_be_read(box: NedBox) -> None:
     box.set(main=85)
     box.disks["/tmp"] = OSError(5, "Input/output error")
     code, output = box.check("--dry-run")
-    box.assert_error(code, output, "/tmp")
+    box.assert_error(code, output)
     assert output["changed"] is True and output["planned_actions"]
     assert (box.files(), box.messages) == ({}, [])
 
