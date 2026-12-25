@@ -75,7 +75,7 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
 
 @pytest.mark.parametrize(
     ("cases", "state", "code"),
-    [((PASS, FAIL), "fail", 1), ((PASS, NO_ANSWER), "no_answer", 2), ((FAIL, NO_ANSWER), "fail", 1), ((NAMED_NO_ANSWER,), "fail", 1), ((SKIPPED,), "fail", 1)],
+    [((PASS, FAIL), "fail", 1), ((PASS, NO_ANSWER), "no_answer", 2), ((FAIL, NO_ANSWER), "fail", 1), ((NAMED_NO_ANSWER,), "fail", 1)],
 )
 def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases, state, code) -> None:
     fake = FakePytestAndGdocs(exit_code=1, cases=cases)
@@ -84,6 +84,20 @@ def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases,
     assert len(list((paths.results_folder / "alerts").iterdir())) == 1
     post = fake.posts[0]
     assert post[post.index("--to") + 1] == "maintenance_manager" and post[post.index("--from") + 1] == "outside-dependency-tests-run"
+
+
+@pytest.mark.parametrize("cases", [(PASS, SKIPPED), (SKIPPED,)], ids=["beside a passed one", "alone"])
+def test_a_skipped_check_is_a_failure_though_pytest_exits_0(paths, capsys, cases) -> None:
+    fake = FakePytestAndGdocs(exit_code=0, cases=cases)
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"], out["checks"]["c::s"]) == (1, "fail", "fail"), out
+    assert len(out["reasons"]) == 1 and "skipped" in out["reasons"][0] and fake.posts
+
+
+@pytest.mark.parametrize("other", [FAIL, NO_ANSWER], ids=["failed", "no answer"])
+def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, capsys, other) -> None:
+    code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(PASS, SKIPPED, other)), capsys)
+    assert (code, out["output_state"]) == (1, "fail") and len(out["reasons"]) == 2, out
 
 
 @pytest.mark.parametrize(
