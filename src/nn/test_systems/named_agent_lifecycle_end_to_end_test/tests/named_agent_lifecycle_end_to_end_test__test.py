@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_park import build_named_agent_park_parser
+from nn.agent_systems.named_agents.named_agent_resume_daemon import build_named_agent_resume_daemon_parser
 from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle_end_to_end_test import (
     Clock,
     EndToEndTestPaths,
@@ -374,6 +377,7 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     assert str(paths.checkout) in words and words[words.index("--config") + 1] == str(paths.checkout.parent / "test.json")
     (send,) = [c for c in world.calls if _is_send(c)]
     assert words[words.index("--state-file") + 1] + ".wake-requests" in send, "the message must go to the test's own daemon"
+    assert str(paths.results_folder / "named_agent_lifecycle_messages") in send
     assert not any("REAL-SCRATCH" in word or "REAL-FOLDER" in word for c in world.calls for word in c)
 
 
@@ -725,6 +729,44 @@ def test_the_message_must_arrive_exactly_once(paths, capsys, received, passes) -
 def test_a_message_that_wakes_the_old_session_fails_the_resume_step(paths, capsys) -> None:
     code, out = _run(paths, FakeLifecycle(wake_resumes_the_old_session=True), capsys)
     assert (code, out.get("failed_step")) == (1, "resume") and out["reasons"], out
+
+
+def _requests_folder(send: list[str]) -> str:
+    (folder,) = [argument for argument in send if argument.endswith(".wake-requests")]
+    return folder
+
+
+@pytest.mark.parametrize("daemon_runs", [True, False], ids=["a running daemon", "no daemon"])
+def test_the_real_program_accepts_the_send_command(paths, capsys, tmp_path, daemon_runs) -> None:
+    """The real send program, as a dry run. Tests block tmux, so the trial agent looks parked."""
+    world = FakeLifecycle()
+    _run(paths, world, capsys)
+    (send,) = [c for c in world.calls if _is_send(c)]
+    requests = tmp_path / "test.wake-requests"  # the run has removed the daemon's own folder
+    requests.mkdir()
+    if daemon_runs:
+        (requests / "daemon.pid").write_text(str(os.getpid()), encoding="utf-8")
+    program = [str(requests) if argument == _requests_folder(send) else argument for argument in send[send.index("-c") :]]
+    done = subprocess.run([sys.executable, *program, "--dry-run"], cwd=tmp_path, check=False, capture_output=True, text=True, timeout=60)
+    assert done.stdout, done.stderr[-300:]
+    answer = json.loads(done.stdout)
+    assert (answer["output_state"] == "would_start") is daemon_runs, answer
+    if daemon_runs:
+        assert str(paths.results_folder / "named_agent_lifecycle_messages") in "\n".join(answer["planned_actions"]), answer
+
+
+def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
+    world = FakeLifecycle()
+    _run(paths, world, capsys, "--docs-account", "other")
+    (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
+    (send,) = [c for c in world.calls if _is_send(c)]
+    words = shlex.split(daemon[-1])
+    arguments = words[words.index("nn.agent_systems.named_agents.named_agent_resume_daemon") + 1 :]
+    arguments = arguments[: next((i for i, word in enumerate(arguments) if ">" in word), None)]  # the shell takes the redirections
+    options = build_named_agent_resume_daemon_parser().parse_args(arguments)
+    assert str(options.config) == str(paths.checkout.parent / "test.json") and options.account == "other"
+    assert f"{options.state_file}.wake-requests" == _requests_folder(send)
+    assert not options.once and not options.dry_run
 
 
 @pytest.mark.parametrize(
