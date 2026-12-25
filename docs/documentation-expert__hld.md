@@ -70,7 +70,7 @@ The schema has no oneOf, anyOf or allOf at its top level, because the API refuse
 
 The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
 
-documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](./tool-writing__runbook.md):
+documentation\_expert\_ask prints one JSON object, per [tool\_writing\_\_runbook](../src/nn/tools/tool_and_meta_tool_writing__AA.md):
 
 | **output\_state** | **Exit** | **Meaning** |
 | --- | --- | --- |

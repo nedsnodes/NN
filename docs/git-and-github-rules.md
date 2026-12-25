@@ -1,6 +1,6 @@
 Parent: [git\_and\_github\_\_AA](../src/nn/design_to_main/git_and_github/git_and_github__AA.md) (this doc exports to docs/git-and-github-rules.md) · Owner: code-review-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [github\_accounts\_and\_tokens\_\_HLD](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [merge\_\_HLD](../src/nn/design_to_main/merge/docs/merge__HLD.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [code\_review\_\_runbook](./code-review__runbook.md) · [named\_agent\_lifecycle\_\_HLD](../src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
+Related: [github\_accounts\_and\_tokens\_\_HLD](../src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [merge\_\_HLD](../src/nn/design_to_main/merge/docs/merge__HLD.md) · [prose\_code\_data\_\_HLD](./prose-code-data__hld.md) · [code\_review\_\_runbook](../src/nn/design_to_main/code_review/docs/code_review__runbook.md) · [named\_agent\_lifecycle\_\_HLD](../src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 

@@ -82,8 +82,8 @@ def _doc_file(tmp_path):
 
 
 def test_visible_text_drops_links_and_heading_marks():
-    text = "## Steps\nSee [NN Home](https://docs.google.com/x) and [a](./b.md), not [x] alone.\n"
-    assert visible_text_from_gdocs_read(text) == "Steps\nSee NN Home and a, not [x] alone.\n"
+    text = "## Steps\nSee [NN Home](https://docs.google.com/x) and [a](./b.md) and [c](../../d/e.md), not [x] alone.\n"
+    assert visible_text_from_gdocs_read(text) == "Steps\nSee NN Home and a and c, not [x] alone.\n"
 
 
 def test_add_sentence_ids_numbers_lines_and_sentences():

@@ -68,7 +68,7 @@ The expert that owns each system is listed in the roster:  [NN Agents Roster](./
 
 [NN Machine Setup (Mac & ned-box)](../src/nn/operations/setup/setup__AA.md)
 
-Directory names follow [NN Naming Rules](./naming-rules.md)
+Directory names follow [NN Naming Rules](../src/nn/PIA/naming/naming__AA.md)
 
 ## How subsystems use our directory structure:
 

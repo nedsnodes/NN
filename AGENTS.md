@@ -6,7 +6,7 @@
 
 **Google Docs:** GDocs with a #edit (default) = agents may edit, suggest or comment; #suggest = agents can only suggest or comment, except in the header lines, which they edit directly. Never resolve the user’s comment threads.
 
-**Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](docs/naming-rules.md) — use those terms and rules in all code and prose, and check them before coining a name.
+**Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](src/nn/PIA/naming/naming__AA.md) — use those terms and rules in all code and prose, and check them before coining a name.
 
 **Writing Code and Prose:** Write good, syntactically simple code and prose that uses time and tokens efficiently over millions of iterations. Fix root causes, run Python via `uv run`, and keep chat and PR history out of docs, prompts and code comments.
 
@@ -15,9 +15,9 @@
 | **If you are going to…** | **Read first** |
 | --- | --- |
 | Look up a rule, a definition, or where something is written in the docs | Ask documentation-expert first, on ned-box: `uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "QUESTION"` (one question; exit 1 = not in the docs or the docs conflict; exit 2 = failed, so search the docs yourself) |
-| Write, structure, or test Python | [NN Python Tooling & Pre-Tool Hooks](docs/python-tooling-and-pre-tool-hooks.md), [NN Directory Structure](docs/directory-structure.md) |
+| Write, structure, or test Python | [NN Python Tooling & Pre-Tool Hooks](src/nn/tools/python_tooling/docs/python_tooling__HLD.md), [NN Directory Structure](docs/directory-structure.md) |
 | Cold-read a doc or opening brief | [NN Prose Review\_\_runbook](docs/prose-review__runbook.md) |
-| Review a code PR, or answer review findings on yours | [NN Code Review\_\_runbook](docs/code-review__runbook.md) |
-| Write or change a tool, meta-tool or script | [tool\_and\_meta\_tool\_writing\_\_AA](docs/tool-writing__runbook.md) |
+| Review a code PR, or answer review findings on yours | [NN Code Review\_\_runbook](src/nn/design_to_main/code_review/docs/code_review__runbook.md) |
+| Write or change a tool, meta-tool or script | [tool\_and\_meta\_tool\_writing\_\_AA](src/nn/tools/tool_and_meta_tool_writing__AA.md) |
 
 Named agents are nn-leader, managers, experts and testers. To find who owns what, see the [agents roster](docs/named-agents-roster.md).

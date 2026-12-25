@@ -1,6 +1,6 @@
 Index: [NN\_home](../../../../../docs/README.md) (this doc exports to docs/meta-tools\_\_hld.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
 
-Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_writing\_\_runbook](../../../../../docs/tool-writing__runbook.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · meta\_tools\_\_aa (Drive only)
+Related: [tools\_\_list](../../../../../docs/tools-list.md) · public\_name\_vetting\_\_hld (Drive only) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_writing\_\_runbook](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_hld](../../../../../docs/mini-agent__hld.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_hld](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_hld](../../../operations/efficiency/efficiency__AA.md) · meta\_tools\_\_aa (Drive only)
 
 ---
 
