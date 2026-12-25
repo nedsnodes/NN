@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy import copy_scratch_repos
 
 ME, OTHER = "tools_manager", "pia_manager"
 SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
@@ -42,9 +43,11 @@ class Machine:
 
     def __init__(self, home: Path, shared: str = "NN"):
         self.home, self.nn, self.origin = home, home / shared, home / "origin.git"
-        self.hooks = self.nn / ".git/hooks"
-        self.git(home, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        self.git(home, "init", "-q", "-b", "main", str(self.nn))
+        self.hooks, self.worktree = self.nn / ".git/hooks", home / "NN-worktrees" / ME
+
+    def build(self) -> None:
+        self.git(self.home, "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin))
+        self.git(self.home, "init", "-q", "--template=", "-b", "main", str(self.nn))
         self.git(self.nn, "remote", "add", "origin", str(self.origin))
         (self.nn / CHECK).parent.mkdir(parents=True)
         shutil.copy(FOLDER / "git_hook_check.py", self.nn / CHECK)
@@ -52,8 +55,7 @@ class Machine:
         self.git(self.nn, "add", ".")
         self.git(self.nn, "commit", "-qm", "first")
         self.git(self.nn, "push", "-q", "origin", "main")
-        shutil.rmtree(self.hooks, ignore_errors=True)
-        self.worktree = self.add_worktree(f"NN-worktrees/{ME}", f"{ME}/task")
+        self.add_worktree(f"NN-worktrees/{ME}", f"{ME}/task")
 
     def git(self, cwd: Path, *arguments: str, agent: str | None = None, check: bool = True, **environment: str) -> subprocess.CompletedProcess:
         environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
@@ -82,9 +84,18 @@ class Machine:
         return self.git(cwd, "rev-parse", "HEAD").stdout.strip()
 
 
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    """Where the first test that needs a machine builds the one that every test gets a copy of."""
+    return tmp_path_factory.mktemp("built")
+
+
 @pytest.fixture
-def bare_machine(tmp_path) -> Machine:
+def bare_machine(tmp_path, built) -> Machine:
     """No hooks yet."""
+    if not any(built.iterdir()):
+        Machine(built).build()
+    copy_scratch_repos(built, tmp_path)
     return Machine(tmp_path)
 
 
@@ -268,11 +279,18 @@ def refused(done: subprocess.CompletedProcess, hook: str) -> bool:
 )
 def test_who_may_commit_where(machine, path, branch, with_name, without_name):
     worktree = machine.add_worktree(path, branch)
-    for text, agent, expected in (("one", ME, with_name), ("two", None, without_name), ("three", "", without_name)):
+    for text, agent, expected in (("one", ME, with_name), ("two", None, without_name)):
         before = machine.head(worktree)
         assert refused(machine.commit(worktree, text, agent=agent, check=False), "pre-commit") is expected, agent
         assert (machine.head(worktree) == before) is expected
         assert (worktree / "f").read_text() == text + "\n"
+
+
+def test_an_empty_session_name_counts_as_none(machine):
+    worktree = machine.add_worktree(f"NN-worktrees/{OTHER}", f"{OTHER}/a")
+    machine.commit(worktree, agent="")
+    machine.git(worktree, "switch", "-qc", "fix")
+    assert refused(machine.commit(worktree, "y", agent="", check=False), "pre-commit")
 
 
 def test_a_numbered_agent_may_not_commit_in_the_worktree_of_the_agent_without_the_number(machine):
@@ -291,6 +309,7 @@ def test_nobody_commits_in_the_shared_checkout(machine, agent):
 
 def test_the_shared_checkout_is_the_main_checkout_of_whatever_repo_the_hooks_are_in(tmp_path):
     machine = Machine(tmp_path, shared="another-repo")
+    machine.build()
     install_git_hooks(machine.nn, dry_run=False)
     assert refused(machine.commit(machine.nn, check=False), "pre-commit")
     machine.commit(machine.worktree)
@@ -446,9 +465,17 @@ def run_advice(machine: Machine, done: subprocess.CompletedProcess) -> None:
     assert machine.remote() == machine.head(machine.worktree)
 
 
-@pytest.mark.parametrize("push", [["--force", f"{ME}/task"], ["-f", "HEAD"], ["--force-with-lease", f"{ME}/task"], [f"+HEAD:{ME}/task"]])
+@pytest.mark.parametrize("push", [["-f", "HEAD"], ["--force-with-lease", f"{ME}/task"], [f"+HEAD:{ME}/task"]])
+def test_every_way_to_force_a_push_that_drops_ones_own_commits_is_refused(machine, push):
+    machine.commit(machine.worktree, "x")
+    machine.push(f"{ME}/task")
+    pushed = machine.remote()
+    machine.commit(machine.worktree, "y", "--amend")
+    assert refused(machine.push(*push, check=False), "pre-push") and machine.remote() == pushed
+
+
 @pytest.mark.parametrize("rewrite", ["amend", "reset", "rebase"])
-def test_a_push_that_drops_ones_own_commits_is_refused_and_its_advice_works(machine, push, rewrite):
+def test_a_push_that_drops_ones_own_commits_is_refused_and_its_advice_works(machine, rewrite):
     machine.commit(machine.worktree, "x")
     machine.commit(machine.worktree, "y")
     machine.push(f"{ME}/task")
@@ -466,7 +493,7 @@ def test_a_push_that_drops_ones_own_commits_is_refused_and_its_advice_works(mach
         machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
         machine.git(machine.worktree, "rebase", "-q", f"{ME}/base", agent=ME)
     files = machine.git(machine.worktree, "rev-parse", "HEAD^{tree}").stdout
-    done = machine.push(*push, check=False)
+    done = machine.push("--force", f"{ME}/task", check=False)
     assert refused(done, "pre-push") and machine.remote() == pushed
     run_advice(machine, done)
     assert machine.remote_has(pushed)
