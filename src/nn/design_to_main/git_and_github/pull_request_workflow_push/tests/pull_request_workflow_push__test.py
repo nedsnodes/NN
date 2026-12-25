@@ -218,8 +218,10 @@ def test_a_later_commit_is_not_taken_for_the_move(pr):
 
 def test_a_commit_that_moves_the_files_and_changes_something_else_is_not_the_move(pr):
     for path in pr.staged:
-        (pr.work / path).unlink()
-    pr.commit({path.replace(STAGED, LIVE): text for path, text in pr.staged.items()} | {f"{LIVE}/keep.yml": "changed"})
+        moved = pr.work / path.replace(STAGED, LIVE)
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        (pr.work / path).replace(moved)
+    pr.commit({f"{LIVE}/keep.yml": "changed"})
     pr.push()
     assert_stopped(pr, pr.move(), "error")
 
@@ -365,7 +367,7 @@ def test_the_command_asks_for_a_token_for_one_repo_with_only_what_it_needs(pr, c
     code, result, minted = command(pr, capsys, "--dry-run")
     assert (code, result["output_state"], result["dry_run"]) == (0, "pushed", True), result["reasons"]
     [(app, repos, permissions)] = minted
-    assert app == "nn-tools" and [repo.rpartition("/")[2] for repo in repos] == ["NN"] and pr.tokens_seen == {TOKEN}
+    assert app == "nn-tools" and repos == ["NN"] and pr.tokens_seen == {TOKEN}
     assert permissions == {"contents": "write", "workflows": "write", "pull_requests": "read"}
 
 

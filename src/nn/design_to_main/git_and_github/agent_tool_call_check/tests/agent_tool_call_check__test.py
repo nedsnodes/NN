@@ -910,7 +910,7 @@ def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_
     elif failure == "no shfmt":
         answer = run_command(write, None)
     else:
-        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else f"/bin/sleep 8; exec {shfmt}"))
+        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else f'/bin/sleep 8; exec {shfmt} "$@"'))
     assert answer is None
     [line] = log_lines(home)
     assert_utc(line["at"])
