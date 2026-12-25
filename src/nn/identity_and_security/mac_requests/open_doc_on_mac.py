@@ -14,8 +14,8 @@ first, so an ID the Mac would refuse is refused before any connection is made.
 
 It prints one JSON object whose output_state is opened (exit 0: the Mac
 acknowledged opening that doc), refused (exit 1: ned-box or the Mac refused
-it), not_opened (exit 2: the Mac couldn't be reached, didn't answer in time or
-couldn't open it) or error (exit 2), with the reasons in a reasons list.
+it), not_opened (exit 2: the Mac couldn't be reached, didn't answer in time,
+couldn't open it, or failed without the forced command's own refusal) or error (exit 2), with the reasons in a reasons list.
 --dry-run checks the link and ned-box's own setup, and sends nothing: its JSON has dry_run true and the
 planned actions, and opened there means only that the request could be sent.
 """
@@ -81,7 +81,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         result = {"output_state": "error", "url": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "opened":
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
-    print(json.dumps(result, ensure_ascii=False), file=out)
+    print(json.dumps(result), file=out)
     return _EXIT_BY_STATE[str(result["output_state"])]
 
 
