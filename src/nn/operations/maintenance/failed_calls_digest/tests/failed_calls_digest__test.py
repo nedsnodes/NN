@@ -756,4 +756,5 @@ def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(t
     assert json.loads(captured.out)["output_state"] == "error"
     assert captured.err.startswith("failed_calls_digest") and "Traceback" not in captured.err
     runner = _Runner()
-    assert _run(paths, capsys, runner=runner)[0] == 1 and "guessed paths" in runner.calls[0][-1]
+    code, result = _digest(paths, capsys, runner=runner, now=NOW + timedelta(days=2))  # the failures have left the window
+    assert (code, result["failed_calls"], len(runner.calls)) == (1, 0, 1) and "guessed paths" in runner.calls[0][-1]
