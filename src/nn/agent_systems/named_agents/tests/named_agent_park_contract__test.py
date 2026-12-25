@@ -80,6 +80,28 @@ def test_a_good_quiet_wait_parks(ready, park, value, helper):
     assert park()[0] == 0 and ready.tmux == {NAME, helper}
 
 
+@pytest.mark.parametrize("earlier_helper", [False, True])
+@pytest.mark.parametrize(
+    "failure",
+    [subprocess.CompletedProcess([], 1, "", "duplicate session"), FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 1)],
+    ids=["exits 1", "can't run", "hangs"],
+)
+def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing(ready, park, failure, earlier_helper):
+    if earlier_helper:
+        ready.tmux.add(QUIET)
+
+    def respond(command):
+        if command[:2] == ["tmux", "new-session"]:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+    ready.answers.append(respond)
+    code, output = park()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and output["reasons"]
+    assert ready.tmux == {NAME} and ready.record.exists()
+
+
 FAILURES = {
     "exits 1": subprocess.CompletedProcess([], 1, "", "quota"),
     "prints no JSON": subprocess.CompletedProcess([], 0, "oops", ""),
