@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -15,12 +16,14 @@ from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle
 )
 
 NAME = "nn-lifecycle-trial"
+DAEMON = f"{NAME}-resume-daemon"
 
 
 def _assistant_line(model: str, stop_reason: str) -> str:
     return json.dumps({"type": "assistant", "message": {"model": model, "stop_reason": stop_reason}}) + "\n"
 
 
+OPENING_PROMPT = json.dumps({"type": "user", "message": {"content": "Start up."}}) + "\n"
 FINISHED_TURN = _assistant_line("claude-haiku-5-5", "end_turn")
 TOOL_CALL = _assistant_line("claude-haiku-5-5", "tool_use")
 SYNTHETIC = _assistant_line("<synthetic>", "stop_sequence")  # Claude Code's own note, written as it resumes a session
@@ -31,6 +34,33 @@ API_ERROR = json.dumps(
         "message": {"model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "rate limited"}]},
     }
 )
+
+
+def _between_turns(message_file: str) -> str:
+    return json.dumps({"type": "user", "message": {"content": f"A message for you: {message_file}"}}) + "\n"
+
+
+def _during_a_turn(message_file: str) -> str:
+    return json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "prompt": f"A message for you: {message_file}"}}) + "\n"
+
+
+def _queue_operation(message_file: str) -> str:
+    return json.dumps({"type": "queue-operation", "operation": "enqueue", "content": f"A message for you: {message_file}"}) + "\n"
+
+
+def _agent_reads_the_file(message_file: str) -> str:
+    """The agent's own tool call and its result, which both name the message file."""
+    call = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": message_file}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": f"{message_file}: hello"}
+    lines = [
+        {"type": "assistant", "message": {"model": "claude-haiku-5-5", "stop_reason": "tool_use", "content": [call]}},
+        {"type": "user", "message": {"content": [result]}},
+    ]
+    return "".join(json.dumps(line) + "\n" for line in lines)
+
+
+def _another_message(message_file: str) -> str:
+    return _between_turns("/messages/another.md")
 
 
 class FakeLifecycle:
@@ -47,7 +77,9 @@ class FakeLifecycle:
         self.state_text = "Index: x\n\nLast updated: then · Status: active · Last scratchpad entry handled: [none]"
         self.events: list[tuple[float, str, dict]] = []
         self.calls: list[list[str]] = []
-        self.daemon_seen: list[str] | None = None
+        self.daemon_ready_file: Path | None = None
+        self.unread: list[str] = []  # the message files that the daemon hasn't delivered yet
+        self.sent: list[dict] = []
         self.crashed = False
         self.faults = faults
         self.presets_needed = faults.get("presets_needed", False)
@@ -88,7 +120,7 @@ class FakeLifecycle:
         self.starts = getattr(self, "starts", 0) + 1
         if not resumed:
             self.session_id = f"session-{self.starts}"
-        self.write_transcript(SYNTHETIC if resumed else '{"type": "user"}\n')
+        self.write_transcript(SYNTHETIC if resumed else OPENING_PROMPT)
         record = self.paths.park_log_folder / f"{NAME}-session.json"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"session_id": self.session_id}), encoding="utf-8")
@@ -105,6 +137,27 @@ class FakeLifecycle:
 
     def _on_restart(self) -> None:
         self.start()
+
+    def _on_daemon_ready(self) -> None:
+        if self.faults.get("daemon_ends_early"):
+            self.sessions.pop(DAEMON, None)
+        if DAEMON in self.sessions:
+            self.daemon_ready_file.parent.mkdir(parents=True, exist_ok=True)
+            self.daemon_ready_file.write_text("1", encoding="utf-8")
+            self.at(self.faults.get("daemon_wakes_s", 5), "daemon_looks")
+
+    def _on_daemon_looks(self) -> None:
+        if DAEMON not in self.sessions:
+            return
+        if self.unread and NAME not in self.sessions and not self.faults.get("daemon_no_wake"):
+            message_file = self.unread.pop()
+            self.start(resumed=bool(self.faults.get("wake_resumes_the_old_session")))
+            for delay, line in self.faults.get("received", ((0, _between_turns),)):
+                self.at(delay, "received", text=line(message_file))
+        self.at(self.faults.get("daemon_wakes_s", 5), "daemon_looks")
+
+    def _on_received(self, text: str) -> None:
+        self.write_transcript(text)
 
     def _on_turn(self) -> None:
         if NAME in self.sessions and self.faults.get("half_written_turn"):  # claude is still writing the line when the command reads it
@@ -155,6 +208,13 @@ class FakeLifecycle:
             return answer
         ok = lambda out="": subprocess.CompletedProcess(cmd, 0, out, "")
         fail = lambda err="": subprocess.CompletedProcess(cmd, 1, "", err)
+        if cmd[:2] == ["tmux", "new-session"]:
+            assert cmd[cmd.index("-s") + 1] == DAEMON and DAEMON not in self.sessions, cmd
+            words = shlex.split(cmd[-1])
+            self.daemon_ready_file = Path(words[words.index("--state-file") + 1] + ".wake-requests") / "daemon.pid"
+            self.sessions[DAEMON] = 2
+            self.at(self.faults.get("daemon_ready_s", 3), "daemon_ready")
+            return ok()
         if cmd[0] == "tmux":
             target = cmd[cmd.index("-t") + 1].lstrip("=")
             if cmd[1] == "has-session":
@@ -172,6 +232,8 @@ class FakeLifecycle:
                     if self.faults.get("api_error_on_request"):
                         self.write_transcript(FINISHED_TURN + API_ERROR + "\n")  # an earlier turn must not hide the error
                         return ok()
+                    if self.typed.startswith("Hand off"):
+                        self.daemon_runs_at_hand_off = DAEMON in self.sessions
                     self.requests = [*getattr(self, "requests", []), self.typed]
                     if not self.faults.get("agent_ignores_requests"):
                         self.at(self.faults.get("agent_parks_s", 15), "agent_parks", hand_off=self.typed.startswith("Hand off"), cursor_after=len(self.entries))
@@ -189,6 +251,11 @@ class FakeLifecycle:
             return ok("abc123def456\n") if "rev-parse" in cmd else ok()
         if cmd[:2] == ["uv", "sync"]:
             return ok()
+        if _is_send(cmd):
+            message_file = f"/messages/{len(self.sent) + 1}.md"
+            self.sent.append({"to": cmd[-2], "text": cmd[-1], "agent_runs": NAME in self.sessions, "daemon_runs": DAEMON in self.sessions})
+            self.unread.append(message_file)
+            return ok(json.dumps({"output_state": "sent", "message_file": message_file}))
         if cmd[:2] == ["uv", "run"]:
             module, args = cmd[cmd.index("-m") + 1], cmd[cmd.index("-m") + 2 :]
             if module.endswith("named_agent_start"):
@@ -206,13 +273,6 @@ class FakeLifecycle:
                         }
                     )
                 )
-            if module.endswith("named_agent_resume_daemon"):
-                headers = [e[0] for e in self.entries]
-                if self.daemon_seen is None:
-                    self.daemon_seen = headers
-                elif not self.faults.get("daemon_no_wake") and NAME not in self.sessions and any(h not in self.daemon_seen for h in headers):
-                    self.start()
-                return ok()
         if cmd[2] == "nn.agent_systems.named_agents.send_named_agent_message":
             self.alerts = getattr(self, "alerts", []) + [kwargs["input"]]
             return ok("{}")
@@ -239,6 +299,10 @@ class FakeLifecycle:
             header = self.add_entry(sender, to.split(","), body)
             return ok(json.dumps({"header": header}))
         raise AssertionError(f"unexpected nn-gdocs call {cmd}")
+
+
+def _is_send(cmd: list[str]) -> bool:
+    return cmd[:2] == ["uv", "run"] and "-c" in cmd and (cmd[-5], cmd[-3]) == ("--from", "--to")
 
 
 @pytest.fixture
@@ -282,7 +346,7 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     line = json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert line["output_state"] == "pass" and (paths.results_folder / "named_agent_lifecycle.last-run").is_file()
     assert not getattr(world, "alerts", []) and not (paths.results_folder / "alerts").exists()
-    assert NAME not in world.sessions and f"{NAME}-park" not in world.sessions
+    assert not world.sessions
 
 
 def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, capsys) -> None:
@@ -293,9 +357,9 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     requests = world.requests
     assert len(requests) == 4 and all(f"--config {paths.checkout.parent / 'test.json'}" in b for b in requests)
     assert any("--hand-off" in b for b in requests)
-    daemon = next(c for c in uv_runs if c[c.index("-m") + 1].endswith("resume_daemon"))
-    assert "--once" in daemon and daemon[daemon.index("--config") + 1] == str(paths.checkout.parent / "test.json")
-    assert all("REAL-SCRATCH" not in c and "REAL-FOLDER" not in c for c in world.calls)
+    (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
+    assert str(paths.checkout) in shlex.split(daemon[-1])
+    assert not any("REAL-SCRATCH" in word or "REAL-FOLDER" in word for c in world.calls for word in c)
 
 
 @pytest.mark.parametrize(
@@ -316,7 +380,7 @@ def test_each_broken_step_fails_names_the_step_and_sends_one_alert(paths, capsys
     assert out["reasons"]
     assert len(world.alerts) == 1
     assert len(list((paths.results_folder / "alerts").iterdir())) == 1
-    assert NAME not in world.sessions and f"{NAME}-park" not in world.sessions, "teardown must kill every trial session"
+    assert not world.sessions, "teardown must kill every trial session"
 
 
 @pytest.mark.parametrize(
@@ -396,6 +460,8 @@ def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys) ->
         ({"agent_parks_s": 195}, "late_entry"),
         ({"helper_kills_s": 215}, None),
         ({"helper_kills_s": 250}, "late_entry"),
+        ({"daemon_ready_s": 50}, None),
+        ({"daemon_ready_s": 70}, "resume"),
     ],
 )
 def test_each_wait_has_the_promised_limit(paths, capsys, faults, step) -> None:
@@ -564,7 +630,7 @@ def _when(predicate, answer):
 
 def _is_tool(module: str):
     def matches(cmd) -> bool:
-        return cmd[:2] == ["uv", "run"] and cmd[cmd.index("-m") + 1].endswith(module) and "--dry-run" not in cmd
+        return cmd[:2] == ["uv", "run"] and "-m" in cmd and cmd[cmd.index("-m") + 1].endswith(module) and "--dry-run" not in cmd
 
     return matches
 
@@ -578,7 +644,14 @@ def _is_tool(module: str):
         (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "no_answer", "preflight"),
         (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "no_answer", "preflight"),
         (_when(_is_tool("named_agent_start"), _answer(2, json.dumps({"output_state": "error", "reasons": ["no token"]}))), "fail", "start"),
-        (_when(_is_tool("named_agent_resume_daemon"), _answer(2)), "fail", "resume"),
+        (_when(_is_send, _answer(2, '{"output_state": "error", "reasons": ["x"]}')), "no_answer", "resume"),
+        (_when(_is_send, _raise(subprocess.TimeoutExpired("uv", 60))), "no_answer", "resume"),
+        (_when(_is_send, _raise(FileNotFoundError("uv"))), "no_answer", "resume"),
+        (_when(_is_send, _answer(1, '{"output_state": "not_sent", "reasons": ["x"]}')), "fail", "resume"),
+        (_when(_is_send, _answer(1)), "fail", "resume"),
+        (_when(_is_send, _answer(0, "not json")), "fail", "resume"),
+        (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "resume"),
+        (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "resume"),
         (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight"),
         (
             _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN {NAME}__handoff"} for i in "AB"]}))),
@@ -594,14 +667,59 @@ def test_each_outside_failure_gets_the_right_state_and_step(paths, capsys, overr
     assert code == (1 if state == "fail" else 2)
 
 
-def test_resume_daemon_failing_on_its_second_pass_fails_the_resume_step(paths, capsys) -> None:
-    def second_pass_fails(world, cmd):
-        if _is_tool("named_agent_resume_daemon")(cmd) and world.daemon_seen is not None:
-            return subprocess.CompletedProcess(cmd, 2, "", "daily cap")
-        return None
+def test_the_message_goes_to_the_parked_agent_while_the_daemon_runs(paths, capsys) -> None:
+    world = FakeLifecycle()
+    _run(paths, world, capsys)
+    (sent,) = world.sent
+    assert sent["to"] == NAME and sent["text"] and sent["daemon_runs"] and not sent["agent_runs"]
 
-    code, out = _run(paths, FakeLifecycle(override=second_pass_fails), capsys)
-    assert code == 1 and out["failed_step"] == "resume" and out["reasons"]
+
+def test_a_daemon_that_ends_before_it_is_ready_fails_the_resume_step(paths, capsys) -> None:
+    world = FakeLifecycle(daemon_ends_early=True)
+    code, out = _run(paths, world, capsys)
+    assert (code, out["output_state"], out.get("failed_step")) == (1, "fail", "resume") and out["reasons"], out
+
+
+def test_no_daemon_runs_during_the_hand_off(paths, capsys) -> None:
+    world = FakeLifecycle()
+    _run(paths, world, capsys)
+    assert world.daemon_runs_at_hand_off is False
+
+
+RECEIVED = {
+    "between turns": (((0, _between_turns),), True),
+    "during a turn": (((5, _during_a_turn),), True),
+    "once, beside lines that don't count": (((0, _queue_operation), (1, _between_turns), (2, _queue_operation), (3, _another_message)), True),
+    "once, and the agent then reads the file": (((0, _between_turns), (1, _agent_reads_the_file)), True),
+    "never": ((), False),
+    "never, though the agent finds the file and reads it": (((0, _agent_reads_the_file),), False),
+    "only a queue-operation": (((0, _queue_operation),), False),
+    "only another message": (((0, _another_message),), False),
+    "twice at once": (((0, _between_turns), (0, _between_turns)), False),
+    "twice, in both forms": (((0, _between_turns), (5, _during_a_turn)), False),
+    "again 25 seconds after the turn": (((0, _between_turns), (35, _between_turns)), False),
+}
+
+
+@pytest.mark.parametrize(("received", "passes"), RECEIVED.values(), ids=RECEIVED.keys())
+def test_the_message_must_arrive_exactly_once(paths, capsys, received, passes) -> None:
+    world = FakeLifecycle(received=received)
+    code, out = _run(paths, world, capsys)
+    assert (code, out["output_state"], out.get("failed_step")) == ((0, "pass", None) if passes else (1, "fail", "resume")), out
+    assert not world.sessions
+
+
+def test_a_message_that_wakes_the_old_session_fails_the_resume_step(paths, capsys) -> None:
+    code, out = _run(paths, FakeLifecycle(wake_resumes_the_old_session=True), capsys)
+    assert (code, out.get("failed_step")) == (1, "resume") and out["reasons"], out
+
+
+def test_no_daemon_is_left_to_start_the_agent_after_the_run(paths, capsys) -> None:
+    world = FakeLifecycle(daemon_wakes_s=400)
+    code, out = _run(paths, world, capsys)
+    assert (code, out["failed_step"]) == (1, "resume") and world.unread, out
+    world.sleep(1000)
+    assert not world.sessions
 
 
 def test_sha_option_reaches_git_checkout(paths, capsys) -> None:
@@ -627,16 +745,20 @@ def test_missing_inputs_are_refused(paths, capsys, missing) -> None:
     ][0]
 
 
-def test_a_session_that_survives_teardown_is_reported(paths, capsys) -> None:
+@pytest.mark.parametrize(
+    ("session", "faults"),
+    [(NAME, {"no_turn_at_starts": (4,)}), (DAEMON, {"no_turn_at_starts": (4,)}), (f"{NAME}-park", {"final_helper_lingers": True})],
+)
+def test_a_session_that_survives_teardown_is_reported(paths, capsys, session, faults) -> None:
     def unkillable(world, cmd):
-        if cmd[:2] == ["tmux", "kill-session"] and cmd[-1] == f"={NAME}" and world.faults.get("armed"):
+        if cmd[:2] == ["tmux", "kill-session"] and cmd[-1] == f"={session}":
             return subprocess.CompletedProcess(cmd, 1, "", "")
         return None
 
-    world = FakeLifecycle(override=unkillable, no_turn_at_starts=(1,))
-    world.faults["armed"] = True
-    _, out = _run(paths, world, capsys)
-    assert out["output_state"] == "fail" and any(NAME in w for w in out["warnings"])
+    world = FakeLifecycle(override=unkillable, **faults)
+    code, out = _run(paths, world, capsys)
+    assert (code, out["output_state"]) == (1, "fail") and set(world.sessions) == {session}, out
+    assert any(session in w for w in out["warnings"]), out
 
 
 @pytest.mark.parametrize(
@@ -722,6 +844,7 @@ WRONG_INPUTS = {
     "another model": lambda p, w: ((p.worktrees_folder / NAME) / ".claude" / "settings.local.json").write_text('{"model": "opus"}', encoding="utf-8"),
     "NN-test isn't a checkout": lambda p, w: (p.checkout / ".git").rmdir(),
     "the park helper's session exists": lambda p, w: w.sessions.update({f"{NAME}-park": 5}),
+    "the resume daemon's session exists": lambda p, w: w.sessions.update({DAEMON: 5}),
     "named_agent_start can't start it": lambda p, w: w.faults.update(
         override=lambda _w, c: subprocess.CompletedProcess(c, 2, '{"output_state": "error", "reasons": ["x"]}', "") if "--dry-run" in c else None
     ),
