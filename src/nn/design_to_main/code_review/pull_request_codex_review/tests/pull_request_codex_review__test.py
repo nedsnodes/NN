@@ -1,94 +1,102 @@
+"""What only codex's tool promises: its GitHub token. The rest is in code_review/tests/pull_request_second_family_review__common__test.py."""
+
 from __future__ import annotations
 
-import io
-import json
+import os
 import subprocess
 import sys
-from contextlib import redirect_stdout
-from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_codex_review import pull_request_codex_review as tool
-from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
-from nn.design_to_main.code_review.tests.pull_request_second_family_review__common__test import FakeGh, fake_review, finding
+from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
+    build_pull_request_codex_review_gh,
+    run_pull_request_codex_review_cli,
+)
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, PullRequestReviewResult, ReviewerOutcome
+from nn.design_to_main.code_review.tests.code_review_test_helpers__common import GITHUB_TOKEN_NAMES, HEAD, FakeGitHub, run_command
+
+TOKEN = "github_pat_of_nn_codex"
 
 
-def run_cli(tmp_path: Path, argv: list[str], gh: FakeGh, review=None, token: str | None = "github_pat_x\n") -> tuple[int, dict]:
-    token_file = tmp_path / "github-token"
-    if token is not None:
-        token_file.write_text(token)
-    seen: list[str] = []
-
-    def build_gh(value: str):
-        seen.append(value)
-        return gh
-
-    out = io.StringIO()
-    with redirect_stdout(out):
-        code = tool.run_pull_request_codex_review_cli([*argv, "--token-file", str(token_file)], review=review or fake_review(), build_gh=build_gh)
-    result = json.loads(out.getvalue())
-    if token is not None and seen:
-        assert seen == [token.strip()]
-    return code, result
+def approve(repo, number, **asked):
+    outcome = ReviewerOutcome(family="gpt", model="gpt-6.3-astra", output_state="approve", summary="Fine.", findings=[])
+    return PullRequestReviewResult("observed", repo, number, head_sha=HEAD, reviewers=[outcome])
 
 
-def test_cli_exit_codes_follow_the_verdict(tmp_path):
-    assert run_cli(tmp_path, ["7"], FakeGh())[0] == 0
-    assert run_cli(tmp_path, ["7"], FakeGh(), review=fake_review(findings=[finding("blocking")]))[0] == 1
-    assert run_cli(tmp_path, ["7", "--dry-run"], FakeGh())[0] == 0
+@pytest.mark.parametrize("content", [None, b"", b" \n", b"one two", b"one\ntwo\n", b"\xff\xfe"])
+def test_a_token_file_without_exactly_one_token_is_an_error_before_anything_is_read(tmp_path, capsys, content):
+    file = tmp_path / "token"
+    if content is not None:
+        file.write_bytes(content)
+
+    used = []
+    argv = ["7", "--token-file", str(file)]
+    code, result = run_command(run_pull_request_codex_review_cli, argv, capsys, review=lambda *args, **asked: used.append(args), build_gh=used.append)
+    assert (code, result["changed"], used) == (2, False, [])
 
 
-@pytest.mark.parametrize(("token", "needle"), [(None, "can't read the nn-codex token"), ("", "doesn't hold one token"), ("a b", "doesn't hold one token")])
-def test_cli_without_a_usable_token_makes_no_call(tmp_path, token, needle):
-    gh = FakeGh()
-    code, result = run_cli(tmp_path, ["7"], gh, token=token)
-    assert (code, result["output_state"], gh.posts) == (2, "error", [])
-    assert needle in result["reasons"][0]
+def test_the_token_comes_from_the_users_config_folder_by_default(tmp_path):
+    file = tmp_path / ".config" / "nn-codex" / "github-token"
+    file.parent.mkdir(parents=True)
+    file.write_text(f"{TOKEN}\n")
+    program = f"""
+from pathlib import Path
+from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import run_pull_request_codex_review_cli as run
+
+def build_gh(token):
+    Path({str(tmp_path / "seen")!r}).write_text(token)
+    raise SystemExit(0)
+
+run(["7"], build_gh=build_gh)
+"""
+    subprocess.run([sys.executable, "-c", program], check=False, capture_output=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+    assert (tmp_path / "seen").read_text() == TOKEN
 
 
-def test_cli_reports_a_failed_post_as_maybe_saved(tmp_path):
-    code, result = run_cli(tmp_path, ["7"], FakeGh(post_fails=True))
-    assert (code, result["output_state"], result["changed"]) == (2, "error", None)
-    assert "may have saved it" in result["reasons"][0]
+class FakeGhProgram:
+    """The gh program, called as subprocess.run is."""
+
+    def __init__(self, github: FakeGitHub) -> None:
+        self.github, self.calls = github, []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((cmd, kwargs["env"]))
+        try:
+            return subprocess.CompletedProcess(cmd, 0, self.github(cmd[1:]), b"")
+        except PullRequestReviewError as problem:
+            return subprocess.CompletedProcess(cmd, 1, b"", f"{problem}\n".encode())
 
 
-def test_cli_refuses_a_non_positive_pr_number(tmp_path):
-    code, result = run_cli(tmp_path, ["0"], FakeGh())
-    assert code == 2 and "not a positive number" in result["reasons"][0]
+@pytest.mark.parametrize("github", [{}, {"refuse": "pulls/7"}, {"post_problem": "refused"}], ids=str)
+def test_every_call_uses_only_the_files_token_which_is_never_shown(tmp_path, capsys, monkeypatch, github):
+    for name in GITHUB_TOKEN_NAMES:
+        monkeypatch.setenv(name, "the-callers-token")
+    (tmp_path / "token").write_text(TOKEN)
+    program = FakeGhProgram(FakeGitHub(**github))
+    argv = ["7", "--token-file", str(tmp_path / "token")]
+    code = run_pull_request_codex_review_cli(argv, review=approve, build_gh=lambda token: build_pull_request_codex_review_gh(token, run=program))
+    out, err = capsys.readouterr()
+    assert code == (2 if github else 0) and program.calls and TOKEN not in out + err
+    for cmd, env in program.calls:
+        assert cmd[0] == "gh" and TOKEN not in " ".join(cmd)
+        assert env["GH_TOKEN"] == TOKEN and "the-callers-token" not in env.values()
 
 
-def test_cli_turns_an_unexpected_exception_into_json(tmp_path):
-    def review(*args, **kwargs):
-        raise ValueError("boom")
+@pytest.mark.parametrize("problem", [FileNotFoundError("gh"), subprocess.TimeoutExpired("gh", 60)])
+def test_a_gh_that_cannot_run_or_is_too_slow_raises_the_review_error(problem):
+    def run(cmd, **kwargs):
+        raise problem
 
-    code, result = run_cli(tmp_path, ["7"], FakeGh(), review=review)
-    assert code == 2 and result["reasons"] == ["unexpected ValueError: boom"]
+    with pytest.raises(PullRequestReviewError):
+        build_pull_request_codex_review_gh(TOKEN, run=run)(["api", "user"])
 
 
-def test_the_gh_runner_carries_only_the_nn_codex_token(monkeypatch):
-    monkeypatch.setenv("GH_TOKEN", "caller-token")
-    monkeypatch.setenv("GITHUB_TOKEN", "caller-token")
-    seen: list[dict] = []
+def test_gh_has_at_most_5_minutes():
+    limits = []
 
     def run(cmd, **kwargs):
-        seen.append(kwargs["env"])
+        limits.append(kwargs["timeout"])
         return subprocess.CompletedProcess(cmd, 0, b"{}", b"")
 
-    assert tool.build_pull_request_codex_review_gh("codex-token", run=run)(["api", "user"]) == b"{}"
-    assert seen[0]["GH_TOKEN"] == "codex-token" and "GITHUB_TOKEN" not in seen[0]
-
-
-def test_the_gh_runner_raises_with_gh_s_last_line():
-    def run(cmd, **kwargs):
-        return subprocess.CompletedProcess(cmd, 1, b"", b"warning\nHTTP 404: Not Found\n")
-
-    with pytest.raises(PullRequestReviewError, match="HTTP 404"):
-        tool.build_pull_request_codex_review_gh("t", run=run)(["api", "x"])
-
-
-def test_running_the_module_directly_refuses():
-    done = subprocess.run(
-        [sys.executable, "-m", "nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review"], check=False, capture_output=True, text=True
-    )
-    assert done.returncode == 2 and "nn-merge-gate codex-review" in done.stderr
+    assert build_pull_request_codex_review_gh(TOKEN, run=run)(["api", "user"]) == b"{}"
+    assert 0 < limits[0] <= 300
