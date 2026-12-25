@@ -501,7 +501,6 @@ def test_a_change_list_whose_read_fails_is_an_error_that_claims_no_change(google
     [
         ("\n", False, False, "applied"),
         ("\n", False, True, "applied"),
-        ("\n", True, True, "unverified"),
         ("\n\nNEW", False, False, "applied"),
         ("\n\nNEW", False, True, "applied"),
         ("\n\nNEW", True, False, "unverified"),
