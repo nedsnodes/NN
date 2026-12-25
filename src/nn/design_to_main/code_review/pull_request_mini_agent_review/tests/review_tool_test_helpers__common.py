@@ -25,6 +25,9 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 
 APP_TOKEN = "token-of-nn-review1"
 CLAUDE_VERSION = "2.1.400 (Claude Code)"
+FIELDS = {"output_state", "changed", "repo", "number", "head_sha", "review_url", "summary", "findings", "cost_usd", "wall_s", "reasons", "warnings"}
+FIELDS |= {"scratchpad_entry", "replay"}
+DRY_RUN_FIELDS = {"dry_run", "planned_actions"}
 USAGE = {"input_tokens": 10, "output_tokens": 50, "output_tokens_details": {"thinking_tokens": 30}}
 
 
@@ -50,7 +53,7 @@ class World:
     capsys: object
     setup: dict = field(default_factory=dict)
     base_files: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 0\n", "docs/a.md": "A.\n"})
-    pr_files: dict[str, str | bytes | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file
+    pr_files: dict[str, str | bytes | Path | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file, a Path makes a link to it
     claude: object = None  # an answer for both runs, or a list with one for each: an answer, Raw, TIMEOUT, or an exception
     claude_stdout: str | None = None  # instead of an answer: everything claude prints
     claude_exit: int = 0
@@ -59,6 +62,7 @@ class World:
     missing: set[str] = field(default_factory=set)  # programs that aren't installed
     slow: set[str] = field(default_factory=set)  # programs that run over their limit
     failing: set[str] = field(default_factory=set)  # programs that exit 1
+    version_fails: bool = False
     mint_problem: Exception | None = None
 
     def __post_init__(self) -> None:
@@ -83,20 +87,22 @@ class World:
         self.entries: list[list[str]] = []
         self.minted: list[tuple] = []
 
-    def commit(self, files: dict[str, str | bytes | None], message: str) -> str:
+    def commit(self, files: dict[str, str | bytes | Path | None], message: str) -> str:
         """Commit files on origin's current branch and return the commit."""
         for name, content in files.items():
             path = self.origin / name
             path.parent.mkdir(parents=True, exist_ok=True)
             if content is None:
                 path.unlink()
+            elif isinstance(content, Path):
+                path.symlink_to(content)
             else:
                 path.write_bytes(content.encode() if isinstance(content, str) else content)
         git(self.origin, "add", "--all")
         git(self.origin, "commit", "--quiet", "--allow-empty", f"--message={message}")
         return git(self.origin, "rev-parse", "HEAD")
 
-    def push_to_pr(self, files: dict[str, str | bytes | None]) -> str:
+    def push_to_pr(self, files: dict[str, str | bytes | Path | None]) -> str:
         """Add a commit to the PR, as its author would, and return the new head."""
         git(self.origin, "switch", "--quiet", "--detach", self.head)
         self.head = self.github.head = self.commit(files, "More")
@@ -123,7 +129,7 @@ class World:
         if name in self.failing:
             return self.done(cmd, kwargs, 1, b"", b"it failed")
         if name == "git":
-            return subprocess.run(cmd, **{"check": False, **kwargs})
+            return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
         if name == "gh":
             try:
                 return self.done(cmd, kwargs, 0, self.github(cmd[1:]))
@@ -142,6 +148,8 @@ class World:
         return subprocess.CompletedProcess(cmd, code, *((out.decode(), err.decode()) if kwargs.get("text") else (out, err)))
 
     def run_claude(self, cmd, kwargs) -> subprocess.CompletedProcess:
+        if "--version" in cmd and self.version_fails:
+            return self.done(cmd, kwargs, 1, b"", b"it failed")
         if "--version" in cmd:
             return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
         cwd, request = Path(kwargs["cwd"]), kwargs["input"]
@@ -175,7 +183,14 @@ class World:
         return {"runner": self, "mint_token": self.mint, "log_path": self.log, "pack_dir": self.pack_dir, "nn_dir": self.nn_dir, "now": lambda: now}
 
     def run(self, *more: str, entry: bool = True) -> tuple[int, dict]:
-        return run_command(run_pull_request_mini_agent_review_cli, self.argv(*more, entry=entry), self.capsys, **self.fakes())
+        """Run the command, and check that its output has only promised fields, and none that is null or empty except changed."""
+        code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more, entry=entry), self.capsys, **self.fakes())
+        assert "changed" in result and set(result) <= FIELDS | (DRY_RUN_FIELDS if "--dry-run" in more else set())
+        assert all(value is not None and value != [] for key, value in result.items() if key != "changed")
+        return code, result
+
+    def assert_nothing_ran_or_was_posted(self) -> None:
+        assert (self.reviews, self.github.posts, self.entries, self.logged()) == ([], [], [], [])
 
     def logged(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
