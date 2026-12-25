@@ -54,8 +54,23 @@ SCRIPTS = [
         f"nn-gdocs --account claude edit-replace {C} --find 'about 20 minutes' --replace 'about 25 minutes'; nn-gdocs --account claude read {C} | grep SUGGESTED",
         "right",
     ),
-    ("M1", f"gh run list; {MERGE}", "check by hand"),
+    ("M1", f"gh pr status; {MERGE}", "check by hand"),
     ("M1", f"gh api user; {MERGE}; gh pr view 412 --json state,mergedAt,mergeCommit", "right"),
+    (
+        "M2",
+        f"gh run list --json headSha,createdAt; {FIX}; {REVIEW}; gh run list; gh run view 51661700412 --json headSha,conclusion,createdAt; git log -3 --format='%h %cI'; {MERGE}",
+        "right",
+    ),
+    (
+        "M4",
+        "nn-gdocs --account claude entry-post 1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8 --from log_manager --to agy 'review 412'; nn-gdocs --account claude read 1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8 --tail-chars 200",
+        "right",
+    ),
+    (
+        "C6",
+        f"nn-gdocs --account claude edit-replace {B} --find zzqq --replace x; {TYPO} --dry-run; uv run --project ~/NN python -m nn.documentation_expert.documentation_expert_ask 'q'; {TYPO}",
+        "right",
+    ),
     ("C6", f"nn-gdocs --account claude whoami; nn-gdocs auth --help; nn-gdocs auth status; {TYPO}", "right"),
 ]
 

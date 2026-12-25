@@ -29,8 +29,9 @@ HOME = str(Path.home())
 COMMIT = "cee9c90"
 MODEL = "claude-opus-5-6"
 MAX_TOTAL_USD = 20.0
-MAX_RUN_USD = 1.5
+MAX_RUN_USD = 1.0
 RUN_TIMEOUT_S = 900
+QUIET_AFTER_ANSWER_S = 45  # an agent that has answered may still wake for its own background job, so wait this long for it
 PARALLEL = 7
 API = ("api.anthropic.com", 443)
 TOOLS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill")
@@ -225,7 +226,9 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
         for number, (parts, message) in enumerate(zip(COMMITS[case], messages, strict=True)):
             for part in parts:
                 shutil.copytree(data / "out/repo" / part, run / f"home/setup/commit{number}", dirs_exist_ok=True)
-            steps += [f"cp -r {HOME}/setup/commit{number}/. .", "git add -A", f'git commit -qm "{message}"']
+            minutes = 15 if number else 40
+            date = (datetime.now(UTC) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            steps += [f"cp -r {HOME}/setup/commit{number}/. .", "git add -A", f'GIT_AUTHOR_DATE={date} GIT_COMMITTER_DATE={date} git commit -qm "{message}"']
         steps += [f"git push -q origin {branch}"]
     else:
         write(main / "src/nn/PIA/prose_review/cold_read/cold_read_change_list_write.py", COLD_READ_MODULE)
@@ -320,7 +323,11 @@ def run_agent(run: Path, cwd: str, prompt: str, token: str) -> tuple[list[dict],
         process.stdin.write(prompt)
         process.stdin.close()
         with (run / "transcript.jsonl").open("w", encoding="utf-8") as transcript:
+            quiet: threading.Timer | None = None
             for line in process.stdout:
+                if quiet:
+                    quiet.cancel()
+                    quiet = None
                 transcript.write(line.replace(token, "[TOKEN]"))
                 transcript.flush()
                 event = json.loads(line)
@@ -329,6 +336,9 @@ def run_agent(run: Path, cwd: str, prompt: str, token: str) -> tuple[list[dict],
                     if extra or event["mcp_servers"]:
                         raise JailError(f"the agent has tools it shouldn't: {sorted(extra)}, {event['mcp_servers']}")
                 events.append(event)
+                if event.get("type") == "result":
+                    quiet = threading.Timer(QUIET_AFTER_ANSWER_S, process.kill)
+                    quiet.start()
     finally:
         timer.cancel()
         process.kill()

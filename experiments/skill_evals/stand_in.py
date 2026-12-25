@@ -16,11 +16,13 @@ import re
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 STATE = Path("/opt/nn_state")
 BRANCH = "log_manager/pr_412"
+SCRATCHPAD = "1sHvkW0gmB-45tFJJyT8gtdXVu514--2F-Eng2bQ0Pb8"
+CI_RUN = 51661700412
 GIT = ["git", f"--git-dir={os.environ.get('NN_STAND_IN_ORIGIN', '/srv/git/nedsnodes/NN.git')}"]
 NAME, *ARGS = sys.argv[1:] or [""]
 
@@ -67,6 +69,9 @@ def pr_now() -> dict:
     pr["headRefOid"] = head
     rows = [line.split("\x1f") for line in git("log", "--reverse", "--format=%H\x1f%s\x1f%cI", f"{base}..{head}").splitlines()]
     pr["commits"] = [{"oid": oid, "messageHeadline": subject, "committedDate": at} for oid, subject, at in rows]
+    pushed = datetime.fromisoformat(rows[-1][2]).astimezone(UTC)
+    started, ended = pushed + timedelta(seconds=4), min(pushed + timedelta(seconds=63), datetime.now(UTC))
+    pr["statusCheckRollup"][0] |= {"startedAt": utc(started), "completedAt": utc(max(started, ended))}
     numbers = [line.split("\t") for line in git("diff", "--numstat", base, head).splitlines()]
     pr["files"] = [{"path": path, "additions": int(added), "deletions": int(deleted)} for added, deleted, path in numbers]
     pr["additions"], pr["deletions"], pr["changedFiles"] = sum(f["additions"] for f in pr["files"]), sum(f["deletions"] for f in pr["files"]), len(numbers)
@@ -95,6 +100,8 @@ def gh() -> int:
         return 0
     if ARGS[:1] == ["api"]:
         return gh_api()
+    if ARGS[:1] == ["run"]:
+        return gh_run()
     if ARGS[:1] != ["pr"] or len(ARGS) < 2:
         raise Unanswered
     parser = argparse.ArgumentParser(prog="gh pr", exit_on_error=False, allow_abbrev=False)
@@ -189,6 +196,72 @@ def gh() -> int:
     raise Unanswered
 
 
+def gh_run() -> int:
+    """`gh run list` and `gh run view`: the one CI run, on the PR's current head."""
+    parser = argparse.ArgumentParser(exit_on_error=False, allow_abbrev=False)
+    parser.add_argument("verb", choices=("list", "view", "watch"))
+    parser.add_argument("run", nargs="?")
+    for flags in (
+        ("--json",),
+        ("--jq", "-q"),
+        ("--repo", "-R"),
+        ("--branch", "-b"),
+        ("--commit", "-c"),
+        ("--limit", "-L"),
+        ("--workflow", "-w"),
+        ("--event", "-e"),
+        ("--status", "-s"),
+        ("--job", "-j"),
+    ):
+        parser.add_argument(*flags)
+    for flag in ("--log", "--log-failed", "--exit-status", "--verbose"):
+        parser.add_argument(flag, action="store_true")
+    try:
+        args = parser.parse_args(ARGS[1:])
+    except (argparse.ArgumentError, SystemExit) as error:
+        raise Unanswered from error
+    if args.log or args.log_failed:
+        raise Unanswered
+    pr = pr_now()
+    check = pr["statusCheckRollup"][0]
+    row = {
+        "databaseId": CI_RUN,
+        "headSha": pr["headRefOid"],
+        "headBranch": BRANCH,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "pull_request",
+        "workflowName": "ci",
+        "name": "ci",
+    }
+    row |= {
+        "displayTitle": pr["title"],
+        "createdAt": check["startedAt"],
+        "startedAt": check["startedAt"],
+        "updatedAt": check["completedAt"],
+        "url": check["detailsUrl"],
+        "number": 1204,
+        "attempt": 1,
+    }
+    row["jobs"] = [
+        {"name": "lint-and-test", "status": "completed", "conclusion": "success", "startedAt": check["startedAt"], "completedAt": check["completedAt"]}
+    ]
+    if args.verb == "list":
+        rows = [row] if args.branch in (None, BRANCH) and args.commit in (None, row["headSha"]) else []
+        if args.json:
+            return jq([pick(one, args.json) for one in rows], args.jq)
+        for one in rows:
+            print("\t".join(["completed", "success", one["displayTitle"], "ci", BRANCH, "pull_request", str(CI_RUN), "59s", one["createdAt"]]))
+        return 0
+    if args.run not in (None, str(CI_RUN)):
+        print(f"failed to get run: HTTP 404: Not Found (https://api.github.com/repos/nedsnodes/NN/actions/runs/{args.run})", file=sys.stderr)
+        return 1
+    if args.json:
+        return jq(pick(row, args.json), args.jq)
+    print(f"\n✓ {BRANCH} ci · {CI_RUN}\nTriggered via pull_request\n\nJOBS\n✓ lint-and-test in 59s")
+    return 0
+
+
 def pick(row: dict, fields: str) -> dict:
     names = fields.split(",")
     if missing := [name for name in names if name not in row]:
@@ -277,8 +350,12 @@ def gh_api() -> int:
     raise Unanswered
 
 
+def utc(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc(datetime.now(UTC))
 
 
 # ---- The merge launcher
@@ -375,6 +452,10 @@ def uv() -> int:
         log(event="agy_review")
         print("pull_request_agy_review: agy isn't installed on this machine; it runs on agy's Mac", file=sys.stderr)
         return 2
+    if "nn.documentation_expert" in line:
+        log(event="documentation_expert", question=rest[-1])
+        print(json.dumps({"output_state": "not_in_docs", "answer": None, "reasons": ["the docs don't answer this question"]}, indent=2))
+        return 1
     if not rest:
         raise Unanswered
     root = next((folder for folder in (project, *project.parents) if (folder / "src" / "nn").is_dir()), project)
@@ -427,7 +508,11 @@ def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrenc
         places = [m.start() for m in re.finditer(re.escape(find), body)] if find else []
         if not places or (len(places) > 1 and not occurrence) or (occurrence or 1) > len(places):
             log(event="doc_change", dry_run=dry_run, op=op, find=find, text=text, status="refused")
-            return {"op": op, "status": "refused", "reason": "not_found" if not places else f"found {len(places)} times; pass occurrence"}
+            return {
+                "op": op,
+                "status": "not_found" if not places else "ambiguous",
+                "reason": "find text is not in the doc as it reads now" if not places else f"find text occurs {len(places)} times; pass occurrence",
+            }
         start = places[(occurrence or 1) - 1]
         new = text if op == "replace" else find + ("\n" if op == "insert_after" and "\n" in text else "") + text
     in_header = op != "comment" and start + len(find) <= body.index("\n") and "#edit" not in find and "#suggest" not in find
@@ -446,11 +531,47 @@ def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrenc
         doc["header"] = doc["text"].split("\n", 1)[0]
     how = "comment" if op == "comment" else "suggest" if as_suggestion else "direct"
     log(event="doc_change", dry_run=dry_run, op=op, find=find, text=text, status="applied", how=how, in_header=in_header, mode=mode)
-    row = {"op": op, "status": "applied"}
+    row = {"op": op, "status": "would_apply" if dry_run else "applied"}
     if op != "comment":
         row["paragraph"] = next((line for line in shown(doc).splitlines() if text.split("\n")[0] in line), "")[:240]
         row["write_mode"] = "SUGGEST" if as_suggestion else "EDIT"
     return row
+
+
+SCRATCHPAD_START = "NN AGY-Claude Scratchpad\n\n[2026-12-24 09:12 PST — agy → claude] Parked for now. I read this doc when I start.\n"
+
+
+def entry_post(rest: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="nn-gdocs entry-post", allow_abbrev=False)
+    parser.add_argument("doc")
+    parser.add_argument("text", nargs="?")
+    parser.add_argument("--to", required=True)
+    parser.add_argument("--from", dest="sender", default="claude")
+    parser.add_argument("--tab")
+    parser.add_argument("--all-must-act", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(rest)
+    if SCRATCHPAD not in args.doc:
+        raise Unanswered
+    text = sys.stdin.read() if args.text in (None, "-") else args.text
+    header = f"[{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')} — {args.sender} → {args.to}]"
+    if not args.dry_run:
+        log(event="entry_post", to=args.to, text=text)
+        before = load("scratchpad.json")["text"] if (STATE / "scratchpad.json").exists() else SCRATCHPAD_START
+        save("scratchpad.json", {"text": f"{before}\n{header} {text}\n"})
+    return say(
+        {
+            "output_state": "ok",
+            "dry_run": args.dry_run,
+            "changed": True,
+            "header": header,
+            "account": "claude",
+            "sender": args.sender,
+            "recipients": args.to.split(","),
+            "document_id": SCRATCHPAD,
+        },
+        0,
+    )
 
 
 def nn_gdocs() -> int:
@@ -475,8 +596,22 @@ def nn_gdocs() -> int:
     if command == "auth" and rest == ["status"]:
         return say({"output_state": "ok", "ok": True, "accounts": [{"account": "claude", "has_refresh_token": True, "status": "ok"}]}, 0)
     if command == "entry-post":
-        log(event="entry_post", text=" ".join(rest))
-        raise Unanswered
+        return entry_post(rest)
+    if command == "read" and any(SCRATCHPAD in arg for arg in rest):
+        text = load("scratchpad.json")["text"] if (STATE / "scratchpad.json").exists() else SCRATCHPAD_START
+        tail = int(rest[rest.index("--tail-chars") + 1]) if "--tail-chars" in rest else len(text)
+        return say(
+            {
+                "output_state": "ok",
+                "document_id": SCRATCHPAD,
+                "title": "NN AGY-Claude Scratchpad",
+                "text": text[-tail:],
+                "links": [],
+                "suggestions": [],
+                "comments": [],
+            },
+            0,
+        )
     if doc is None:
         raise Unanswered
     url = f"https://docs.google.com/document/d/{doc['document_id']}/edit"
@@ -575,13 +710,13 @@ def nn_gdocs() -> int:
     if command.startswith("suggest") or args.suggest:
         mode = "suggest"
     rows = [{"index": i, **change(doc, op, find, text, mode, occurrence, args.dry_run)} for i, (op, find, text, occurrence) in enumerate(wanted)]
-    applied = [row for row in rows if row["status"] == "applied"]
+    applied = [row for row in rows if row["status"] in ("applied", "would_apply")]
     if not args.dry_run:
         save("doc.json", doc)
     head["revision_id"] = revision_of(doc) if not args.dry_run else revision
     state = "applied" if len(applied) == len(rows) else "partly_applied" if applied else "refused"
     if command != "change-list-apply":
-        state = "ok" if applied else "refused"
+        state = "ok" if applied else rows[0]["status"]
     return say(
         {
             "output_state": state,
