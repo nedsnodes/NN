@@ -90,7 +90,7 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
         raise TokenRefusedError("GitHub doesn't accept this token (HTTP 401). Copy it again; if that fails too, make a new one.")
     if status != 200:
         raise TokenStoreError(f"GitHub answered HTTP {status} when asked whose token this is. Nothing was changed. Run this again once, then tell nn-leader.")
-    login = answer.get("login")
+    login = str(answer.get("login")).replace(token, "[token]")
     if login != account:
         raise TokenRefusedError(f"this token belongs to {login}, not {account}. Delete it on GitHub, sign in there as {account}, and make a new one.")
     for repository in REPOSITORIES:
@@ -114,7 +114,7 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
                 raise TokenStoreError(
                     f"GitHub answered HTTP {status}, not 422, to the test of {permission} on {repository}. Nothing was changed. Tell nn-leader this message."
                 )
-    return headers.get("github-authentication-token-expiration") or "never"
+    return (headers.get("github-authentication-token-expiration") or "never").replace(token, "[token]")
 
 
 def read_token_file(path: Path) -> str | None:
