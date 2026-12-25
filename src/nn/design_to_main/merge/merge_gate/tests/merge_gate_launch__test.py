@@ -11,6 +11,11 @@ from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 SETUP_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
 SIGN_IN = Path(".claude/.credentials.json")
 CODEX_TOKEN = Path(".config/nn-codex/github-token")
+# For each review by another AI: its GitHub token and its sign-in, in the gate's home.
+REVIEW_LOGINS = {
+    "codex-review": (CODEX_TOKEN, Path(".codex/auth.json")),
+    "agy-review": (Path(".config/nn-agy/github-token"), Path(".gemini/antigravity-cli/antigravity-oauth-token")),
+}
 
 
 class FakeRunner:
@@ -107,10 +112,11 @@ def test_environment_is_clean(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("subcommand", "gets_login"), [("review", True), ("review-replay", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)]
+    ("subcommand", "gets_login"),
+    [("review", True), ("review-replay", True), ("merge", False), ("codex-review", False), ("agy-review", False), ("validate-app-keys", False)],
 )
 def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner()
     run(tmp_path, [subcommand, *{"validate-app-keys": [], "review-replay": ["5", "--head", "a" * 40]}.get(subcommand, ["5"])], runner)
     env = find_tool_call(runner)[1]["env"]
@@ -389,25 +395,25 @@ def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypat
     assert (leftover / "stale.txt").exists()
 
 
-def give_the_gate_codex_credentials(home: Path, token: bool = True, login: bool = True) -> None:
-    for wanted, path in ((token, CODEX_TOKEN), (login, Path(".codex") / "auth.json")):
-        if wanted:
-            (home / path).parent.mkdir(parents=True, exist_ok=True)
-            (home / path).write_text("secret\n")
+def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
+    for path in (path for paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
+        (home / path).parent.mkdir(parents=True, exist_ok=True)
+        (home / path).write_text("secret\n")
 
 
-def test_codex_review_runs_main_codex_review_tool_with_the_gates_nn_codex_token(tmp_path):
-    give_the_gate_codex_credentials(tmp_path)
+@pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
+def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path, subcommand):
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner(tool_exit=1)
-    assert run(tmp_path, ["codex-review", "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
+    assert run(tmp_path, [subcommand, "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == [
-        "nn.design_to_main.code_review.pull_request_codex_review",
+        f"nn.design_to_main.code_review.pull_request_{subcommand.replace('-', '_')}",
         "9",
         "--repo",
         "nedsnodes/nn-gdocs",
         "--token-file",
-        str(tmp_path / CODEX_TOKEN),
+        str(tmp_path / REVIEW_LOGINS[subcommand][0]),
         "--dry-run",
     ]
     assert kwargs["timeout"] == 3600
@@ -415,14 +421,18 @@ def test_codex_review_runs_main_codex_review_tool_with_the_gates_nn_codex_token(
     assert not any("ls-tree" in c for c, _ in runner.calls)
 
 
-@pytest.mark.parametrize(("token", "login", "missing"), [(False, True, "github-token"), (True, False, "auth.json"), (False, False, "github-token")])
-def test_codex_review_without_the_token_or_the_gates_codex_login_runs_nothing(tmp_path, capsys, token, login, missing):
-    give_the_gate_codex_credentials(tmp_path, token=token, login=login)
+@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
+@pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
+def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_runs_nothing(tmp_path, capsys, subcommand, missing):
+    """The other AI's logins are there, and don't help."""
+    paths = REVIEW_LOGINS[subcommand]
+    give_the_gate_review_logins(tmp_path, left_out=tuple(paths[i] for i in missing))
     runner = FakeRunner()
-    assert run(tmp_path, ["codex-review", "9"], runner) == 2
+    assert run(tmp_path, [subcommand, "9"], runner) == 2
     assert runner.calls == []
-    reason = json.loads(capsys.readouterr().out)["reasons"][0]
-    assert "can't review as nn-codex yet" in reason and missing in reason
+    output = json.loads(capsys.readouterr().out)
+    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
+    assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in (0, 1)]
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
@@ -451,6 +461,7 @@ ARGV = {
     "merge": ["merge", "5"],
     "review": ["review", "5"],
     "codex-review": ["codex-review", "5"],
+    "agy-review": ["agy-review", "5"],
     "review-replay": ["review-replay", "5", "--head", "a" * 40],
     "validate-app-keys": ["validate-app-keys"],
 }
@@ -458,7 +469,7 @@ ARGV = {
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path, capsys, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     others = [argv for name, argv in ARGV.items() if name != subcommand]
     if subcommand != "validate-app-keys":
         same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
@@ -486,10 +497,11 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
 
 
 @pytest.mark.parametrize(
-    ("subcommand", "limit_s"), [("merge", 2700), ("review", 3600), ("codex-review", 3600), ("review-replay", 3600), ("validate-app-keys", 300)]
+    ("subcommand", "limit_s"),
+    [("merge", 2700), ("review", 3600), ("codex-review", 3600), ("agy-review", 3600), ("review-replay", 3600), ("validate-app-keys", 300)],
 )
 def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_path, subcommand, limit_s):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner()
     assert run(tmp_path, ARGV[subcommand], runner) == 0
     assert find_tool_call(runner)[1]["timeout"] == limit_s
@@ -499,7 +511,7 @@ def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_pa
 @pytest.mark.parametrize("exit_code", [0, 1, 2])
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_the_tools_exit_code_is_passed_on_and_stdout_is_left_to_the_tool(tmp_path, capfd, subcommand, exit_code):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
 
     class TalkingTool(FakeRunner):
         def __call__(self, cmd, **kwargs):
@@ -514,7 +526,7 @@ def test_the_tools_exit_code_is_passed_on_and_stdout_is_left_to_the_tool(tmp_pat
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, capsys, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
 
     class HangingTool(FakeRunner):
         def __call__(self, cmd, **kwargs):
@@ -577,6 +589,12 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         ["merge", "5", "--token-file", "x"],
         ["merge", "5", "6"],
         ["codex-review", "5", "--token-file", "x"],
+        ["agy-review", "5", "--token-file", "x"],
+        ["agy-review", "5", "--dry"],
+        ["agy-review"],
+        ["validate-agy-sign-in", "5"],
+        ["validate-agy-sign-in", "--dry-run"],
+        ["validate-agy-sign-in", "--repo", "nedsnodes/NN"],
         ["review", "5", "--head", "a" * 40],
         [*ARGV["review-replay"], "--dry-run"],
         [*ARGV["review-replay"], "--effort", "extreme"],
@@ -601,7 +619,7 @@ def test_review_replay_takes_each_effort_level(tmp_path, level):
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkeypatch, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     for name in ("GH_TOKEN", "PYTHONPATH", "UV_INDEX_URL", "GIT_SSH_COMMAND", "SOME_VARIABLE"):
         monkeypatch.setenv(name, "of-the-caller")
     monkeypatch.setenv("PATH", "/of-the-caller")
