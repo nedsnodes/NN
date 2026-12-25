@@ -12,6 +12,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--empty-home] [--capture-requests] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token < TOKEN_FILE    (only the user runs this one)
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
 run exactly that file as nn-merge-gate. Agents keep passwordless sudo, so this guards against accidents (an agent
@@ -31,7 +32,8 @@ Each run:
      login review a commit at a given effort, and with --capture-requests what they send to and get from Anthropic's API,
      with credentials removed; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
      codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
-     sign-in, MERGE_GATE_AGY_SIGN_IN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
+     sign-in, MERGE_GATE_AGY_SIGN_IN_FILE), github_account_token_store (which reads nn-agy's new token from the launcher's
+     stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
      A merge adds --no-checks-required only when the repo's origin/main, fetched for this run, has no file under
      .github/workflows/: a repo with no CI can merge, and once its CI lands every merge needs green checks again.
   5. Removes the worktree.
@@ -79,6 +81,7 @@ MERGE_GATE_TIMEOUT_S = {
     "agy-review": 3600,
     "validate-app-keys": 300,
     "validate-agy-sign-in": 60,
+    "store-agy-token": 300,
 }
 MERGE_GATE_SETUP_TIMEOUT_S = 600
 # The gate's claude logins, relative to its home; review needs one, merge doesn't. claude itself owns the sign-in file.
@@ -123,7 +126,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         allow_abbrev=False,
         description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
         "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
-        "validate-agy-sign-in: 0 signed in, 1 not verified), or 2 on error. " + __doc__.split("\n\n")[0],
+        "validate-agy-sign-in: 0 signed in, 1 not verified; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
     for name, what in (
@@ -146,6 +149,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     sub.add_parser("validate-agy-sign-in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
+    sub.add_parser("store-agy-token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
     return parser
 
 
@@ -189,6 +193,8 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     if args.subcommand == "merge":
         no_checks = [] if checks_required else ["--no-checks-required"]
         return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *no_checks, *dry_run]
+    if args.subcommand == "store-agy-token":
+        return [*python, "nn.identity_and_security.github_account_token_store", "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
@@ -241,7 +247,8 @@ def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
     try:
-        done = runner(cmd, env=env, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
+        # The launcher's stdin is for the tool alone: store-agy-token's holds a token.
+        done = runner(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MergeGateError(f"couldn't {what}: {type(exc).__name__}: {exc}") from None
     if done.returncode != 0:
