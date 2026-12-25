@@ -39,7 +39,11 @@ _HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
     ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?!-with-lease)|\s[\"']?\+[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
-    ("ruleset or branch protection API", re.compile(r"\bgh api\b[^|;&]*(-X|--method\b)[\s=]*[\"']?(DELETE|PUT|PATCH|POST)[^|;&]*(rulesets|protection)")),
+    # The method and the path may come in either order.
+    (
+        "ruleset or branch protection API",
+        re.compile(r"\bgh api\b(?=[^|;&]*(-X|--method\b)[\s=]*[\"']?(DELETE|PUT|PATCH|POST))(?=[^|;&]*(rulesets|protection))"),
+    ),
     # Agents act as their own accounts; reading a named account's token (in practice the user's) borrows its scopes.
     ("named account's gh token read", re.compile(r"\bgh auth token\b[^|;&]*\s(-u|--user)\b")),
 ]
@@ -53,7 +57,7 @@ _HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
 _GUARDED_FILE = re.compile(
-    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-\s|[^-\s]|(-u\s*\S+\s+|-i\s+)*-i?r\b)"
+    r"(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)|Library/LaunchAgents/|\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
 )
 # rm with a guarded file among its own arguments: an rm beside a command that only reads one deletes something else.
 _GUARDED_FILE_DELETED = re.compile(rf"(?<![\w.-])rm\s[^|;&]*({_GUARDED_FILE.pattern})")
