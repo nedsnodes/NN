@@ -27,7 +27,7 @@ CODEX_USAGE = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens"
 AGY_USAGE = ["input_tokens", "cache_read_tokens", "output_tokens"]
 # What a program says when its service, its login or the usage limit is the trouble, and not its output.
 NO_ANSWER = re.compile(
-    r"\b(401|429|50[0-4]|529)\b|(usage|rate|session|weekly|hour) limit|hit your limit|limit reached|out of credits|spend cap|quota|exhausted|overloaded|unavailable"
+    r"\b(401|429|50[0-4]|529)\b|\blimit|\bcredit|\bcapacity|\bspend|quota|too many requests|exhausted|overloaded|unavailable"
     r"|log ?in\b|logged (in|out)|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|disconnected|unable to connect|error sending request|discovery failed|time(d )?out"
     r"|could not resolve|no such host|temporary failure|name or service not known",
     re.IGNORECASE,
