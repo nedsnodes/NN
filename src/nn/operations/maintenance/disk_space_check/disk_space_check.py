@@ -25,6 +25,8 @@ SENDER = "disk-space-check"
 RECIPIENT = "maintenance_manager"
 DISKS = ("/tmp", "/")
 WARNING_LEVELS = (80, 90)  # percent
+# systemd lets each user fill only 80% of a tmpfs /tmp, and statvfs doesn't show that limit. Nearly all of /tmp is one user's.
+TMP_SPACE_PER_USER_PERCENT = 80
 LARGEST_FOLDERS_LISTED = 8
 FOLDER_DEPTH = 4  # deep enough to name one session's folder, /tmp/claude-1000/s/ID, or /home/USER/.claude/projects
 LIST_FOLDERS_TIMEOUT_S = 600
@@ -47,11 +49,13 @@ def measure_disk(disk: str, read_usage: Callable[[str], Any]) -> list[dict[str, 
     amounts = [("space", (usage.f_blocks - usage.f_bfree) * usage.f_frsize, usage.f_bavail * usage.f_frsize)]
     if usage.f_files:
         amounts.append(("files", usage.f_files - usage.f_ffree, usage.f_favail))
-    # As df does, count only what an ordinary user can use, so that 100% is where writes start to fail.
-    return [
-        {"disk": disk, "measure": measure, "used": used, "limit": used + free, "percent": round(100 * used / (used + free), 1)}
-        for measure, used, free in amounts
-    ]
+    measures = []
+    for measure, used, free in amounts:
+        limit = used + free  # as df counts it: 100% is where an ordinary user's writes start to fail
+        if (disk, measure) == ("/tmp", "space"):
+            limit = min(limit, usage.f_blocks * usage.f_frsize * TMP_SPACE_PER_USER_PERCENT // 100)
+        measures.append({"disk": disk, "measure": measure, "used": used, "limit": limit, "percent": round(100 * used / limit, 1)})
+    return measures
 
 
 def list_largest_folders(disk: str, measure: str, run: Runner) -> list[dict[str, Any]]:
