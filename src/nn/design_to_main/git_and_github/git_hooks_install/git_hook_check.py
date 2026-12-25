@@ -10,7 +10,7 @@ pre-commit and pre-merge-commit refuse a commit:
   - on a detached HEAD in a worktree under ~/NN-worktrees, where the commit would belong to no branch;
   - on a branch that isn't AGENT/TASK, or whose AGENT is another agent.
 pre-push refuses a push that:
-  - drops commits the remote branch has, which takes a force-push (git itself rejects a plain one, before this hook);
+  - drops commits the remote branch has, which takes a force-push (git itself rejects a plain one, usually before this hook);
   - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way.
 
 Whose branch or worktree: AGENT must be the agent running git. Claude Code passes its name to the commands it runs, in
@@ -27,6 +27,7 @@ git's --no-verify skips these hooks, and git runs none of them for a clean cherr
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -62,7 +63,8 @@ def branch_agent(branch: str) -> str | None:
 
 
 def folder_belongs_to(folder: str, agent: str) -> bool:
-    return (normalize_name(folder) + "_").startswith(normalize_name(agent) + "_")
+    before, name, suffix = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
+    return before == "" and name != "" and not re.fullmatch(r"\d+_", suffix)  # AGENT_2 is another agent; AGENT-297-fix is AGENT's
 
 
 def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) -> str | None:
@@ -125,6 +127,7 @@ def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) ->
 
 def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) -> str | None:
     """Why this push must not be made, or None. Each update is git's LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA."""
+    me = agent_name or "AGENT"
     for local_ref, local_sha, remote_ref, remote_sha in updates:
         if not remote_ref.startswith(BRANCH_REF_PREFIX) or not local_sha.strip("0"):  # a tag, or a deletion
             continue
@@ -142,7 +145,11 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
         rule = "A pushed commit is never rewritten: no amend, rebase or force-push."
         if local_ref == "HEAD":
             local_ref = git("symbolic-ref", "--quiet", "HEAD").stdout.strip()
-        local_branch = local_ref[len(BRANCH_REF_PREFIX) :] if local_ref.startswith(BRANCH_REF_PREFIX) else ""
+        local_branch = (
+            local_ref[len(BRANCH_REF_PREFIX) :]
+            if git("show-ref", "--verify", "--quiet", local_ref).returncode == 0 and local_ref.startswith(BRANCH_REF_PREFIX)
+            else ""
+        )
         once_mine = local_branch and remote_sha in git("reflog", "show", "--format=%H", local_branch).stdout.split()
         if once_mine:
             return (
@@ -153,12 +160,15 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
                 f"  git push {remote} {local_branch}:{branch}\n"
                 "From now on, fix a pushed commit with a new commit."
             )
+        source = local_branch or f"{me}/TASK"
+        first = f"on {source}" if local_branch else f"on a branch made at {local_sha[:10]} (git switch --create {me}/TASK {local_sha[:10]})"
         return (
-            f"this push would drop commits on {remote}'s {branch}, up to {remote_sha[:10]}, that {local_branch or 'what you are pushing'} never had. {rule}\n"
-            "Bring those commits in, resolve any conflict, then push without force:\n"
+            f"{remote}'s {branch} has commits, up to {remote_sha[:10]}, that {local_branch or 'what you are pushing'} doesn't have, so this push would drop them "
+            f"or be rejected. {rule}\n"
+            f"Bring those commits in, {first}: resolve any conflict, then push without force:\n"
             f"  git fetch {remote} {branch}\n"
             "  git merge FETCH_HEAD\n"
-            f"  git push {remote} HEAD:{branch}"
+            f"  git push {remote} {source}:{branch}"
         )
     return None
 
@@ -168,7 +178,7 @@ def main() -> int:
     try:
         agent_name = os.environ.get(AGENT_NAME_VARIABLE) or None
         if hook == "pre-push":
-            refusal = push_refusal(agent_name, sys.argv[2], [line.split() for line in sys.stdin.read().splitlines()])
+            refusal = push_refusal(agent_name, sys.argv[2], [line.rsplit(" ", 3) for line in sys.stdin.read().splitlines()])
         else:
             refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
