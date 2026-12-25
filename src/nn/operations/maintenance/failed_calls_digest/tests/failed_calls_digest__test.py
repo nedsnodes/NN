@@ -189,6 +189,7 @@ def _home(tmp_path: Path, errors) -> DigestPaths:
     config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
     return DigestPaths(home=tmp_path)
 
 
@@ -547,6 +548,11 @@ def test_a_repeat_that_an_unusable_answer_hides_is_reported_under_its_signature(
     assert result["warnings"] and LS_SIGNATURE in runner.calls[0][-1]
 
 
+def test_a_good_answer_gives_no_warning(tmp_path, capsys):
+    _, result = _run(_home(tmp_path, REPEATED), capsys, runner=_Runner(), model=_Model(answer={"repeats": [GOOD_REPEAT]}))
+    assert not result["warnings"]
+
+
 TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]
 
 
@@ -601,3 +607,151 @@ def test_a_broken_known_file_stops_the_digest_and_is_named(tmp_path, capsys, con
     assert (code, result["output_state"], runner.calls) == (2, "error", [])
     assert any(str(known) in reason for reason in result["reasons"])
     assert known.read_bytes() == content
+
+
+# --- the rest of the digest's promises ---
+
+
+class _JoinAll:
+    """A fake model that calls every signature it is given the same mistake."""
+
+    def __init__(self):
+        self.briefs = []
+
+    def __call__(self, setup, pack, brief, *, cwd, pack_dir):
+        self.briefs.append(brief)
+        signatures = [item["signature"] for item in _items(brief)]
+        repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_kind": "tool", "fix": "f", "owner": "o"}
+        return {"output_state": "answered", "model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
+
+
+def _items(brief):
+    """The JSON list that a brief ends with."""
+    for start in (i for i, character in enumerate(brief) if character == "["):
+        try:
+            items = json.loads(brief[start:])
+        except json.JSONDecodeError:
+            continue
+        if items and all(isinstance(item, dict) for item in items):
+            return items
+    raise AssertionError("the brief doesn't end with a JSON list")
+
+
+def _replace_failures(home, failures, now=NOW):
+    (transcript,) = home.glob(".claude/projects/*/s.jsonl")
+    at = (now - timedelta(hours=1)).isoformat()
+    transcript.write_text("".join(json.dumps(record).replace(IN_WINDOW, at) + "\n" for record in _records(failures)))
+    os.utime(transcript, (now.timestamp(), now.timestamp()))
+
+
+def _digest(paths, capsys, model=None, runner=None, now=NOW):
+    code = run_failed_calls_digest_cli([], paths=paths, now=now, run=runner or _Runner(), job_runner=model or _JoinAll())
+    return code, json.loads(capsys.readouterr().out)
+
+
+OLD, NEW = ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"), ("cp a b", "Exit code 9 ⏎ boom")
+
+
+@pytest.mark.parametrize(("failures", "is_new"), [([OLD, OLD, NEW, NEW], False), ([OLD, NEW, NEW], True)])
+def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path, capsys, failures, is_new):
+    paths = _home(tmp_path, [OLD, OLD])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, failures)
+    code, result = _digest(paths, capsys)
+    assert (code, [(r["count"], r["new"]) for r in result["repeats"]]) == (int(is_new), [(len(failures), is_new)])
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "is_new"),
+    [
+        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("cat a | python3 -", "Traceback ⏎ KeyError: 'other words'"), False),
+        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("python3 a.py", "Traceback ⏎ ValueError: 'x'"), True),
+        (("ls a", "Exit code 2 ⏎ one"), ("ls b", "Exit code 2 ⏎ two words"), False),
+        (("ls a", "Exit code 2 ⏎ one"), ("ls a", "Exit code 3 ⏎ one"), True),
+        (("ls a", "Exit code 2 ⏎ one"), ("cp a", "Exit code 2 ⏎ one"), True),
+        (
+            ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --x"),
+            ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),
+            True,
+        ),
+    ],
+)
+def test_what_makes_a_call_match_a_reported_mistake(tmp_path, capsys, first, second, is_new):
+    paths = _home(tmp_path, [first, first])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, [second, second])
+    assert _digest(paths, capsys)[0] == int(is_new)
+
+
+def test_a_reported_mistake_is_new_again_after_14_days(tmp_path, capsys):
+    paths = _home(tmp_path, [OLD, OLD])
+    _digest(paths, capsys)
+    for days, code in ((13, 0), (15, 1)):
+        now = NOW + timedelta(days=days)
+        _replace_failures(tmp_path, [OLD, OLD], now)
+        assert _digest(paths, capsys, now=now)[0] == code
+
+
+def test_a_message_lists_the_12_repeats_with_most_calls_and_the_rest_count_as_reported(tmp_path, capsys):
+    programs = [f"prog{letter}" for letter in "abcdefghijklmno"]
+    failures = [(f"{program} x", "Exit code 9 ⏎ boom") for i, program in enumerate(programs) for _ in range(2 + (i >= 13))]
+    paths, runner = _home(tmp_path, failures), _Runner()
+    by_signature = _Model(answer={"repeats": []})
+    _, result = _digest(paths, capsys, model=by_signature, runner=runner)
+    assert len(result["repeats"]) == 15
+    text = runner.calls[0][-1]
+    assert sum(program in text for program in programs) == 12 and re.search(r"\b3\b", text)
+    first = sorted((text.index(program), program) for program in programs if program in text)[:2]
+    assert {program for _, program in first} == {"progn", "progo"}  # the two with most calls
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert all(program in log for program in programs)
+    assert _digest(paths, capsys, model=by_signature, runner=runner)[0] == 0 and len(runner.calls) == 1
+
+
+def test_the_model_gets_every_signature_but_routine_ones_and_no_token(tmp_path, capsys):
+    token = "ghp_" + "a1B2" * 9
+    failures = [*REPEATED, NEW, (f"T={token} cat x", "Exit code 4 ⏎ no"), ("pytest", "Exit code 1 ⏎ FAILED a__test.py::t - x ⏎ 1 failed")]
+    failures.append(("rm x", "Permission for this action was denied"))
+    model, runner = _JoinAll(), _Runner()
+    _digest(_home(tmp_path, failures), capsys, model=model, runner=runner)
+    assert sorted(item["count"] for item in _items(model.briefs[0])) == [1, 1, 2]
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert token not in model.briefs[0] + runner.calls[0][-1] + log
+
+
+def test_a_signature_the_model_made_up_is_dropped_with_a_warning(tmp_path, capsys):
+    answer = {"repeats": [{**GOOD_REPEAT, "signatures": [LS_SIGNATURE, "made | up"]}]}
+    _, result = _run(_home(tmp_path, REPEATED), capsys, model=_Model(answer=answer))
+    assert [(r["signatures"], r["count"]) for r in result["repeats"]] == [([LS_SIGNATURE], 2)] and result["warnings"]
+
+
+def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp_path, capsys):
+    paths = _home(tmp_path, [OLD])
+    (folder,) = tmp_path.glob(".claude/projects/*")
+    text = (folder / "s.jsonl").read_text()
+    (folder / "fork.jsonl").write_text(text)
+    subagent = folder / "s" / "subagents" / "agent-abcdef12.jsonl"
+    subagent.parent.mkdir(parents=True)
+    subagent.write_text(text.replace('"t0"', '"other"').replace('"m0"', '"other-m"'))
+    _, result = _digest(paths, capsys)
+    assert result["failed_calls"] == 2 and set(result["by_agent"]) == {"ned-box:a"}
+    assert [(r["count"], r["agents"]) for r in result["repeats"]] == [(2, ["ned-box:a"])]
+
+
+def test_missing_transcripts_are_an_error(tmp_path, capsys):
+    code, result = _digest(DigestPaths(home=tmp_path), capsys)
+    assert (code, result["output_state"]) == (2, "error") and result["reasons"]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)], ids=["missing", "timeout"])
+def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(tmp_path, capsys, error):
+    def run(argv, **kwargs):
+        raise error
+
+    paths = _home(tmp_path, REPEATED)
+    assert run_failed_calls_digest_cli([], paths=paths, now=NOW, run=run, job_runner=_Model()) == 2
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["output_state"] == "error"
+    assert captured.err.startswith("failed_calls_digest") and "Traceback" not in captured.err
+    runner = _Runner()
+    assert _run(paths, capsys, runner=runner)[0] == 1 and "guessed paths" in runner.calls[0][-1]
