@@ -209,9 +209,9 @@ class Spending:
         self.changed = threading.Condition()
 
     def start(self) -> bool:
-        """Wait while the runs under way may still turn out cheap enough; False if another run doesn't fit."""
+        """Wait for a free worker, and while the runs under way may still turn out cheap enough; False if another run doesn't fit."""
         with self.changed:
-            while self.spent + (self.running + 1) * self.dearest > self.max_usd + 1e-9:  # 1e-9: float rounding
+            while self.running >= AGENT_EVAL_PARALLEL or self.spent + (self.running + 1) * self.dearest > self.max_usd + 1e-9:  # 1e-9: float rounding
                 if not self.running:
                     return False
                 self.changed.wait()
