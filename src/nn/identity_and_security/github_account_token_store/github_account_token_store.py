@@ -324,6 +324,8 @@ def run_github_account_token_store_cli(
     args = parser.parse_args(argv)
     if args.check and args.also_on:
         parser.error("--check looks at this machine only, so leave out --also_on")
+    if args.also_on and args.account != "nn-claude":  # an approval by one of the others lets a protected file merge
+        parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
     if args.token_file and (args.check or args.also_on):
         parser.error("--token_file goes only with --dry-run or alone")
     environment = os.environ if environment is None else environment
@@ -339,13 +341,15 @@ def run_github_account_token_store_cli(
             token = read_token(f"Paste {args.account}'s new GitHub token (it won't be shown), then press Return: ").strip()
             result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment, args.token_file))
             if args.also_on:
+                here = "the token passed the check here, and nothing was stored" if args.dry_run else "this machine is done"
                 try:
-                    result["also_on"] = {args.also_on: store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run)}
+                    other = store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run)
                 except TokenStoreError as error:
                     raise TokenStoreError(
-                        f"this machine is done, but {args.also_on} isn't: {error}. Run the same command again with the same token, which is safe; "
+                        f"{here}, but {args.also_on} didn't finish: {error}. Run the same command again with the same token, which is safe; "
                         "if it fails the same way, tell nn-leader."
                     ) from None
+                result.update(also_on={args.also_on: other}, changed=result["changed"] or bool(other.get("changed")))
             result["output_state"] = "stored"
             exit_code = 0
     except TokenRefusedError as error:
