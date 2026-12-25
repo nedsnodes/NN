@@ -708,31 +708,58 @@ def test_a_working_agy_sign_in_is_signed_in_and_only_agy_is_run(tmp_path, capfd,
     assert not any("of-the-caller" in value for value in kwargs["env"].values())
 
 
+NOT_SIGNED_IN = "Error: not signed in; run 'agy login' to sign in"
+REJECTED = "Error: not signed in (saved credentials are expired or revoked); run 'agy login' to sign in"
+UNREACHABLE = (
+    'Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": dial tcp: lookup '
+    "oauth2.googleapis.com on 127.0.0.53:53: dial udp 127.0.0.53:53: connect: network is unreachable"
+)
+UNREADABLE = "Error: failed to load saved credentials: failed to unmarshal token: invalid character 'g' looking for beginning of value"
+
+
 @pytest.mark.parametrize(
     ("stdout", "stderr", "reason"),
     [
-        ("", "checking\nnot signed in\n", "not signed in"),
-        ("", "not signed in\n\n  \n", "not signed in"),
-        ("checking\nnot signed in\n\n", "", "not signed in"),
-        ("not signed in", "\n  \n", "not signed in"),
-        ("from stdout\n", "from stderr\n", "from stderr"),
+        ("", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
+        ("", f"{REJECTED}\n", REJECTED),
+        ("", f"{UNREACHABLE}\n{REJECTED}\n\n  \n", REJECTED),
+        (f"checking\n{NOT_SIGNED_IN}\n\n", "", NOT_SIGNED_IN),
+        (NOT_SIGNED_IN, "\n  \n", NOT_SIGNED_IN),
+        (f"{UNREACHABLE}\n", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
     ],
 )
-def test_an_agy_sign_in_that_fails_is_not_verified_with_agys_last_line(tmp_path, capfd, stdout, stderr, reason):
+def test_an_agy_whose_last_line_says_not_signed_in_is_not_signed_in(tmp_path, capfd, stdout, stderr, reason):
     code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
-    assert (code, output["output_state"], output["reasons"]) == (1, "not_verified", [reason])
+    assert (code, output["output_state"], output["reasons"]) == (1, "not_signed_in", [reason])
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "reason"),
+    [
+        ("", f"{UNREACHABLE}\n", UNREACHABLE),
+        ("", f"{UNREADABLE}\n", UNREADABLE),
+        (f"{UNREACHABLE}\n", "\n  \n", UNREACHABLE),
+        ("", f"{NOT_SIGNED_IN}\n{UNREACHABLE}\n\n", UNREACHABLE),
+        (f"{NOT_SIGNED_IN}\n", f"{UNREACHABLE}\n", UNREACHABLE),
+        ("", "not signed in\n", "not signed in"),
+        ("", f"Warning: {NOT_SIGNED_IN}\n", f"Warning: {NOT_SIGNED_IN}"),
+    ],
+)
+def test_an_agy_that_fails_with_any_other_last_line_gives_no_answer(tmp_path, capfd, stdout, stderr, reason):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
+    assert (code, output["output_state"], output["reasons"]) == (2, "no_answer", [reason])
 
 
 @pytest.mark.parametrize("blank", ["", "\n  \n"])
-def test_an_agy_that_fails_and_prints_nothing_still_gives_one_reason(tmp_path, capfd, blank):
+def test_an_agy_that_fails_and_prints_nothing_gives_no_answer_with_one_reason(tmp_path, capfd, blank):
     code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, blank, blank))
-    assert (code, output["output_state"]) == (1, "not_verified")
+    assert (code, output["output_state"]) == (2, "no_answer")
     [reason] = output["reasons"]
     assert reason.strip()
 
 
 @pytest.mark.parametrize("failure", ["exit 2", "exit 127", "time-out", "missing"])
-def test_an_agy_that_gives_no_answer_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
+def test_an_agy_that_cannot_run_or_ends_oddly_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
     texts = {"stdout": f"stdout for {EMAIL}\n", "stderr": f"stderr for {EMAIL}\n"}
 
     class SlowAgy(GateWithAgy):
