@@ -40,6 +40,7 @@ from nn.operations.efficiency.daily_spend_cap.daily_spend_cap import reserve_dai
 
 AGENT_EVAL_TOOL_NAME = "agent_eval_run"
 AGENT_EVAL_SUITE = "agent_eval"
+AGENT_EVAL_PACKS = "agent_eval_packs"  # in the results folder: the system prompts that the models were given
 AGENT_EVAL_EXIT_CODES = {"pass": 0, "planned": 0, "measured": 0, "fail": 1}
 AGENT_EVAL_PASS_PERCENT = 80
 AGENT_EVAL_DAILY_CAP_USD = Decimal(10)
@@ -368,17 +369,21 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
         output["output_state"] = "planned"
         output["changed"] = True  # a real run would reserve money and record its result
         output["planned_actions"] = [f"run case {case.name!r} {args.runs} times on {evaluation.setup.model}" for case in cases]
+        output["planned_actions"] += [
+            f"judge up to {args.runs} answers of case {case.name!r} on {AGENT_EVAL_JUDGE.model}" for case in cases if isinstance(case.right_if, str)
+        ]
+        output["planned_actions"] += [f"keep the system prompts in {paths.results_folder / AGENT_EVAL_PACKS}"]
         output["planned_actions"] += [f"reserve ${args.max_usd} of the ${AGENT_EVAL_DAILY_CAP_USD} a day for all evals", f"append a line to {results_file}"]
         return
     reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder, now=clock() if clock else None)
     if reserved["output_state"] != "recorded":
         raise AgentEvalError(
             f"no model was called: with this command's ${args.max_usd}, evals would have reserved ${reserved['total_usd']} in 24 hours, "
-            f"over their ${AGENT_EVAL_DAILY_CAP_USD} cap; give a lower --max_usd, or run it tomorrow"
+            f"over their ${AGENT_EVAL_DAILY_CAP_USD} cap; give a lower --max_usd (at most ${AGENT_EVAL_DAILY_CAP_USD}), or, if it is already within that, run it tomorrow"
         )
     output["changed"] = True
     paths.results_folder.mkdir(parents=True, exist_ok=True)
-    done = run_cases(evaluation, ready, args.runs, float(args.max_usd), root, paths.results_folder / "agent_eval_packs", run)
+    done = run_cases(evaluation, ready, args.runs, float(args.max_usd), root, paths.results_folder / AGENT_EVAL_PACKS, run)
     outcomes = {name: result["outcome"] for name, result in done["cases"].items()}
     if args.rule_out:
         for result in done["cases"].values():
