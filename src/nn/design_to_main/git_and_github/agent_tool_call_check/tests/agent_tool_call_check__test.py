@@ -132,6 +132,7 @@ def test_the_same_command_in_the_agents_own_worktrees_or_outside_nn_goes_through
         "if true; then rm ~/NN/f; fi",
         "if true; then :; else rm ~/NN/f; fi",
         "for i in 1 2; do rm ~/NN/f; done",
+        "x=$(touch ~/NN/g)",
         "while true; do rm ~/NN/f; done",
         "true && rm ~/NN/f",
         "false || rm ~/NN/f",
@@ -177,6 +178,8 @@ def test_a_write_is_found_however_the_shell_reaches_it(refusal, command):
         "(cd ~/NN); touch x",
         "(cd ~/NN && ls); rm f",
         "cd ~/NN | cat; touch x",
+        "cd ~/NN && sleep 1 & touch x",
+        "f() { cd ~/NN; }; touch x",
         "pushd ~/NN; git log -1; popd; touch x",
         "echo 'rm ~/NN/f'",
         "rm f",
@@ -409,6 +412,8 @@ def test_a_session_in_no_worktree_with_no_name_is_kept_only_from_the_shared_chec
         (f"remove -f ~/{THEIRS}-side", ME, False),
         (f"remove ~/{THEIRS}-side", ME, True),
         (f"remove ~/{THEIRS}", ME, False),
+        (f"remove {OTHER}", ME, False),
+        ("remove --force tools-manager-side", ME, True),
         ("remove ~/NN-worktrees/tools_manager_2", ME, False),
         (f"remove ~/{THEIRS}", "nn-leader", True),
         (f"remove ~/{THEIRS}", "agent_systems_manager", True),
@@ -432,6 +437,8 @@ SKIPS = [
     "commit -n -m x",
     "commit -nm x",
     "commit -anm x",
+    "commit -mtest --no-verify",
+    "rebase -m --no-verify origin/main",
     "-c core.hooksPath=/dev/null commit -m x",
     "-c core.hooksPath=/dev/null push",
     "config core.hooksPath /x",
@@ -783,7 +790,13 @@ def test_every_edit_tool_is_checked_even_without_shfmt(home, tool):
 @pytest.mark.parametrize("header", ["Add File", "Update File", "Delete File", "Move to"])
 def test_every_file_that_a_codex_patch_names_counts(home, header):
     def check(path: str) -> str | None:
-        text = patch("*** Update File: f", "@@", "-x", "+y", f"*** {header}: {path}")
+        second = {
+            "Add File": [f"*** Add File: {path}", "+y"],
+            "Update File": [f"*** Update File: {path}", "@@", "-x", "+y"],
+            "Delete File": [f"*** Delete File: {path}"],
+            "Move to": ["*** Update File: src/a", f"*** Move to: {path}", "@@", "-x", "+y"],
+        }
+        text = patch("*** Update File: f", "@@", "-x", "+y", *second[header])
         return check_call({"tool_name": "apply_patch", "cwd": str(home / MINE), "tool_input": {"command": text}}, home, {}, None)
 
     assert check("../../NN/f") and check(str(home / THEIRS / "f"))
@@ -865,12 +878,12 @@ def test_agy_gets_a_refusal_it_understands(run_command, home, tool):
 
 
 def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_call(run_command, home):
-    assert run_command(bash(home, "touch made-by-the-check")) is None
+    made = home / MINE / "made-by-the-check"
+    assert run_command(bash(home, f"echo x > {made}")) is None
     assert run_command(edit_call("Write", str(home / MINE / "f"), str(home / MINE))) is None
     assert log_lines(home) == []
-    assert not (home / MINE / "made-by-the-check").exists()
-    assert run_command(bash(home, "rm ~/NN/f"))
-    assert (home / "NN/f").exists()
+    assert run_command(bash(home, f"echo changed > {home}/NN/f"))
+    assert not made.exists() and (home / "NN/f").read_text() == "x\n"
 
 
 @pytest.mark.parametrize("agent", [ME, None])
@@ -897,7 +910,7 @@ def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_
     elif failure == "no shfmt":
         answer = run_command(write, None)
     else:
-        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else "exec /bin/sleep 20"))
+        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else f"/bin/sleep 8; exec {shfmt}"))
     assert answer is None
     [line] = log_lines(home)
     assert_utc(line["at"])

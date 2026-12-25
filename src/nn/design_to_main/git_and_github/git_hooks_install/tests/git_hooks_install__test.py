@@ -31,6 +31,7 @@ def clean_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_EDITOR", "true")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{role}_NAME", "t")
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.invalid")
@@ -536,7 +537,7 @@ def test_when_the_check_cannot_run_git_goes_on(machine, tmp_path, monkeypatch, f
         programs.mkdir()
         for folder in ("/bin", "/usr/bin"):
             for program in Path(folder).iterdir():
-                if not program.name.startswith("python") and not (programs / program.name).exists():
+                if not program.name.startswith("python") and not (programs / program.name).is_symlink():
                     (programs / program.name).symlink_to(program)
         monkeypatch.setenv("PATH", str(programs))
     machine.commit(machine.nn)

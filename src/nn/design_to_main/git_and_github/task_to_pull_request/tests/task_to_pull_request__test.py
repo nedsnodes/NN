@@ -295,8 +295,9 @@ def test_start_is_an_error_when_uncommitted_changes_cannot_come_along(machine):
 
 def test_a_failed_uv_sync_is_an_error_and_start_again_finishes(machine):
     machine.fail(UV)
-    assert_error(machine.tool("start", "fix"))
-    assert machine.branch() == f"{ME}/fix"
+    outcome = machine.tool("start", "fix")
+    assert_error(outcome)
+    assert machine.branch() == f"{ME}/fix" and "boom" in " ".join(outcome[1]["reasons"])
     machine.failures = {}
     code, result = machine.tool("start", "fix")
     assert (code, result["output_state"], result["changed"]) == (0, "started", False) and machine.called(UV)
@@ -555,7 +556,7 @@ def test_the_other_next_steps_of_open(started):
     started.login = "nn-claude"
     started.fail(CREATE)
     said = " ".join(started.open()[1]["reasons"])
-    assert "pushed" in said and "again" in said
+    assert "pushed" in said and "again" in said and "boom" in said
     started.push_to_main("other", "other")
     started.push_to_main("mine", "mine")
     next_step(started.open(), "start")
@@ -624,7 +625,12 @@ def test_help_exits_0(arguments, capsys):
 
 def test_it_runs_as_a_module_and_not_as_a_file(tmp_path):
     done = subprocess.run(
-        [sys.executable, "-m", MODULE, "start", "fix"], cwd=tmp_path, env={**os.environ, "HOME": str(tmp_path)}, capture_output=True, text=True, check=False
+        [sys.executable, "-m", MODULE, "start", "fix"],
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(tmp_path), "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert done.returncode == 2 and json.loads(done.stdout)["output_state"] == "error"
     done = subprocess.run([sys.executable, str(SCRIPT)], cwd=tmp_path, capture_output=True, text=True, check=False)

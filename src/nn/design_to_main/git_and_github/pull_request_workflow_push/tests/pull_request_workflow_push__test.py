@@ -365,7 +365,7 @@ def test_the_command_asks_for_a_token_for_one_repo_with_only_what_it_needs(pr, c
     code, result, minted = command(pr, capsys, "--dry-run")
     assert (code, result["output_state"], result["dry_run"]) == (0, "pushed", True), result["reasons"]
     [(app, repos, permissions)] = minted
-    assert app == "nn-tools" and len(repos) == 1 and repos[0].endswith("NN")
+    assert app == "nn-tools" and [repo.rpartition("/")[2] for repo in repos] == ["NN"] and pr.tokens_seen == {TOKEN}
     assert permissions == {"contents": "write", "workflows": "write", "pull_requests": "read"}
 
 
