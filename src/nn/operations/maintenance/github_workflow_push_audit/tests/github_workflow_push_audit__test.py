@@ -495,6 +495,13 @@ def test_a_push_that_does_anything_besides_the_move_is_unverified(tmp_path, caps
     assert _audit_push(tmp_path, capsys, change) == UNVERIFIED
 
 
+def test_a_push_that_also_deletes_a_staged_workflow_is_unverified(tmp_path, capsys):
+    def change(github):
+        github.commits[f"{REPO}@{BEFORE}"]["blobs"][".github/workflows-staged/dropped.yml"] = "abc"
+
+    assert _audit_push(tmp_path, capsys, change) == UNVERIFIED
+
+
 def test_problems_lists_every_reason(tmp_path, capsys):
     github = _GitHub(activity=_push_only(GDOCS_PUSH))
     github.commits[f"{REPO}@{AFTER}"]["parents"] = [OTHER_SHA]
