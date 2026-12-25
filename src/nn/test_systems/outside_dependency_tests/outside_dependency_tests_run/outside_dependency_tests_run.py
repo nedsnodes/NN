@@ -33,11 +33,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.test_systems.live_test_result__common import (
+from nn.test_systems.test_run_record__common import (
     TEST_ALERT_KINDS,
     TEST_ALERT_RECIPIENT,
-    live_test_last_run_stamp,
-    live_test_results_file,
+    recorded_last_run_stamp,
+    recorded_results_file,
     send_test_alert,
     write_test_result,
 )
@@ -53,7 +53,7 @@ OUTSIDE_DEPENDENCY_TEST_FILES = (
     "claude_cli__outside_dependency_test.py",
     "github_tokens__outside_dependency_test.py",
     "google_docs__outside_dependency_test.py",
-    "live_suite_stamps__outside_dependency_test.py",
+    "end_to_end_test_stamps__outside_dependency_test.py",
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -137,7 +137,7 @@ def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths
         return
     body = (
         f"outside_dependency_tests {TEST_ALERT_KINDS[output['output_state']]}: {'; '.join(output['reasons'])}. "
-        f"Results: {live_test_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}. Alert file: {alert}. "
+        f"Results: {recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}. Alert file: {alert}. "
         f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
     )
     warning = send_test_alert(body, alert, sender=OUTSIDE_DEPENDENCY_SENDER, run=run)
@@ -175,15 +175,16 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
         "suite": OUTSIDE_DEPENDENCY_SUITE,
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "dry_run": args.dry_run,
+        "no_record": args.no_record,
         "changed": True,
         "warnings": [],
     }
-    results_file = live_test_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)
+    results_file = recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)
     if args.dry_run:
         output["output_state"] = "planned"
         output["planned_actions"] = [
             f"run {', '.join(OUTSIDE_DEPENDENCY_TEST_FILES)}, which write to their test doc and sentinel file",
-            f"append a results line to {results_file} and rewrite {live_test_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
+            f"append a results line to {results_file} and rewrite {recorded_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
         return print_outside_dependency_output(output)

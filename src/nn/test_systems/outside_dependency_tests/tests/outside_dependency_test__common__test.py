@@ -19,9 +19,9 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     read_outside_dependency_test_doc_settings,
     validate_claude_flags_accepted,
     validate_claude_version,
+    validate_end_to_end_test_stamp_age,
     validate_github_app_mint,
     validate_github_token,
-    validate_live_suite_stamp_age,
     validate_mcp_whoami,
     validate_merge_gate_app_mint,
     validate_mini_agent_sandbox,
@@ -161,20 +161,20 @@ def _stamp(tmp_path: Path, when: datetime | str) -> Path:
 
 
 def test_a_recent_stamp_passes(tmp_path) -> None:
-    validate_live_suite_stamp_age("suite", _stamp(tmp_path, NOW - timedelta(days=7, hours=23)), NOW)
+    validate_end_to_end_test_stamp_age("suite", _stamp(tmp_path, NOW - timedelta(days=7, hours=23)), NOW)
 
 
 @pytest.mark.parametrize(("when", "needle"), [(NOW - timedelta(days=8, hours=1), "8.0 days ago"), ("yesterday", "not a time"), (None, "never recorded a run")])
 def test_an_old_missing_or_bad_stamp_fails(tmp_path, when, needle) -> None:
     path = _stamp(tmp_path, when) if when is not None else tmp_path / "absent.last-run"
     with pytest.raises(OutsideDependencyFailed, match=needle):
-        validate_live_suite_stamp_age("suite", path, NOW)
+        validate_end_to_end_test_stamp_age("suite", path, NOW)
 
 
 def test_an_unreadable_stamp_fails(tmp_path) -> None:
     (tmp_path / "folder.last-run").mkdir()
     with pytest.raises(OutsideDependencyFailed, match="can't read"):
-        validate_live_suite_stamp_age("suite", tmp_path / "folder.last-run", NOW)
+        validate_end_to_end_test_stamp_age("suite", tmp_path / "folder.last-run", NOW)
 
 
 class FakeNnGdocs:

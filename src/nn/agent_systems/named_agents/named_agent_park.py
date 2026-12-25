@@ -26,7 +26,7 @@ The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, aler
 (send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
-{"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
+{"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (end_to_end_tests use a test
 config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
 its failure alert use the same scratchpad.
 
@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle end_to_end_test
     HANDOFF_DOC_CURSOR_PATTERN,
     HANDOFF_DOC_STATUS_PATTERN,
     HANDOFF_DOC_TITLE_TEMPLATE,
@@ -392,7 +392,7 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=absolute_path,
-        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. a live test's nn-agents__test.json",
+        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. an end_to_end_test's nn-agents__test.json",
     )
     parser.add_argument("--dry-run", action="store_true", help="run every check; start nothing")
     return parser
