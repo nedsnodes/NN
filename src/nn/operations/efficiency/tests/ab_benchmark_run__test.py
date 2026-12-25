@@ -1053,10 +1053,17 @@ def test_claude_gets_only_the_tools_its_mode_allows_and_keeps_its_log(program, r
     check_claude_arguments(run, allowed)
 
 
-def test_claude_fork_with_the_base_session_id_is_an_error(program, run_variant):
-    program("claude", [reply(claude_answer("base")), reply(claude_answer("base"))])
+def test_claude_fork_with_the_base_session_id_is_an_error_without_a_cost(program, run_variant):
+    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75))])
     (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert record.status == "error" and record.error
+    assert (record.status, record.cost_usd) == ("error", None) and record.error
+
+
+def test_claude_base_session_that_prints_no_id_fails_and_keeps_its_cost(program, run_variant):
+    calls = program("claude", [reply(claude_answer(MISSING, total_cost_usd=0.25)), reply(claude_answer("fork"))])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
+    assert len(calls()) == 1
 
 
 def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, run_variant):
@@ -1152,6 +1159,13 @@ def test_codex_base_session_over_the_time_limit_makes_the_run_timed_out(program,
     (record,) = run_variant("codex", prefix_text="x", warm_mode="fork", timeout_s=1)
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+    assert len(calls()) == 1
+
+
+def test_codex_base_session_that_prints_no_id_fails(program, run_variant):
+    calls = program("codex", [reply(codex_answer("base")[1:], logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))])
+    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork")
+    assert record.status == "error" and record.error
     assert len(calls()) == 1
 
 
