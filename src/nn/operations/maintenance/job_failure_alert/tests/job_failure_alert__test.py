@@ -197,7 +197,7 @@ def test_log_that_cannot_be_written(alert: Alert, blocked: str) -> None:
 
 def test_dry_run_writes_and_sends_nothing(alert: Alert) -> None:
     code, output = alert.fail(JOB, "--dry-run")
-    assert (code, output["output_state"], output["dry_run"]) == (0, "told", True)
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "told", True, True)
     assert output["planned_actions"]
     assert (alert.files(), alert.calls) == ({}, [])
 
@@ -206,7 +206,7 @@ def test_dry_run_after_the_job_was_told(alert: Alert) -> None:
     alert.fail()
     before = alert.files()
     code, output = alert.fail(JOB, "--dry-run")
-    assert (code, output["output_state"], output["dry_run"]) == (0, "already_told", True)
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "already_told", True, True)
     assert "planned_actions" in output
     assert (alert.files(), len(alert.calls)) == (before, 1)
     assert alert.alert_state("another-job", "--dry-run") == (0, "told")
