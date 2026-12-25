@@ -48,9 +48,9 @@ OPENSSL_TIMEOUT_S = 30
 JWT_BACKDATE_S = 60
 JWT_LIFETIME_S = 540
 PERMISSION_LEVELS = ("read", "write", "admin")
-GITHUB_APP_SLUG_PATTERN = re.compile(r"^nn-[a-z0-9]+(-[a-z0-9]+)*$")
-PERMISSION_NAME_PATTERN = re.compile(r"^[a-z][a-z_]*$")
-REPOSITORY_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+GITHUB_APP_SLUG_PATTERN = re.compile(r"nn-[a-z0-9]+(-[a-z0-9]+)*")
+PERMISSION_NAME_PATTERN = re.compile(r"[a-z][a-z_]*")
+REPOSITORY_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
 # A cached token is reused only while it has at least this long left, so a command started with it doesn't outlive it.
 TOKEN_CACHE_MIN_REMAINING_S = 600
 
@@ -103,7 +103,7 @@ def open_github_url(request: urllib.request.Request, timeout: float) -> tuple[in
 
 def read_github_app(role: str, app_folder: Path = GITHUB_APP_FOLDER) -> GitHubApp:
     """Read ROLE's App ID from SLUG.json and check SLUG.pem exists; ROLE is the App's slug."""
-    if not GITHUB_APP_SLUG_PATTERN.match(role):
+    if not GITHUB_APP_SLUG_PATTERN.fullmatch(role):
         raise GitHubTokenMintError(
             f"role {role!r} isn't an NN App slug: ROLE is the App's slug, such as nn-tools, nn-review1, nn-merge or nn-NAMED-AGENT "
             f"(the names of the .json files in {app_folder}). Run it again with the right slug."
@@ -381,7 +381,7 @@ def build_github_token_environment(token: GitHubToken, base_environment: dict[st
 
 def parse_repositories(text: str) -> list[str]:
     names = [name.strip() for name in text.split(",") if name.strip()]
-    bad = [name for name in names if not REPOSITORY_NAME_PATTERN.match(name)]
+    bad = [name for name in names if not REPOSITORY_NAME_PATTERN.fullmatch(name)]
     if not names or bad:
         raise argparse.ArgumentTypeError(f"--repos takes repository names without the owner, comma-separated, such as NN,nn-gdocs (got {text!r})")
     return names
@@ -391,7 +391,7 @@ def parse_permissions(text: str) -> dict[str, str]:
     permissions: dict[str, str] = {}
     for item in (part.strip() for part in text.split(",") if part.strip()):
         name, separator, level = item.partition("=")
-        if not separator or not PERMISSION_NAME_PATTERN.match(name) or level not in PERMISSION_LEVELS:
+        if not separator or not PERMISSION_NAME_PATTERN.fullmatch(name) or level not in PERMISSION_LEVELS:
             raise argparse.ArgumentTypeError(
                 f"--permissions takes NAME=LEVEL pairs, comma-separated, LEVEL one of {', '.join(PERMISSION_LEVELS)}, "
                 f"such as contents=read,pull_requests=write (got {item!r})"
