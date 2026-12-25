@@ -208,7 +208,7 @@ BROKEN_RULES = {
 SUGGESTIONS = (
     suggestion("suggest.pending", None, "OPEN"),
     suggestion("suggest.rejected", None, "REJECTED"),
-    suggestion("suggest.no_time", None),
+    {**suggestion("suggest.no_time", None), "headPost": post(CLAUDE, "", 90, "head")},
     suggestion("suggest.both", 60),
     suggestion("suggest.fine", 60),
 )
@@ -247,6 +247,7 @@ def test_the_reply_says_that_the_text_is_gone_only_when_that_is_why(drive: Drive
         assert call[0] == "DOC"
         assert option(call, "--last_reply_post_id") == "last"
         assert "claude" in option(call, "--text")
+        assert option(call, "--text").startswith("Auto-resolved by comment-thread-sweep")  # the real resolver refuses any other start
     assert "gone" in option(calls["THREAD_GONE"], "--text").lower()
     assert "gone" not in option(calls["THREAD_OLD"], "--text").lower()
 
@@ -452,6 +453,12 @@ def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
     assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
     assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
     assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
+
+
+def test_a_reply_by_another_agent_counts_too_and_names_it(drive: Drive) -> None:
+    drive.add(thread(replies=[post(AGY, "Done.", 60, "last")]))
+    assert ids(drive.sweep(dry_run=False)["closed"]) == ["THREAD_1"]
+    assert "agy" in option(drive.resolved[0], "--text") and "claude" not in option(drive.resolved[0], "--text")
 
 
 @pytest.mark.parametrize("hours, replied, elapsed", [(72, "2026-12-17", "50.0"), (49, "2026-12-18", "49.0")])
