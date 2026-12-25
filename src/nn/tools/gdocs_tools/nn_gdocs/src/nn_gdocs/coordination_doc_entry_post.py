@@ -42,6 +42,7 @@ class _AppendClient(Protocol):
         text: str,
         write_mode: Any = "EDIT",
         tab_id: str | None = None,
+        dry_run: bool = False,
     ) -> WriteResult: ...
 
 

@@ -748,17 +748,17 @@ def apply_change_list(
         return apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run)
 
     docs: list[dict[str, Any]] = []
-    for doc, indices in groups.values():
+    for (doc_id, _tab), (doc, indices) in groups.items():
         try:
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
         except ApiNotFoundError as exc:
-            out = {"output_state": "not_found", "changed": False, "document_id": doc, "reasons": [" ".join(str(exc).split())]}
+            out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())]}
         except RevisionConflictError as exc:
-            out = {"output_state": "conflict", "changed": False, "document_id": doc, "reasons": [" ".join(str(exc).split())]}
+            out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())]}
         except WriteUnconfirmedError as exc:
-            out = {"output_state": "error", "changed": None, "document_id": doc, "reasons": [str(exc)]}
+            out = {"output_state": "error", "changed": None, "document_id": doc_id, "reasons": [str(exc)]}
         except Exception as exc:  # noqa: BLE001 - one doc's failure must not hide what the other docs did
-            out = {"output_state": "error", "changed": False, "document_id": doc, "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"]}
+            out = {"output_state": "error", "changed": False, "document_id": doc_id, "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"]}
         docs.append(out)
     states = {d["output_state"] for d in docs}
     if "error" in states:
