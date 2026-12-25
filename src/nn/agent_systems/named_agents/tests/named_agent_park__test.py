@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_park import (
+    NamedAgentParkError,
     NamedAgentParkPaths,
     find_scratchpad_entries_for,
+    find_unpushed_commits,
     main,
     report_named_agent_park_helper_failure,
     run_named_agent_park_helper,
@@ -65,6 +67,8 @@ class FakeWorld:
             return ok(self.dirty)
         if cmd[0] == "git" and "log" in cmd:
             return ok(self.unpushed)
+        if cmd[0] == "git" and "ls-remote" in cmd:  # no pull requests
+            return ok()
         if "list-folder" in cmd:
             return ok(json.dumps({"files": [{"id": "STATE", "name": "NN trial__handoff"}, {"id": "X", "name": "Other"}]}))
         if "read" in cmd:
@@ -283,6 +287,46 @@ def test_unpushed_check_looks_only_at_this_worktree_head_and_own_branches(paths,
     _main(paths, world, capsys)
     log = next(c for c in world.calls if c[0] == "git" and "log" in c)
     assert "--branches" not in log and log[log.index("log") + 1 : log.index("--not")] == ["HEAD", "--glob=refs/heads/trial/*"]
+
+
+def test_commits_in_a_merged_pull_request_count_as_pushed_after_its_branch_is_pruned(tmp_path) -> None:
+    origin, clone = tmp_path / "origin.git", tmp_path / "clone"
+
+    def git(folder: Path, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments], check=True, capture_output=True)
+
+    def commit(message: str) -> None:
+        git(clone, "commit", "--allow-empty", "-m", message)
+
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(origin), str(clone)], check=True, capture_output=True)
+    git(clone, "switch", "-c", "main")
+    commit("first")
+    git(clone, "push", "origin", "main")
+    git(clone, "switch", "-c", "trial/task")
+    commit("task work")
+    git(clone, "push", "origin", "trial/task", "trial/task:refs/pull/1/head")
+    git(clone, "switch", "main")
+    # Another clone pushed one more commit to the pull request, and this clone never fetched it.
+    final_head = subprocess.run(
+        ["git", "-C", str(origin), "-c", "user.name=o", "-c", "user.email=o@example.com", "commit-tree", "main^{tree}", "-p", "trial/task", "-m", "more"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    git(origin, "update-ref", "refs/pull/1/head", final_head)
+    git(origin, "update-ref", "-d", "refs/heads/trial/task")
+    git(clone, "fetch", "--prune", "origin")
+    assert find_unpushed_commits("trial", clone, subprocess.run) == ""
+
+    git(clone, "switch", "trial/task")
+    commit("made after the merge")
+    unpushed = find_unpushed_commits("trial", clone, subprocess.run)
+    assert "made after the merge" in unpushed and "task work" not in unpushed
+
+    git(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    with pytest.raises(NamedAgentParkError, match="git ls-remote failed"):
+        find_unpushed_commits("trial", clone, subprocess.run)
 
 
 @pytest.mark.parametrize(

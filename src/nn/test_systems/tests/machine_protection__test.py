@@ -1,4 +1,4 @@
-"""src/nn/conftest.py keeps this very run away from the machine, and leaves canary runs alone."""
+"""src/nn/conftest.py keeps this very run away from the machine, and leaves outside_dependency_test runs alone."""
 
 import os
 import socket
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.conftest import BLOCKED_PROGRAMS, KEPT_PREFIXES, KEPT_VARIABLES, is_canary_run
+from nn.conftest import BLOCKED_PROGRAMS, KEPT_PREFIXES, KEPT_VARIABLES, is_outside_dependency_test_run
 
 HOME_AT_IMPORT = Path.home()
 
@@ -45,13 +45,13 @@ def test_loopback_still_works() -> None:
 
 
 @pytest.mark.parametrize(
-    ("args", "canary"),
+    ("args", "outside_dependency_test"),
     [
-        (["a/x__canary_test.py", "b/y__canary_test.py::test_z"], True),
-        (["a/x__canary_test.py", "b/y__test.py"], False),
+        (["a/x__outside_dependency_test.py", "b/y__outside_dependency_test.py::test_z"], True),
+        (["a/x__outside_dependency_test.py", "b/y__test.py"], False),
         (["src"], False),
         ([], False),
     ],
 )
-def test_only_a_run_of_nothing_but_canary_files_is_unprotected(args, canary) -> None:
-    assert is_canary_run(args) is canary
+def test_only_a_run_of_nothing_but_outside_dependency_test_files_is_unprotected(args, outside_dependency_test) -> None:
+    assert is_outside_dependency_test_run(args) is outside_dependency_test

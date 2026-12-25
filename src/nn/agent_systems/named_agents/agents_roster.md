@@ -1,8 +1,8 @@
-# NN Agents Roster
+# agents\_roster
 
-Index: [NN Home](../../../../NN__AA.md) · #suggest
+Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent-ops-manager · Status: #aspirational · Parent Doc: [NN Directory Structure](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [NN Named Agent Lifecycle\_\_hld](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [NN Directory Structure](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [NN Named Agent Lifecycle\_\_hld](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -26,25 +26,37 @@ We use many named agents, so that problems can be solved by agents with focused 
 
 | **Agent Name** | **Area of responsibility (matches name)** | **Live?** |
 | --- | --- | --- |
-| `agent-ops-manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster Instructions: NN agent-ops-manager\_\_instructions. | yes |
+| `agent_systems_manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster Instructions: NN agent-ops-manager\_\_instructions. | yes |
 | `agy-manager` | Gemini and Antigravity specific tools and systems | not yet |
 | `claude-manager` | Claude specific tools and systems | not yet |
-| `merge-manager` | How we setup and use git, github and NN’s merge system.. Owns the merge system: the merge tool, its rules, the GitHub rulesets and the scheduled merge job, which is plain code with no model; runs only when that system changes. | not yet |
-| `code-review-manager` | NN code review system. Own the code-reviewer agents Instructions: NN code-review-manager\_\_instructions. | yes |
+| `code_review_manager` | NN code review system. Own the code-reviewer agents Instructions: NN code-review-manager\_\_instructions. | yes |
 | `codex-manager` | Codex specific tools and systems | not yet |
-| `documentation-manager` | NN gdoc based documentation system. Instructions: NN documentation-manager\_\_instructions. | yes |
-| `efficiency-manager` | Looks and advises on efficiency improvements, excluding user efficiency, CPU, tokens, speed, etc. Instructions: NN efficiency-manager\_\_instructions. | yes |
+| `prose_info_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pia\_manager. Instructions: NN documentation-manager\_\_instructions. | yes |
+| `efficiency_manager` | What our agents cost in tokens, time and CPU, and how to lower it (efficiency\_\_AA). | yes |
 | `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` | not yet |
 | `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac | not yet |
-| `maintenance-manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. Instructions: NN maintenance-manager\_\_instructions. | yes |
-| `misc-manager` | Systems and tasks not covered by other named agents | not yet |
+| `maintenance_manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. Instructions: NN maintenance-manager\_\_instructions. | yes |
+| `misc_manager` | What belongs to no system: files and tasks outside every system’s directory. | yes |
 | `nn-leader` | Overall manager of NN Instructions: NN nn-leader\_\_instructions. | yes |
-| `nn-setup-manager` | NN system initialization,set up, upgrades, teardown and removal | not yet |
-| `prose-review-manager` | NN prose review system including cold-read. Owns the prose-reviewer agents. Instructions: NN prose-review-manager\_\_instructions. | yes |
-| `security-manager` | security systems, audits and maintenance | not yet |
+| `prose_review_manager` | NN prose review system including cold-read. Owns the prose-reviewer agents. Instructions: NN prose-review-manager\_\_instructions. | yes |
+| `identity_and_security_manager` | Which accounts, tokens and permissions people, agents and tools use, and how we keep them safe (identity\_and\_security\_\_AA). | yes |
 | `state-machine-manager` | NN state machine system | not yet |
-| `test-systems-manager` | NN test systems used by all system tests and test agents Instructions: NN test-systems-manager\_\_instructions. | yes |
-| `tools-manager` | NN tool system, internal NN tools and wrappers/MCP for external tools. Instructions: NN tools-manager\_\_instructions. | yes |
+| `test_systems_manager` | NN test systems used by all system tests and test agents Instructions: NN test-systems-manager\_\_instructions. | yes |
+| `tools_manager` | NN tool system, internal NN tools and wrappers/MCP for external tools. Instructions: NN tools-manager\_\_instructions. | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
 | `user-ruling-manager` | System to turn user statements into actionable guidance and rulings. | not yet |
-| `ux-manager` | UI systems, including the dispatcher process, which dispatches tasks from the user. | not yet |
+| `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
+| `pia_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
+| `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
+| `design_to_main_manager` | Taking a design to an implementation on main: branches, pull requests, checks and merging (design\_to\_main\_\_AA). Replaces the planned merge-manager. | yes |
+| `operations_manager` | Keeping NN running (operations\_\_AA). Setup, maintenance and efficiency have their own managers. | yes |
+| `marketing_manager` | The website and our other public writing (marketing\_\_AA). | yes |
+| `setup_manager` | Setting NN up on its machines, upgrades and removal (setup\_\_AA). | yes |
+| `benchmark_systems_manager` | Measuring what works best: experiments and A/B tests of our own methods (benchmark\_systems\_\_AA). | yes |
+| `glossaries_manager` | The words NN uses and where they are defined (glossaries\_\_AA). | yes |
+| `directory_structure_manager` | Where every file and folder goes, in Git and in Drive (directory\_structure\_\_AA). | yes |
+| `coordination_manager` | How agents work together: messages, the scratchpad, waking, and calling another agent or model (coordination\_\_AA). | yes |
+| `agent_instructions_manager` | Where each kind of agent instruction belongs, and what each coding agent loads and when (agent\_instructions\_\_AA). | yes |
+| `git_and_github_manager` | How we use Git and GitHub: branches, worktrees, commits and pull requests (git\_and\_github\_\_AA). | yes |
+| `meta_tools_manager` | Tools that blend code and prompts: how to design them and which to build (meta\_tools\_\_AA). | yes |
+| `efficiency_tester` | Checks that the efficiency system does what efficiency\_\_contract promises. Never reads its code or design. | yes |

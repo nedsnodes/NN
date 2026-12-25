@@ -8,7 +8,7 @@ This runs before any test module is imported, so paths that a module builds from
 A program that a test starts inherits everything but the connection check. This catches mistakes and isn't a sandbox:
 code that names a real path in full still reaches it.
 
-A test that needs the real machine is a canary test: a run given only *__canary_test.py files is left unprotected.
+A test that needs the real machine is an outside_dependency_test: a run given only *__outside_dependency_test.py files is left unprotected.
 """
 
 from __future__ import annotations
@@ -26,18 +26,18 @@ KEPT_VARIABLES = frozenset({"PATH", "LANG", "TERM", "TMPDIR", "TZ", "USER", "LOG
 KEPT_PREFIXES = ("LC_", "PYTEST_", "PYTHON", "UV_")
 BLOCKED_PROGRAMS = ("agy", "claude", "codex", "curl", "gh", "nn-gdocs", "notify-send", "osascript", "ssh", "sudo", "systemctl", "tmux")
 STAND_IN = """#!/bin/sh
-echo "$(basename "$0") is blocked in normal tests: pass in a fake, or write a canary test (src/nn/conftest.py)" >&2
+echo "$(basename "$0") is blocked in normal tests: pass in a fake, or write an outside_dependency_test (src/nn/conftest.py)" >&2
 exit 97
 """
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if not is_canary_run(config.args):
+    if not is_outside_dependency_test_run(config.args):
         protect_machine()
 
 
-def is_canary_run(args: list[str]) -> bool:
-    return bool(args) and all(arg.split("::")[0].endswith("__canary_test.py") for arg in args)
+def is_outside_dependency_test_run(args: list[str]) -> bool:
+    return bool(args) and all(arg.split("::")[0].endswith("__outside_dependency_test.py") for arg in args)
 
 
 def protect_machine() -> None:
@@ -64,7 +64,7 @@ def protect_machine() -> None:
 def local_only(connect):
     def connect_if_local(self, address):
         if self.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1", "localhost"):
-            raise RuntimeError(f"a normal test tried to connect to {address}: pass in a fake, or write a canary test (src/nn/conftest.py)")
+            raise RuntimeError(f"a normal test tried to connect to {address}: pass in a fake, or write an outside_dependency_test (src/nn/conftest.py)")
         return connect(self, address)
 
     return connect_if_local
