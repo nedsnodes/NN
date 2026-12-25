@@ -11,8 +11,9 @@ pull_request_merge counts an nn-agy approval of a gate file's PR only when it ca
 and base and names this model (the user, 2026-12-22: "pin agy's reviews to gemini neon high"), so this tool is a gate
 file itself. The marker shows which model reviewed; it doesn't prove it, since whoever holds nn-agy's token could
 write one by hand. It:
-  1. With --token-file, does every GitHub call with that token alone. The launcher runs main's code, so nothing checks it.
-     Without it, stops unless the NN code it runs from matches main and gh's own sign-in acts as nn-agy.
+  1. With --token-file, does every GitHub call with that token alone; without it, with gh's own sign-in. Either way it
+     stops unless that acts as nn-agy. Without --token-file it also stops unless the NN code it runs from matches main;
+     the launcher always runs main's.
   2. Does what pull_request_second_family_review__common describes with pull_request_review's gemini reviewer: reviews
      the head, then posts APPROVE, or COMMENT with its findings, once for each head and base.
 
@@ -77,7 +78,7 @@ def build_pull_request_agy_review_gh(gh: GhRunner = run_gh, check_source: Callab
     login = gh(["api", "user", "--jq", ".login"]).decode("utf-8", "replace").strip()
     if login != PULL_REQUEST_AGY_REVIEW_TOOL.github_login:
         raise SecondFamilyReviewError(
-            f"gh acts as {login or 'nobody'}, not nn-agy, so nothing was reviewed; only agy runs this, from its own session on its Mac"
+            f"gh acts as {login or 'nobody'}, not nn-agy, so nothing was reviewed; without --token-file only agy runs this, from its own session on its Mac"
         )
     return gh
 
@@ -98,7 +99,11 @@ def run_pull_request_agy_review_cli(
     tool = PULL_REQUEST_AGY_REVIEW_TOOL
     if args.token_file:
         tool = replace(tool, posted_through="through the merge gate")
-        return run_second_family_review_cli(tool, args, lambda: build_token_gh(read_second_family_review_token(tool, args.token_file)), review)
+
+        def build_gh() -> GhRunner:
+            token_gh = build_token_gh(read_second_family_review_token(tool, args.token_file))
+            return build_pull_request_agy_review_gh(token_gh, check_source=lambda: None)
+
     return run_second_family_review_cli(tool, args, build_gh, review)
 
 
