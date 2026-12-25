@@ -12,6 +12,7 @@ sent still shows there. A message that failed is tried again at the job's next f
 --dry-run writes and sends nothing."
 
 dry_run=false
+changed=true
 case $1 in
     -h | --help) echo "$help"; exit 0 ;;
     --dry-run) dry_run=true; shift ;;
@@ -26,7 +27,7 @@ log=$folder/job-failures.log
 today=$(date +%F)
 
 finish() { # OUTPUT_STATE EXIT_CODE [LIST_NAME TEXT]
-    echo "{\"output_state\": \"$1\", \"dry_run\": $dry_run, \"changed\": true${3:+, \"$3\": [\"$4\"]}}"
+    echo "{\"output_state\": \"$1\", \"dry_run\": $dry_run, \"changed\": $changed${3:+, \"$3\": [\"$4\"]}}"
     exit "$2"
 }
 was_told_today() { cut -d ' ' -f 1,3- "$log" 2>/dev/null | grep -qxF "$today $job told"; }
@@ -36,7 +37,7 @@ if $dry_run; then
     was_told_today && finish already_told 0 planned_actions "log the failure"
     finish told 0 planned_actions "log the failure, then message maintenance_manager"
 fi
-mkdir -p "$folder" && add_log_line failed || finish error 2 reasons "could not write job-failures.log, so nothing was sent"
+mkdir -p "$folder" && add_log_line failed || changed=false finish error 2 reasons "could not write job-failures.log, so nothing was sent"
 was_told_today && finish already_told 0
 uv run --project "$HOME/NN" python -m nn.agent_systems.named_agents.send_named_agent_message \
     --from job-failure-alert --to maintenance_manager \
