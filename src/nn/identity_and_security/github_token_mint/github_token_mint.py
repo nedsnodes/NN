@@ -158,20 +158,25 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
             f"openssl failed to run ({type(error).__name__}) while signing {app.slug}'s JWT. Run it again once; if it fails the same way, tell tools_manager."
         ) from None
     if completed.returncode != 0 or not completed.stdout:
-        detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+        # openssl's own words are left out: they could quote the key file.
         raise GitHubTokenMintError(
-            f"openssl couldn't sign with {app.key_path} (exit {completed.returncode}: {detail[0] if detail else 'no message'}). "
+            f"openssl couldn't sign with {app.key_path} (exit {completed.returncode}). "
             f"The key file is unreadable or not a private key; nn-leader copies it again from the Mac."
         )
     return f"{header}.{payload}.{encode_base64url(completed.stdout)}"
 
 
-def describe_github_error_body(error: urllib.error.HTTPError) -> str:
+def remove_jwt(text: str, jwt: str) -> str:
+    """Remove the JWT, or its signature alone, from text that came from outside."""
+    return text.replace(jwt, "[JWT removed]").replace(jwt.rpartition(".")[2], "[JWT signature removed]")
+
+
+def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
     try:
         message = json.loads(error.read()).get("message")
     except (ValueError, AttributeError, OSError, http.client.HTTPException):
         message = None
-    return message if isinstance(message, str) and message else "no message"
+    return remove_jwt(message, jwt) if isinstance(message, str) and message else "no message"
 
 
 def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body: dict[str, Any] | None, slug: str) -> dict[str, Any]:
@@ -186,7 +191,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         _status, response_body = open_url(request, GITHUB_API_TIMEOUT_S)
     except urllib.error.HTTPError as error:
         status = error.code
-        message = describe_github_error_body(error)
+        message = describe_github_error_body(error, jwt)
         if status == 401:
             raise GitHubTokenMintError(
                 f"GitHub rejected {slug}'s JWT on {what} (HTTP 401: {message}). Either this machine's clock is off by more than a minute "
@@ -214,7 +219,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
     except (OSError, http.client.HTTPException) as error:  # OSError covers URLError and TimeoutError
-        reason = getattr(error, "reason", None) or type(error).__name__
+        reason = remove_jwt(str(getattr(error, "reason", None) or type(error).__name__), jwt)
         raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
         parsed = json.loads(response_body)

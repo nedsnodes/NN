@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -101,7 +102,7 @@ def read_mac_ssh_destination(config_path: Path) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise MacSshDestinationMissing(f"can't read {config_path} ({error})") from error
     destination = config.get(MAC_SSH_DESTINATION_KEY) if isinstance(config, dict) else None
-    if not isinstance(destination, str) or "@" not in destination or destination.startswith("-") or any(c.isspace() for c in destination):
+    if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+", destination):
         raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
     return destination
 

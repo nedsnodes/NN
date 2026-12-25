@@ -195,7 +195,7 @@ def test_sign_github_app_jwt_openssl_fails(returncode, stdout):
     def run(*args, **kwargs):
         return subprocess.CompletedProcess(args[0], returncode, stdout=stdout, stderr=b"Could not read private key\nmore")
 
-    with pytest.raises(GitHubTokenMintError, match=f"couldn't sign with k.pem \\(exit {returncode}: Could not read private key\\)"):
+    with pytest.raises(GitHubTokenMintError, match=f"couldn't sign with k.pem \\(exit {returncode}\\)"):
         sign_github_app_jwt(GitHubApp("nn-tools", 7, Path("k.pem")), NOW, run)
 
 
