@@ -1070,6 +1070,7 @@ def test_a_refused_resolve_or_reject_is_reported_as_refused_by_the_cli_and_the_m
         mcp_server._agent_facing(mcp_server.gdocs_reject_suggestion)("DOC_1", "suggest.1"),
     ):
         assert result == {"output_state": "refused", "reasons": [refusal]}
+<<<<<<< HEAD
 
 
 def test_a_suggest_tag_refusal_is_reported_as_refused_and_mode_edit_reaches_the_client(
@@ -1113,3 +1114,5 @@ def test_a_suggest_tag_refusal_is_reported_as_refused_and_mode_edit_reaches_the_
         assert mcp_server._agent_facing(tool)(*args)["output_state"] == "refused"
         assert mcp_server._agent_facing(tool)(*args, mode="edit")["output_state"] == "ok"
     assert modes == ["AUTO", "EDIT"] * 6
+=======
+>>>>>>> origin/main

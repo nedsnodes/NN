@@ -55,10 +55,14 @@ mcp = MCPServer("nn-gdocs", instructions=load_server_instructions())
 _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((TargetNotFoundError, ApiNotFoundError), "not_found"),
     ((RevisionConflictError,), "conflict"),
+<<<<<<< HEAD
     (
         (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, SuggestTagRefusedError, ThreadSettleRefusedError, ExportTargetExistsError),
         "refused",
     ),
+=======
+    ((SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ThreadSettleRefusedError, ExportTargetExistsError), "refused"),
+>>>>>>> origin/main
 )
 
 
