@@ -10,7 +10,7 @@ Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
    It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead. To stack on another pull request's branch, start from that branch: `git fetch origin && git switch --no-track --create AGENT/TASK origin/BRANCH`.
-2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`.
+2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`, and the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
    Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
