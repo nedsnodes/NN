@@ -1,0 +1,268 @@
+"""Tests of bare_citation_rewrite against section 5 of prose_info__contract, beside the older tests. lookup is a fake GitHub that notes each question."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.PIA.prose_info.bare_citation_rewrite.bare_citation_rewrite import (
+    BareCitationRewriteResult,
+    GitHubItem,
+    GitHubLookupError,
+    rewrite_bare_citations,
+    run_bare_citation_rewrite_cli,
+)
+
+SITE = "https://github.com/o/r"
+HASH = "1a2b3c4" + "d5e6f" * 6 + "abc"
+PR = f"PR [Add a door]({SITE}/pull/12)"
+GHI = f"GHI [The door sticks]({SITE}/issues/7)"
+COMMIT = f'commit [1a2b3c4]({SITE}/commit/{HASH}) "Oil the door"'
+DOC = "https://docs.google.com/document/d/abcDEF123_-x/edit"
+
+
+class GitHub:
+    """Item 12 of o/r is a pull request, 7 is an issue, and HASH is a commit. Nothing else can be found."""
+
+    def __init__(self, **titles: str) -> None:
+        self.titles = {"pr": "Add a door", "issue": "The door sticks", "commit": "Oil the door", **titles}
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, repo: str, ref: str, ref_kind: str) -> GitHubItem:
+        self.asked.append((repo, ref))
+        if repo == "o/r" and ref_kind == "number" and ref == "12":
+            return GitHubItem("pr", self.titles["pr"], f"{SITE}/pull/12")
+        if repo == "o/r" and ref_kind == "number" and ref == "7":
+            return GitHubItem("issue", self.titles["issue"], f"{SITE}/issues/7")
+        if repo == "o/r" and ref_kind == "commit" and HASH.startswith(ref):
+            return GitHubItem("commit", self.titles["commit"], f"{SITE}/commit/{HASH}", short_sha=HASH[:7])
+        raise GitHubLookupError(f"no {ref_kind} {ref} in {repo}")
+
+
+def rewrite(text: str, repo: str | None = "o/r", github: GitHub | None = None) -> BareCitationRewriteResult:
+    return rewrite_bare_citations(text, repo, lookup=github or GitHub())
+
+
+# What is rewritten
+
+
+@pytest.mark.parametrize(
+    "bare, citation",
+    [
+        ("PR 12", PR),
+        ("PR #12", PR),
+        ("pull request 12", PR),
+        ("GHI 7", GHI),
+        ("issue #7", GHI),
+        ("commit 1a2b3c4", COMMIT),
+        (f"commit {HASH[:12]}", COMMIT),
+        (f"commit {HASH}", COMMIT),
+        ("o/r#12", PR),
+        ("o/r#7", GHI),
+        (f"{SITE}/pull/12", PR),
+        (f"{SITE}/issues/7", GHI),
+        (f"{SITE}/commit/{HASH}", COMMIT),
+        (f"[{SITE}/issues/7]({SITE}/issues/7)", GHI),
+        (f"[7]({SITE}/issues/7)", GHI),
+        (f"[#12]({SITE}/pull/12)", PR),
+        (f"[12]({SITE}/pull/12#issuecomment-5)", f"PR [Add a door]({SITE}/pull/12#issuecomment-5)"),
+    ],
+)
+def test_each_form_becomes_its_title_and_link(bare: str, citation: str) -> None:
+    result = rewrite(f"Before {bare}, after.")
+    assert (result.output_state, result.text, result.unresolved) == ("fixed", f"Before {citation}, after.", [])
+    (entry,) = result.rewrites
+    assert (entry["original"], entry["citation"]) == (bare, citation)
+
+
+@pytest.mark.parametrize("bare, citation", [("o/r#12", PR), (f"{SITE}/issues/7", GHI), (f"{SITE}/commit/{HASH}", COMMIT), (f"[#12]({SITE}/pull/12)", PR)])
+def test_a_citation_that_names_its_repo_needs_no_default(bare: str, citation: str) -> None:
+    assert rewrite(f"See {bare} now.", repo=None).text == f"See {citation} now."
+
+
+@pytest.mark.parametrize("verb", ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved", "Fixes", "Closes", "Resolved"])
+@pytest.mark.parametrize("item, repo", [("o/r#7", None), ("#7", "o/r")])
+def test_words_that_close_an_issue_stay_as_written(verb: str, item: str, repo: str | None) -> None:
+    result = rewrite(f"This {verb} {item}.\n", repo)
+    assert (result.output_state, result.text) == ("fixed", f"This {verb} {item} ({GHI}).\n")
+    again = rewrite(result.text, repo)
+    assert (again.output_state, again.text) == ("pass", result.text)
+
+
+# What is reported, with the promised words
+
+REPORTED = [
+    ("#12", "o/r", ["untyped number"]),
+    ("PRs 9 and 10", "o/r", ["several items"]),
+    ("PR 12", None, ["repo unknown", "--default-repo"]),
+    ("GHI 7", None, ["repo unknown", "--default-repo"]),
+    ("issue #7", None, ["repo unknown", "--default-repo"]),
+    ("commit 1a2b3c4", None, ["repo unknown", "--default-repo"]),
+    ("Fixes #7", None, ["repo unknown", "--default-repo"]),
+    ("1a2b3c4", "o/r", ["commit hash"]),
+    (HASH, "o/r", ["commit hash"]),
+    (DOC, "o/r", ["Google Docs"]),
+    (f"[{DOC}]({DOC})", "o/r", ["Google Docs"]),
+    ("[12](https://example.com/page)", "o/r", ["bare number"]),
+    ("PR 7", "o/r", ["is an issue, not a PR"]),
+    ("GHI 12", "o/r", ["is a PR, not an issue"]),
+    ("issue #12", "o/r", ["is a PR, not an issue"]),
+    ("PR 404", "o/r", []),
+    ("commit 9f9f9f9", "o/r", []),
+    ("o/r#404", "o/r", []),
+]
+
+
+@pytest.mark.parametrize("bare, repo, words", REPORTED)
+def test_what_it_cannot_identify_stays_and_is_reported_while_the_rest_is_rewritten(bare: str, repo: str | None, words: list[str]) -> None:
+    result = rewrite(f"See {bare} and o/r#12 too.", repo)
+    assert (result.output_state, result.text) == ("needs_human", f"See {bare} and {PR} too.")
+    (entry,) = result.unresolved
+    assert entry["original"] and entry["original"] in bare
+    assert entry["reason"] and all(word in entry["reason"] for word in words)
+    assert len(result.rewrites) == 1
+
+
+# What is left alone
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "No citation here.",
+        "The words defaced, effaced and deadbeef have letters only, and 1234567 has digits only.",
+        "abc123 is too short, and " + "a1" * 21 + " is too long.",
+        "APR 12 is a date.",
+        f"{PR}, {GHI} and {COMMIT}.",
+        f"Fixes o/r#7 ({GHI})",
+        f"`PR 12` and ``#12 `{HASH}` `` and `{DOC}`",
+        f"```\nPR 12\n#12\n{SITE}/pull/12\n```\n",
+        "Text.\n\n```\nPR 12, never closed\n\nissue #7\n",
+        f"- item\n\n  ```\n  {HASH}\n  ```\n",
+        "Windows\r\nline ends\r\n",
+    ],
+)
+def test_text_without_a_bare_citation_passes_unchanged(text: str) -> None:
+    github = GitHub()
+    result = rewrite(text, github=github)
+    assert (result.output_state, result.text, result.rewrites, result.unresolved, github.asked) == ("pass", text, [], [], [])
+
+
+def test_everything_around_a_citation_stays_exactly_the_same() -> None:
+    before = "\ufeff# Títle  \r\n\r\n\tTab, trailing spaces   \r\n| a | b |\r\n| --- | --- |\r\n| "
+    after = " | \u2028 é \U0001f600 |\r\n\n\n* `PR 12`\\\n<!-- x -->\x0c end  "
+    assert rewrite(f"{before}PR 12{after}").text == f"{before}{PR}{after}"
+
+
+@pytest.mark.parametrize("end", [".", ",", ";", ":", "!", "?", ")", "**", "\n"])
+@pytest.mark.parametrize("bare, citation", [("PR 12", PR), (f"{SITE}/pull/12", PR), ("o/r#7", GHI), ("commit 1a2b3c4", COMMIT)])
+def test_what_follows_a_citation_is_not_taken_into_it(bare: str, citation: str, end: str) -> None:
+    assert rewrite(f"See ({bare}{end} Next").text == f"See ({citation}{end} Next"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Fix [a](b) and [c",
+        "Close ] early",
+        'Say "hi" and "bye',
+        "A path C:\\dir\\",
+        "Use `x` and a lone ` mark",
+        "Revert PR 12 and #7, see 1a2b3c4",
+        "Fixes o/r#7",
+        f"Copy {DOC} and {SITE}/pull/12",
+        "Stars *a* _b_ <c> (d",
+    ],
+)
+@pytest.mark.parametrize("bare", ["PR 12", "GHI 7", "commit 1a2b3c4", "Fixes #7", f"[#12]({SITE}/pull/12)"])
+def test_a_second_run_changes_nothing_whatever_the_title(title: str, bare: str) -> None:
+    github = GitHub(pr=title, issue=title, commit=title)
+    first = rewrite(f"First {bare}, then `PR 12` and more.", github=github)
+    assert first.output_state == "fixed"
+    second = rewrite(first.text, github=github)
+    assert (second.output_state, second.text) == ("pass", first.text)
+
+
+def test_each_item_is_looked_up_once_even_when_it_is_not_found() -> None:
+    github = GitHub()
+    result = rewrite(f"PR 12, o/r#12, {SITE}/pull/12, PR 404, o/r#404 and PR #404", github=github)
+    assert sorted(github.asked) == [("o/r", "12"), ("o/r", "404")]
+    assert (len(result.rewrites), len(result.unresolved)) == (3, 3)
+
+
+# The command as a real process, with a fake gh as the only program on PATH
+
+FAKE_GH = """#!{python}
+import json, sys
+answers = {answers!r}
+with open({log!r}, "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[2] not in answers:
+    sys.exit("a first line\\ngh: Not Found (HTTP 404)")
+print(json.dumps(answers[sys.argv[2]]))
+"""
+
+
+class Command:
+    def __init__(self, folder: Path) -> None:
+        self.folder, self.log = folder, folder / "log"
+        answers: dict[str, Any] = {
+            "repos/o/r/issues/12": {"title": "Add a dóor", "html_url": f"{SITE}/pull/12", "pull_request": {"url": "x"}, "unknown": 1},
+            "repos/o/r/issues/7": {"title": "The door sticks", "html_url": f"{SITE}/issues/7"},
+            "repos/o/r/commits/1a2b3c4": {"sha": HASH, "html_url": f"{SITE}/commit/{HASH}", "commit": {"message": "Oil the door\n\nIt was stiff."}},
+        }
+        self.gh = folder / "gh"
+        self.gh.write_text(FAKE_GH.format(python=sys.executable, answers=answers, log=str(self.log)), encoding="utf-8")
+        self.gh.chmod(0o755)
+
+    def run(self, text: str, *arguments: str) -> tuple[int, dict[str, Any]]:
+        command = [sys.executable, "-m", "nn.PIA.prose_info.bare_citation_rewrite", *arguments]
+        environment = {**os.environ, "PATH": str(self.folder)}
+        done = subprocess.run(command, check=False, input=text.encode(), env=environment, capture_output=True, timeout=60)
+        assert b"Traceback" not in done.stderr
+        return done.returncode, json.loads(done.stdout)
+
+
+@pytest.fixture
+def command(tmp_path: Path) -> Command:
+    return Command(tmp_path)
+
+
+def test_the_command_rewrites_from_what_gh_says_and_keeps_line_endings(command: Command) -> None:
+    code, output = command.run("É PR 12\r\nGHI 7\rcommit 1a2b3c4\n\n", "--default-repo", "o/r")
+    assert (code, output["output_state"], output["unresolved"]) == (0, "fixed", [])
+    assert output["text"] == f"É PR [Add a dóor]({SITE}/pull/12)\r\n{GHI}\r{COMMIT}\n\n"
+    assert [entry["original"] for entry in output["rewrites"]] == ["PR 12", "GHI 7", "commit 1a2b3c4"]
+    assert command.run(output["text"], "--default-repo", "o/r") == (0, {**output, "output_state": "pass", "rewrites": []})
+    assert len(command.log.read_text().splitlines()) == 3
+
+
+def test_the_command_reports_what_gh_cannot_find_and_does_the_rest(command: Command) -> None:
+    code, output = command.run("PR 404 and PR 12", "--default-repo", "o/r")
+    assert (code, output["output_state"], output["text"]) == (1, "needs_human", f"PR 404 and PR [Add a dóor]({SITE}/pull/12)")
+    (entry,) = output["unresolved"]
+    assert entry["original"] == "PR 404" and "gh: Not Found (HTTP 404)" in entry["reason"]
+
+
+def test_the_command_reports_citations_when_gh_is_missing(command: Command) -> None:
+    command.gh.unlink()
+    code, output = command.run("PR 12", "--default-repo", "o/r")
+    assert (code, output["output_state"], output["text"]) == (1, "needs_human", "PR 12")
+    assert "gh CLI not found" in output["unresolved"][0]["reason"]
+
+
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2), (["--default-repo"], 2)])
+def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_bare_citation_rewrite_cli(arguments)
+    assert stopped.value.code == code
+    captured = capsys.readouterr()
+    assert "output_state" not in captured.out
+    assert code == 0 or captured.err.strip()

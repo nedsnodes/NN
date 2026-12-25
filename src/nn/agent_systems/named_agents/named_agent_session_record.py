@@ -2,7 +2,7 @@
 
 named_agent_start writes NAME-session.json once NAME's tmux session has started, and named_agent_park deletes it just
 before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed.
-See project_and_agent_state__HLD, section 3.1.
+See agent_session_continuity__HLD, section 3.1.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
 """
@@ -50,7 +50,7 @@ def find_session_transcript(session_id: str, claude_projects_folder: Path) -> Pa
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:
-    """Resume the recorded session if it has a transcript and didn't die soon after its last resume; otherwise plan a new one.
+    """Resume the recorded session if it has a transcript that isn't empty and didn't die soon after its last resume; otherwise plan a new one.
 
     An unusable record means a new session: a broken record must never stop an agent from starting.
     """
@@ -62,7 +62,7 @@ def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = Fa
         session_id = str(uuid.UUID(recorded["session_id"]))
         resumed_at = float(recorded.get("resumed_at") or 0)
         transcript = find_session_transcript(session_id, claude_projects_folder)
-        if transcript is None:  # it died before its first turn, and claude --resume would exit at once
+        if transcript is None or not transcript.stat().st_size:  # it died before its first turn, and claude --resume would exit at once
             return new_session
         last_write = transcript.stat().st_mtime
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):

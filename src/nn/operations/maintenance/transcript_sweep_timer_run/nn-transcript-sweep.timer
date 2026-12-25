@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly, sweep NN transcripts for hard-stop actions and denials
+Description=Hourly, sweep NN transcripts for actions that need the user's approval, and denials
 
 [Timer]
 OnCalendar=hourly

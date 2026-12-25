@@ -727,13 +727,13 @@ def nn_gdocs() -> int:
             raise Unanswered
         wanted = [(c["op"], c.get("find"), c["text"], c.get("occurrence")) for c in changes]
     elif command in ("edit-replace", "suggest-replace"):
-        wanted = [("replace", args.find, args.replace, args.occurrence or 1)]
+        wanted = [("replace", args.find, args.replace, args.occurrence)]
     elif command in ("edit-insert", "suggest-insert"):
-        wanted = [("insert", args.after, args.text, args.occurrence or 1)]
+        wanted = [("insert", args.after, args.text, args.occurrence)]
     elif command == "edit-append":
         wanted = [("append", None, args.text, None)]
     elif command == "comment":
-        wanted = [("comment", args.quote, args.text, args.occurrence or 1)]
+        wanted = [("comment", args.quote, args.text, args.occurrence)]
     else:
         raise Unanswered
     if command.startswith("suggest") or args.suggest:
@@ -745,7 +745,7 @@ def nn_gdocs() -> int:
     head["revision_id"] = revision_of(doc) if not args.dry_run else revision
     state = "applied" if len(applied) == len(rows) else "partly_applied" if applied else "refused"
     if command != "change-list-apply":
-        state = "ok" if applied else rows[0]["status"]
+        state = "ok" if applied else {"ambiguous": "refused"}.get(rows[0]["status"], rows[0]["status"])
     return say(
         {
             "output_state": state,
