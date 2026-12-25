@@ -401,7 +401,7 @@ def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
     assert "download" in said.lower()
 
 
-# The tool keeps about 15 seconds of its limit for its own work, so this leaves the commands about 2.
+# The last 15 seconds of the limit are kept for the tool itself, so this leaves the commands almost 2.
 SHORT_LIMIT_S = 17
 
 
