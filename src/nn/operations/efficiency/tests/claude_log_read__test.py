@@ -8,6 +8,8 @@ from nn.operations.efficiency.claude_log_read import read_claude_log
 from nn.operations.efficiency.run_record__common import HarnessLogError
 
 USER = {"type": "user", "timestamp": "2026-12-08T10:00:00Z"}
+# Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
+LINE_SEPARATORS = ["\u2028", "\u2029", "\u0085"]
 
 
 def usage(uncached=0, write=0, read=0, output=0, thinking=None):
@@ -160,6 +162,16 @@ def test_since_keeps_records_at_or_after_it(read, since):
 def test_unusable_log_is_an_error_naming_the_file(read, records, since):
     with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
         read(records, since=since)
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, separator):
+    path = tmp_path / "session.jsonl"
+    records = [call("1", "10:00:01", usage(1, output=3)), call("2", "10:00:02", usage(1, output=3))]
+    lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    reading = read_claude_log(path)
+    assert (reading.calls, reading.tokens.output) == (2, 6)
 
 
 @pytest.mark.parametrize("bad", ["{oops", "[]"])

@@ -7,6 +7,9 @@ import pytest
 from nn.operations.efficiency.codex_log_read import read_codex_log
 from nn.operations.efficiency.run_record__common import HarnessLogError
 
+# Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
+LINE_SEPARATORS = ["\u2028", "\u2029", "\u0085"]
+
 
 def record(kind, ts, **payload):
     return {"type": kind, "payload": payload} | ({"timestamp": f"2026-12-08T{ts}Z"} if ts else {})
@@ -284,6 +287,16 @@ def test_since_keeps_records_at_or_after_it(read, since):
 def test_unusable_log_is_an_error_naming_the_file(read, records, since):
     with pytest.raises(HarnessLogError, match=r"rollout\.jsonl"):
         read(records, since=since)
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, separator):
+    path = tmp_path / "session.jsonl"
+    records = [simple("10:00:05"), count("10:00:06", usage(50, out=5), usage(150, out=15))]
+    lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    reading = read_codex_log(path)
+    assert (reading.calls, reading.tokens.output) == (2, 15)
 
 
 @pytest.mark.parametrize("bad", ["{oops", "[]"])
