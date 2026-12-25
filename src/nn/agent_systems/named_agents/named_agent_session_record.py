@@ -2,7 +2,7 @@
 
 named_agent_start writes NAME-session.json once NAME's tmux session has started, and named_agent_park deletes it just
 before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed.
-See project_and_agent_state__HLD, section 3.1.
+See agent_session_continuity__HLD, section 3.1.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
 """

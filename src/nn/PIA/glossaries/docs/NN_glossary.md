@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-24T23:42Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-24T23:42Z · #last\_fast\_review: 2026-12-25T06:14Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -48,7 +48,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
-| `#suggest` | Agents may only suggest changes or comment, except in the header, which they edit directly. Only the user changes the #edit or #suggest tag. `one_of` `edit_permission`. |
+| `#suggest` | Agents may only suggest changes or comment, except in the header, which they edit directly. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
 | `trivial_change, #trivial_change` | A change to a single line. `any_of` `PAC`. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
@@ -98,6 +98,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `#point_fix` | Fixes only the case at hand, not its cause. `any_of` `fix_kind`. |
+| `protected_file` | A file that agents may edit, but whose change needs an approval from another company's model before it merges. AGENTS.md also needs the user's yes. The list is GATE\_FILE\_PREFIXES in pull\_request\_merge. Not the same as a guarded\_file. |
 | `root_cause`, `#root_cause` | The underlying reason something went wrong. The tag names the cause a change removes. `any_of` `fix_kind`. |
 | `#root_cause_not_fixed` | Names a cause this change leaves in place, and why. `any_of` `fix_kind`. |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. Named agents use one lasting worktree, with a new branch for each task. |
@@ -160,11 +161,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `outside_dependency_test, __outside_dependency_test` | A test that runs a real outside program, to confirm it still behaves as our code expects. Not run by default. |
 | `__contract` | The list of everything a system promises to do. Cold read: full. |
-| `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
-| `__test` | A Python file of tests that run by default. |
+| `agent_eval` | A test that runs a prompt, skill or agent instruction on a real model, several times for each case, and scores how often the answer is right. Not run by default. |
+| `__agent_eval` | A JSON file beside a prompt, holding the cases that agent\_eval\_run puts to it. |
 | `end_to_end_test` | A test that runs a whole NN tool against the real programs, on test copies of docs and worktrees. Not run by default. |
+| `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
+| `outside_dependency_test, __outside_dependency_test` | A test that runs a real outside program, to confirm it still behaves as our code expects. Not run by default. |
+| `__test` | A Python file of tests that run by default. |
 | `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
 | `__test_plan` | How a system is tested, with all of its test cases. Cold read: full. |
 | `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |

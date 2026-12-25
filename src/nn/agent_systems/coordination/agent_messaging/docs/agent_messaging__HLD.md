@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T17:37Z · #last\_fast\_review: 2026-12-23T01:54Z · #last\_full\_review: pending
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../tools/tools__list.md)
 
@@ -24,7 +24,7 @@ The agents switched to this on 2026-12-22. Before that they posted dated entries
 
 ## 3. What Can Go Wrong
 
-- A parked agent (one whose session has ended until it is needed) has no session to receive a message, so sending one starts it first. A hook on SendMessage, named\_agent\_message\_wake\_hook, asks the resume daemon on ned-box to start the agent, waits until it can receive, usually 10 to 30 seconds, and then lets the send go. An agent that is parking or handing off is waited for in the same way.
+- A parked agent (one whose session has ended until it is needed) has no session to receive a message, so sending one starts it first. A hook on SendMessage, named\_agent\_message\_wake\_hook, asks the resume daemon on ned-box to start the agent, waits until it can receive, usually 10 to 30 seconds, and then lets the send go. An agent that has just parked keeps its session open for 10 quiet minutes, so a message in that time reaches it at once. One whose session is closing, for a park or a hand-off, is waited for in the same way as a parked one.
 - If the agent can't be started, because a limit on starts is reached, the start fails or the daemon isn't running, the send is refused. The refusal says why and what to do, and the message is not kept: send it again when the refusal says to.
 - A message can be lost if the receiving session stops before reading it, even if that session is resumed later. The user accepts this. At a hand-off it is usually kept: the new session gets the old one's dialog, which lists the unread messages at its end under NEVER READ.
 - A session in a different permission mode from the sender's holds the message for its user's approval. All managers run in the same mode, so theirs go straight through.
@@ -46,9 +46,9 @@ A timer or tool has no SendMessage, so it runs send\_named\_agent\_message. That
 
 codex and agy (Gemini) don't get messages. An agent with a question calls them from its shell and resumes the same saved session for each follow-up, as [coordination\_\_AA](../../coordination__AA.md) describes.
 
-Pull request reviews by agy keep their present route for now. Only these still belong on the scratchpad:
+Pull request reviews by agy keep their present route for now. The scratchpad is now only for these entries:
 
-- a request to agy to review a pull request, addressed to agy. agy posts entries to the author when it starts and finishes, and its review goes on the pull request;
+- a request to agy to review a pull request, addressed to agy. agy posts entries to the author when it starts and finishes, and its review goes on the pull request. The entries don't wake the author, who waits for the review itself, as the call-agent skill describes;
 - the transcript sweep timer's reminder to agy about a pull request that has waited too long.
 - an alert to nn-leader from the resume daemon or the park helper, when neither agent\_systems\_manager nor coordination\_manager could be messaged.
 
@@ -62,4 +62,4 @@ The switch was made on 2026-12-22. Where it stands on 2026-12-24:
 - nn-leader can't be reached by name yet. Its session was opened in the Claude desktop app, so its title in ListAgents changes and SendMessage to nn-leader is refused (tested 2026-12-22). Its next session should be started with --name=nn-leader and --remote-control=nn-leader, the flags that give managers their names. Until then the interim rule in section 2 applies.
 - The agents' instructions and start-up prompts have changed to match. They still tell an agent with no work to park.
 
-A manager that was running at the switch gets the new instructions when it hands off, and a parked one at its next start. Only agent\_instructions\_manager still has to hand off. From the first hand-off until two days after the last, coordination\_manager watches the scratchpad and passes on, with SendMessage, any entry addressed to a manager that has already switched. After those two days the entry preload in named\_agent\_start and the scratchpad check in named\_agent\_park are removed, and the scratchpad stays as a record, apart from the entries listed in section 6.
+Every manager has the new instructions: the last to hand off, agent\_instructions\_manager, did so on 2026-12-24 at 22:27 PST. Until 2026-12-26 at 22:27 PST, coordination\_manager watches the scratchpad and passes on, with SendMessage, any entry addressed to a manager. After that the entry preload in named\_agent\_start and the scratchpad check in named\_agent\_park are removed, and the scratchpad stays as a record, apart from the entries listed in section 6.
