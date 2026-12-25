@@ -447,6 +447,10 @@ def test_command_input_that_is_not_utf8_is_an_error(tmp_path):
     assert output["reasons"]
 
 
+PR_ANSWER = {"title": "A title", "html_url": "https://github.com/nedsnodes/NN/pull/9", "pull_request": {"url": "x"}}
+
+
+# Each answer that is an object describes a pull request, as the citation does, and has one thing wrong with it.
 @pytest.mark.parametrize(
     "gh_output",
     [
@@ -454,11 +458,9 @@ def test_command_input_that_is_not_utf8_is_an_error(tmp_path):
         b"not JSON",
         b"[1, 2]",
         b"null",
-        b"{}",
-        b'{"title": "No address"}',
-        b'{"html_url": "https://github.com/nedsnodes/NN/pull/9"}',
-        b'{"title": null, "html_url": null}',
-        b'{"title": "Caf\xe9", "html_url": "https://github.com/nedsnodes/NN/pull/9"}',
+        *(json.dumps({name: value for name, value in PR_ANSWER.items() if name != missing}).encode() for missing in ("title", "html_url")),
+        *(json.dumps({**PR_ANSWER, name: value}).encode() for name in ("title", "html_url") for value in (None, 5)),
+        json.dumps(PR_ANSWER).encode().replace(b"A title", b"Caf\xe9"),
     ],
 )
 def test_command_reports_a_citation_when_gh_prints_something_unusable(tmp_path, gh_output):
