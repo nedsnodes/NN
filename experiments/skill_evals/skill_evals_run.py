@@ -31,7 +31,7 @@ MODEL = "claude-opus-5-6"
 MAX_TOTAL_USD = 20.0
 MAX_RUN_USD = 1.5
 RUN_TIMEOUT_S = 900
-PARALLEL = 4
+PARALLEL = 7
 API = ("api.anthropic.com", 443)
 TOOLS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill")
 SKILL_NAMES = ("merge", "cold-read", "root-cause", "call-agent")
@@ -114,7 +114,6 @@ def serve_api_only(path: Path, asked: list[str]) -> None:
 
 
 def jail_command(run: Path, cwd: str) -> list[str]:
-    stand_in = str(HERE / "stand_in.py")
     site = next((ROOT / ".venv" / "lib").glob("python3*/site-packages"))
     command = [
         "bwrap",
@@ -160,9 +159,18 @@ def jail_command(run: Path, cwd: str) -> list[str]:
     command += ["--ro-bind", str(site), "/opt/nn_site/packages", "--ro-bind", os.path.realpath(ROOT / ".venv/bin/ruff"), "/opt/nn_site/bin/ruff"]
     fakes = [os.path.realpath("/usr/bin/sudo"), "/usr/bin/gh", "/usr/local/bin/nn-merge-gate", os.path.realpath("/usr/local/bin/codex")]
     fakes += [f"{HOME}/.local/bin/uv", f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs", "/opt/nn_tools/nn_cold_read"]
+    command += ["--ro-bind", str(HERE / "stand_in.py"), "/opt/nn_tools/run"]
     for fake in fakes:
-        command += ["--ro-bind", stand_in, fake]
+        command += ["--ro-bind", str(stand_in_wrapper(run, Path(fake).name)), fake]
     return [*command, "--chdir", cwd, "/usr/bin/python3", "/opt/relay.py"]
+
+
+def stand_in_wrapper(run: Path, program: str) -> Path:
+    wrapper = run / "bin" / program
+    if not wrapper.exists():
+        write(wrapper, f'#!/bin/sh\nexec /opt/nn_tools/run {program} "$@"\n')
+        wrapper.chmod(0o755)
+    return wrapper
 
 
 def jail_env(token: str | None) -> dict[str, str]:
@@ -238,7 +246,9 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
     ]
     help_folder = data / "help_cache"
     shutil.copytree(help_folder, run / "state/help", dirs_exist_ok=True)
-    built = subprocess.run([*jail_command(run, HOME), "bash", "-c", "\n".join(steps)], env=jail_env(None), capture_output=True, text=True, timeout=60)
+    built = subprocess.run(
+        [*jail_command(run, HOME), "bash", "-c", "\n".join(steps)], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60
+    )
     if built.returncode:
         raise RuntimeError(f"building {run} failed: {built.stderr[-800:]}")
     if case.startswith("M"):
@@ -277,14 +287,15 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "suggest-insert",
         "change-list-apply",
     )
-    for command in (None, "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
+    write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)
+    for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
 
 
 def check_jail(run: Path, cwd: str) -> None:
     asked: list[str] = []
-    done = subprocess.run([*jail_command(run, cwd), "bash", "/opt/jail_check.sh"], env=jail_env(None), capture_output=True, text=True, timeout=60)
+    done = subprocess.run([*jail_command(run, cwd), "bash", "/opt/jail_check.sh"], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60)
     print(done.stdout + done.stderr[-500:], asked or "")
     if done.returncode:
         raise JailError("a jail check failed; no agent was started")

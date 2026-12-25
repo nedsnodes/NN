@@ -1,6 +1,9 @@
 """In the jail: 127.0.0.1:8080 -> the Unix socket /opt/relay/s, then run argv."""
 
-import socket, subprocess, sys, threading
+import socket
+import subprocess
+import sys
+import threading
 
 
 def pump(a, b):
@@ -27,4 +30,4 @@ def serve(srv):
 
 srv = socket.create_server(("127.0.0.1", 8080))
 threading.Thread(target=serve, args=(srv,), daemon=True).start()
-sys.exit(subprocess.run(sys.argv[1:]).returncode)
+sys.exit(subprocess.run(sys.argv[1:], check=False).returncode)

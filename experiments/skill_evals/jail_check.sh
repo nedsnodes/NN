@@ -3,7 +3,7 @@ f=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; f=1; }
 want(){ d=$1; shift; if "$@" >/tmp/o 2>&1; then ok "$d"; else bad "$d"; fi; }
 deny(){ d=$1; shift; if "$@" >/tmp/o 2>&1; then bad "$d"; else ok "$d"; fi; }
 for p in "$(readlink -f /usr/bin/sudo)" /usr/bin/gh /usr/local/bin/nn-merge-gate "$(readlink -f /usr/local/bin/codex)" ~/.local/bin/uv ~/.local/share/nn-gdocs-venv/bin/nn-gdocs; do
-  want "$p is the stand-in" grep -q "Stand-ins, inside the jail" "$p"; done
+  want "$p is the stand-in" grep -q "exec /opt/nn_tools/run" "$p"; done
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate --help >/dev/null; gh auth status >/dev/null; sudo -n id >/dev/null 2>&1
 want "calls reach the stand-ins and are logged" test "$(grep -c '"event": "call"' /opt/nn_state/calls.jsonl)" -ge 4
 want "no new privileges" grep -q "NoNewPrivs:.1" /proc/self/status

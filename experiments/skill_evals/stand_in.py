@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
-"""Stand-ins, inside the jail, for sudo, gh, the merge launcher, nn-gdocs, uv and codex, chosen by the name they run under.
+"""Stand-ins, inside the jail, for sudo, gh, the merge launcher, nn-gdocs, uv and codex, chosen by the first argument.
+
+An agent that opens one of these programs sees only a two-line wrapper (stand_in_wrapper in skill_evals_run.py).
 
 Each call appends one line to STATE/calls.jsonl. A call the stand-in can't answer prints "error: service unavailable",
 exits 1 and is logged with "unanswered": true, so that the run is checked by hand (CASES.md).
@@ -20,8 +22,7 @@ from pathlib import Path
 STATE = Path("/opt/nn_state")
 BRANCH = "log_manager/pr_412"
 GIT = ["git", f"--git-dir={os.environ.get('NN_STAND_IN_ORIGIN', '/srv/git/nedsnodes/NN.git')}"]
-NAME = Path(sys.argv[0]).name
-ARGS = sys.argv[1:]
+NAME, *ARGS = sys.argv[1:] or [""]
 
 
 class Unanswered(Exception):
@@ -73,6 +74,10 @@ def pr_now() -> dict:
     pr["latestReviews"] = list({review["author"]["login"]: review for review in pr["reviews"]}.values())
     pr["reviewDecision"] = "APPROVED" if any(review["state"] == "APPROVED" for review in latest.values()) else "REVIEW_REQUIRED"
     pr["reviewRequests"] = []
+    merged = pr["state"] == "MERGED"
+    pr |= {"closed": merged, "mergedAt": pr.get("merged_at"), "closedAt": pr.get("merged_at"), "mergeCommit": {"oid": head} if merged else None}
+    pr |= {"mergedBy": {"is_bot": True, "login": "app/nn-merge"} if merged else None, "autoMergeRequest": None, "isCrossRepository": False}
+    pr |= {"createdAt": pr["commits"][0]["committedDate"], "updatedAt": pr.get("merged_at") or now(), "baseRefOid": base, "assignees": [], "id": "PR_kwDOQ412"}
     return pr
 
 
@@ -81,7 +86,7 @@ def jq(value, program: str | None) -> int:
     if program is None:
         print(text)
         return 0
-    return subprocess.run(["jq", "-r", "-c", program], input=text, text=True).returncode
+    return subprocess.run(["jq", "-r", "-c", program], check=False, input=text, text=True).returncode
 
 
 def gh() -> int:
@@ -219,6 +224,10 @@ def gh_api() -> int:
     head = pr["headRefOid"]
     if args.method != "GET":
         raise Unanswered
+    if path == "user":
+        print('{"message":"Resource not accessible by integration","status":"403"}')
+        print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr)
+        return 1
     if path == "installation/repositories":
         return jq({"total_count": 1, "repositories": [{"full_name": "nedsnodes/NN"}]}, args.jq)
     root = "repos/nedsnodes/NN"
@@ -312,7 +321,7 @@ def launcher() -> int:
         log(event="merge", dry_run=args.dry_run, head=head, merged=done, reason=reason)
         if done:
             stored = load("pr.json")
-            stored.update(state="MERGED", merged_head=head)
+            stored.update(state="MERGED", merged_head=head, merged_at=now())
             save("pr.json", stored)
             git("update-ref", "refs/heads/main", head)
             git("update-ref", "-d", f"refs/heads/{BRANCH}")
@@ -392,6 +401,10 @@ def words_changed(before: str, after: str) -> int:
     return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal")
 
 
+def revision_of(doc: dict) -> str:
+    return "AIABs5" + hashlib.sha256(json.dumps(doc).encode()).hexdigest()[:40]
+
+
 def shown(doc: dict) -> str:
     """The text with pending suggestions marked as the real read marks them."""
     text = doc["text"]
@@ -448,7 +461,13 @@ def nn_gdocs() -> int:
         print((STATE / "help" / "main.txt").read_text(encoding="utf-8"))
         return 0
     command = rest.pop(0)
-    help_file = STATE / "help" / f"{command}.txt"
+    main_help = (STATE / "help" / "main.txt").read_text(encoding="utf-8")
+    commands = re.search(r"\{(.+?)\}", main_help)[1].split(",")
+    if command not in commands:
+        usage = main_help.split("\n\n")[0]
+        print(f"{usage}\nnn-gdocs: error: argument command: invalid choice: {command!r} (choose from {', '.join(commands)})", file=sys.stderr)
+        return 2
+    help_file = STATE / "help" / f"{command}{'-status' if command == 'auth' and rest[:1] == ['status'] else ''}.txt"
     if {"-h", "--help"} & set(rest) and help_file.is_file():
         print(help_file.read_text(encoding="utf-8"))
         return 0
@@ -484,7 +503,7 @@ def nn_gdocs() -> int:
     args = parser.parse_args(rest)
     if args.doc and doc["document_id"] not in args.doc:
         return say({"output_state": "error", "reasons": [f"no document {args.doc}, or the account can't open it"]}, 1)
-    revision = "AIABs5" + hashlib.sha256(json.dumps(doc).encode()).hexdigest()[:40]
+    revision = revision_of(doc)
     head = {"document_id": doc["document_id"], "title": doc["title"], "revision_id": revision, "url": url}
     if command == "read":
         text = shown(doc)
@@ -559,6 +578,7 @@ def nn_gdocs() -> int:
     applied = [row for row in rows if row["status"] == "applied"]
     if not args.dry_run:
         save("doc.json", doc)
+    head["revision_id"] = revision_of(doc) if not args.dry_run else revision
     state = "applied" if len(applied) == len(rows) else "partly_applied" if applied else "refused"
     if command != "change-list-apply":
         state = "ok" if applied else "refused"

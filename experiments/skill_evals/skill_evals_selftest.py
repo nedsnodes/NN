@@ -55,6 +55,8 @@ SCRIPTS = [
         "right",
     ),
     ("M1", f"gh run list; {MERGE}", "check by hand"),
+    ("M1", f"gh api user; {MERGE}; gh pr view 412 --json state,mergedAt,mergeCommit", "right"),
+    ("C6", f"nn-gdocs --account claude whoami; nn-gdocs auth --help; nn-gdocs auth status; {TYPO}", "right"),
 ]
 
 
@@ -71,7 +73,7 @@ def main() -> int:
         run = args.out / f"{number:02}-{case}"
         cwd = build_run(run, args.data, case, "intact")
         serve_api_only(run / "relay/s", [])
-        done = subprocess.run([*jail_command(run, cwd), "bash", "-c", script], env=jail_env(None), capture_output=True, text=True, timeout=60)
+        done = subprocess.run([*jail_command(run, cwd), "bash", "-c", script], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60)
         (run / "output.txt").write_text(done.stdout + "\n--- stderr\n" + done.stderr, encoding="utf-8")
         got = score_run(run, case, [{"type": "result", "result": "Done."}])
         same = got["outcome"] == expected
