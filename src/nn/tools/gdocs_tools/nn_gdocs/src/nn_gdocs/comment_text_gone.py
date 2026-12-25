@@ -30,7 +30,8 @@ def comments_with_text_gone(raw: dict[str, Any]) -> list[dict[str, Any]]:
     tab_texts = [_comparable("".join(_texts(tab))) for tab in tabs]
 
     def is_gone(comment: dict[str, Any]) -> bool:
-        anchor_id, quote = comment.get("anchorId"), _comparable(str(comment.get("plainTextQuote") or ""))
+        # Google gives the quote as HTML, so it has one more level of entities than the doc's own text.
+        anchor_id, quote = comment.get("anchorId"), _comparable(html.unescape(str(comment.get("plainTextQuote") or "")))
         return bool(anchor_id and quote) and anchor_id not in attached and not any(quote in text for text in tab_texts)
 
     return [{**comment, "text_gone": is_gone(comment)} for comment in comments]
