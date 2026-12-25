@@ -572,6 +572,21 @@ def test_a_connection_that_breaks_during_the_answer_means_github_is_unavailable(
     assert len(github.requests) == BOTH_CALLS.index(call) + 1  # nothing is tried again
 
 
+class BrokenBody(io.BytesIO):
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"", 100)
+
+
+@both_mint_functions
+@pytest.mark.parametrize(("status", "unavailable"), [(502, True), (404, None)])
+def test_an_error_answer_that_breaks_off_is_still_a_mint_error(tmp_path, mint_function, status, unavailable):
+    error = urllib.error.HTTPError("https://api.github.com", status, "error", {}, BrokenBody())
+    with pytest.raises(GitHubTokenMintError) as caught:
+        mint_function(tmp_path, FakeGitHub({("GET", INSTALLATION_PATH): error}))
+    # For a 404 that breaks off, the contract doesn't say which of the two errors it is.
+    assert unavailable is None or isinstance(caught.value, GitHubUnavailableError) == unavailable
+
+
 @both_mint_functions
 @pytest.mark.parametrize("fields", MALFORMED_FIELDS, ids=json.dumps)
 def test_an_answer_with_malformed_permissions_or_repositories_is_a_mint_error(tmp_path, mint_function, fields):
