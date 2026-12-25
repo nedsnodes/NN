@@ -588,6 +588,8 @@ def test_parking_says_how_to_cancel_it_for_a_message_that_needs_more_work(paths,
         and "Status to active" in told
     )
     assert f"{again} with the same command" in told
+    later_turn = ("before you leave background work running, run that tmux command and check the Status yourself", "set Status to parked and park again")
+    assert all(line in told for line in later_turn) is (not arguments)  # only a park waits, so only it can meet a later turn
 
 
 @pytest.mark.parametrize("hand_off", [False, True])
