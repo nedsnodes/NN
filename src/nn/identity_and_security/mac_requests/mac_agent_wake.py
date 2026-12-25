@@ -86,7 +86,7 @@ def connection_failure_reasons(stderr: str, destination: str, not_done: str) -> 
         ]
     return [
         f"Couldn't reach the Mac at {destination}, so {not_done}: {stderr.strip() or 'ssh exited 255'}.",
-        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran this by hand, run it again later.",
+        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it again later.",
     ]
 
 

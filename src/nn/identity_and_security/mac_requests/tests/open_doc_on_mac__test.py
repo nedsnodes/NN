@@ -155,6 +155,7 @@ def test_each_failure_has_its_state(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert (got, result["output_state"]) == (code, state)
     assert any(needle in reason for reason in result["reasons"])
     assert state == "refused" or "give the user the link" in result["reasons"][-1]
+    assert "if you ran this by hand" not in " ".join(result["reasons"])
 
 
 def test_an_unexpected_exception_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
