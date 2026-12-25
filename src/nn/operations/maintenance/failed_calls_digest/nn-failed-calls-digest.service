@@ -2,6 +2,7 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-failed-calls-digest.timer
 [Unit]
 Description=NN failed-calls digest: post the day's repeated tool-call mistakes to maintenance_manager and efficiency_manager (NN Maintenance__hld §2)
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot

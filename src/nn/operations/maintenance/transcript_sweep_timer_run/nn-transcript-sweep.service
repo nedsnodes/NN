@@ -2,6 +2,7 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-transcript-sweep.timer
 [Unit]
 Description=NN transcript sweep: flag hard-stop actions and denials in the last hour of NN transcripts (NN Maintenance__hld §3)
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot

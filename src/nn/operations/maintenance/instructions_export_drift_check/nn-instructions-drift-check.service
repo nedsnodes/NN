@@ -2,6 +2,7 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-instructions-drift-check.timer
 [Unit]
 Description=NN instructions drift check: rewrite drifted ned-box copies and post new findings to maintenance_manager (NN Maintenance__hld §6)
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot
