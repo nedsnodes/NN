@@ -1,0 +1,638 @@
+"""Tests github_account_token_store through its command (contract section 3), with fakes for the token folder, /proc, the prompt, GitHub and gh."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+from email.message import Message
+from pathlib import Path
+
+import pytest
+
+from nn.identity_and_security.github_account_token_store.github_account_token_store import run_github_account_token_store_cli
+
+ACCOUNT = "nn-claude"
+ACCOUNTS = ["nn-claude", "nn-codex", "nn-agy"]
+# Every token is made up, and none is part of another.
+NEW = "github_pat_NEWmadeupmadeupmadeupmadeup1"
+OLD = "github_pat_OLDmadeupmadeupmadeupmadeup2"
+GH_SAVED = "github_pat_GHSAVEDmadeupmadeupmadeupmadeup3"
+CODEX = "github_pat_CODEXmadeupmadeupmadeupmadeup4"
+STRAY = "github_pat_STRAYmadeupmadeupmadeupmadeup5"
+CALLER = "github_pat_CALLERmadeupmadeupmadeupmadeup6"
+PERSON_SAVED = "gho_PERSONmadeupmadeupmadeupmadeup7"
+CLASSIC = "ghp_CLASSICmadeupmadeupmadeupmadeup8"
+SECRETS = [NEW, OLD, GH_SAVED, CODEX, STRAY, CALLER, PERSON_SAVED, CLASSIC]
+PERSON = "a-person"
+CREDENTIAL_VARIABLES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+EXPIRY = "2027-03-25 08:00:00 UTC"
+
+API = "https://api.github.com"
+GET_USER = ("GET", f"{API}/user")
+POSTS = [("POST", f"{API}/repos/nedsnodes/{repository}/{what}") for repository in ("NN", "nn-gdocs") for what in ("git/refs", "pulls")]
+ALL_CALLS = [GET_USER, *POSTS]
+
+
+def call_name(call: tuple[str, str]) -> str:
+    return call[1].removeprefix(f"{API}/").replace("/", "-")
+
+
+class FakeGitHub:
+    """Knows the token NEW. An answer is a status, a (status, body) pair, or an exception to raise. Error bodies repeat the request's login."""
+
+    def __init__(self, on_call):
+        self.answers = {GET_USER: (200, {"login": ACCOUNT}), **dict.fromkeys(POSTS, 422)}
+        self.expiry = EXPIRY
+        self.on_call = on_call
+        self.calls = []
+
+    def __call__(self, request, timeout):
+        self.on_call()
+        call = (request.get_method(), request.full_url)
+        self.calls.append(call)
+        login = request.get_header("Authorization") or ""
+        answer = self.answers[call] if login.split()[-1:] == [NEW] else 401
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = answer if isinstance(answer, tuple) else (answer, {"message": f"you sent {login}"})
+        headers = Message()  # finds a header in any letter case, as a real answer does
+        if self.expiry:
+            headers["GitHub-Authentication-Token-Expiration"] = self.expiry
+        return status, headers, body if isinstance(body, bytes) else json.dumps(body).encode()
+
+
+class FakeGh:
+    """gh for github.com. As in the real one, a login makes its account active, and keeps the token in the keyring unless told to use hosts.yml."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.saved = {}  # account: (token, whether hosts.yml holds it)
+        self.active = None
+        self.failures = {}  # subcommand: a (exit code, stderr) pair, or an exception
+        self.calls = []
+        self.not_understood = []
+
+    def sign_in(self, account: str, token: str, *, in_file: bool = True, active: bool = True) -> None:
+        self.saved[account] = (token, in_file)
+        if active:
+            self.active = account
+        self.write_hosts()
+
+    def write_hosts(self) -> None:
+        lines = ["github.com:", "    git_protocol: https", "    users:"]
+        for account, (token, in_file) in self.saved.items():
+            lines += [f"        {account}:"] + ([f"            oauth_token: {token}"] if in_file else [])
+        lines.append(f"    user: {self.active}")
+        token, in_file = self.saved[self.active]
+        lines += [f"    oauth_token: {token}"] if in_file else []
+        self.folder.mkdir(exist_ok=True)
+        (self.folder / "hosts.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def state(self) -> tuple:
+        return dict(self.saved), self.active
+
+    def __call__(self, arguments, *, input=None, env=None, **options):
+        arguments = [str(argument) for argument in arguments]
+        self.calls.append((arguments, env))
+        words = " ".join(arguments[1:]).replace("=", " ").split()
+        subcommand = words[1] if words[:1] == ["auth"] and len(words) > 1 else None
+        if env is None or env.get("GH_CONFIG_DIR") != str(self.folder) or subcommand not in ("token", "login", "switch"):
+            self.not_understood.append(arguments)
+            return subprocess.CompletedProcess(arguments, 1, stdout="", stderr="unknown command")
+        failure = self.failures.get(subcommand)
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            return subprocess.CompletedProcess(arguments, failure[0], stdout="", stderr=failure[1])
+        user = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("--user", "-u")), None)
+        stdout = getattr(self, f"auth_{subcommand}")(words, user, input)
+        return subprocess.CompletedProcess(arguments, 1 if stdout is None else 0, stdout=stdout or "", stderr="no such login" if stdout is None else "")
+
+    def auth_token(self, words, user, given) -> str | None:
+        user = user or self.active
+        return f"{self.saved[user][0]}\n" if user in self.saved else None
+
+    def auth_login(self, words, user, given) -> str | None:
+        if "--with-token" not in words or (given or "").strip() != NEW:
+            self.not_understood.append(words)
+            return None
+        self.sign_in(ACCOUNT, NEW, in_file="--insecure-storage" in words)
+        return ""
+
+    def auth_switch(self, words, user, given) -> str | None:
+        if user not in self.saved:
+            self.not_understood.append(words)
+            return None
+        self.active = user
+        self.write_hosts()
+        return ""
+
+
+class Machine:
+    """One machine. run() checks what holds for every run, and that nothing was written before the last question to GitHub."""
+
+    def __init__(self, root: Path, capsys: pytest.CaptureFixture):
+        self.root = root / "machine"
+        self.tokens = self.root / "nedsnodes"
+        self.processes = self.root / "proc"
+        (self.processes / "self").mkdir(parents=True)
+        self.capsys = capsys
+        self.gh = FakeGh(self.root / "gh")
+        self.github = FakeGitHub(self.assert_nothing_written)
+        self.typed = NEW
+        self.prompts = 0
+        self.before = None
+
+    def token_file(self, account: str = ACCOUNT) -> Path:
+        return self.tokens / f"{account}.token"
+
+    def write_token(self, token: str = OLD, name: str = f"{ACCOUNT}.token", mode: int = 0o600) -> Path:
+        self.tokens.mkdir(exist_ok=True)
+        path = self.tokens / name
+        path.write_text(token, encoding="utf-8")
+        path.chmod(mode)
+        return path
+
+    def add_process(self, number: int, environment: dict[str, str], program: str = "python3", cwd: Path | None = None) -> Path:
+        folder = self.processes / str(number)
+        folder.mkdir()
+        (folder / "environ").write_bytes(b"".join(f"{name}={value}\0".encode() for name, value in environment.items()))
+        (folder / "comm").write_text(f"{program}\n", encoding="utf-8")
+        (folder / "cwd").symlink_to(cwd or self.root)
+        return folder
+
+    def snapshot(self) -> tuple:
+        """Everything on the machine: each path's mode, inode, time of change, and content or link target; and gh's logins."""
+        paths = {}
+        for path in [self.root, *sorted(self.root.rglob("*"))]:
+            status = path.lstat()
+            if path.is_symlink():
+                content = os.readlink(path)
+            elif path.is_file() and os.access(path, os.R_OK):
+                content = path.read_bytes()
+            else:
+                content = None
+            paths[str(path)] = (status.st_mode, status.st_ino, status.st_mtime_ns, content)
+        return paths, self.gh.state()
+
+    def assert_nothing_written(self) -> None:
+        assert self.snapshot() == self.before
+
+    def read_token(self, prompt: str) -> str:
+        self.prompts += 1
+        self.assert_nothing_written()
+        if isinstance(self.typed, BaseException):
+            raise self.typed
+        return self.typed
+
+    def run_raw(self, *arguments: str) -> tuple[int, str, str]:
+        self.before = self.snapshot()
+        self.capsys.readouterr()
+        try:
+            code = run_github_account_token_store_cli(
+                list(arguments),
+                token_folder=self.tokens,
+                process_folder=self.processes,
+                read_token=self.read_token,
+                open_url=self.github,
+                run=self.gh,
+                environment={"GH_CONFIG_DIR": str(self.gh.folder), "HOME": str(self.root), "PATH": "/nowhere", **dict.fromkeys(CREDENTIAL_VARIABLES, CALLER)},
+            )
+        except SystemExit as exited:
+            code = exited.code
+        out, err = self.capsys.readouterr()
+        assert self.gh.not_understood == [], "the fake gh doesn't know this call, so the test shows nothing about the tool"
+        shown = out + err + "".join(" ".join(called) for called, _ in self.gh.calls)
+        assert [secret for secret in SECRETS if secret in shown] == []
+        for _, environment in self.gh.calls:
+            assert not set(CREDENTIAL_VARIABLES) & set(environment)
+        return code, out, err
+
+    def run(self, *arguments: str) -> dict:
+        """The JSON, once its state, exit code, account, reasons and stderr are found to agree."""
+        code, out, err = self.run_raw(*arguments)
+        result = json.loads(out)
+        assert isinstance(result, dict)
+        state = result["output_state"]
+        assert code == {"stored": 0, "unused": 0, "refused": 1, "still_used": 1, "error": 2}[state]
+        assert result["account"] == arguments[-1]
+        for name in ("reasons", "warnings"):
+            assert isinstance(result[name], list)
+            assert all(isinstance(text, str) for text in result[name])
+        assert (result["reasons"] == []) == (state in ("stored", "unused"))
+        if code:
+            assert re.search(r"^github_account_token_store: ", err, re.MULTILINE)
+        if state == "stored":
+            assert isinstance(result["changed"], bool)
+            assert result["expires_at"] == (self.github.expiry or "never")
+        if state == "refused":
+            assert result["changed"] is False
+        return result
+
+    def assert_stored(self, account: str = ACCOUNT) -> None:
+        path = self.token_file(account)
+        assert path.read_text(encoding="utf-8").rstrip("\n") == NEW
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.fixture
+def machine(tmp_path: Path, capsys: pytest.CaptureFixture) -> Machine:
+    return Machine(tmp_path, capsys)
+
+
+@pytest.fixture
+def used_machine(machine: Machine) -> Machine:
+    """The usual case: an old token in the file and in gh, where a person's account is the active one."""
+    machine.write_token()
+    machine.gh.sign_in(ACCOUNT, OLD)
+    machine.gh.sign_in(PERSON, PERSON_SAVED)
+    return machine
+
+
+# Storing: the file
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_stores_the_token_of_each_account(machine: Machine, account: str):
+    machine.github.answers[GET_USER] = (200, {"login": account})
+    others = {other: machine.write_token(CODEX, f"{other}.token") for other in ACCOUNTS if other != account}
+    result = machine.run(account)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    machine.assert_stored(account)
+    assert [path.read_text() for path in others.values()] == [CODEX, CODEX]
+    assert machine.prompts == 1
+    assert set(machine.github.calls) == set(ALL_CALLS)
+
+
+def test_creates_a_missing_folder_and_file(machine: Machine):
+    assert not machine.tokens.exists()
+    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    machine.assert_stored()
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o400, 0o600])
+def test_replaces_an_old_file_and_makes_it_private(machine: Machine, mode: int):
+    machine.write_token(mode=mode)
+    result = machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    machine.assert_stored()
+
+
+def test_replaces_the_file_whole(machine: Machine):
+    """A reader that opened the old file still reads all of the old token."""
+    machine.write_token()
+    with machine.token_file().open(encoding="utf-8") as reader:
+        machine.run(ACCOUNT)
+        assert reader.read() == OLD
+
+
+@pytest.mark.parametrize("typed", [f"  {NEW}  ", f"{NEW}\n", f"\r\n{NEW}\r\n"])
+def test_drops_spaces_and_line_breaks_around_the_token(machine: Machine, typed: str):
+    machine.typed = typed
+    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    machine.assert_stored()
+
+
+@pytest.mark.parametrize("kind", ["absolute", "relative", "chain", "missing target"])
+def test_a_link_stays_and_its_target_is_replaced(machine: Machine, kind: str):
+    elsewhere = machine.root / "elsewhere"
+    elsewhere.mkdir()
+    machine.tokens.mkdir()
+    target = elsewhere / "secret"
+    if kind != "missing target":
+        target.write_text(OLD)
+        target.chmod(0o644)
+    links = {machine.token_file(): "../elsewhere/secret" if kind == "relative" else str(target)}
+    if kind == "chain":
+        links = {machine.token_file(): str(elsewhere / "middle"), elsewhere / "middle": "secret"}
+    for link, text in links.items():
+        link.symlink_to(text)
+    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    assert {link: os.readlink(link) for link in links} == links
+    assert not target.is_symlink()
+    machine.assert_stored()
+
+
+def test_expiry_is_never_when_github_names_none(machine: Machine):
+    machine.github.expiry = None
+    assert machine.run(ACCOUNT)["expires_at"] == "never"
+
+
+# Storing: everything that stops it before anything is written
+
+
+def assert_stopped(machine: Machine, state: str) -> None:
+    result = machine.run(ACCOUNT)
+    machine.assert_nothing_written()
+    assert result["output_state"] == state
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ["", "  \n", CLASSIC, f"{NEW} {STRAY}", f"{NEW}\n{STRAY}", f"{NEW} x", f"x{NEW}", f'"{NEW}"', f"GH_TOKEN={NEW}", NEW.upper()],
+)
+def test_refuses_what_is_not_one_github_pat_word(used_machine: Machine, typed: str):
+    used_machine.typed = typed
+    assert_stopped(used_machine, "refused")
+    assert used_machine.prompts == 1
+
+
+@pytest.mark.parametrize("call", ALL_CALLS, ids=call_name)
+def test_refuses_a_token_that_github_answers_with_401(used_machine: Machine, call: tuple[str, str]):
+    used_machine.github.answers[call] = 401
+    assert_stopped(used_machine, "refused")
+
+
+@pytest.mark.parametrize("login", [PERSON, "nn-codex", f"{ACCOUNT}-2"])
+def test_refuses_a_token_of_another_account(used_machine: Machine, login: str):
+    used_machine.github.answers[GET_USER] = (200, {"login": login})
+    assert_stopped(used_machine, "refused")
+
+
+@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("call", POSTS, ids=call_name)
+def test_refuses_a_token_that_may_not_write_everywhere(used_machine: Machine, call: tuple[str, str], status: int):
+    used_machine.github.answers[call] = status
+    assert_stopped(used_machine, "refused")
+
+
+@pytest.mark.parametrize("answer", [429, 500, 503, 302, OSError("no answer"), TimeoutError("too slow")], ids=repr)
+@pytest.mark.parametrize("call", ALL_CALLS, ids=call_name)
+def test_any_other_answer_or_none_is_an_error(used_machine: Machine, call: tuple[str, str], answer):
+    used_machine.github.answers[call] = answer
+    assert_stopped(used_machine, "error")
+
+
+@pytest.mark.parametrize("status", [200, 201])
+@pytest.mark.parametrize("call", POSTS, ids=call_name)
+def test_a_write_that_github_accepts_is_an_error(used_machine: Machine, call: tuple[str, str], status: int):
+    used_machine.github.answers[call] = (status, {})
+    assert_stopped(used_machine, "error")
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>", b"\xff", [], {}, {"login": None}, None], ids=repr)
+def test_an_unexpected_answer_about_the_user_is_an_error(used_machine: Machine, body):
+    used_machine.github.answers[GET_USER] = (200, body)
+    assert_stopped(used_machine, "error")
+
+
+def test_an_error_leaves_a_missing_folder_missing(machine: Machine):
+    machine.github.answers[POSTS[-1]] = 503
+    assert_stopped(machine, "error")
+    assert not machine.tokens.exists()
+
+
+def test_an_old_file_that_cannot_be_read_is_an_error(used_machine: Machine):
+    used_machine.token_file().chmod(0o000)
+    assert_stopped(used_machine, "error")
+
+
+def test_a_prompt_without_an_answer_is_an_error(used_machine: Machine):
+    used_machine.typed = EOFError()
+    assert_stopped(used_machine, "error")
+
+
+def test_a_folder_that_cannot_be_written_is_an_error(used_machine: Machine):
+    used_machine.tokens.chmod(0o500)
+    try:
+        assert_stopped(used_machine, "error")
+    finally:
+        used_machine.tokens.chmod(0o700)
+
+
+# Storing: gh
+
+
+@pytest.mark.parametrize("in_file", [True, False])
+@pytest.mark.parametrize("active", [ACCOUNT, PERSON])
+def test_gh_gets_the_token_where_it_kept_the_old_one(machine: Machine, active: str, in_file: bool):
+    """The other login is kept the other way, so that only ACCOUNT's own place gives the right answer."""
+    machine.write_token()
+    machine.gh.sign_in(ACCOUNT, OLD, in_file=in_file)
+    machine.gh.sign_in(PERSON, PERSON_SAVED, in_file=not in_file, active=active == PERSON)
+    result = machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert machine.gh.state() == ({ACCOUNT: (NEW, in_file), PERSON: (PERSON_SAVED, not in_file)}, active)
+    machine.assert_stored()
+
+
+def test_gh_gets_the_token_when_it_held_yet_another_one(machine: Machine):
+    machine.write_token()
+    machine.gh.sign_in(ACCOUNT, GH_SAVED)
+    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    assert machine.gh.state() == ({ACCOUNT: (NEW, True)}, ACCOUNT)
+
+
+@pytest.mark.parametrize("someone_signed_in", [True, False])
+def test_gh_is_left_alone_when_the_account_is_not_signed_in(machine: Machine, someone_signed_in: bool):
+    machine.write_token()
+    if someone_signed_in:
+        machine.gh.sign_in(PERSON, PERSON_SAVED)
+    before = machine.snapshot()
+    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    after = machine.snapshot()
+    assert after[1] == before[1]
+    assert {path: value for path, value in after[0].items() if "/gh" in path} == {path: value for path, value in before[0].items() if "/gh" in path}
+    machine.assert_stored()
+
+
+LOGIN_FAILURES = [(1, f"bad token {NEW}"), subprocess.TimeoutExpired(["gh"], 30, output=NEW), FileNotFoundError("gh")]
+
+
+@pytest.mark.parametrize("failure", LOGIN_FAILURES, ids=["exit 1", "timeout", "not found"])
+def test_after_a_failed_gh_step_the_file_is_stored_and_a_second_run_finishes(used_machine: Machine, failure):
+    used_machine.gh.failures["login"] = failure
+    result = used_machine.run(ACCOUNT)
+    assert result["output_state"] == "error"
+    assert "stored" in " ".join(result["reasons"])
+    used_machine.assert_stored()
+    assert used_machine.gh.state() == ({ACCOUNT: (OLD, True), PERSON: (PERSON_SAVED, True)}, PERSON)
+
+    used_machine.gh.failures.clear()
+    result = used_machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert used_machine.gh.state() == ({ACCOUNT: (NEW, True), PERSON: (PERSON_SAVED, True)}, PERSON)
+
+
+def test_a_failed_switch_back_is_an_error(used_machine: Machine):
+    used_machine.gh.failures["switch"] = (1, f"cannot switch {NEW}")
+    result = used_machine.run(ACCOUNT)
+    assert result["output_state"] == "error"
+    assert "stored" in " ".join(result["reasons"])
+    used_machine.assert_stored()
+
+
+# Storing: a second run, and the warning
+
+
+def test_a_second_run_with_the_same_token_writes_nothing(used_machine: Machine):
+    assert used_machine.run(ACCOUNT)["changed"] is True
+    result = used_machine.run(ACCOUNT)
+    used_machine.assert_nothing_written()
+    assert (result["output_state"], result["changed"]) == ("stored", False)
+
+
+def named_in(warnings: list[str], name: str) -> bool:
+    return any(name in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("name", ["spare.token.bak", "nn-codex.token", "my.token"])
+@pytest.mark.parametrize("content", [OLD, f"{OLD}\n", f"GH_TOKEN={OLD}\n"], ids=["alone", "line", "in a text"])
+def test_warns_of_another_file_that_still_holds_the_old_token(machine: Machine, name: str, content: str):
+    machine.write_token()
+    other = machine.write_token(content, name)
+    result = machine.run(ACCOUNT)
+    assert result["output_state"] == "stored"
+    assert named_in(result["warnings"], name)
+    assert other.read_text() == content
+
+
+@pytest.mark.parametrize(("name", "content"), [("spare.token.bak", STRAY), ("spare.txt", OLD)])
+def test_does_not_warn_of_other_files(machine: Machine, name: str, content: str):
+    machine.write_token()
+    machine.write_token(content, name)
+    result = machine.run(ACCOUNT)
+    assert result["output_state"] == "stored"
+    assert not named_in(result["warnings"], name)
+
+
+# --dry-run
+
+
+def assert_dry_run(machine: Machine, state: str, *, changed: bool) -> None:
+    result = machine.run("--dry-run", ACCOUNT)
+    machine.assert_nothing_written()
+    assert (result["output_state"], result["dry_run"], result["changed"]) == (state, True, changed)
+    assert isinstance(result["planned_actions"], list)
+    assert all(isinstance(action, str) for action in result["planned_actions"])
+    assert machine.prompts == 1
+
+
+def test_a_dry_run_checks_and_writes_nothing(used_machine: Machine):
+    assert_dry_run(used_machine, "stored", changed=True)
+    assert set(used_machine.github.calls) == set(ALL_CALLS)
+
+
+def test_a_dry_run_does_not_create_the_folder(machine: Machine):
+    assert_dry_run(machine, "stored", changed=True)
+    assert not machine.tokens.exists()
+
+
+def test_a_dry_run_says_that_only_gh_would_change(machine: Machine):
+    machine.write_token(NEW)
+    machine.gh.sign_in(ACCOUNT, OLD)
+    assert_dry_run(machine, "stored", changed=True)
+
+
+def test_a_dry_run_says_that_nothing_would_change(machine: Machine):
+    machine.write_token(NEW)
+    machine.gh.sign_in(ACCOUNT, NEW)
+    assert_dry_run(machine, "stored", changed=False)
+
+
+def test_a_dry_run_refuses_a_bad_token(used_machine: Machine):
+    used_machine.github.answers[POSTS[-1]] = 403
+    assert_dry_run(used_machine, "refused", changed=False)
+
+
+# --check
+
+
+def check(machine: Machine) -> dict:
+    result = machine.run("--check", ACCOUNT)
+    machine.assert_nothing_written()
+    assert (machine.prompts, machine.github.calls) == (0, [])
+    return result
+
+
+@pytest.fixture
+def checked_machine(machine: Machine) -> Machine:
+    """A machine that has NEW stored for ACCOUNT and CODEX for nn-codex, and no file for nn-agy."""
+    machine.write_token(NEW)
+    machine.write_token(CODEX, "nn-codex.token")
+    return machine
+
+
+def test_check_finds_nothing(checked_machine: Machine):
+    checked_machine.add_process(101, {"GH_TOKEN": NEW, "GITHUB_TOKEN": CODEX})
+    checked_machine.add_process(102, {"GH_TOKEN": CLASSIC, "GITHUB_TOKEN": "", "OTHER": STRAY, "MY_GH_TOKEN": STRAY})
+    checked_machine.add_process(103, {})
+    checked_machine.gh.sign_in(ACCOUNT, NEW)
+    assert check(checked_machine)["output_state"] == "unused"
+
+
+@pytest.mark.parametrize("variable", CREDENTIAL_VARIABLES)
+def test_check_lists_each_process_with_another_token(checked_machine: Machine, variable: str):
+    folders = [checked_machine.root / "first-folder", checked_machine.root / "second-folder"]
+    for folder in folders:
+        folder.mkdir()
+    fine = {name: NEW for name in CREDENTIAL_VARIABLES if name != variable}
+    checked_machine.add_process(70101, {"HOME": "/x", **fine, variable: STRAY}, "claude", folders[0])
+    checked_machine.add_process(70202, {**fine, variable: OLD}, "node", folders[1])
+    checked_machine.add_process(70303, {**fine, variable: NEW}, "innocent")
+    result = check(checked_machine)
+    assert result["output_state"] == "still_used"
+    for parts in (("70101", "claude", str(folders[0])), ("70202", "node", str(folders[1]))):
+        assert any(all(part in reason for part in parts) for reason in result["reasons"])
+    assert not any("70303" in reason for reason in result["reasons"])
+
+
+def test_check_does_not_see_other_users_processes(checked_machine: Machine):
+    (checked_machine.add_process(101, {"GH_TOKEN": STRAY}) / "environ").chmod(0o000)
+    assert check(checked_machine)["output_state"] == "unused"
+
+
+@pytest.mark.parametrize("in_file", [True, False])
+def test_check_lists_a_different_login_saved_by_gh(checked_machine: Machine, in_file: bool):
+    checked_machine.gh.sign_in(ACCOUNT, GH_SAVED, in_file=in_file)
+    checked_machine.gh.sign_in(PERSON, PERSON_SAVED)
+    result = check(checked_machine)
+    assert result["output_state"] == "still_used"
+    assert any(re.search(r"\bgh\b", reason) for reason in result["reasons"])
+
+
+def test_check_ignores_another_accounts_gh_login(checked_machine: Machine):
+    checked_machine.gh.sign_in(PERSON, PERSON_SAVED)
+    assert check(checked_machine)["output_state"] == "unused"
+
+
+@pytest.mark.parametrize("content", [None, "", "\n"], ids=["missing", "empty", "blank"])
+def test_check_without_a_stored_token_is_an_error(machine: Machine, content: str | None):
+    machine.write_token(CODEX, "nn-codex.token")
+    if content is not None:
+        machine.write_token(content)
+    assert check(machine)["output_state"] == "error"
+
+
+def test_check_on_a_machine_without_proc_is_an_error(checked_machine: Machine):
+    (checked_machine.processes / "self").rmdir()
+    checked_machine.processes.rmdir()
+    assert check(checked_machine)["output_state"] == "error"
+
+
+# Arguments
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [[], ["--check"], ["--dry-run"], [PERSON], ["nn-claud"], ["NN-CLAUDE"], ["nn-tools"], [""], ["--dry-run", "--check", ACCOUNT], [ACCOUNT, "nn-codex"]],
+    ids=" ".join,
+)
+def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str]):
+    code, out, err = used_machine.run_raw(*arguments)
+    assert (code, out) == (2, "")
+    assert "usage" in err.lower()
+    used_machine.assert_nothing_written()
+    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls) == (0, [], [])
+
+
+def test_help(used_machine: Machine):
+    code, out, _ = used_machine.run_raw("--help")
+    assert code == 0
+    assert "--check" in out
+    assert "--dry-run" in out
+    used_machine.assert_nothing_written()
+    assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls) == (0, [], [])
