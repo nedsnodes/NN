@@ -38,7 +38,7 @@ _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}
 def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
     """Send the document ID in one link; return the JSON result, whose output_state is opened, refused, not_opened or error."""
     # What follows the ID in a link is dropped; anything that isn't a Docs link is left for the check to refuse.
-    doc_id = re.sub(rf"^{re.escape(forced_command.GOOGLE_DOC_URL_START)}([^/?#]+)([/?#].*)?", r"\1", url)
+    doc_id = re.sub(r"^https://docs\.google\.com/document/(?:u/\d+/)?d/([^/?#]+)([/?#].*)?", r"\1", url)
     request = f"{forced_command.OPEN_VERB} {doc_id}"
     result: dict[str, object] = {"output_state": "not_opened", "url": url, "request": request, "reasons": []}
     try:

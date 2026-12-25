@@ -18,7 +18,7 @@ from nn.identity_and_security.mac_requests import mac_request_from_ned_box_force
 DOC_ID = "aB3_-" * 8
 DOC = f"https://docs.google.com/document/d/{DOC_ID}"
 LOG_UNDER_HOME = Path(".claude") / "mac-window-opened-for-ned-box.log"
-GOOD_URLS = [DOC_ID, DOC, f"{DOC}/edit", f"{DOC}/edit?tab=t.0#heading=h.abc123", f"{DOC}?usp=sharing"]
+GOOD_URLS = [DOC_ID, DOC, f"{DOC}/edit", f"{DOC}/edit?tab=t.0#heading=h.abc123", f"{DOC}?usp=sharing", DOC.replace("/d/", "/u/1/d/")]
 BAD_IDS = [
     "",
     "short",
@@ -39,7 +39,6 @@ BAD_URLS = [
     DOC.replace("google.com", "google.com.evil.example"),
     DOC.replace("docs.", "x@docs."),
     DOC.replace("document", "spreadsheets"),
-    DOC.replace("/document", "/document/u/1"),
     "file:///etc/passwd",
     f"x{DOC}",
 ]
@@ -115,7 +114,7 @@ def test_only_opens_accepted_within_the_hour_count_toward_the_limit(program: Pat
     log_path.write_text(f"{stamp} {outcome} 'open {DOC_ID}'\n" * forced_command.MAXIMUM_OPENS_PER_HOUR)
     result, _, opened = _run_forced_command(program, f"open {DOC_ID}")
     assert (result.returncode, bool(opened)) == ((0, True) if opens else (forced_command.EXIT_REFUSED, False))
-    assert opens or "the limit is 10" in result.stderr
+    assert opens or ("give the user the link" in result.stderr and "Send exactly" not in result.stderr)
     assert _run_forced_command(program, "wake agy")[0].returncode == 0
 
 

@@ -131,7 +131,9 @@ def refuse_open_over_hourly_limit():
     hour_ago = utc_stamp(timedelta(hours=1))
     opens = [e for e in entries if len(e) == 3 and e[0] > hour_ago and e[1] == "accepted" and e[2].startswith(f"'{OPEN_VERB} ")]
     if len(opens) >= MAXIMUM_OPENS_PER_HOUR:
-        raise RequestRefused(f"ned-box has opened {len(opens)} docs within the last hour, and the limit is {MAXIMUM_OPENS_PER_HOUR}")
+        raise RequestRefused(
+            f"{len(opens)} open requests were accepted within the last hour, and the limit is {MAXIMUM_OPENS_PER_HOUR}; don't send it again within the hour, but give the user the link"
+        )
 
 
 def append_to_request_log(outcome, request):
@@ -198,11 +200,12 @@ def main():
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: nothing was done, because {refusal}.", file=sys.stderr)
-        print(
-            f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs document ID>; "
-            "on ned-box, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
-            file=sys.stderr,
-        )
+        if doc_id is None:  # else the request was well formed, and only the hourly limit refused it
+            print(
+                f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, or {OPEN_VERB} <Google Docs document ID>; "
+                "on ned-box, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
+                file=sys.stderr,
+            )
         if log_error:
             print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
         return EXIT_REFUSED
