@@ -173,11 +173,12 @@ def test_archive_entries_moves_the_old_entries_when_google_answers(google, run_c
 
 
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_archive_entries_with_no_clear_answer_says_that_it_may_have_landed(google, run_command, failure) -> None:
+def test_archive_entries_with_no_clear_answer_says_so_and_to_run_it_again(google, run_command, failure) -> None:
     google.add(google.text(HEADER), google.text(OLD_ENTRIES))
     google.write_failure = failure
     result = _archive(google, run_command)
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
+    assert re.search(r"\brun\b.*\bagain\b", result.reasons, re.IGNORECASE), result.reasons
 
 
 @pytest.mark.parametrize("status", [400, 403])
