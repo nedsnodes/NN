@@ -150,12 +150,6 @@ def test_check_answer_recounts_drops_invented_signatures_and_keeps_missed_repeat
     assert any("not an object" in w for w in warnings)
 
 
-def test_check_answer_without_a_repeats_list_warns():
-    repeats, warnings = check_answer({"output_state": "answered"}, _groups())
-    assert repeats == []
-    assert "no repeats list" in warnings[0]
-
-
 def test_setup_loads_and_its_pack_is_the_prompt():
     setup, pack = load_setup()
     assert setup.kind == "failed-calls-digest"
@@ -195,6 +189,7 @@ def _home(tmp_path: Path, errors) -> DigestPaths:
     config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
     return DigestPaths(home=tmp_path)
 
 
@@ -522,3 +517,243 @@ def test_an_unusable_line_does_not_hide_the_repeats_in_its_file(tmp_path, capsys
     code, result = _run(paths, capsys, runner=runner)
     assert (code, result["failed_calls"], [r["count"] for r in result["repeats"]]) == (1, 3, [2])
     assert result["skipped_lines"] == [{"file": str(transcript), "lines": 1}]
+
+
+# --- malformed answers, denials, owners and a broken known file ---
+
+
+GOOD_REPEAT = {"name": "guessed paths", "signatures": [LS_SIGNATURE], "cause": "c", "fix_kind": "instructions", "fix": "ls first", "owner": "a"}
+
+UNUSABLE_ANSWERS = {
+    "no repeats": {},
+    "null repeats": {"repeats": None},
+    "text repeats": {"repeats": "none"},
+    "object repeats": {"repeats": {"name": "x"}},
+    "an answer that is a list": [],
+    "an answer that is text": "none",
+    "a repeat that is text": {"repeats": ["junk"]},
+    **{
+        f"signatures {signatures!r}": {"repeats": [{**GOOD_REPEAT, "signatures": signatures}]}
+        for signatures in (None, 3, LS_SIGNATURE, {LS_SIGNATURE: 1}, [None], [3], [[LS_SIGNATURE]], [{"signature": LS_SIGNATURE}])
+    },
+}
+
+
+@pytest.mark.parametrize("answer", UNUSABLE_ANSWERS.values(), ids=UNUSABLE_ANSWERS.keys())
+def test_a_repeat_that_an_unusable_answer_hides_is_reported_under_its_signature(tmp_path, capsys, answer):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer=answer))
+    assert (code, result["output_state"]) == (1, "posted")
+    assert [(repeat["signatures"], repeat["count"]) for repeat in result["repeats"]] == [([LS_SIGNATURE], 2)]
+    assert result["warnings"] and LS_SIGNATURE in runner.calls[0][-1]
+
+
+def test_a_good_answer_gives_no_warning(tmp_path, capsys):
+    _, result = _run(_home(tmp_path, REPEATED), capsys, runner=_Runner(), model=_Model(answer={"repeats": [GOOD_REPEAT]}))
+    assert not result["warnings"]
+
+
+TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]
+
+
+def test_a_malformed_repeat_does_not_hide_the_good_one_beside_it(tmp_path, capsys):
+    paths, runner = _home(tmp_path, TWO_REPEATS), _Runner()
+    answer = {"repeats": [{"name": "bad", "signatures": 3}, GOOD_REPEAT]}
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer=answer))
+    by_name = {repeat["name"]: repeat for repeat in result["repeats"]}
+    assert (code, len(by_name), by_name["guessed paths"]["signatures"]) == (1, 2, [LS_SIGNATURE])
+    (other,) = [repeat for name, repeat in by_name.items() if name != "guessed paths"]
+    assert other["count"] == 2 and other["signatures"][0] in runner.calls[0][-1]
+    assert result["warnings"]
+
+
+@pytest.mark.parametrize("field", ["name", "cause", "fix_kind", "fix", "owner"])
+@pytest.mark.parametrize("value", [None, 3, ["x"], {"x": 1}], ids=repr)
+def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_path, capsys, field, value):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    code, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, field: value}]}))
+    assert (code, len(runner.calls)) == (1, 1)
+    (repeat,) = result["repeats"]
+    assert (repeat["signatures"], repeat["count"]) == ([LS_SIGNATURE], 2)
+    assert repeat["fix_kind"] in ("tool", "instructions", "unsure")
+
+
+def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
+    owner = ", ".join(
+        f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "prose_info", "test_systems")
+    )
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, "owner": owner}]}))
+    assert result["repeats"][0]["owner"] == owner
+    assert owner in runner.calls[0][-1]
+
+
+def test_denials_by_the_built_in_safety_check_are_counted_but_never_reported(tmp_path, capsys):
+    denial = "Permission for this command was denied by a built-in Claude Code safety check: sleep 900 could time out."
+    paths, runner, model = _home(tmp_path, [("sleep 900", denial), ("sleep 900", denial)]), _Runner(), _Model()
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"], result["by_kind"]) == (0, "nothing_new", {"denial": 2})
+    assert model.briefs == [] and runner.calls == []
+
+
+@pytest.mark.parametrize("argv", [[], ["--dry-run"]])
+@pytest.mark.parametrize("content", [b"[]", b"null", b"{oops", b"", b"\xff\xfe"])
+def test_a_broken_known_file_stops_the_digest_and_is_named(tmp_path, capsys, content, argv):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    known = tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-known.json"
+    known.parent.mkdir(parents=True)
+    known.write_bytes(content)
+    code, result = _run(paths, capsys, *argv, runner=runner)
+    assert (code, result["output_state"], runner.calls) == (2, "error", [])
+    assert any(str(known) in reason for reason in result["reasons"])
+    assert known.read_bytes() == content
+
+
+# --- the rest of the digest's promises ---
+
+
+class _JoinAll:
+    """A fake model that calls every signature it is given the same mistake."""
+
+    def __init__(self):
+        self.briefs = []
+
+    def __call__(self, setup, pack, brief, *, cwd, pack_dir):
+        self.briefs.append(brief)
+        signatures = [item["signature"] for item in _items(brief)]
+        repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_kind": "tool", "fix": "f", "owner": "o"}
+        return {"output_state": "answered", "model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
+
+
+def _items(brief):
+    """The JSON list that a brief ends with."""
+    for start in (i for i, character in enumerate(brief) if character == "["):
+        try:
+            items = json.loads(brief[start:])
+        except json.JSONDecodeError:
+            continue
+        if items and all(isinstance(item, dict) for item in items):
+            return items
+    raise AssertionError("the brief doesn't end with a JSON list")
+
+
+def _replace_failures(home, failures, now=NOW):
+    (transcript,) = home.glob(".claude/projects/*/s.jsonl")
+    at = (now - timedelta(hours=1)).isoformat()
+    transcript.write_text("".join(json.dumps(record).replace(IN_WINDOW, at) + "\n" for record in _records(failures)))
+    os.utime(transcript, (now.timestamp(), now.timestamp()))
+
+
+def _digest(paths, capsys, model=None, runner=None, now=NOW):
+    code = run_failed_calls_digest_cli([], paths=paths, now=now, run=runner or _Runner(), job_runner=model or _JoinAll())
+    return code, json.loads(capsys.readouterr().out)
+
+
+OLD, NEW = ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"), ("cp a b", "Exit code 9 ⏎ boom")
+
+
+@pytest.mark.parametrize(("failures", "is_new"), [([OLD, OLD, NEW, NEW], False), ([OLD, NEW, NEW], True)])
+def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path, capsys, failures, is_new):
+    paths = _home(tmp_path, [OLD, OLD])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, failures)
+    code, result = _digest(paths, capsys)
+    assert (code, [(r["count"], r["new"]) for r in result["repeats"]]) == (int(is_new), [(len(failures), is_new)])
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "is_new"),
+    [
+        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("cp a", "Traceback ⏎ KeyError: other words"), False),
+        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("python3 a.py", "Traceback ⏎ ValueError: 'x'"), True),
+        (("ls a", "Exit code 2 ⏎ one"), ("ls b", "Exit code 2 ⏎ two words"), False),
+        (("ls a", "Exit code 2 ⏎ one"), ("ls a", "Exit code 3 ⏎ one"), True),
+        (("ls a", "Exit code 2 ⏎ one"), ("cp a", "Exit code 2 ⏎ one"), True),
+        (
+            ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --x"),
+            ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),
+            True,
+        ),
+    ],
+)
+def test_what_makes_a_call_match_a_reported_mistake(tmp_path, capsys, first, second, is_new):
+    paths = _home(tmp_path, [first, first])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, [second, second])
+    assert _digest(paths, capsys)[0] == int(is_new)
+
+
+def test_a_reported_mistake_is_new_again_after_14_days(tmp_path, capsys):
+    paths = _home(tmp_path, [OLD, OLD])
+    _digest(paths, capsys)
+    for days, code in ((13, 0), (15, 1)):
+        now = NOW + timedelta(days=days)
+        _replace_failures(tmp_path, [OLD, OLD], now)
+        assert _digest(paths, capsys, now=now)[0] == code
+
+
+def test_a_message_lists_the_12_repeats_with_most_calls_and_the_rest_count_as_reported(tmp_path, capsys):
+    programs = [f"prog{letter}" for letter in "abcdefghijklmno"]
+    failures = [(f"{program} x", "Exit code 9 ⏎ boom") for i, program in enumerate(programs) for _ in range(2 + (i >= 13))]
+    paths, runner = _home(tmp_path, failures), _Runner()
+    by_signature = _Model(answer={"repeats": []})
+    _, result = _digest(paths, capsys, model=by_signature, runner=runner)
+    assert len(result["repeats"]) == 15
+    text = runner.calls[0][-1]
+    assert sum(program in text for program in programs) == 12
+    rest = "\n".join(line for line in text.splitlines() if not any(program in line for program in programs))
+    assert re.search(r"\b3\b", rest)
+    first = sorted((text.index(program), program) for program in programs if program in text)[:2]
+    assert {program for _, program in first} == {"progn", "progo"}  # the two with most calls
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert all(program in log for program in programs)
+    assert _digest(paths, capsys, model=by_signature, runner=runner)[0] == 0 and len(runner.calls) == 1
+
+
+def test_the_model_gets_every_signature_but_routine_ones_and_no_token(tmp_path, capsys):
+    token = "ghp_" + "a1B2" * 9
+    failures = [*REPEATED, NEW, (f"T={token} cat x", "Exit code 4 ⏎ no"), ("pytest", "Exit code 1 ⏎ FAILED a__test.py::t - x ⏎ 1 failed")]
+    failures.append(("rm x", "Permission for this action was denied"))
+    model, runner = _JoinAll(), _Runner()
+    _digest(_home(tmp_path, failures), capsys, model=model, runner=runner)
+    assert sorted(item["count"] for item in _items(model.briefs[0])) == [1, 1, 2]
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert token not in model.briefs[0] + runner.calls[0][-1] + log
+
+
+def test_a_signature_the_model_made_up_is_dropped_with_a_warning(tmp_path, capsys):
+    answer = {"repeats": [{**GOOD_REPEAT, "signatures": [LS_SIGNATURE, "made | up"]}]}
+    _, result = _run(_home(tmp_path, REPEATED), capsys, model=_Model(answer=answer))
+    assert [(r["signatures"], r["count"]) for r in result["repeats"]] == [([LS_SIGNATURE], 2)] and result["warnings"]
+
+
+def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp_path, capsys):
+    paths = _home(tmp_path, [OLD])
+    (folder,) = tmp_path.glob(".claude/projects/*")
+    text = (folder / "s.jsonl").read_text()
+    (folder / "fork.jsonl").write_text(text)
+    subagent = folder / "s" / "subagents" / "agent-abcdef12.jsonl"
+    subagent.parent.mkdir(parents=True)
+    subagent.write_text(text.replace('"t0"', '"other"').replace('"m0"', '"other-m"'))
+    _, result = _digest(paths, capsys)
+    assert result["failed_calls"] == 2 and set(result["by_agent"]) == {"ned-box:a"}
+    assert [(r["count"], r["agents"]) for r in result["repeats"]] == [(2, ["ned-box:a"])]
+
+
+def test_missing_transcripts_are_an_error(tmp_path, capsys):
+    code, result = _digest(DigestPaths(home=tmp_path), capsys)
+    assert (code, result["output_state"]) == (2, "error") and result["reasons"]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)], ids=["missing", "timeout"])
+def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(tmp_path, capsys, error):
+    def run(argv, **kwargs):
+        raise error
+
+    paths = _home(tmp_path, REPEATED)
+    assert run_failed_calls_digest_cli([], paths=paths, now=NOW, run=run, job_runner=_Model()) == 2
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["output_state"] == "error"
+    assert captured.err.startswith("failed_calls_digest") and "Traceback" not in captured.err
+    runner = _Runner()
+    assert _run(paths, capsys, runner=runner)[0] == 1 and "guessed paths" in runner.calls[0][-1]

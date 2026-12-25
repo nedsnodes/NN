@@ -4,19 +4,20 @@ Usage (from .claude/settings.json; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook.py" 2>/dev/null || true
 
 When an agent finishes a reply, it:
-  1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a roster name (so
-     mini-agents, forks and test folders stay silent);
+  1. does nothing unless this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), the session's project
+     folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks and test folders stay silent);
   2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. That command compares the doc
      with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
   3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
-     cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference.
+     cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. It leaves out a
+     __list, which agents link to point at an item, and a doc that already blocked this agent at the same revision.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
 
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
-through. Unless the agent cold-read the doc, the next reply that links it is checked again.
+through. After that, a doc blocks the same agent again only once it has a new revision.
 
-blocks.jsonl, in the folder that holds errors.log, gets a line for each block (the agent, the docs and their states)
+blocks.jsonl, in the folder that holds errors.log, gets a line for each block (the agent, the docs, their states and revisions)
 and one for how it ended: for each doc cold_read, or else what the answer says of the docs that weren't read: not_ready, reference_only, mixed
 (both) or other. That is guessed from its words, so the line keeps the start of the answer.
 A block with no ending was interrupted.
@@ -55,6 +56,7 @@ CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once
 MAX_PARALLEL_CHECKS = 8
 NOT_READY = re.compile(r"(?:\bnot|n['’]t)\s+(?:yet\s+|quite\s+)?(?:ready|finished)\b", re.IGNORECASE)
 REFERENCE = re.compile(r"\breference\b", re.IGNORECASE)
+LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -77,15 +79,22 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")  # the form of a snapshot's read_at, so the two compare as text
 
 
+def read_block_log(state_folder: Path) -> list[dict]:
+    log_file = state_folder / "blocks.jsonl"
+    return [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()] if log_file.exists() else []
+
+
+def revisions_that_blocked(agent: str, state_folder: Path) -> set[tuple[str, str]]:
+    """Each (doc ID, revision) that has already blocked this agent, in any session."""
+    blocks = [entry for entry in read_block_log(state_folder) if entry["event"] == "block" and entry["agent"] == agent]
+    return {(doc_id, revision) for entry in blocks for doc_id, revision in entry.get("revisions", {}).items() if revision}
+
+
 def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state_folder: Path) -> None:
     """Log how this session's last block ended, if that isn't logged yet."""
-    log_file = state_folder / "blocks.jsonl"
-    if not log_file.exists():
-        return  # another Stop hook made Claude Code continue
-    entries = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
-    block = next((entry for entry in reversed(entries) if entry["session_id"] == hook_input["session_id"]), None)
+    block = next((entry for entry in reversed(read_block_log(state_folder)) if entry["session_id"] == hook_input["session_id"]), None)
     if block is None or block["event"] != "block":
-        return
+        return  # another Stop hook made Claude Code continue
     answer = hook_input.get("last_assistant_message") or ""
     not_ready, reference = NOT_READY.search(answer), REFERENCE.search(answer)
     said = "mixed" if not_ready and reference else "not_ready" if not_ready else "reference_only" if reference else "other"
@@ -163,12 +172,20 @@ def block_reason_or_none(
         return None
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
         checks = dict(zip(linked, pool.map(check, linked), strict=True))
-    due = {doc_id: result for doc_id, result in checks.items() if result["output_state"] in ("never", "changed")}
+    blocked_before = revisions_that_blocked(project_dir.name, state_folder)
+    due = {
+        doc_id: result
+        for doc_id, result in checks.items()
+        if result["output_state"] in ("never", "changed")
+        and not LIST_TITLE.search(result.get("title") or "")
+        and (doc_id, result.get("revision_id")) not in blocked_before
+    }
     if not due:
         return None
     reason = REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(describe_due_doc(*doc) for doc in due.items()))
     docs = {doc_id: result["output_state"] for doc_id, result in due.items()}
-    log_block(state_folder, {"event": "block", "session_id": hook_input["session_id"], "agent": project_dir.name, "docs": docs})
+    revisions = {doc_id: result.get("revision_id") for doc_id, result in due.items()}
+    log_block(state_folder, {"event": "block", "session_id": hook_input["session_id"], "agent": project_dir.name, "docs": docs, "revisions": revisions})
     return reason
 
 
@@ -177,6 +194,8 @@ def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | No
     snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
     state_folder = snapshots_folder.with_name("cold_read_linked_docs_hook")
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
+    if not snapshots_folder.is_dir():
+        return 0
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
