@@ -89,7 +89,7 @@ def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:
 
 
 def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_texts: dict[int, str]) -> bool:
-    """Return whether the doc still reads as #suggest, with the same header lines and edit-mode tags, once lines get new_texts."""
+    """Return whether the tab's own edit mode stays as it was, with the same header lines and edit-mode tags, once lines get new_texts."""
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
@@ -103,7 +103,8 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     ]
     if [el["startIndex"] for el in header_lines(after)] != [el["startIndex"] for el in lines]:
         return False
-    return resolve_write_mode({"body": {"content": after}}, "auto", None, False)[0] == "SUGGEST"
+    # A tab without a tag of its own reads as #edit here and follows the first tab's, so compare instead of requiring #suggest.
+    return resolve_write_mode({"body": {"content": after}}, "auto", None, False) == resolve_write_mode({"body": {"content": body}}, "auto", None, False)
 
 
 def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]) -> bool:

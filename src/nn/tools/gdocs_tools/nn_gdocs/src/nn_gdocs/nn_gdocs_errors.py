@@ -55,6 +55,10 @@ class ThreadSettleRefusedError(PermissionError):
     """Resolving a comment thread or rejecting a suggestion was refused: no agent account is known to have started it (exit 1)."""
 
 
+class SuggestTagRefusedError(PermissionError):
+    """A write that can only be a direct edit was refused because the doc's header carries #suggest (exit 1)."""
+
+
 class RenameRefusedError(PermissionError):
     """A rename was refused: wrong current title, a trashed file, or Drive denies the rename (exit 1)."""
 

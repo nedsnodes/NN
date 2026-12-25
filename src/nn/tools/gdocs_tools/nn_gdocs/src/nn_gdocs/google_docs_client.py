@@ -50,6 +50,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
+    SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -118,6 +119,7 @@ _ALLOWLISTED_API_REASONS: set[str] = {
 WriteMode = Literal["EDIT", "SUGGEST"]
 # "AUTO" reads the doc's header tag on the write's own read: #suggest gives SUGGEST, anything else EDIT.
 RequestedWriteMode = Literal["EDIT", "SUGGEST", "AUTO"]
+DirectWriteMode = Literal["EDIT", "AUTO"]  # for a write that can't be a suggestion: AUTO refuses it on a #suggest doc
 
 
 def extract_doc_and_tab(doc_id_or_url: str) -> tuple[str, str | None]:
@@ -218,6 +220,15 @@ def _pick_write_mode(raw: dict[str, Any], requested: RequestedWriteMode, tab_id:
         return requested, None
     mode, reason = resolve_write_mode(raw, "auto", tab_id, tab_id_only)
     return ("SUGGEST" if mode == "SUGGEST" else "EDIT"), reason
+
+
+def _refuse_direct_on_suggest(raw: dict[str, Any], requested: DirectWriteMode, action: str, *, tab_id: str | None, tab_id_only: bool) -> None:
+    """Raise SuggestTagRefusedError if AUTO is asked for a write that can't be a suggestion, on a #suggest doc."""
+    if _pick_write_mode(raw, requested, tab_id, tab_id_only)[0] == "SUGGEST":
+        raise SuggestTagRefusedError(
+            f"Refusing to {action}: the doc's header carries #suggest, and this can't be made as a suggestion. Suggest targeted changes "
+            'or comment instead; pass mode "edit" only for a direct edit the user approved on this doc.'
+        )
 
 
 def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> list[dict[str, Any]]:
@@ -1039,10 +1050,11 @@ def build_link_requests(
     target: TextRange,
     url: str,
     *,
+    write_mode: WriteMode = "EDIT",
     required_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload turning ``target`` into a clickable hyperlink."""
-    write_control: dict[str, Any] = {"writeMode": "EDIT"}
+    write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
     return {
@@ -2740,9 +2752,12 @@ class GoogleDocsClient:
         text: str,
         expected_revision_id: str,
         tab_id: str | None = None,
+        write_mode: DirectWriteMode = "AUTO",
         dry_run: bool = False,
     ) -> WriteResult:
         """Replace a working doc/tab body in one live edit (writeMode=EDIT).
+
+        Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit the user approved.
 
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
@@ -2771,6 +2786,7 @@ class GoogleDocsClient:
             raise RevisionConflictError(
                 f"Revision mismatch on {doc_id}: expected {expected_rev!r}, current is {current_rev!r}. Re-read the document before overwriting."
             )
+        _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         payload = build_replace_all_requests(
@@ -2898,47 +2914,56 @@ class GoogleDocsClient:
         url: str,
         occurrence: int = 1,
         tab_id: str | None = None,
+        write_mode: RequestedWriteMode = "AUTO",
         dry_run: bool = False,
     ) -> WriteResult:
-        """Turn an existing text span into a clickable hyperlink."""
+        """Turn an existing text span into a clickable hyperlink; AUTO suggests it on a #suggest doc, except in the header."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        requested = write_mode
+        write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         target = find_text_range(
             raw,
             text,
             occurrence=occurrence,
             tab_id=effective_tab,
             tab_id_only=tab_id_only,
-            skip_suggested_insertions=True,
+            skip_suggested_insertions=True,  # never link text that is still only suggested
         )
-        payload = build_link_requests(target, url, required_revision_id=raw.get("revisionId"))
         main_range = (target.start_index, target.end_index)
-        stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-            raw,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            main_range=main_range,
-            header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, ""),
-            dry_run=dry_run,
-        )
-        payload["requests"] = merge_last_edit_stamp_requests(
-            payload["requests"],
-            stamp_reqs,
-            stamp_range=stamp_range,
-            main_range=main_range,
-        )
+        body = _tab_body(raw, effective_tab, tab_id_only)
+        if requested == "AUTO" and write_mode == "SUGGEST" and may_edit_header_directly(body, [(*main_range, text)]):
+            write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        payload = build_link_requests(target, url, write_mode=write_mode, required_revision_id=raw.get("revisionId"))
+        stamp_info: LastEditStamp | None = None
+        if write_mode == "EDIT":
+            stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
+                raw,
+                tab_id=effective_tab,
+                tab_id_only=tab_id_only,
+                main_range=main_range,
+                header_only=is_header_only(body, *main_range, ""),
+                dry_run=dry_run,
+            )
+            payload["requests"] = merge_last_edit_stamp_requests(
+                payload["requests"],
+                stamp_reqs,
+                stamp_range=stamp_range,
+                main_range=main_range,
+            )
         if dry_run:
             return WriteResult(
                 changed=True,
                 dry_run=True,
                 document_id=doc_id,
                 url=doc_url(doc_id),
-                write_mode="EDIT",
+                write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
                 last_edit=stamp_info,
+                mode_reason=mode_reason,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def comment(
         self,
@@ -3006,6 +3031,7 @@ class GoogleDocsClient:
         min_col_pt: float = DEFAULT_MIN_COL_PT,
         expected_revision_id: str | None = None,
         pageless: bool = True,
+        write_mode: DirectWriteMode = "AUTO",
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Resize the columns of all top-level tables in one tab (default: first tab) so they need the fewest lines.
@@ -3015,7 +3041,8 @@ class GoogleDocsClient:
         on a paged doc with ``pageless=False`` it is the page width minus margins. Tables sharing the same
         header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
-        Skips writing when Pageless mode and all column widths already match.
+        Skips writing when Pageless mode and all column widths already match. A change to a #suggest doc is refused
+        (``SuggestTagRefusedError``) unless write_mode is EDIT, for one the user approved; so is its dry run.
         """
         if max_width_pt is not None:
             _validate_positive_pt("max_width_pt", max_width_pt)
@@ -3067,6 +3094,8 @@ class GoogleDocsClient:
                 main_range=None,
             )
 
+        if requests:
+            _refuse_direct_on_suggest(raw, write_mode, f"change the layout of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         if not dry_run and requests:
             if not isinstance(revision_id, str) or not revision_id.strip():
                 raise ValueError(f"Refusing format_tables on {doc_id}: document response missing revisionId.")

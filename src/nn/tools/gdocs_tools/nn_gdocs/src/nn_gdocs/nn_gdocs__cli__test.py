@@ -20,6 +20,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
+    SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -1069,3 +1070,46 @@ def test_a_refused_resolve_or_reject_is_reported_as_refused_by_the_cli_and_the_m
         mcp_server._agent_facing(mcp_server.gdocs_reject_suggestion)("DOC_1", "suggest.1"),
     ):
         assert result == {"output_state": "refused", "reasons": [refusal]}
+
+
+def test_a_suggest_tag_refusal_is_reported_as_refused_and_mode_edit_reaches_the_client(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    modes: list[str] = []
+
+    class _Client(_StubClient):
+        def _follow(self, **kw: Any) -> WriteResult:
+            modes.append(kw["write_mode"])
+            if kw["write_mode"] == "AUTO":
+                raise SuggestTagRefusedError("Refusing: the doc's header carries #suggest.")
+            return self._write("EDIT")
+
+        def replace_all(self, _doc: str, **kw: Any) -> WriteResult:
+            return self._follow(**kw)
+
+        def link_text(self, _doc: str, **kw: Any) -> WriteResult:
+            return self._follow(**kw)
+
+        def format_tables(self, _doc: str, **kw: Any) -> dict[str, Any]:
+            return self._follow(**kw).model_dump()
+
+    stub = _Client()
+    monkeypatch.setattr(cli, "GoogleDocsClient", lambda *_a, **_kw: stub)
+    monkeypatch.setattr(mcp_server, "_client", lambda: stub)
+    for argv in (
+        ["edit-replace-all", "D", "--text", "x", "--expected-revision-id", "r"],
+        ["edit-link", "D", "--text", "x", "--url", "https://example.com/"],
+        ["format-tables", "D"],
+    ):
+        assert cli.run_nn_gdocs_cli(argv) == 1
+        assert json.loads(capsys.readouterr().out)["output_state"] == "refused"
+        assert cli.run_nn_gdocs_cli([*argv, "--mode", "edit"]) == 0
+        capsys.readouterr()
+    for tool, args in (
+        (mcp_server.gdocs_replace_all, ("D", "x", "r")),
+        (mcp_server.gdocs_edit_link, ("D", "x", "https://example.com/")),
+        (mcp_server.gdocs_format_tables, ("D",)),
+    ):
+        assert mcp_server._agent_facing(tool)(*args)["output_state"] == "refused"
+        assert mcp_server._agent_facing(tool)(*args, mode="edit")["output_state"] == "ok"
+    assert modes == ["AUTO", "EDIT"] * 6
