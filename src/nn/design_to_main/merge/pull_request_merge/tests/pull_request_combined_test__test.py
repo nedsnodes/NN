@@ -321,6 +321,13 @@ def test_a_list_that_keeps_every_command_gives_no_warning(origin, tmp_path):
     assert (result.output_state, result.warnings) == ("passed", []), result.reasons
 
 
+def without_command(result, command):
+    """The reasons without the command they quote, which may hold the text that a test looks for."""
+    reasons = " ".join(result.reasons)
+    assert command in reasons
+    return reasons.replace(command, "")
+
+
 def run_own(origin, tmp_path, commands, sync=(("", "true"),), limit_s=200, machine=None):
     """Test a PR whose own list has these commands, which really run."""
     head = commit_list(origin, entry(commands, sync=sync))
@@ -332,10 +339,10 @@ def test_a_failure_names_the_base_the_command_its_exit_code_the_failed_tests_and
     script = "echo the-start; seq 2000; echo FAILED src/a__test.py::test_b - boom; echo ERROR src/c__test.py; echo the-end; exit 3"
     result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
     assert (result.output_state, result.base_sha, len(result.reasons)) == ("failed", origin.main, 1)
-    for expected in ("main", origin.main[:7], script, "3", "src/a__test.py::test_b", "src/c__test.py", "the-end"):
-        assert expected in result.reasons[0], expected
-    output = result.reasons[0].replace(script, "")
-    assert "the-start" not in output and len(output) < 3500
+    assert "main" in result.reasons[0] and origin.main[:7] in result.reasons[0]
+    said = without_command(result, script)
+    assert re.search(r"\b3\b", said) and "src/a__test.py::test_b" in said and "src/c__test.py" in said and "the-end" in said
+    assert "the-start" not in said and len(said) < 3500
 
 
 @needs_timeout
@@ -358,8 +365,9 @@ def test_nothing_that_a_failing_command_prints_makes_it_pass(origin, tmp_path, p
 
 @needs_timeout
 def test_output_that_is_not_utf8_is_no_problem(origin, tmp_path):
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", "printf '\\377\\376 bad bytes'; exit 1"]])
-    assert result.output_state == "failed" and "bad bytes" in result.reasons[0]
+    script = "printf '\\377\\376 bad bytes'; exit 1"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
+    assert result.output_state == "failed" and "bad bytes" in without_command(result, script)
 
 
 @needs_timeout
@@ -381,8 +389,12 @@ def test_the_sync_commands_all_end_before_the_others_start_and_all_share_files_a
 @needs_timeout
 def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
     marker = tmp_path / "the-test-ran"
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {marker}"]], sync=[["", "true"], ["", "echo no network; exit 2"]])
-    assert result.output_state == "not_run" and "no network" in " ".join(result.reasons) and not marker.exists()
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {marker}"]], sync=[["", "true"], ["", "echo no network; exit 42"]])
+    assert result.output_state == "not_run" and not marker.exists()
+    said = without_command(result, "echo no network; exit 42")
+    assert "no network" in said and "42" in said
+    # Running the merge again can't repair dependencies that only clash when combined.
+    assert re.search(r"\bmerge\b.*\binto the PR's branch\b.*\bfix\b", said, re.IGNORECASE)
 
 
 @needs_timeout
@@ -395,7 +407,10 @@ def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(ori
     result = run_own(origin, tmp_path, [["", PYTEST], ["", "exec sleep 60"], ["", other]], limit_s=17)  # the tool keeps some of it for its own work
     assert time.monotonic() - started < 20
     assert result.output_state == expected, result.reasons
-    assert ("exec sleep 60" if expected == "not_run" else "it broke") in " ".join(result.reasons)
+    if expected == "not_run":
+        assert "exec sleep 60" in " ".join(result.reasons)
+    else:
+        assert "it broke" in without_command(result, other)
 
 
 @needs_timeout

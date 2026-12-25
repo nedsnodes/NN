@@ -1119,6 +1119,18 @@ def test_the_authors_own_approval_of_a_protected_file_does_not_count(author):
         assert merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True).output_state == expected
 
 
+@pytest.mark.parametrize("repo", [REPO, "nedsnodes/nn-gdocs"])
+def test_an_agy_approval_without_a_marker_names_the_command_that_agy_must_run(monkeypatch, repo):
+    monkeypatch.setattr(sys.modules[__name__], "REPO", repo)  # FakeGh answers for this repo
+    the_pr = pr(head_repo=repo)
+    the_pr["base"]["repo"]["full_name"] = repo
+    gh = FakeGh(the_pr, [review(BOT, "APPROVED"), review("nn-agy", "APPROVED")], [check()])
+    gh.responses[f"repos/{repo}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
+    result = merge_pull_request(repo, 7, "merge-token", gh=gh, dry_run=True)
+    assert result.output_state == "blocked"
+    assert any(f"pull_request_agy_review 7 --repo {repo}" in reason for reason in result.reasons)
+
+
 PROTECTED = [
     "AGENTS.md",
     "pyproject.toml",
@@ -1234,6 +1246,22 @@ def test_a_pr_that_changes_while_it_is_tested_is_not_merged(monkeypatch, change,
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
     assert result.output_state == "blocked" and result.changed is False and result.reasons and result.planned_actions == []
     assert not is_merge_called(gh)
+
+
+def test_a_base_that_moves_between_the_test_and_the_merge_blocks(combined_tests):
+    class MovingBaseGh(FakeGh):
+        """The base moves after it is first asked for, just after the combined test."""
+
+        def __call__(self, args, env):
+            answer = super().__call__(args, env)
+            if f"repos/{REPO}/git/ref/heads/main" in args:
+                self.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": "e" * 40}}
+            return answer
+
+    gh = MovingBaseGh(pr(), [review(BOT, "APPROVED")], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and any("main" in reason for reason in result.reasons)
+    assert len(combined_tests["calls"]) == 1 and not is_merge_called(gh)
 
 
 def set_lock_wait(monkeypatch, seconds):
