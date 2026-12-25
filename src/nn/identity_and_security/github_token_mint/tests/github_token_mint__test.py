@@ -307,10 +307,10 @@ def test_a_bad_app_file_is_an_error(mint, metadata):
 
 
 def test_a_missing_app_file_lists_the_roles_this_machine_has(mint):
-    write_app(mint.apps, "nn-leader")
+    write_app(mint.apps, "nn-other")
     with pytest.raises(GitHubTokenMintError) as caught:
         mint.uncached("nn-absent")
-    assert ROLE in str(caught.value) and "nn-leader" in str(caught.value)
+    assert ROLE in str(caught.value) and "nn-other" in str(caught.value)
 
 
 @pytest.mark.parametrize("missing", ["the key", "the folder"])

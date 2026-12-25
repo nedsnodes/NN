@@ -1,7 +1,8 @@
 """A made-up ned-box and a made-up Mac for the tests of the requests to the Mac.
 
 No test may reach the user's Mac or run the real open program, which exists on Linux too. So every run of a ned-box command
-gets a fake ssh, and every run of the forced command gets a fake open, even where nothing should be sent or opened.
+gets a fake ssh, and every run of the forced command through Mac.program() gets a fake open, even where nothing should be sent
+or opened. A test that runs the forced command's own file has the real open program in it, so it may send only a wake.
 """
 
 from __future__ import annotations

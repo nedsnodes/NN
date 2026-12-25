@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes import Mac, NedBox
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac, NedBox
 
 
 @pytest.fixture

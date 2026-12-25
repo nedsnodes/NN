@@ -12,7 +12,7 @@ from collections.abc import Callable
 import pytest
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes import (
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DOC_ID,
     DOC_URL,
     FORCED_COMMAND_PATH,
@@ -29,6 +29,10 @@ AGENTS = ["agy", "nn-leader"]
 
 def assert_reason_on_stderr(result: subprocess.CompletedProcess[str]) -> None:
     assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines()), result.stderr
+
+
+def assert_says_the_log_failed(mac: Mac, result: subprocess.CompletedProcess[str]) -> None:
+    assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test, so its path may hold "log"
 
 
 def test_the_names_that_may_be_woken() -> None:
@@ -250,7 +254,7 @@ def test_an_open_whose_second_log_line_fails_keeps_its_exit_and_says_so(mac: Mac
     mac.open_with(f"rm '{mac.log}'; mkdir '{mac.log}'; exit {open_exit}")
     result = mac.run(OPEN_REQUEST)
     assert result.returncode == exit_code
-    assert "log" in result.stderr
+    assert_says_the_log_failed(mac, result)
 
 
 def test_a_wake_whose_second_log_line_fails_still_exits_0_and_says_so(mac: Mac) -> None:
@@ -261,7 +265,7 @@ def test_a_wake_whose_second_log_line_fails_still_exits_0_and_says_so(mac: Mac) 
     result = mac.run("wake agy", before_start=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (room, room)))
     assert (result.returncode, result.stdout.splitlines()[-1]) == (0, "nn-wake-ack agy")
     assert re.fullmatch(TIME + "\n", mac.wake_files()["agy"])
-    assert "log" in result.stderr
+    assert_says_the_log_failed(mac, result)
 
 
 # What a run changes, and the Mac's own Python

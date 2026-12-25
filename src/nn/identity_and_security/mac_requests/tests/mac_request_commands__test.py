@@ -16,7 +16,7 @@ from itertools import pairwise
 
 import pytest
 
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes import (
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DESTINATION,
     DOC_ID,
     DOC_URL,
@@ -372,6 +372,14 @@ def test_a_missing_or_bad_config_is_an_error_and_sends_nothing(ned_box: NedBox, 
     assert (code, result["output_state"], result["request"]) == (2, "error", WAKE.request)
     assert result["reasons"] and stderr.startswith(WAKE.name)
     assert ned_box.requests_sent() == []
+
+
+@both_commands
+def test_a_destination_that_no_program_can_be_given_is_an_error(ned_box: NedBox, command: Command) -> None:
+    ned_box.config.write_text(json.dumps({"mac_ssh_destination": "login@mac\0"}), encoding="utf-8")
+    code, result, stderr = ned_box.run(command, command.good_argument)
+    assert (code, result["output_state"], ned_box.requests_sent()) == (2, "error", [])
+    assert result["reasons"] and stderr.startswith(command.name)
 
 
 @both_commands
