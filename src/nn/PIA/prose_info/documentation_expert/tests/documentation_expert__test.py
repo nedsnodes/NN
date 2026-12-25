@@ -22,7 +22,12 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import D
 
 MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
 RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\nand it says \u201cwhy\u201d.\n"
-FILES = {"AGENTS.md": "# Agents\n", "README.md": "# Readme\n", "docs/rules.md": RULES, "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page.\n"}
+FILES = {
+    "AGENTS.md": "# Agents\n",
+    "README.md": "# Readme\n",
+    "docs/rules.md": RULES,
+    "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
+}
 OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
 CODE = "src/nn/design_to_main"
 CODE_FILES = {
@@ -246,12 +251,13 @@ def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
 
 
 def test_after_a_diff_citations_are_checked_against_the_new_files(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "A newer line.\n", "docs/glossary.md": None, "docs/words.md": "# Words\n"})
+    expert.commit({"docs/rules.md": RULES.replace("above** 2", "above** 7") + "A newer line.\n", "docs/glossary.md": None, "docs/words.md": "# Words\n"})
     expert.refresh()
     new, moved = cite(quote="A newer line."), cite("docs/words.md", "Words")
-    expert.answer = answer("answered", new, moved, cite("docs/glossary.md", "Terms", quote="A page is a page."))
+    replaced, deleted = cite(quote="No tool uses a code above 2"), cite("docs/glossary.md", "Terms", quote="A page is a page.")
+    expert.answer = answer("answered", new, moved, replaced, deleted)
     _, output = expert.ask("q")
-    assert [citation["verified"] for citation in output["citations"]] == [True, True, False]
+    assert [citation["verified"] for citation in output["citations"]] == [True, True, False, False]
 
 
 def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> None:
@@ -284,7 +290,8 @@ def compacted(world: World) -> tuple[str, ...]:
 
 
 def too_much_changed(world: World) -> tuple[str, ...]:
-    world.commit({"docs/big.md": "word " * 300_000})
+    """About 300,000 tokens, which pass the limit only together with the 200,000 that the session holds."""
+    world.commit({"docs/big.md": "word " * 150_000})
     return ()
 
 
@@ -569,6 +576,7 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(quote="Every tool uses a code above 2"), "does not contain the quote"),
         (cite(), None),
         (cite("./docs/rules.md"), None),
+        (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
         (cite(section="4. Something Else"), ""),
         (cite("docs/missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
         (cite("src/unlisted.md", quote="Never read by the expert"), "not in the corpus"),
@@ -763,6 +771,8 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     (command,) = world.spawned
     assert command[command.index("--expert") + 1] == "code_review"
     assert sorted(world.refresh()[1]["changed_files"]) == [f"A {CODE}/merge/new.py", f"D {CODE}/code_review/review.py"]
+    world.commit({f"{CODE}/merge/new.py": None})
+    assert world.refresh()[1]["changed_files"] == [f"D {CODE}/merge/new.py"]
 
 
 def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -> None:
@@ -774,12 +784,16 @@ def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -
 # The commands' arguments, and as real processes with the default paths
 
 
-@pytest.mark.parametrize("module", [documentation_expert_ask, documentation_expert_refresh])
-@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2), (["--expert", "nobody", "q"], 2)])
-def test_help_exits_0_and_a_bad_argument_2_with_no_json(module: Any, arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("module, question", [(documentation_expert_ask, ["q"]), (documentation_expert_refresh, [])])
+@pytest.mark.parametrize("arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "nobody"], 2, "nobody")])
+def test_help_exits_0_and_a_bad_argument_2_with_no_json(
+    module: Any, question: list[str], arguments: list[str], code: int, named: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as stopped:
-        module.main(arguments)
-    assert stopped.value.code == code and not capsys.readouterr().out.startswith("{")
+        module.main([*arguments, *question])
+    captured = capsys.readouterr()
+    assert stopped.value.code == code and named in captured.err
+    assert bool(captured.out) is (code == 0) and not captured.out.startswith("{")
 
 
 FAKE_CLAUDE = """#!{python}
@@ -811,10 +825,13 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
     outputs = []
     for command in (["refresh"], ["ask", "--no-refresh", "q"]):
         module = f"nn.PIA.prose_info.documentation_expert.documentation_expert_{command[0]}"
-        call = [sys.executable, "-m", module, "--expert", expert_name, *command[1:]]
+        chosen = [] if expert_name == "documentation" else ["--expert", expert_name]  # documentation is the default
+        call = [sys.executable, "-m", module, *chosen, *command[1:]]
         done = subprocess.run(call, check=False, cwd=REPO, env=environment, capture_output=True, text=True, timeout=60)
         assert done.returncode == 0
-        outputs.append(json.loads(done.stdout)["output_state"])
-    assert outputs == ["refreshed", "answered"]
+        outputs.append(json.loads(done.stdout))
+        assert (home / ".local/state/nn-agents" / folder / "state.json").exists()
+    assert [output["output_state"] for output in outputs] == ["refreshed", "answered"]
+    assert outputs[1]["warnings"] == []  # it built no second session
     (log,) = (home / ".local/state/nn-agents").rglob("asks.jsonl")
     assert log.parent == home / ".local/state/nn-agents" / folder
