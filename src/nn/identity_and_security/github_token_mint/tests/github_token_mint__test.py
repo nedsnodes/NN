@@ -618,8 +618,8 @@ def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure)
         [ROLE, "--"],
         [ROLE, "gh"],
         [ROLE, "--bogus"],
-        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN")),
-        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read")),
+        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN")),
+        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read")),
     ],
     ids=repr,
 )
