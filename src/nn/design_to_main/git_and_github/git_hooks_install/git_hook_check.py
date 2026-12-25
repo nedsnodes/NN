@@ -64,7 +64,7 @@ def branch_agent(branch: str) -> str | None:
 
 def folder_belongs_to(folder: str, agent: str) -> bool:
     before, name, suffix = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
-    return before == "" and name != "" and not re.match(r"\d+_", suffix)  # AGENT_2 is another agent
+    return before == "" and name != "" and not re.fullmatch(r"\d+_", suffix)  # AGENT_2 is another agent; AGENT-297-fix is AGENT's
 
 
 def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) -> str | None:
@@ -145,7 +145,11 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
         rule = "A pushed commit is never rewritten: no amend, rebase or force-push."
         if local_ref == "HEAD":
             local_ref = git("symbolic-ref", "--quiet", "HEAD").stdout.strip()
-        local_branch = local_ref[len(BRANCH_REF_PREFIX) :] if local_ref.startswith(BRANCH_REF_PREFIX) else ""
+        local_branch = (
+            local_ref[len(BRANCH_REF_PREFIX) :]
+            if git("show-ref", "--verify", "--quiet", local_ref).returncode == 0 and local_ref.startswith(BRANCH_REF_PREFIX)
+            else ""
+        )
         once_mine = local_branch and remote_sha in git("reflog", "show", "--format=%H", local_branch).stdout.split()
         if once_mine:
             return (
@@ -156,7 +160,7 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
                 f"  git push {remote} {local_branch}:{branch}\n"
                 "From now on, fix a pushed commit with a new commit."
             )
-        source = local_branch or "BRANCH"
+        source = local_branch or f"{me}/TASK"
         first = f"on {source}" if local_branch else f"on a branch made at {local_sha[:10]} (git switch --create {me}/TASK {local_sha[:10]})"
         return (
             f"{remote}'s {branch} has commits, up to {remote_sha[:10]}, that {local_branch or 'what you are pushing'} doesn't have, so this push would drop them "

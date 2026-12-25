@@ -115,9 +115,10 @@ def test_commit_on_own_branch_goes_through(machine, agent):
 
 
 @pytest.mark.parametrize("agent", [AGENT, None])
-def test_commit_in_own_side_worktree_with_the_old_spelling_goes_through(machine, agent):
-    side = machine.home / "NN-worktrees" / "tools-manager-tables-wrap"
-    machine.git(machine.nn, "worktree", "add", "-q", "-b", "tools-manager/tables-wrap", str(side))
+@pytest.mark.parametrize("task", ["tables-wrap", "297-fix"])
+def test_commit_in_own_side_worktree_with_the_old_spelling_goes_through(machine, agent, task):
+    side = machine.home / "NN-worktrees" / f"tools-manager-{task}"
+    machine.git(machine.nn, "worktree", "add", "-q", "-b", f"tools-manager/{task}", str(side))
     machine.commit(side, "x", agent=agent)
 
 
@@ -243,7 +244,9 @@ def test_push_over_commits_never_fetched_is_refused_and_its_advice_keeps_them(ma
     machine.git(other, "commit", "-qm", "theirs")
     machine.git(other, "push", "-q")
     theirs = machine.remote_head()
-    machine.commit(machine.worktree, "y")
+    machine.commit(machine.worktree, "y z")
+    no_branch = machine.push("origin", f"{AGENT}/task^{{/y z}}:refs/heads/{AGENT}/task", check=False)
+    refused(no_branch, "what you are pushing doesn't have", f"git switch --create {AGENT}/TASK", f"git push origin {AGENT}/TASK:{AGENT}/task")
     done = machine.push("--force", "origin", f"{AGENT}/task", check=False)
     refused(done, f"has commits, up to {theirs[:10]}, that {AGENT}/task doesn't have", f"on {AGENT}/task")
     run_advice(machine, done.stderr)
