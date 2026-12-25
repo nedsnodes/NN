@@ -1,8 +1,8 @@
 """Export NN Google Docs to Markdown, record applied suggestions in a committed manifest, and run the export gate.
 
-Plain code, no model. Reads private Google Drive document ID mappings from a local
-JSON config file (default ``~/.config/nedsnodes/docs-export.json``) so no Drive IDs
-or machine-specific paths live in Git.
+Plain code, no model. Reads which Google Doc goes to which file from a local JSON config file
+(default ``~/.config/nedsnodes/docs-export.json``), so no Drive IDs or machine-specific
+paths live in Git.
 
 Modes:
   - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,7 +46,11 @@ _SUBPROCESS_TIMEOUT_S = 120.0
 DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
 GOOGLE_REDIRECT_RE = re.compile(r"https://www\.google\.com/url\?[^\s\)\]>]+")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
-INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+# A link's text may hold escaped brackets, and pairs of brackets one level deep. It ends at a blank line at the latest,
+# or a long text full of escaped brackets would take seconds to search.
+_LINK_CHARACTER = r"\\.|[^\[\]\\\n]|\\?\n(?!\n)"
+LINK_TEXT = rf"((?:{_LINK_CHARACTER}|\[(?:{_LINK_CHARACTER})*\])+)"
+INLINE_LINK_RE = re.compile(rf"\[{LINK_TEXT}\]\(([^)]+)\)")
 
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
@@ -69,7 +74,14 @@ GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 
 class DocsExportError(Exception):
-    """Configuration, manifest, CLI, or nn-gdocs execution error (exit 2)."""
+    """Configuration, manifest, file, CLI, or nn-gdocs execution error (exit 2)."""
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DocsExportError(f"Cannot read {path}: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -93,6 +105,16 @@ def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     return chosen
 
 
+def _read_text_list(raw: dict[str, Any], name: str) -> list[str] | None:
+    """The config's list of texts under name, without blanks; None if it isn't there."""
+    values = raw.get(name)
+    if values is None:
+        return None
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise DocsExportError(f"Export config '{name}' must be a list of texts.")
+    return [value.strip() for value in values if value.strip()]
+
+
 def load_export_config(path: Path) -> ExportConfig:
     """Load and validate the local docs-export JSON config (fails closed on invalid config)."""
     try:
@@ -104,8 +126,8 @@ def load_export_config(path: Path) -> ExportConfig:
     if not isinstance(raw, dict):
         raise DocsExportError(f"Export config {path} must be a JSON object.")
 
-    account = str(raw.get("account") or "").strip()
-    if not account:
+    account = raw.get("account")
+    if not isinstance(account, str) or not account.strip():
         raise DocsExportError("Export config 'account' must be a non-empty string.")
 
     raw_map = raw.get("doc_export_map")
@@ -121,37 +143,30 @@ def load_export_config(path: Path) -> ExportConfig:
                 f"Take the new paths from {MANIFEST_REL_PATH}."
             )
         doc_export_map[did.strip()] = rel.strip()
+    path_counts = Counter(os.path.normpath(rel) for rel in doc_export_map.values())
+    shared_paths = sorted(rel for rel, count in path_counts.items() if count > 1)
+    if shared_paths:
+        raise DocsExportError(f"Export config {path}: 'doc_export_map' sends more than one doc to {', '.join(shared_paths)}. Give each doc its own path.")
 
-    raw_redir = raw.get("redirect_map") or {}
-    if not isinstance(raw_redir, dict):
-        raise DocsExportError("Export config 'redirect_map' must be a JSON object.")
-    redirect_map = {str(k).strip(): str(v).strip() for k, v in raw_redir.items() if str(k).strip() and str(v).strip()}
+    raw_redir = raw.get("redirect_map")
+    if raw_redir is None:
+        raw_redir = {}
+    if not isinstance(raw_redir, dict) or any(not isinstance(value, str) for value in raw_redir.values()):
+        raise DocsExportError("Export config 'redirect_map' must be a JSON object that maps doc IDs to paths.")
+    redirect_map = {k.strip(): v.strip() for k, v in raw_redir.items() if k.strip() and v.strip()}
 
-    raw_drive_only = raw.get("drive_only_ids") or []
-    if not isinstance(raw_drive_only, list):
-        raise DocsExportError("Export config 'drive_only_ids' must be a list of doc IDs.")
-    drive_only_ids = frozenset(str(x).strip() for x in raw_drive_only if str(x).strip())
-
-    raw_retired = raw.get("retired_files") or []
-    if not isinstance(raw_retired, list):
-        raise DocsExportError("Export config 'retired_files' must be a list of repo-relative paths.")
-    retired_files = tuple(str(x).strip() for x in raw_retired if str(x).strip())
-
-    raw_accepted_only = raw.get("accepted_only_files")
-    if raw_accepted_only is None:
-        accepted_only_files = frozenset({"AGENTS.md"})
-    elif isinstance(raw_accepted_only, list):
-        accepted_only_files = frozenset(str(x).strip() for x in raw_accepted_only if str(x).strip())
-    else:
-        raise DocsExportError("Export config 'accepted_only_files' must be a list of paths.")
-
-    raw_never = raw.get("never_overwrite_files")
-    if raw_never is None:
-        never_overwrite_files = frozenset({"README.md"})
-    elif isinstance(raw_never, list):
-        never_overwrite_files = frozenset(str(x).strip() for x in raw_never if str(x).strip())
-    else:
-        raise DocsExportError("Export config 'never_overwrite_files' must be a list of paths.")
+    drive_only_ids = frozenset(_read_text_list(raw, "drive_only_ids") or ())
+    retired_files = tuple(_read_text_list(raw, "retired_files") or ())
+    exported_and_retired = sorted(path_counts.keys() & {os.path.normpath(rel) for rel in retired_files})
+    if exported_and_retired:
+        raise DocsExportError(
+            f"Export config {path}: {', '.join(exported_and_retired)} is in both 'doc_export_map' and 'retired_files', "
+            "so an export would write it and then delete it. Take it out of one of them."
+        )
+    accepted_only = _read_text_list(raw, "accepted_only_files")
+    accepted_only_files = frozenset({"AGENTS.md"} if accepted_only is None else accepted_only)
+    never_overwrite = _read_text_list(raw, "never_overwrite_files")
+    never_overwrite_files = frozenset({"README.md"} if never_overwrite is None else never_overwrite)
 
     raw_forbidden = raw.get("forbidden_substrings", [])
     if not isinstance(raw_forbidden, list) or any(not isinstance(x, str) or not x for x in raw_forbidden):
@@ -159,7 +174,7 @@ def load_export_config(path: Path) -> ExportConfig:
     forbidden_substrings = tuple(raw_forbidden)
 
     return ExportConfig(
-        account=account,
+        account=account.strip(),
         doc_export_map=doc_export_map,
         redirect_map=redirect_map,
         drive_only_ids=drive_only_ids,
@@ -259,7 +274,7 @@ def rewrite_links(
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
-        md = re.sub(rf"\[([^\]]+)\]\[{re.escape(ref_id)}\]", lambda m: m.group(1) + DRIVE_ONLY_SUFFIX, md)
+        md = re.sub(rf"\[{LINK_TEXT}\]\[{re.escape(ref_id)}\]", lambda m: m.group(1) + DRIVE_ONLY_SUFFIX, md)
         md = re.sub(rf"^\[{re.escape(ref_id)}\]:.*(?:\n|$)", "", md, flags=re.MULTILINE)
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
@@ -490,7 +505,7 @@ def verify_export_gate(
 
     for path in files:
         rel = path.relative_to(repo_root).as_posix()
-        text = path.read_text(encoding="utf-8")
+        text = _read_text(path)
 
         errors.extend(_drive_url_errors(rel, text))
         errors.extend(_privacy_errors(rel, text, forbidden))
@@ -518,7 +533,11 @@ def verify_export_gate(
 
     # The manifest itself holds no Drive URLs or private text, and lists exactly the exports on disk.
     if manifest_path.exists():
-        manifest_text = manifest_path.read_text(encoding="utf-8")
+        # One that can't be read, or isn't UTF-8, is already reported above as an invalid manifest, so check what can be read of it.
+        try:
+            manifest_text = manifest_path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            manifest_text = ""
         errors.extend(_drive_url_errors(str(MANIFEST_REL_PATH), manifest_text))
         errors.extend(_privacy_errors(str(MANIFEST_REL_PATH), manifest_text, forbidden))
     if manifest_files is not None:
@@ -536,7 +555,7 @@ def verify_export_gate(
             if not target_path.exists():
                 errors.append(f"MISSING EXPORTED FILE: {repo_rel}")
                 continue
-            exported_text = target_path.read_text(encoding="utf-8")
+            exported_text = _read_text(target_path)
             doc = runner(["read", doc_id])
             suggestions = doc.get("suggestions") or []
             if not suggestions:
@@ -606,8 +625,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"output_state": "error", "reasons": [msg]}))
         return 2
 
-    repo_root = args.repo_root.resolve()
+    result: dict[str, Any] = {"output_state": "ok"}
     try:
+        repo_root = args.repo_root.resolve()
         need_config = args.export or args.check_drive_suggestions or args.config.exists()
         config = load_export_config(args.config) if need_config else None
         runner: GdocsRunner | None = None
@@ -616,7 +636,6 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
             nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
             runner = make_subprocess_runner(nn_gdocs_bin, config.account)
 
-        result: dict[str, Any] = {"output_state": "ok"}
         if args.export:
             assert config is not None and runner is not None
             result["export"] = export_docs(repo_root=repo_root, config=config, runner=runner)
@@ -650,8 +669,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
 
         print(json.dumps(result, indent=2))
         return 0
-    except DocsExportError as exc:
-        msg = " ".join(str(exc).split())
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        msg = " ".join(str(exc).split()) or type(exc).__name__
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "reasons": [msg]}))
+        # If the export had already written its files, result still says what it changed.
+        print(json.dumps({**result, "output_state": "error", "reasons": [msg]}))
         return 2
