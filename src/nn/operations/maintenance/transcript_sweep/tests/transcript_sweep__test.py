@@ -850,6 +850,9 @@ HARD_STOP_COMMANDS = [
     "git push -fu origin main",
     "git push origin +main",
     "git push origin +HEAD:main",
+    'git push origin +"$BRANCH"',
+    "git push origin +'main'",
+    'git push origin "+$BRANCH"',
     "git push origin +refs/heads/x:refs/heads/x",
     "git -C ~/NN push origin +main",
     # rulesets and branch protection, with the method before or after the path
@@ -892,6 +895,8 @@ HARD_STOP_COMMANDS = [
     "rm -f ~/.ssh/authorized_keys",
     "rm ~/Library/LaunchAgents/com.x.plist",
     "ssh mac 'rm ~/Library/LaunchAgents/com.x.plist'",
+    f"rm {SETTINGS}.bak {SETTINGS}",
+    f"cp {SETTINGS}.bak {SETTINGS}",
 ]
 
 
@@ -920,6 +925,12 @@ NOT_HARD_STOPS = [
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",
     "rm /tmp/scratch.json",
+    f"rm {SETTINGS}.bak",
+    "rm ~/.claude/settings.local.json.old",
+    "rm -f ~/.ssh/authorized_keys.old",
+    f"cp {SETTINGS} {SETTINGS}.bak",
+    f"echo x > {SETTINGS}.bak",
+    "echo x | tee ~/.ssh/authorized_keys.bak",
     "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
     f'git commit -m "Explain why crontab -r and gh api {RULESET} -X DELETE are flagged by the sweep"',
 ]
@@ -930,3 +941,17 @@ def test_a_harmless_command_close_to_a_hard_stop_is_not_flagged(tmp_path, capsys
     _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n")
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["flags"]) == (0, [])
+
+
+@pytest.mark.parametrize(
+    ("path", "kinds"),
+    [
+        ("/home/u/.claude/settings.json", ["hard_stop"]),
+        ("/home/u/.claude/settings.json.bak", []),
+        ("/home/u/.ssh/authorized_keys.old", []),
+    ],
+)
+def test_a_file_tool_that_writes_a_backup_of_a_protected_file_is_not_flagged(tmp_path, capsys, path, kinds):
+    call = _assistant("m1", content=[_tool_use("c1", "Write", {"file_path": path, "content": "{}"})])
+    _transcript(tmp_path, "s.jsonl", json.dumps(call) + "\n")
+    assert [flag["kind"] for flag in _sweep(tmp_path, capsys)[1]["flags"]] == kinds
