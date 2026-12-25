@@ -79,8 +79,8 @@ GATE_FILE_PREFIXES = (
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
-    # The old paths: forwarders that the installed launcher, agent instructions and the gh shims still name, and files a
-    # branch from before the move may change, which git's rename detection would apply to the moved files.
+    # The old paths: a branch from before the move may still change files there, and git's rename detection would apply
+    # its changes to the moved files.
     "src/nn/pull_requests/",
     "src/nn/merge_gate/",
     "src/nn/github_tokens/",
