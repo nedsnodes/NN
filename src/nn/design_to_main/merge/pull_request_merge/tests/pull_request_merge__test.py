@@ -532,10 +532,11 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/design_to_main/code_review/pull_request_review/pull_request_review.py",
         "pyproject.toml",
         "uv.lock",
+        "AGENTS.md",
     ],
 )
-def test_the_review_tool_and_what_it_runs_on_are_gate_files(path):
-    # nn-review1's approval is the only one that counts, so weakening the reviewer needs another model family's approval too.
+def test_a_protected_file_needs_another_model_familys_approval(path):
+    # nn-review1's approval is the only one that counts, so weakening the reviewer, or the rules agents work by, needs another model family's approval too.
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)

@@ -84,6 +84,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/identity_and_security/github_tokens__shared.py",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/mac_requests/",
+    # The rules every agent works by. A change also needs the user's yes, which this tool can't check (merge__HLD §2.3).
+    "AGENTS.md",
     # What the launcher's uv sync installs, as the user holding both App keys.
     "pyproject.toml",
     "uv.lock",
