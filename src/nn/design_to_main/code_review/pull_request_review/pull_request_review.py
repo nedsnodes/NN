@@ -16,12 +16,13 @@ Each reviewer reads only the extracted head tree (from GitHub's tarball, never a
 checkout), and the machine's keys and tokens are kept from it, except codex's own login:
 claude has only Read, Grep and Glob, and --restricted with dontAsk mode refuses reads
 outside its folder; codex runs in bwrap with $HOME, temporary folders, /run, mounted
-disks (CODEX_JAIL_HIDDEN_FOLDERS), the machine's other processes and the caller's
+disks (REVIEWER_JAIL_HIDDEN_FOLDERS), the machine's other processes and the caller's
 environment hidden, and a private CODEX_HOME holding only a copy of its auth.json, which it can
 read (a login codex refreshes there is saved back to the real file, since a refresh
 spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run), and starts beside the PR's tree,
-not in it, so it doesn't run the PR's own .agents/hooks.json.
+not in it, so it doesn't run the PR's own .agents/hooks.json. On Linux agy also runs in codex's kind
+of jail, where it can read its own program and sign-in but change neither.
 
 Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
 one reviewer answered, "too_large" (exit 1) when the diff is over the brief's cap,
@@ -105,11 +106,13 @@ AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief
 CODEX_CHECK_ROLE_PROMPT_FILE = Path(__file__).with_name("pull_request_review__codex_check_role__prompt.md")
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
-# DNS on ned-box resolves through systemd-resolved's stub file under /run, which the codex jail otherwise hides.
+# DNS on ned-box resolves through systemd-resolved's stub file under /run, which the reviewers' jail otherwise hides.
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
-CODEX_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
-CODEX_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
+REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
+REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
+# agy's sign-in, relative to the home folder.
+AGY_SIGN_IN_FILE = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
 
 # runner(argv, stdin_text, env, cwd, timeout_s) -> (exit code or None on timeout, stdout, stderr)
 ReviewerRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
@@ -263,6 +266,24 @@ def read_reviewer_prompt(path: Path) -> str:
         raise PullRequestReviewError(str(exc)) from exc
 
 
+def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], variables: dict[str, str]) -> list[str]:
+    """The bwrap command, up to the reviewer's own, that keeps the machine from a reviewer: it can read the system and
+    review_dir, and besides them only what mounts (bwrap arguments) adds. variables join PATH and HOME in its environment."""
+    home = str(Path.home())
+    jail = ["bwrap", "--ro-bind", "/", "/"]
+    for folder in (*REVIEWER_JAIL_HIDDEN_FOLDERS, home):
+        jail += ["--tmpfs", folder]
+    jail += ["--dev", "/dev", "--proc", "/proc"]
+    if RESOLVER_FOLDER.is_dir():
+        jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
+    jail += ["--ro-bind", str(review_dir), str(review_dir), *mounts, "--chdir", str(start_dir), "--clearenv"]
+    for name, value in {"PATH": REVIEWER_JAIL_PATH, "HOME": home, **variables}.items():
+        jail += ["--setenv", name, value]
+    # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts the reviewer
+    # outside the group run_reviewer kills, and the reviewer dies with bwrap only when bwrap owns the process list.
+    return [*jail, "--unshare-pid", "--die-with-parent", "--new-session"]
+
+
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json,
     and for codex find-brief.md. codex's stdin is its first pass's; build_codex_check_stdin gives the second's."""
@@ -287,18 +308,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
-        home = str(Path.home())
-        jail = ["bwrap", "--ro-bind", "/", "/"]
-        for folder in (*CODEX_JAIL_HIDDEN_FOLDERS, home):
-            jail += ["--tmpfs", folder]
-        jail += ["--dev", "/dev", "--proc", "/proc"]
-        if RESOLVER_FOLDER.is_dir():
-            jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
-        jail += ["--ro-bind", str(review_dir), str(review_dir), "--bind", str(codex_home), str(codex_home), "--chdir", str(tree)]
-        jail += ["--clearenv", "--setenv", "PATH", CODEX_JAIL_PATH, "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
-        # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts codex
-        # outside the group run_reviewer kills, and codex dies with bwrap only when bwrap owns the process list.
-        jail += ["--unshare-pid", "--die-with-parent", "--new-session"]
+        jail = build_reviewer_jail(review_dir, tree, ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
         argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
@@ -310,13 +320,19 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         opening = read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH)
         # --clearenv leaves bwrap's own environment readable in the jail, at /proc/1/environ, so bwrap gets none of the caller's
         # variables but CODEX_HOME, which says where to save a refreshed login.
-        bwrap_env = {"PATH": CODEX_JAIL_PATH, **{k: v for k, v in env.items() if k == "CODEX_HOME"}}
+        bwrap_env = {"PATH": REVIEWER_JAIL_PATH, **{k: v for k, v in env.items() if k == "CODEX_HOME"}}
         return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", bwrap_env
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
-    argv = ["agy", "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
+    jail, agy = [], "agy"
+    if sys.platform == "linux":  # macOS has no bwrap; there only agy's settings limit what it reads
+        agy = shutil.which("agy", path=env.get("PATH")) or agy
+        # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
+        mounts = [arg for path in (agy, str(Path.home() / AGY_SIGN_IN_FILE)) for arg in ("--ro-bind", path, path)]
+        jail, env = build_reviewer_jail(review_dir, review_dir, mounts, {}), {"PATH": REVIEWER_JAIL_PATH}
+    argv = [*jail, agy, "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
     argv += ["--output-format", "json", "--json-schema", str(schema)]
     return argv, "", env
 
