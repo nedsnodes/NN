@@ -53,6 +53,7 @@ from nn_gdocs.nn_gdocs_errors import (
     SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
+    WriteUnconfirmedError,
 )
 from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
@@ -68,6 +69,8 @@ _MAX_FOLDER_DEPTH = 32
 # The user's list style: real bullets with half a line (6 pt) below each item.
 LIST_BULLET_PRESET = "BULLET_DISC_CIRCLE_SQUARE"
 APPEND_REVISION_CONFLICT_ATTEMPTS = 3
+READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made twice."
+LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
 # Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
 FULL_DOC_MIN_CHARS = 1_000_000
@@ -242,7 +245,7 @@ def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, a
     return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
 
 
-def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int, tab_id: str | None, tab_id_only: bool) -> bool:
+def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int | None, tab_id: str | None, tab_id_only: bool) -> bool:
     """Return whether find is at the same place when pending insertions are left out, as a direct edit reads the doc."""
     try:
         live = find_text_range(raw, find, occurrence=occurrence, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True)
@@ -1661,27 +1664,44 @@ class GoogleDocsClient:
             self._creds = load_credentials(self.account)
         return {"Authorization": f"Bearer {self._creds.token}"}
 
-    def _request(self, method: str, url: str, *, operation: str, map_revision_conflict: bool = False, **kwargs: Any) -> dict[str, Any]:
+    def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
         headers = {**self._headers(), **kwargs.pop("headers", {})}
-        resp = self._http.request(method, url, headers=headers, **kwargs)
+        try:
+            return self._http.request(method, url, headers=headers, **kwargs)
+        except httpx.LocalProtocolError:
+            # Its text can quote the Authorization header, so neither show it nor chain it.
+            raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+
+    def _request(self, method: str, url: str, *, operation: str, if_unconfirmed: str = READ_BEFORE_RETRY, **kwargs: Any) -> dict[str, Any]:
+        """Send one request. A write (any method but GET) that gets no clear answer raises WriteUnconfirmedError, ending in if_unconfirmed."""
+        is_write = method != "GET"
+        try:
+            resp = self._send(method, url, operation=operation, **kwargs)
+        except httpx.TransportError as exc:
+            if not is_write:
+                raise
+            why = " ".join(f"{type(exc).__name__}: {exc}".split())
+            raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "
                 "(Note: Google also returns 404 when the signed-in account has no access, e.g. wrong -a / --account.)"
             )
-        if map_revision_conflict and _is_revision_mismatch_response(resp):
-            raise RevisionConflictError(f"Revision changed during {operation} (HTTP 400); re-read the document before retrying.")
+        if _is_revision_mismatch_response(resp):
+            raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")
         if _is_precondition_refusal(resp):
             raise ApiPreconditionError(_safe_api_error_message(operation, resp))
         if resp.status_code >= 500:
-            raise ApiServerError(_safe_api_error_message(operation, resp))
+            message = _safe_api_error_message(operation, resp)
+            if is_write:
+                raise WriteUnconfirmedError(f"Google gave no clear answer ({message}), so the write may have landed", if_unconfirmed)
+            raise ApiServerError(message)
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.json() if resp.content else {}
 
     def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
-        headers = {**self._headers(), **kwargs.pop("headers", {})}
-        resp = self._http.request(method, url, headers=headers, **kwargs)
+        resp = self._send(method, url, operation=operation, **kwargs)
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "
@@ -2136,6 +2156,7 @@ class GoogleDocsClient:
                 "POST",
                 DRIVE_UPLOAD_API,
                 operation="drive.files.create",
+                if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
                 params={
                     "uploadType": "multipart",
                     "fields": "id,name,webViewLink",
@@ -2149,6 +2170,7 @@ class GoogleDocsClient:
                 "POST",
                 DRIVE_API,
                 operation="drive.files.create",
+                if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
                 params={"fields": "id,name,webViewLink", "supportsAllDrives": "true"},
                 json=metadata,
             )
@@ -2196,7 +2218,7 @@ class GoogleDocsClient:
             result["table_warnings"] = table_warnings
         return result
 
-    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
         """Send a raw documents.batchUpdate payload and fail loudly on partial comment/suggestion errors."""
         doc_id = extract_doc_id(doc_id_or_url)
         req_wc = payload.get("writeControl")
@@ -2212,7 +2234,6 @@ class GoogleDocsClient:
             "POST",
             f"{DOCS_API}/{doc_id}:batchUpdate",
             operation="docs.documents.batchUpdate",
-            map_revision_conflict=map_revision_conflict,
             json=payload,
         )
         comment_state = resp.get("commentUpdateState")
@@ -2237,7 +2258,7 @@ class GoogleDocsClient:
         find: str,
         replace: str,
         write_mode: RequestedWriteMode = "SUGGEST",
-        occurrence: int = 1,
+        occurrence: int | None = None,
         tab_id: str | None = None,
         preserve_link: bool = True,
         dry_run: bool = False,
@@ -2310,7 +2331,7 @@ class GoogleDocsClient:
         after: str,
         text: str,
         write_mode: RequestedWriteMode = "SUGGEST",
-        occurrence: int = 1,
+        occurrence: int | None = None,
         tab_id: str | None = None,
         dry_run: bool = False,
     ) -> WriteResult:
@@ -2462,7 +2483,7 @@ class GoogleDocsClient:
         # one another, so a revision conflict re-reads, rebuilds at the new end and retries.
         for attempt in range(APPEND_REVISION_CONFLICT_ATTEMPTS):
             try:
-                result = self.batch_update(doc_id, payload, map_revision_conflict=True)
+                result = self.batch_update(doc_id, payload)
                 break
             except ApiPreconditionError as exc:
                 doc_chars = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)[0]
@@ -2784,7 +2805,7 @@ class GoogleDocsClient:
             )
         if current_rev != expected_rev:
             raise RevisionConflictError(
-                f"Revision mismatch on {doc_id}: expected {expected_rev!r}, current is {current_rev!r}. Re-read the document before overwriting."
+                f"Revision mismatch on {doc_id}: expected {expected_rev!r}, current is {current_rev!r}. Nothing was written. Re-read the document before overwriting."
             )
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
@@ -2820,7 +2841,7 @@ class GoogleDocsClient:
                 revision_id=current_rev,
                 last_edit=stamp_info,
             )
-        result = self.batch_update(doc_id, payload, map_revision_conflict=True)
+        result = self.batch_update(doc_id, payload)
         return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
 
     def accept_suggestions(
@@ -2887,7 +2908,7 @@ class GoogleDocsClient:
             "requests": [*stamp_reqs, *({"acceptSuggestion": {"suggestionId": sid}} for sid in sids)],
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
-        result = self.batch_update(doc_id, payload, map_revision_conflict=True)
+        result = self.batch_update(doc_id, payload)
         return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
@@ -2912,7 +2933,7 @@ class GoogleDocsClient:
         *,
         text: str,
         url: str,
-        occurrence: int = 1,
+        occurrence: int | None = None,
         tab_id: str | None = None,
         write_mode: RequestedWriteMode = "AUTO",
         dry_run: bool = False,
@@ -2971,7 +2992,7 @@ class GoogleDocsClient:
         *,
         quote: str,
         text: str,
-        occurrence: int = 1,
+        occurrence: int | None = None,
         assignee: str | None = None,
         tab_id: str | None = None,
     ) -> WriteResult:
@@ -3053,7 +3074,7 @@ class GoogleDocsClient:
         revision_id = raw.get("revisionId")
         if expected_revision_id is not None and revision_id != expected_revision_id:
             raise RevisionConflictError(
-                f"Revision mismatch on {doc_id}: expected {expected_revision_id!r}, current is {revision_id!r}. Re-run dry-run before applying."
+                f"Revision mismatch on {doc_id}: expected {expected_revision_id!r}, current is {revision_id!r}. Nothing was written. Re-run dry-run before applying."
             )
 
         doc_tab, _ = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)

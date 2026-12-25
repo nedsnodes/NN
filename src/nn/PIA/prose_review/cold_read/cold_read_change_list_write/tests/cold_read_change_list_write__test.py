@@ -1,576 +1,772 @@
+"""Tests of prose_review__contract, section 1, through the command and the fakes that the contract names."""
+
 import json
+import os
+import re
+import shutil
 import subprocess
-from datetime import datetime
+import sys
+import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import (
-    COLD_READ_READERS,
-    ColdReadChangeListWriteError,
-    ColdReadTarget,
-    add_sentence_ids,
-    build_about_document,
-    build_change_list,
-    build_cold_read_brief,
-    build_cold_read_zero_context_pack,
-    clean_anchor,
-    describe_cold_read_target,
-    find_header,
-    locate_anchor,
-    read_glossary_meanings,
-    run_cold_read_change_list_write_cli,
-    visible_text_from_gdocs_read,
-)
-
-DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
-
-
-ABOUT = describe_cold_read_target(ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None), {})
-HEADER = "Parent: NN\\_\\_AA · Owner: x · Status: #aspirational · #last-edit: 2026-12-24 · #last_fast_review: 2026-12-24T15:36Z · #nonsuch"
-
-
-def _answered(findings):
-    return {"output_state": "answered", "answer": {"output_state": "answered", "findings": findings}, "cost_usd": 0.01, "wall_s": 1.0}
-
-
-def _job_runner(records: dict):
-    """A fake run_mini_agent_job: picks the record by which reader's prompt the brief starts with."""
-    calls = []
-
-    def run(setup, pack, brief, *, cwd, pack_dir):
-        calls.append(brief)
-        reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
-        return records[reader]
-
-    run.calls = calls
-    return run
-
-
-def _cli(tmp_path, argv, *, job_runner=None, runner=None):
-    out = tmp_path / "cl.json"
-    code = run_cold_read_change_list_write_cli(
-        [*argv, "--change-list-file", str(out)],
-        runner=runner or (lambda *a, **k: pytest.fail("nn-gdocs must not run")),
-        job_runner=job_runner or (lambda *a, **k: pytest.fail("no reader should run")),
-        nn_gdocs_bin=Path("/bin/nn-gdocs"),
-        pack_dir=tmp_path / "packs",
-        snapshots_dir=tmp_path / "snapshots",
-    )
-    return code, out
-
-
-def _gdocs(payload, check=None):
-    """A fake nn-gdocs that answers read with payload, and check_cold_read with check (default: never read, same revision)."""
-    commands = []
-    check = check or {"output_state": "never", "doc_id": "DOC9", "revision_id": payload.get("revision_id"), "text": "Accepted text.\n"}
-
-    def run(cmd, **kw):
-        commands.append(cmd)
-        found = check if "check_cold_read" in cmd else payload
-        return found if isinstance(found, subprocess.CompletedProcess) else subprocess.CompletedProcess(cmd, 0, json.dumps(found), "")
-
-    run.commands = commands
-    return run
-
-
-def _doc_file(tmp_path):
-    f = tmp_path / "doc.md"
-    f.write_text(DOC_TEXT, encoding="utf-8")
-    return f
-
-
-def test_visible_text_drops_links_and_heading_marks():
-    text = "## Steps\nSee [NN Home](https://docs.google.com/x) and [a](./b.md) and [c](../../d/e.md), not [x] alone.\n"
-    assert visible_text_from_gdocs_read(text) == "Steps\nSee NN Home and a and c, not [x] alone.\n"
-
-
-def test_add_sentence_ids_numbers_lines_and_sentences():
-    assert add_sentence_ids("A one. B two.\n\n---\nC three.") == "[s1] A one. [s2] B two.\n\n---\n[s3] C three.\n"
-
-
-def test_clean_anchor_strips_ids_quotes_and_non_text():
-    assert clean_anchor('"[s2] Delta epsilon…"') == "Delta epsilon"
-    assert clean_anchor(None) == ""
-
-
-def test_locate_anchor_needs_exactly_one_match():
-    assert locate_anchor("beta", DOC_TEXT) == (6, 10)
-    assert locate_anchor("omega", DOC_TEXT) == "the anchor is not in the text"
-    assert locate_anchor("a", "a a") == "the anchor occurs 2 times"
-    assert locate_anchor("", DOC_TEXT) == "the anchor is empty"
-
-
-def test_build_change_list_orders_merges_overlaps_and_lists_unplaced():
-    target = ColdReadTarget(text=DOC_TEXT, doc="DOC1", title="t", revision_id="r")
-    changes, unplaced = build_change_list(
-        {
-            "fast-clarify": [{"anchor": "Kappa lambda", "problem": "p1"}, {"anchor": "epsilon zeta", "problem": "p2", "confidence": "unsure"}],
-            "defect-hunt": [{"anchor": "Delta epsilon", "problem": "p3"}, {"anchor": "missing", "problem": "p4"}],
-        },
-        target,
-    )
-    assert changes == [
-        {
-            "op": "comment",
-            "doc": "DOC1",
-            "find": "Delta epsilon zeta",
-            "text": "Cold read (defect-hunt): p3\n\nCold read (fast-clarify): p2 (the reader was unsure)",
-        },
-        {"op": "comment", "doc": "DOC1", "find": "Kappa lambda", "text": "Cold read (fast-clarify): p1"},
-    ]
-    assert unplaced == [{"reader": "defect-hunt", "anchor": "missing", "problem": "p4", "reason": "the anchor is not in the text"}]
-
-
-def test_brief_has_sentence_ids_only_for_fast_clarify():
-    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    assert "[s1] Alpha" in build_cold_read_brief("fast-clarify", target, ABOUT)
-    defect = build_cold_read_brief("defect-hunt", target, ABOUT)
-    assert "[s1]" not in defect and "Alpha beta gamma." in defect and '"findings"' in defect
-
-
-def test_file_with_findings_writes_change_list_and_exits_1(tmp_path):
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Eta theta iota", "problem": "unclear"}])})
-    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
-    assert code == 1
-    assert json.loads(out.read_text()) == [{"op": "comment", "find": "Eta theta iota", "text": "Cold read (fast-clarify): unclear"}]
-
-
-def test_clean_read_exits_0_with_empty_change_list(tmp_path, capsys):
-    jr = _job_runner({"fast-clarify": _answered([])})
-    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
-    assert code == 0 and json.loads(out.read_text()) == []
-    assert json.loads(capsys.readouterr().out)["output_state"] == "clean"
-
-
-def test_reader_report_is_written_next_to_the_change_list_even_on_a_clean_read(tmp_path, capsys):
-    record = {**_answered([]), "result": "## Question 1: What it says\n[s1]\n- alpha\n\n```json\n{}\n```"}
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": record}))
-    result = json.loads(capsys.readouterr().out)
-    report = tmp_path / "cl__fast-clarify__report.md"
-    assert code == 0 and result["readers"][0]["report_file"] == str(report)
-    text = report.read_text(encoding="utf-8")
-    assert "[s1] Alpha beta gamma." in text and "[s2] Delta epsilon zeta. [s3] Eta theta iota." in text
-    assert text.index("[s3] Eta") < text.index("## Question 1: What it says")
-    assert "report_file" in result["next"]
-
-
-def test_unparsed_reader_still_gets_its_report_and_a_record_without_result_gets_none(tmp_path, capsys):
-    jr = _job_runner(
-        {
-            "fast-clarify": {"output_state": "unparsed_answer", "result": "Looks fine.", "reasons": ["no JSON block"]},
-            "defect-hunt": _answered([{"anchor": "Alpha beta", "problem": "p"}]),
-        }
-    )
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=jr)
-    rows = {r["reader"]: r for r in json.loads(capsys.readouterr().out)["readers"]}
-    assert code == 2 and "Looks fine." in (tmp_path / "cl__fast-clarify__report.md").read_text(encoding="utf-8")
-    assert "report_file" not in rows["defect-hunt"] and not (tmp_path / "cl__defect-hunt__report.md").exists()
-
-
-def test_report_write_failure_is_an_error(tmp_path, capsys):
-    (tmp_path / "cl__fast-clarify__report.md").mkdir()
-    record = {**_answered([]), "result": "restatement"}
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": record}))
-    result = json.loads(capsys.readouterr().out)
-    assert code == 2 and "could not write the fast-clarify reader's report" in result["reasons"][0]
-
-
-def test_only_unplaced_findings_still_count_as_findings(tmp_path):
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "nowhere", "problem": "x"}])})
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
-    assert code == 1
-
-
-def test_failed_reader_is_an_error_but_keeps_the_other_readers_changes(tmp_path, capsys):
-    jr = _job_runner(
-        {
-            "fast-clarify": {"output_state": "unparsed_answer", "reasons": ["no JSON block"]},
-            "defect-hunt": _answered([{"anchor": "Alpha beta", "problem": "p"}]),
-        }
-    )
-    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=jr)
-    result = json.loads(capsys.readouterr().out)
-    assert code == 2 and result["output_state"] == "error"
-    assert "the fast-clarify reader failed (unparsed_answer): no JSON block" in result["reasons"][0]
-    assert "Run the tool again once" in result["reasons"][0]
-    assert len(json.loads(out.read_text())) == 1
-
-
-def test_answer_without_findings_list_is_an_error_not_clean(tmp_path):
-    jr = _job_runner({"fast-clarify": {"output_state": "answered", "answer": {"output_state": "answered"}}})
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
-    assert code == 2
-
-
-def test_doc_is_read_through_nn_gdocs_as_visible_text(tmp_path):
-    runner = _gdocs({"text": "## Head\nSee [NN Home](https://x.y/z) now.\n", "title": "T", "revision_id": "REV"})
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "See NN Home now", "problem": "p"}])})
-    code, out = _cli(tmp_path, ["--doc", "DOC9", "--account", "agy"], job_runner=jr, runner=runner)
-    assert runner.commands[0] == ["/bin/nn-gdocs", "--account", "agy", "read", "DOC9"]
-    assert code == 1
-    assert json.loads(out.read_text())[0] == {"op": "comment", "doc": "DOC9", "find": "See NN Home now", "text": "Cold read (fast-clarify): p"}
-    assert "[NN Home]" not in jr.calls[0] and "## Head" not in jr.calls[0]
-
-
-def test_doc_read_failure_is_an_error_naming_the_check(tmp_path, capsys):
-    def runner(cmd, **kw):
-        return subprocess.CompletedProcess(cmd, 1, "", "not found\n")
-
-    code, out = _cli(tmp_path, ["--doc", "BAD"], runner=runner)
-    result = json.loads(capsys.readouterr().out)
-    assert code == 2 and "read BAD exited 1: not found" in result["reasons"][0] and "auth status" in result["reasons"][0]
-    assert not out.exists()
-
-
-def test_doc_read_that_cannot_start_is_an_error(tmp_path):
-    def runner(cmd, **kw):
-        raise OSError("no such file")
-
-    code, _ = _cli(tmp_path, ["--doc", "D"], runner=runner)
-    assert code == 2
-
-
-def test_missing_and_empty_files_are_errors(tmp_path):
-    assert _cli(tmp_path, ["--file", str(tmp_path / "nope.md")])[0] == 2
-    empty = tmp_path / "empty.md"
-    empty.write_text("  \n")
-    assert _cli(tmp_path, ["--file", str(empty)])[0] == 2
-
-
-def test_unwritable_change_list_is_an_error(tmp_path, capsys):
-    blocker = tmp_path / "blocker"
-    blocker.write_text("")
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Alpha beta", "problem": "p"}])})
-    code = run_cold_read_change_list_write_cli(
-        ["--file", str(_doc_file(tmp_path)), "--change-list-file", str(blocker / "cl.json")],
-        runner=lambda *a, **k: None,
-        job_runner=jr,
-        nn_gdocs_bin=Path("/bin/nn-gdocs"),
-        pack_dir=tmp_path,
-    )
-    assert code == 2 and any("could not write the change list" in reason for reason in json.loads(capsys.readouterr().out)["reasons"])
-
-
-def test_dry_run_runs_no_reader_and_writes_nothing(tmp_path, capsys):
-    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--reader", "defect-hunt", "--dry-run"])
-    result = json.loads(capsys.readouterr().out)
-    assert code == 0 and result["dry_run"] is True and result["changed"] is True and not out.exists()
-    assert result["planned_actions"][0].startswith("run the defect-hunt reader")
-    assert any("cl__defect-hunt__report.md" in a for a in result["planned_actions"])
-    assert any("cl__defect-hunt__brief.md" in a for a in result["planned_actions"])
-    assert not list(tmp_path.glob("cl__*"))
-
-
-def test_unexpected_exception_is_an_error(tmp_path):
-    def boom(*a, **k):
-        raise RuntimeError("kaput")
-
-    assert _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=boom)[0] == 2
-
-
-def test_bad_model_is_a_usage_error(tmp_path):
-    with pytest.raises(SystemExit) as exc:
-        _cli(tmp_path, ["--file", "x", "--model", "-bad"])
-    assert exc.value.code == 2
-
-
-@pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
-def test_zero_context_brief_names_no_standing_context(reader):
-    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    brief = build_cold_read_brief(reader, target, ABOUT, zero_context=True)
-    for word in ("standing context (", "AGENTS.md", "NN Glossary", "NN_glossary", "NN Naming Rules", "naming_rules"):
-        assert word not in brief
-    assert "no standing context" in brief or "no repo, no glossary" in brief
-    assert "Alpha beta gamma." in brief
-
-
-@pytest.mark.parametrize("content", [None, b" \n", b"\xff\xfe"])
-def test_an_unusable_zero_context_prompt_is_an_error_naming_it(tmp_path, monkeypatch, content):
-    path = tmp_path / "x__zero_context__prompt.md"
-    if content is not None:
-        path.write_bytes(content)
-    monkeypatch.setitem(cold_read_change_list_write.COLD_READ_ZERO_CONTEXT_READERS, "defect-hunt", path)
-    target = ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None)
-    with pytest.raises(ColdReadChangeListWriteError, match="x__zero_context__prompt.md"):
-        build_cold_read_brief("defect-hunt", target, ABOUT, zero_context=True)
-
-
-def test_an_unusable_zero_context_pack_file_is_an_error_naming_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ZERO_CONTEXT_PACK_FILE", tmp_path / "missing__prompt.md")
-    with pytest.raises(ColdReadChangeListWriteError, match="missing__prompt.md"):
-        build_cold_read_zero_context_pack()
-
-
-def test_zero_context_run_sends_an_empty_pack_and_labels_comments(tmp_path, capsys):
-    packs = []
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Eta theta iota", "problem": "unclear"}])})
-
-    def run(setup, pack, brief, *, cwd, pack_dir):
-        packs.append(pack.text)
-        return jr(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
-
-    code, out = _cli(tmp_path, ["--file", str(_doc_file(tmp_path)), "--zero-context"], job_runner=run)
-    assert code == 1
-    pack = "You are a mini-agent of kind cold-read. You have no standing context: no repo, no glossary and no other docs. "
-    assert packs == [pack + "Your task brief follows as the user message.\n"]
-    assert json.loads(capsys.readouterr().out)["context"] == "zero"
-    assert json.loads(out.read_text())[0]["text"] == "Cold read (fast-clarify, zero-context): unclear"
-
-
-def test_default_run_sends_the_minimal_context_pack(tmp_path, capsys):
-    packs = []
-
-    def run(setup, pack, brief, *, cwd, pack_dir):
-        packs.append(pack.text)
-        return _answered([])
-
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=run)
-    assert code == 0
-    assert "===== FILE: AGENTS.md =====" in packs[0]
-    assert json.loads(capsys.readouterr().out)["context"] == "minimal"
-
-
-def _about(text, title, meanings=None):
-    return describe_cold_read_target(
-        ColdReadTarget(text=text, doc=None, title=title, revision_id=None), read_glossary_meanings() if meanings is None else meanings
-    )
-
-
-def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the_glossary():
-    about = _about(f"{HEADER}\n\n---\nBody with #live in it.\n", "information_architecture__AA")
-    meanings = read_glossary_meanings()
-    assert about.subtype == "__AA" and about.subtype_meaning == meanings["__aa"]
-    assert about.tag_meanings == {
-        "#aspirational": meanings["#aspirational"],
-        "#last-edit": meanings["#last_edit"],
-        "#last_fast_review": meanings["#last_fast_review"],
-        "#nonsuch": None,
-    }
-    shown = build_about_document(about)
-    assert shown.startswith("===== ABOUT THE DOCUMENT =====\n") and shown.endswith("\n===== END ABOUT THE DOCUMENT =====")
-    assert f"\nKind: __AA: {meanings['__aa']}\n" in shown
-    assert "Title: information_architecture__AA\n" in shown and "Header line: Parent: NN__AA · Owner: x" in shown
-    assert f"- #aspirational: {meanings['#aspirational']}\n" in shown and "- #nonsuch: the glossary doesn't define it" in shown
-
-
-@pytest.mark.parametrize(
-    ("title", "subtype"),
-    [
-        ("a__HLD", "__HLD"),
-        ("cold_read__fast_clarify__prompt", "__prompt"),
-        ("dic__best-practices", "__best_practices"),
-        ("glossary", None),
-        ("x__odd", "__odd"),
-    ],
-)
-def test_subtype_is_the_last_ending_of_the_title(title, subtype):
-    about = _about("Body.\n", title)
-    assert about.subtype == subtype
-    assert (about.subtype_meaning is None) == (subtype in (None, "__odd", "__design_v2"))
-
-
-@pytest.mark.parametrize(
-    ("text", "header"),
-    [
-        ("Just prose.\nMore.\n", None),
-        ("Owner: a word in the text, with no header.\n", None),
-        ("Related: a · b\n\nProse.\n", None),
-        ("Index: h · #suggest\n\nProse.\n", "Index: h · #suggest"),
-        ("# NN\n\n**Index:** NN Home (#aspirational)\n\nProse.\n", "**Index:** NN Home (#aspirational)"),
-        ("Index: h · Owner: x\nChildren: c\nRelated: r\n\nStatus of #live things\n", "Index: h · Owner: x\nChildren: c\nRelated: r"),
-        ("Related: [a](#live)\n\nProse.\n", None),
-        ("Parent: p · Owner: x · #edit\n\n- Last updated: today · Status: parked\n", "Parent: p · Owner: x · #edit"),
-        ("Parent: p · Owner: x\nRelated: r\n\nProse.\nStatus: a · b\n", "Parent: p · Owner: x\nRelated: r"),
-        ("# T\n\nIndex: h · #suggest\n\nOwner: x · Status: #live\n\n---\n\nStatus: #raw · body\n", "Index: h · #suggest\nOwner: x · Status: #live"),
-        ("Parent: p · Owner: x\n\nBuilds: b\n\nRunbooks: none\n\nRelated: r\n\n---\nBody\n", "Parent: p · Owner: x\nBuilds: b\nRunbooks: none\nRelated: r"),
-        ("1\n2\n3\n4\n5\nOwner: too late · #live\n", None),
-        ("Owner: x · #live\n" + "Prose.\n" * 12 + "---\nMore.\n", "Owner: x · #live"),
-        ("---\nname: a-skill\n---\nBody\n", None),
-    ],
-)
-def test_find_header(text, header):
-    assert find_header(text) == header
-
-
-def test_a_google_docs_header_is_what_stands_above_its_first_rule(tmp_path, capsys):
-    head = "Parent: [NN__AA](https://x.y/z#live) · Owner: x · Status: #raw\n\nBuilds: the tool.\n\nRelated: r\n\n\n"
-    payload = {"text": f"{head}Status: #aspirational · a line of the body\n", "title": "a__HLD", "header_before_first_hr": head}
-    code, _ = _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
-    result = json.loads(capsys.readouterr().out)
-    assert code == 0 and result["header"] == "Parent: NN__AA · Owner: x · Status: #raw\nBuilds: the tool.\nRelated: r"
-
-
-def test_metadata_leaves_out_pending_suggestions_but_the_reader_still_sees_them(tmp_path, capsys):
-    head = (
-        "[+SUGGESTED_INS:Parent: [New__AA](https://x.y/n) · ]Index: [+SUGGESTED_LINK:[Home](https://x.y/h)] · Owner: x · "
-        "Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
-    )
-    payload = {"text": f"{head}Body.\n", "title": "a__HLD", "header_before_first_hr": head}
-    jr = _job_runner({"fast-clarify": _answered([])})
-    _cli(tmp_path, ["--doc", "D"], job_runner=jr, runner=_gdocs(payload))
-    result = json.loads(capsys.readouterr().out)
-    assert result["header"] == "Index: Home · Owner: x · Status: #raw · #suggest" and result["undefined"] == []
-    assert "- #suggest:" in jr.calls[0] and "- #edit:" not in jr.calls[0] and "[+SUGGESTED_INS:#edit #nonsuch]" in jr.calls[0]
-
-
-def test_title_with_a_google_doc_is_a_usage_error(tmp_path):
-    with pytest.raises(SystemExit) as exc:
-        _cli(tmp_path, ["--doc", "D", "--title", "x__AA"])
-    assert exc.value.code == 2
-
-
-def test_a_tag_inside_a_links_target_is_not_the_docs_tag():
-    assert list(_about("Owner: x · Status: #raw\nRelated: [details](#live)\n", "t").tag_meanings) == ["#raw"]
-
-
-def test_each_readers_brief_is_kept_for_another_companys_model(tmp_path, capsys):
-    jr = _job_runner({"fast-clarify": _answered([])})
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=jr)
-    brief_file = tmp_path / "cl__fast-clarify__brief.md"
-    assert code == 0 and json.loads(capsys.readouterr().out)["readers"][0]["brief_file"] == str(brief_file)
-    kept = brief_file.read_text(encoding="utf-8")
-    assert (
-        kept.endswith("\n\n" + jr.calls[0]) and "===== FILE: AGENTS.md =====" in kept and "===== FILE: src/nn/PIA/glossaries/docs/NN_glossary.md =====" in kept
-    )
-
-
-def test_brief_write_failure_is_an_error(tmp_path, capsys):
-    (tmp_path / "cl__fast-clarify__brief.md").mkdir()
-    code, _ = _cli(tmp_path, ["--file", str(_doc_file(tmp_path))], job_runner=_job_runner({"fast-clarify": _answered([])}))
-    assert code == 2 and "could not write the fast-clarify reader's brief" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
-def test_about_document_without_a_header_or_subtype_says_so():
-    shown = build_about_document(_about("Body.\n", "t"))
-    assert "Kind: its title names no subtype" in shown and "Header line: it has none" in shown and "- it has no tags" in shown
-
-
-@pytest.mark.parametrize("zero_context", [False, True])
-@pytest.mark.parametrize("reader", sorted(COLD_READ_READERS))
-def test_every_brief_puts_the_metadata_before_the_document(reader, zero_context):
-    target = ColdReadTarget(text=f"{HEADER}\n\nBody.\n", doc=None, title="x__AA", revision_id=None)
-    brief = build_cold_read_brief(reader, target, describe_cold_read_target(target, read_glossary_meanings()), zero_context=zero_context)
-    assert brief.index("Title: x__AA") < brief.index("- #aspirational:") < brief.index("===== TARGET DOCUMENT: x__AA")
-
-
-def test_a_files_title_is_its_name_unless_title_is_given_and_the_output_reports_the_metadata(tmp_path, capsys):
-    f = tmp_path / "some-page__hld.md"
-    f.write_text(f"{HEADER}\n\nBody.\n", encoding="utf-8")
-    assert _cli(tmp_path, ["--file", str(f), "--dry-run"])[0] == 0
-    result = json.loads(capsys.readouterr().out)
-    assert (result["title"], result["subtype"], result["undefined"]) == ("some-page__hld", "__hld", ["#nonsuch"])
-    assert result["header"].startswith("Parent: NN__AA")
-    assert _cli(tmp_path, ["--file", str(f), "--title", "real__AA", "--dry-run"])[0] == 0
-    assert json.loads(capsys.readouterr().out)["title"] == "real__AA"
-
-
-def test_each_form_in_a_glossary_row_has_the_rows_meaning():
-    meanings = read_glossary_meanings()
-    assert not [term for term in meanings if "," in term]
-    assert meanings["__handoff"] == meanings["nn_handoff"] and meanings["#deferred"] == meanings["__deferred"]
-    about = _about(f"{HEADER} · #deferred\n\n---\nBody.\n", "x__handoff")
-    assert about.subtype_meaning == meanings["__handoff"] and about.tag_meanings["#deferred"] == meanings["#deferred"]
-
-
-@pytest.mark.parametrize("content", [None, b"no table here\n", b"\xff\xfe"])
-def test_an_unusable_glossary_is_an_error_naming_it(tmp_path, content):
-    path = tmp_path / "glossary.md"
-    if content is not None:
-        path.write_bytes(content)
-    with pytest.raises(ColdReadChangeListWriteError, match="glossary.md"):
-        read_glossary_meanings(path)
-
-
-def test_an_unusable_about_document_prompt_is_an_error_naming_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(cold_read_change_list_write, "COLD_READ_ABOUT_DOCUMENT_FILE", tmp_path / "gone__prompt.md")
-    with pytest.raises(ColdReadChangeListWriteError, match="gone__prompt.md"):
-        build_about_document(ABOUT)
-
-
-READ = {"text": "Owner: x\n\nBody [+SUGGESTED_INS:new].\n", "title": "T__AA", "revision_id": "REV"}
+from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+
+REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
+MODULE = "nn.PIA.prose_review.cold_read.cold_read_change_list_write"
+GLOSSARY = REPO / "src/nn/PIA/glossaries/docs/NN_glossary.md"
+CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming/naming__AA.md"]
+TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
+BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
+FAILED = {"output_state": "error", "reasons": ["it broke"]}
+READER_FIELDS = {"readers", "changes", "unplaced", "change_list_file", "snapshot_file", "warnings", "next"}
+
+
+def finding(anchor, problem="p", confidence="sure"):
+    return {"anchor": anchor, "problem": problem, "confidence": confidence}
+
+
+def answered(*findings, result="the whole reply"):
+    return {"output_state": "answered", "answer": {"findings": list(findings)}, "result": result, "cost_usd": 0.1, "wall_s": 60}
+
+
+def meaning(term):
+    return re.search(rf"^\| `{re.escape(term)}`[^|]*\| (.+?) \|$", GLOSSARY.read_text(encoding="utf-8"), re.MULTILINE)[1]
+
+
+class Tool:
+    """Runs the command with fakes. records holds each reader's record; the fake tells the readers apart by the sentence ids."""
+
+    def __init__(self, tmp_path, capsys):
+        self.tmp_path, self.capsys = tmp_path, capsys
+        self.out = tmp_path / "out" / "cl.json"
+        self.snapshots = tmp_path / "snapshots"
+        self.snapshot = self.snapshots / "DOC9.json"
+        self.read = {"text": TEXT, "title": "a__HLD", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
+        self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
+        self.check_exit = 1
+        self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
+        self.while_reading = lambda: None
+
+    def nn_gdocs(self, cmd, **kwargs):
+        self.commands.append(cmd)
+        self.timeouts.append(kwargs["timeout"])
+        assert kwargs["capture_output"] and kwargs["text"] and not kwargs["check"]
+        found = self.check if "check_cold_read" in cmd else self.read
+        if isinstance(found, Exception):
+            raise found
+        if isinstance(found, subprocess.CompletedProcess):
+            return found
+        return subprocess.CompletedProcess(cmd, self.check_exit if "check_cold_read" in cmd else 0, json.dumps(found), "")
+
+    def run_raw(self, *argv, records=None):
+        records = {"fast-clarify": answered(), "defect-hunt": answered()} | (records or {})
+        self.started = []
+
+        def job_runner(setup, pack, brief, *, cwd, pack_dir):
+            reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
+            self.started.append(reader)
+            self.briefs[reader] = brief
+            self.cwds.append((Path(cwd), list(Path(cwd).iterdir())))
+            self.while_reading()
+            if isinstance(records[reader], Exception):
+                raise records[reader]
+            return records[reader]
+
+        return run_cold_read_change_list_write_cli(
+            list(argv),
+            runner=self.nn_gdocs,
+            job_runner=job_runner,
+            nn_gdocs_bin=Path("/fake/nn-gdocs"),
+            pack_dir=self.tmp_path / "packs",
+            snapshots_dir=self.snapshots,
+        )
+
+    def run(self, *argv, records=None):
+        code = self.run_raw(*argv, "--change-list-file", str(self.out), records=records)
+        shown = self.capsys.readouterr()
+        result = json.loads(shown.out)
+        assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
+        if code == 2:
+            assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
+            assert len(shown.err.splitlines()) == 1
+        return code, result
+
+    def file(self, *argv, text=TEXT, name="doc.md", records=None):
+        path = self.tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        return self.run("--file", str(path), *argv, records=records)
+
+    def doc(self, *argv, records=None):
+        return self.run("--doc", "DOC9", *argv, records=records)
+
+    def changes(self):
+        return json.loads(self.out.read_text(encoding="utf-8"))
+
+    def beside(self, reader, kind):
+        return self.out.parent / f"cl__{reader}__{kind}.md"
+
+    def tree(self):
+        """Every file but the context pack, with its content."""
+        return {str(p.relative_to(self.tmp_path)): p.read_bytes() for p in self.tmp_path.rglob("*") if p.is_file() and "packs" not in p.parts}
+
+    def assert_stopped_before_the_readers(self, code, result):
+        assert code == 2 and len(self.started) == 0
+        assert set(result) == {"output_state", "reasons"}
 
 
 @pytest.fixture
-def snapshots(tmp_path):
-    (tmp_path / "snapshots").mkdir()
-    return tmp_path / "snapshots"
+def tool(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    return Tool(tmp_path, capsys)
 
 
-def test_a_finished_read_saves_the_snapshot_that_check_cold_read_compares_with(tmp_path, capsys, snapshots, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": "Body new.\n"}
-    runner = _gdocs(READ, subprocess.CompletedProcess([], 1, json.dumps(check), ""))  # exit 1: never read
-    jr = _job_runner({"fast-clarify": _answered([{"anchor": "Body", "problem": "p"}]), "defect-hunt": _answered([])})
-    argv = ["--doc", "https://docs.google.com/document/d/DOC9/edit", "--reader", "fast-clarify", "--reader", "defect-hunt", "--model", "claude-sonnet-5-6"]
-    code, _ = _cli(tmp_path, argv, job_runner=jr, runner=runner)
-    result = json.loads(capsys.readouterr().out)
-    assert code == 1 and result["snapshot_file"] == str(tmp_path / "snapshots" / "DOC9.json")
-    record = json.loads((tmp_path / "snapshots" / "DOC9.json").read_text(encoding="utf-8"))
-    assert datetime.fromisoformat(record.pop("read_at")).tzinfo is not None
-    assert record == {
-        "doc_id": "DOC9",
-        "title": "T__AA",
-        "revision_id": "REV",
-        "text": "Body new.\n",
-        "session_id": "s1",
-        "readers": ["fast-clarify", "defect-hunt"],
-        "model": "claude-sonnet-5-6",
-        "context": "minimal",
-    }
-
-
-def test_no_snapshot_when_a_reader_fails_or_the_doc_is_exempt_or_on_a_dry_run(tmp_path, snapshots):
-    failed = _job_runner({"fast-clarify": _answered([]), "defect-hunt": {"output_state": "error", "reasons": ["timed out"]}})
-    assert _cli(tmp_path, ["--doc", "DOC9", "--reader", "fast-clarify", "--reader", "defect-hunt"], job_runner=failed, runner=_gdocs(READ))[0] == 2
-    clean = _job_runner({"fast-clarify": _answered([])})
-    assert _cli(tmp_path, ["--doc", "DOC9"], job_runner=clean, runner=_gdocs(READ, {"output_state": "exempt"}))[0] == 0
-    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ))[0] == 0
-    assert list(snapshots.iterdir()) == []
-
-
-def test_a_machine_without_the_snapshots_folder_saves_none_and_says_so(tmp_path, capsys):
-    runner = _gdocs(READ)
-    code, _ = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=runner)
-    result = json.loads(capsys.readouterr().out)
-    assert code == 0 and "saved no snapshot" in result["warnings"][0] and len(runner.commands) == 1
-    assert not (tmp_path / "snapshots").exists()
+# Arguments
 
 
 @pytest.mark.parametrize(
-    ("check", "why"),
+    "argv",
     [
-        ({"output_state": "never", "doc_id": "DOC9", "revision_id": "LATER", "text": "x"}, "was edited while the tool was fetching it"),
-        ({"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, "gave no doc_id or text"),
-        ({"output_state": "error", "reasons": ["Drive is down"]}, "(error: Drive is down)"),
-        (subprocess.CompletedProcess([], 2, "", "Drive is down\n"), "check_cold_read DOC9 --with_text exited 2: Drive is down"),
+        ["--file", "x.md", "--change-list-file", "o.json", "--nonsuch"],
+        ["--file", "x.md", "--change-list-file", "o.json", "--reader", "nonsuch"],
+        ["--file", "x.md", "--doc", "D", "--change-list-file", "o.json"],
+        ["--change-list-file", "o.json"],
+        ["--file", "x.md"],
+        ["--doc", "D", "--title", "t", "--change-list-file", "o.json"],
+        *[["--file", "x.md", "--change-list-file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
-def test_a_snapshot_that_cant_be_taken_stops_the_tool_before_any_reader_runs(tmp_path, capsys, snapshots, check, why):
-    code, out = _cli(tmp_path, ["--doc", "DOC9"], runner=_gdocs(READ, check))
-    assert code == 2 and why in json.loads(capsys.readouterr().out)["reasons"][0] and not out.exists()
+def test_a_bad_argument_exits_2_with_usage_on_stderr_and_no_json(tool, argv, monkeypatch):
+    monkeypatch.chdir(tool.tmp_path)
+    with pytest.raises(SystemExit) as stopped:
+        tool.run_raw(*argv)
+    shown = tool.capsys.readouterr()
+    assert stopped.value.code == 2 and shown.out == "" and "usage" in shown.err.lower()
+    assert len(tool.started) == len(tool.commands) == 0
 
 
-def test_a_snapshot_that_cant_be_saved_is_an_error(tmp_path, capsys, snapshots):
-    (snapshots / "DOC9.json").mkdir()
-    code, out = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
-    assert code == 2 and "could not save the cold-read snapshot" in json.loads(capsys.readouterr().out)["reasons"][0] and out.exists()
+def test_help_exits_0(tool):
+    with pytest.raises(SystemExit) as stopped:
+        tool.run_raw("--help")
+    assert stopped.value.code == 0 and "usage" in tool.capsys.readouterr().out.lower()
 
 
-def test_no_snapshot_when_the_findings_could_not_be_written(tmp_path, snapshots):
-    (tmp_path / "cl.json").mkdir()
-    code, _ = _cli(tmp_path, ["--doc", "DOC9"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=_gdocs(READ))
-    assert code == 2 and list(snapshots.iterdir()) == []
+@pytest.mark.parametrize(
+    ("argv", "readers"),
+    [
+        ([], ["fast-clarify"]),
+        (["--reader", "defect-hunt"], ["defect-hunt"]),
+        (BOTH, ["defect-hunt", "fast-clarify"]),
+        (["--reader", "defect-hunt", "--reader", "defect-hunt"], ["defect-hunt"]),
+    ],
+)
+def test_which_readers_run(tool, argv, readers):
+    code, result = tool.file(*argv)
+    assert code == 0 and sorted(tool.started) == readers == sorted(row["reader"] for row in result["readers"])
 
 
-def test_a_dry_run_plans_the_snapshot_and_fails_as_the_real_run_would(tmp_path, capsys, snapshots):
-    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ))[0] == 0
-    assert json.loads(capsys.readouterr().out)["planned_actions"][-1] == f"save what was read to {snapshots / 'DOC9.json'}"
-    assert _cli(tmp_path, ["--doc", "DOC9", "--dry-run"], runner=_gdocs(READ, {"output_state": "error", "reasons": ["Drive is down"]}))[0] == 2
+@pytest.mark.parametrize(
+    ("name", "argv", "title"),
+    [("some__HLD.md", [], "some__HLD"), ("notes.txt", [], "notes.txt"), ("a.b.md", [], "a.b"), ("x.md", ["--title", "real__AA"], "real__AA")],
+)
+def test_the_title_of_a_file(tool, name, argv, title):
+    assert tool.file(*argv, name=name)[1]["title"] == title
 
 
-def test_a_doc_named_by_its_title_is_checked_by_its_id(tmp_path, snapshots):
-    runner = _gdocs({**READ, "document_id": "DOC9"})
-    assert _cli(tmp_path, ["--doc", "NN Glossary"], job_runner=_job_runner({"fast-clarify": _answered([])}), runner=runner)[0] == 0
-    assert runner.commands[1][-3:] == ["check_cold_read", "DOC9", "--with_text"]
+@pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "agy"], "agy")])
+def test_the_calls_to_nn_gdocs(tool, argv, account):
+    tool.snapshots.mkdir()
+    url = "https://docs.google.com/document/d/DOC9/edit"
+    assert tool.run("--doc", url, *argv)[0] == 0
+    start = ["/fake/nn-gdocs", "--account", account]
+    assert [[str(word) for word in command] for command in tool.commands] == [[*start, "read", url], [*start, "check_cold_read", "DOC9", "--with_text"]]
+    assert tool.timeouts == [120, 120]
+
+
+def test_without_a_snapshots_directory_the_doc_is_only_read(tool):
+    assert tool.doc()[0] == 0
+    assert [command[3] for command in tool.commands] == ["read"]
+
+
+# Results
+
+
+@pytest.mark.parametrize(
+    ("records", "code"),
+    [
+        ({}, 0),
+        ({"fast-clarify": answered(finding("Alpha beta"))}, 1),
+        ({"defect-hunt": answered(finding("not in the document"))}, 1),
+        ({"fast-clarify": answered(finding("Alpha beta")), "defect-hunt": FAILED}, 2),
+    ],
+)
+def test_the_exit_code_with_two_readers(tool, records, code):
+    assert tool.file(*BOTH, records=records)[0] == code
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        FAILED,
+        {"output_state": "unparsed_answer", "result": "the whole reply", "reasons": ["no JSON"]},
+        {**answered(finding("Alpha beta", "from the failed reader"), finding("nowhere")), "output_state": "timed_out", "reasons": ["slow"]},
+        {"output_state": "answered", "answer": {}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
+        {"output_state": "answered", "answer": {"findings": None}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
+        {"output_state": "answered", "answer": {"findings": "none"}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
+        {"output_state": "answered", "answer": {"findings": {}}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
+    ],
+    ids=["error", "unparsed", "failed but with findings", "no findings", "null findings", "findings is text", "findings is an object"],
+)
+def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(tool, record):
+    other = answered(finding("Kappa lambda", "kept"), finding("nowhere", "kept too"))
+    code, result = tool.file(*BOTH, records={"fast-clarify": record, "defect-hunt": other})
+    assert code == 2
+    assert [change["text"] for change in tool.changes()] == ["Cold read (defect-hunt): kept"]
+    assert [(item["reader"], item["problem"]) for item in result["unplaced"]] == [("defect-hunt", "kept too")]
+    rows = {row["reader"]: row for row in result["readers"]}
+    assert rows["fast-clarify"]["findings"] is None
+    reasons = " ".join(result["reasons"])
+    assert "fast-clarify" in reasons and "again" in reasons and all(cause in reasons for cause in record.get("reasons", []))
+    if record["output_state"] != "answered":
+        assert rows["fast-clarify"]["output_state"] == record["output_state"]
+    assert (rows["defect-hunt"]["findings"], rows["defect-hunt"]["output_state"]) == (2, "answered")
+    if "result" in record:
+        assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
+
+
+def test_when_every_reader_fails_the_change_list_is_empty(tool):
+    code, result = tool.file(*BOTH, records={"fast-clarify": FAILED, "defect-hunt": FAILED})
+    assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
+
+
+def test_a_job_runner_that_raises_is_an_error_and_nothing_is_written(tool):
+    (tool.tmp_path / "doc.md").write_text(TEXT, encoding="utf-8")
+    before = tool.tree()
+    assert tool.file(*BOTH, records={"fast-clarify": RuntimeError("kaput"), "defect-hunt": answered(finding("Alpha beta"))})[0] == 2
+    assert tool.tree() == before
+
+
+def test_the_fields_for_a_google_doc(tool):
+    tool.snapshots.mkdir()
+    tool.read["header_before_first_hr"] = "Owner: x · Status: #raw #nonsuch\n"
+    tool.read["title"] = "a__nonsuch"
+    code, result = tool.doc("--model", "some-model", records={"fast-clarify": answered(finding("Alpha beta"), finding("nowhere", "lost"))})
+    assert code == 1
+    assert (result["doc"], result["file"], result["title"], result["subtype"]) == ("DOC9", None, "a__nonsuch", "__nonsuch")
+    assert "Owner: x" in result["header"] and result["revision_id"] == "REV"
+    assert sorted(result["undefined"]) == ["#nonsuch", "__nonsuch"]
+    assert (result["model"], result["context"], result["changes"]) == ("some-model", "minimal", 1)
+    (row,) = result["readers"]
+    assert row == {
+        "reader": "fast-clarify",
+        "output_state": "answered",
+        "findings": 2,
+        "cost_usd": 0.1,
+        "wall_s": 60,
+        "brief_file": str(tool.beside("fast-clarify", "brief")),
+        "report_file": str(tool.beside("fast-clarify", "report")),
+    }
+    (lost,) = result["unplaced"]
+    assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
+    assert result["change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
+    assert "warnings" not in result and "report_file" in result["next"]
+
+
+def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
+    monkeypatch.chdir(tool.tmp_path)
+    Path("doc.md").write_text(TEXT, encoding="utf-8")
+    code = tool.run_raw("--file", "doc.md", "--change-list-file", "cl.json", "--zero-context")
+    result = json.loads(tool.capsys.readouterr().out)
+    assert code == 0
+    assert (result["doc"], result["file"], result["title"], result["subtype"], result["header"], result["revision_id"]) == (
+        None,
+        "doc.md",
+        "doc",
+        None,
+        None,
+        None,
+    )
+    assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
+    assert result["change_list_file"] == str(tool.tmp_path / "cl.json")
+    assert result.get("snapshot_file") is None and "warnings" not in result and "report_file" in result["next"]
+
+
+def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
+    header = "Owner: x · Status: #Raw · #last-edit: 2026-12-24 · #LAST_FAST_REVIEW: pending · #nonsuch\n\n---\nBody.\n"
+    assert tool.file(text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
+
+
+def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_last_ending(tool):
+    _, result = tool.file("--zero-context", text=f"Owner: x · Status: #raw · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
+    assert result["subtype"] == "__handoff" and result["undefined"] == []
+
+
+def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them(tool):
+    head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
+    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head}
+    _, result = tool.doc("--zero-context")
+    assert "Owner: x" in result["header"] and "#suggest" in result["header"]
+    assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
+    assert result["undefined"] == []
+    brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
+    assert "#edit #nonsuch" in brief and meaning("#suggest") in brief
+
+
+# The change list
+
+
+@pytest.mark.parametrize(
+    ("anchor", "find"),
+    [
+        ("Delta epsilon", "Delta epsilon"),
+        ("[s2] Delta epsilon zeta. [s3] Eta theta", "Delta epsilon zeta. Eta theta"),
+        ("Delta [s2] epsilon", "Delta epsilon"),
+        ('"Delta epsilon…"', "Delta epsilon"),
+        ("“...Kappa lambda. ”", "Kappa lambda"),
+        ("gamma.\nDelta", "gamma.\nDelta"),
+        ("a", None),
+        ("nowhere", None),
+        ("", None),
+        ("[s2]", None),
+        (" ... ", None),
+        (None, None),
+        (7, None),
+        (["Delta"], None),
+    ],
+)
+def test_a_finding_is_a_change_when_its_anchor_occurs_once_and_unplaced_otherwise(tool, anchor, find):
+    code, result = tool.file(records={"fast-clarify": answered(finding(anchor, "why"))})
+    assert code == 1
+    if find is None:
+        assert tool.changes() == []
+        (item,) = result["unplaced"]
+        assert (item["reader"], item["problem"]) == ("fast-clarify", "why") and item["reason"]
+    else:
+        assert tool.changes() == [{"op": "comment", "find": find, "text": "Cold read (fast-clarify): why"}]
+        assert result["unplaced"] == []
+
+
+def test_a_finding_without_an_anchor_is_unplaced(tool):
+    _, result = tool.file(records={"fast-clarify": answered({"problem": "why"})})
+    assert tool.changes() == [] and [item["problem"] for item in result["unplaced"]] == ["why"]
+
+
+def test_a_sentence_id_is_removed_from_an_anchor_even_when_the_document_holds_it(tool):
+    text = "See item [s12] here.\nKappa lambda.\n"
+    _, result = tool.file("--reader", "defect-hunt", text=text, records={"defect-hunt": answered(finding("item [s12] here"))})
+    assert tool.changes() == [] and len(result["unplaced"]) == 1
+
+
+def test_changes_are_in_the_order_of_the_document_and_name_the_doc(tool):
+    records = {
+        "fast-clarify": answered(finding("Kappa lambda", "last"), finding("Alpha", "first")),
+        "defect-hunt": answered(finding("Eta theta", "middle")),
+    }
+    assert tool.doc(*BOTH, records=records)[0] == 1
+    assert tool.changes() == [
+        {"op": "comment", "doc": "DOC9", "find": "Alpha", "text": "Cold read (fast-clarify): first"},
+        {"op": "comment", "doc": "DOC9", "find": "Eta theta", "text": "Cold read (defect-hunt): middle"},
+        {"op": "comment", "doc": "DOC9", "find": "Kappa lambda", "text": "Cold read (fast-clarify): last"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("anchors", "find"),
+    [
+        (["Delta epsilon", "epsilon zeta"], "Delta epsilon zeta"),
+        (["Delta epsilon zeta", "epsilon"], "Delta epsilon zeta"),
+        (["epsilon", "epsilon"], "epsilon"),
+        (["zeta. Eta", "Delta epsilon", "epsilon zeta"], "Delta epsilon zeta. Eta"),
+    ],
+    ids=["partly", "one inside the other", "the same", "a chain"],
+)
+def test_findings_with_overlapping_quotes_become_one_change_that_keeps_every_comment(tool, anchors, find):
+    hunts = answered(finding(anchors[0], "p0"))
+    clarifies = answered(*[finding(anchor, f"p{n}") for n, anchor in enumerate(anchors[1:], 1)], finding("Kappa", "apart"))
+    _, result = tool.file(*BOTH, records={"defect-hunt": hunts, "fast-clarify": clarifies})
+    merged, apart = tool.changes()
+    assert merged["find"] == find and apart["find"] == "Kappa" and result["changes"] == 2
+    expected = ["Cold read (defect-hunt): p0", *[f"Cold read (fast-clarify): p{n}" for n in range(1, len(anchors))]]
+    assert sorted(merged["text"].split("\n\n")) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("argv", "confidence", "comment"),
+    [
+        ([], {"confidence": "unsure"}, "Cold read (fast-clarify): why (the reader was unsure)"),
+        ([], {"confidence": "maybe"}, "Cold read (fast-clarify): why"),
+        ([], {"confidence": None}, "Cold read (fast-clarify): why"),
+        ([], {}, "Cold read (fast-clarify): why"),
+        (["--zero-context"], {"confidence": "unsure"}, "Cold read (fast-clarify, zero-context): why (the reader was unsure)"),
+    ],
+)
+def test_the_comment(tool, argv, confidence, comment):
+    tool.file(*argv, records={"fast-clarify": answered({"anchor": "Alpha", "problem": "why", **confidence})})
+    assert [change["text"] for change in tool.changes()] == [comment]
+
+
+# What a reader is given
+
+
+@pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
+def test_the_context_files_are_in_the_brief_file_unless_zero_context(tool, reader):
+    texts = [path.read_text(encoding="utf-8").strip() for path in CONTEXT_FILES]
+    tool.file("--reader", reader)
+    minimal = tool.beside(reader, "brief").read_text(encoding="utf-8")
+    assert all(text in minimal for text in texts) and tool.briefs[reader] in minimal
+    tool.file("--reader", reader, "--zero-context")
+    zero = tool.beside(reader, "brief").read_text(encoding="utf-8")
+    lines = {line for text in texts for line in text.splitlines() if len(line) > 80}
+    assert not [line for line in lines if line in zero] and tool.briefs[reader] in zero
+
+
+@pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
+def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_format(tool, reader):
+    tool.file("--reader", reader, "--zero-context", text=f"Owner: someone · Status: #raw\n\n---\n{TEXT}", name="page__HLD.md")
+    brief = tool.beside(reader, "brief").read_text(encoding="utf-8")
+    for part in ("page__HLD", "Owner: someone", meaning("__HLD"), meaning("#raw"), "Kappa lambda.", '"findings"', "anchor", "problem", "confidence"):
+        assert part in brief
+
+
+def test_only_fast_clarify_sees_sentence_ids(tool):
+    tool.file(*BOTH, "--zero-context")
+    assert re.search(r"\[s\d+\] Eta theta iota\.", tool.beside("fast-clarify", "brief").read_text(encoding="utf-8"))
+    hunted = tool.beside("defect-hunt", "brief").read_text(encoding="utf-8")
+    assert "Delta epsilon zeta. Eta theta iota." in hunted and not re.search(r"\[s\d+\] (Alpha|Delta|Eta|Kappa)", hunted)
+
+
+def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(tool):
+    tool.read["text"] = "## Steps\nSee [the page](https://example.com/page) now.\n"
+    tool.doc("--reader", "defect-hunt", "--zero-context", records={"defect-hunt": answered(finding("See the page now"), finding("Steps"))})
+    assert [change["find"] for change in tool.changes()] == ["Steps", "See the page now"]
+    brief = tool.beside("defect-hunt", "brief").read_text(encoding="utf-8")
+    assert "Steps\nSee the page now." in brief and "## Steps" not in brief and "example.com" not in brief
+
+
+@pytest.mark.parametrize(
+    ("text", "inside", "outside"),
+    [
+        ("Owner: x · Status: #raw\nBuilds: the tool\n\n---\nBody: y · Status: #live\n", ["Owner: x", "Builds: the tool"], ["Body"]),
+        ("Owner: x · Status: #raw\n\nBody text.\n", ["Owner: x · Status: #raw"], ["Body"]),
+    ],
+)
+def test_the_header_of_a_file(tool, text, inside, outside):
+    header = tool.file(text=text)[1]["header"]
+    assert all(part in header for part in inside) and not any(part in header for part in outside)
+
+
+def test_a_first_paragraph_is_not_a_header(tool):
+    assert tool.file(text="This page says what to do.\nIt is short.\n\nMore text.\n")[1]["header"] is None
+
+
+def test_the_header_of_a_google_doc_is_what_nn_gdocs_gives(tool):
+    head = "Parent: [up](https://example.com/up) · Owner: x\n\nBuilds: the tool\n"
+    tool.read |= {"text": f"{head}\nStatus: #raw · in the body\n", "header_before_first_hr": head}
+    header = tool.doc()[1]["header"]
+    assert "Owner: x" in header and "Builds: the tool" in header and "in the body" not in header
+
+
+def test_the_readers_run_at_the_same_time_each_in_its_own_empty_directory(tool):
+    together = threading.Barrier(2, timeout=10)
+    tool.while_reading = together.wait
+    assert tool.file(*BOTH)[0] == 0
+    (one, in_one), (two, in_two) = tool.cwds
+    assert one != two and in_one == in_two == []
+
+
+# Files
+
+
+@pytest.mark.parametrize(("name", "stem"), [("cl.json", "cl"), ("a.b.json", "a.b"), ("plain", "plain")])
+def test_a_run_writes_only_the_change_list_the_briefs_and_the_reports(tool, name, stem):
+    (tool.tmp_path / "doc.md").write_text(TEXT, encoding="utf-8")
+    before = tool.tree()
+    tool.out = tool.tmp_path / "new" / "deeper" / name
+    assert tool.file(*BOTH)[0] == 0
+    after = tool.tree()
+    beside = {f"new/deeper/{stem}__{reader}__{kind}.md" for reader in ("fast-clarify", "defect-hunt") for kind in ("brief", "report")}
+    assert set(after) - set(before) == {f"new/deeper/{name}"} | beside
+    assert {path: after[path] for path in before} == before
+
+
+def test_a_report_is_the_document_as_the_reader_saw_it_then_the_whole_reply(tool):
+    reply = "First line.\n\n```json\n{}\n```\nLast line."
+    tool.file(records={"fast-clarify": answered(result=reply)})
+    report = tool.beside("fast-clarify", "report").read_text(encoding="utf-8")
+    assert re.search(r"\[s\d+\] Kappa lambda\.", report) and report.index("Kappa lambda.") < report.index(reply)
+
+
+def test_a_second_run_replaces_the_files_but_a_reader_with_no_reply_leaves_the_earlier_report(tool):
+    tool.file(records={"fast-clarify": answered(finding("Alpha"), result="reply one")})
+    tool.file(records={"fast-clarify": answered(result="reply two")}, text="Some other text.\n")
+    report = tool.beside("fast-clarify", "report").read_text(encoding="utf-8")
+    assert tool.changes() == [] and "reply two" in report and "reply one" not in report
+    assert "Some other text." in tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
+    _, result = tool.file(records={"fast-clarify": FAILED})
+    assert "report_file" not in result["readers"][0]
+    assert tool.beside("fast-clarify", "report").read_text(encoding="utf-8") == report
+
+
+@pytest.mark.parametrize("blocked", ["cl.json", "cl__fast-clarify__brief.md", "cl__fast-clarify__report.md"])
+def test_a_file_that_cannot_be_written_is_an_error_and_no_snapshot_is_saved(tool, blocked):
+    tool.snapshots.mkdir()
+    (tool.out.parent / blocked).mkdir(parents=True)
+    code, result = tool.doc()
+    assert code == 2 and blocked in " ".join(result["reasons"])
+    assert not tool.snapshot.exists()
+
+
+# Dry runs
+
+
+@pytest.mark.parametrize("source", ["file", "doc"])
+@pytest.mark.parametrize("has_snapshots", [False, True])
+def test_a_dry_run_writes_nothing_and_runs_no_reader(tool, source, has_snapshots):
+    (tool.tmp_path / "doc.md").write_text(TEXT, encoding="utf-8")
+    if has_snapshots:
+        tool.snapshots.mkdir()
+    before = sorted(tool.tmp_path.rglob("*"))
+    code, result = getattr(tool, source)("--dry-run")
+    assert code == 0 and result["dry_run"] is True and len(tool.started) == 0
+    assert sorted(tool.tmp_path.rglob("*")) == before
+    assert result["planned_actions"] and all(isinstance(action, str) for action in result["planned_actions"])
+    assert not READER_FIELDS & set(result)
+    assert {"doc", "file", "title", "subtype", "header", "revision_id", "undefined", "model", "context"} <= set(result)
+    assert bool(tool.commands) == (source == "doc")
+
+
+def test_pack_sha256_changes_only_with_the_context(tool):
+    first, again, zero = (
+        tool.file("--dry-run", *argv, text=text)[1]["pack_sha256"] for argv, text in (([], TEXT), ([], "Other.\n"), (["--zero-context"], TEXT))
+    )
+    assert first == again != zero
+
+
+# Snapshots
+
+
+@pytest.mark.parametrize("session", [None, "session-1"])
+def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypatch, session):
+    if session:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    tool.snapshots.mkdir()
+    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.check["text"] = "As it was.\n"
+    # Someone edits the doc while the readers run.
+    tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")
+    tool.doc(*BOTH, "--model", "some-model", "--zero-context", records={"defect-hunt": answered(finding("Alpha"))})
+    record = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert datetime.fromisoformat(record.pop("read_at")).utcoffset() == timedelta(0)
+    assert sorted(record.pop("readers")) == ["defect-hunt", "fast-clarify"]
+    assert record == {
+        "doc_id": "DOC9",
+        "title": "a__HLD",
+        "revision_id": "REV",
+        "text": "As it was.\n",
+        "session_id": session,
+        "model": "some-model",
+        "context": "zero",
+    }
+
+
+def test_no_snapshot_of_an_exempt_doc(tool):
+    tool.snapshots.mkdir()
+    tool.check["output_state"] = "exempt"
+    code, result = tool.doc()
+    assert code == 0 and result.get("snapshot_file") is None and list(tool.snapshots.iterdir()) == []
+
+
+def test_a_failed_reader_leaves_the_earlier_snapshot(tool):
+    tool.snapshots.mkdir()
+    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    assert tool.doc(*BOTH, records={"defect-hunt": FAILED})[0] == 2
+    assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
+
+
+def test_no_snapshot_of_a_file(tool):
+    tool.snapshots.mkdir()
+    assert tool.file()[0] == 0 and list(tool.snapshots.iterdir()) == []
+
+
+@pytest.mark.parametrize(("records", "code"), [({}, 0), ({"fast-clarify": answered(finding("Alpha"))}, 1)])
+def test_a_missing_snapshots_directory_is_only_a_warning_and_is_not_created(tool, records, code):
+    got, result = tool.doc(records=records)
+    assert got == code and "snapshot" in " ".join(result["warnings"]) and not tool.snapshots.exists()
+
+
+def test_a_snapshot_that_cannot_be_saved_is_an_error(tool):
+    tool.snapshot.mkdir(parents=True)
+    code, result = tool.doc()
+    assert code == 2 and tool.snapshot.name in " ".join(result["reasons"])
+
+
+# What must already be true
+
+
+def bad_calls(**right):
+    timeout = subprocess.TimeoutExpired("nn-gdocs", 120)
+    outputs = {"not JSON": "Signed out", "nothing": "", "a list": "[]"}
+    return {"missing": FileNotFoundError("no such file"), "slow": timeout} | {
+        name: subprocess.CompletedProcess([], right.get("code", 0), out, "") for name, out in outputs.items()
+    }
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(
+    ("call", "answer"),
+    [
+        *[pytest.param("read", answer, id=f"read: {name}") for name, answer in bad_calls().items()],
+        pytest.param("read", subprocess.CompletedProcess([], 2, "", "not found"), id="read: fails"),
+        pytest.param("read", {"title": "a__HLD", "document_id": "DOC9", "revision_id": "REV"}, id="read: no text"),
+        *[pytest.param("check_cold_read", answer, id=f"check: {name}") for name, answer in bad_calls(code=1).items()],
+        pytest.param("check_cold_read", {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, id="check: no text"),
+        pytest.param("check_cold_read", {"output_state": "error", "reasons": ["Drive is down"]}, id="check: error"),
+    ],
+)
+def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call, answer, dry_run):
+    tool.snapshots.mkdir()
+    tool.out.parent.mkdir()
+    tool.out.write_text("an earlier list", encoding="utf-8")
+    setattr(tool, "read" if call == "read" else "check", answer)
+    before = tool.tree()
+    code, result = tool.doc(*(["--dry-run"] if dry_run else []))
+    tool.assert_stopped_before_the_readers(code, result)
+    assert "nn-gdocs" in " ".join(result["reasons"]) and call in " ".join(result["reasons"])
+    assert tool.tree() == before
+
+
+@pytest.mark.parametrize("call", ["read", "check"])
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        (subprocess.CompletedProcess([], 2, "", "a warning\nthe doc is gone\n"), "the doc is gone"),
+        (subprocess.CompletedProcess([], 2, '{"output_state": "error", "reasons": ["Token expired"]}', "Token expired\n"), "Token expired"),
+        (FileNotFoundError("no such file"), "start|no such file"),
+        (subprocess.TimeoutExpired("nn-gdocs", 120), "120|too long|timed out"),
+    ],
+    ids=["fails", "fails with JSON", "missing", "slow"],
+)
+def test_the_reasons_give_the_cause_of_a_failed_nn_gdocs_call(tool, call, answer, cause):
+    tool.snapshots.mkdir()
+    setattr(tool, call, answer)
+    reasons = " ".join(tool.doc()[1]["reasons"])
+    assert re.search(cause, reasons)
+    if isinstance(answer, subprocess.CompletedProcess):
+        assert "auth status" in reasons
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 2])
+def test_the_exit_code_of_check_cold_read_is_ignored(tool, exit_code):
+    tool.snapshots.mkdir()
+    tool.check_exit = exit_code
+    assert tool.doc()[0] == 0 and tool.snapshot.exists()
+
+
+def test_a_doc_edited_while_it_is_fetched_stops_the_tool_before_any_reader_runs(tool):
+    tool.snapshots.mkdir()
+    tool.check["revision_id"] = "LATER"
+    code, result = tool.doc()
+    tool.assert_stopped_before_the_readers(code, result)
+    assert "again" in " ".join(result["reasons"])
+    assert not tool.out.exists() and not tool.snapshot.exists()
+
+
+@pytest.mark.parametrize("content", [None, b"", b" \n\t\n", b"\xff\xfe\x00", "a directory"])
+def test_a_file_that_cannot_be_read_or_is_blank_stops_the_tool_before_any_reader_runs(tool, content):
+    path = tool.tmp_path / "doc.md"
+    if content == "a directory":
+        path.mkdir()
+    elif content is not None:
+        path.write_bytes(content)
+    tool.out.parent.mkdir()
+    tool.out.write_text("an earlier list", encoding="utf-8")
+    code, result = tool.run("--file", str(path))
+    tool.assert_stopped_before_the_readers(code, result)
+    assert path.name in " ".join(result["reasons"])
+    assert tool.out.read_text(encoding="utf-8") == "an earlier list"
+
+
+@pytest.fixture(scope="module")
+def repo_copy(tmp_path_factory):
+    """A copy of the repo's files, whose prompts, setup and context files a test may break."""
+    root = tmp_path_factory.mktemp("copy") / "NN"
+    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__", ".venv"))
+    for path in REPO.iterdir():
+        if path.is_file():
+            shutil.copy(path, root / path.name)
+    return root
+
+
+def run_copy(root, home, *argv):
+    """A dry run by a real process on the copy, with an empty home: it starts no reader and calls no nn-gdocs."""
+    doc = home / "doc.md"
+    doc.write_text(TEXT, encoding="utf-8")
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--change-list-file", str(home / "cl.json"), "--dry-run", *argv]
+    done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    assert "Traceback" not in done.stderr
+    return done.returncode, json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("argv", [[], ["--zero-context"]])
+def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
+    assert run_copy(repo_copy, tmp_path, *BOTH, *argv)[0] == 0
+
+
+@pytest.mark.parametrize("broken", ["missing", "empty"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "AGENTS.md",
+        "src/nn/PIA/glossaries/docs/NN_glossary.md",
+        "src/nn/PIA/naming/naming__AA.md",
+        "src/nn/PIA/prose_review/cold_read/cold_read__mini_agent_setup.json",
+    ],
+)
+def test_a_missing_or_empty_setup_or_context_file_is_an_error_that_names_it(repo_copy, tmp_path, path, broken):
+    target = repo_copy / path
+    content = target.read_bytes()
+    try:
+        target.unlink() if broken == "missing" else target.write_bytes(b"")
+        code, result = run_copy(repo_copy, tmp_path)
+    finally:
+        target.write_bytes(content)
+    assert code == 2 and set(result) == {"output_state", "reasons"} and target.name in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize("broken", ["missing", "empty"])
+@pytest.mark.parametrize(
+    ("name", "argv"),
+    [
+        ("cold_read__answer_format", []),
+        ("cold_read__answer_format", ["--zero-context"]),
+        ("cold_read_about_document", []),
+        ("cold_read_about_document", ["--zero-context"]),
+        ("cold_read__fast_clarify", []),
+        ("cold_read__defect_hunt", ["--reader", "defect-hunt"]),
+        ("cold_read__fast_clarify__zero_context", ["--zero-context"]),
+        ("cold_read__defect_hunt__zero_context", ["--zero-context", "--reader", "defect-hunt"]),
+        ("cold_read__zero_context_pack", ["--zero-context"]),
+    ],
+)
+def test_a_missing_or_empty_prompt_is_an_error_that_names_it(repo_copy, tmp_path, name, argv, broken):
+    prompt = repo_copy / f"src/nn/PIA/prose_review/cold_read/{name}__prompt.md"
+    content = prompt.read_bytes()
+    try:
+        prompt.unlink() if broken == "missing" else prompt.write_bytes(b"")
+        code, result = run_copy(repo_copy, tmp_path, *argv)
+    finally:
+        prompt.write_bytes(content)
+    assert code == 2 and set(result) == {"output_state", "reasons"} and prompt.name in " ".join(result["reasons"])
+
+
+def test_a_glossary_with_no_term_is_an_error(repo_copy, tmp_path):
+    glossary = repo_copy / GLOSSARY.relative_to(REPO)
+    content = glossary.read_bytes()
+    try:
+        glossary.write_text("No terms here.\n", encoding="utf-8")
+        assert run_copy(repo_copy, tmp_path)[0] == 2
+    finally:
+        glossary.write_bytes(content)

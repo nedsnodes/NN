@@ -1,0 +1,528 @@
+"""tools__contract, sections 1, 2 and 4: what a caller is told when a write gets no clear answer, is refused, or meets someone else's change."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+HEADER = "Owner: x · #edit\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+URL = "https://example.com/"
+MAY_HAVE_LANDED = re.compile(r"\b(may|might|could) have\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class WritingCommand:
+    name: str
+    argv: list[str]  # after the doc
+    tool: str
+    tool_arguments: dict[str, Any]
+
+
+def _write(name: str, argv: list[str], tool: str | None = None, **tool_arguments: Any) -> WritingCommand:
+    return WritingCommand(name, argv, tool or "gdocs_" + name.replace("-", "_"), tool_arguments)
+
+
+CHANGES = [{"op": "replace", "find": "beta", "text": "NEW"}]
+FINDING_COMMANDS = [
+    _write("edit-replace", ["--find", "beta", "--replace", "NEW"], find="beta", replace="NEW"),
+    _write("edit-insert", ["--after", "beta", "--text", "NEW"], after="beta", text="NEW"),
+    _write("edit-link", ["--text", "beta", "--url", URL], text="beta", url=URL),
+    _write("suggest-replace", ["--find", "beta", "--replace", "NEW"], find="beta", replace="NEW"),
+    _write("suggest-insert", ["--after", "beta", "--text", "NEW"], after="beta", text="NEW"),
+    _write("comment", ["--quote", "beta", "--text", "Why?"], quote="beta", text="Why?"),
+]
+WRITING_COMMANDS = [
+    *FINDING_COMMANDS,
+    _write("format-tables", []),
+    _write("edit-append", ["--text", "NEW"], text="NEW"),
+    _write("entry-post", ["--to", "agy", "NEW"], to=["agy"], text="NEW"),
+    _write("edit-replace-all", ["--text", "NEW", "--expected-revision-id", "rev-1"], "gdocs_replace_all", text="NEW", expected_revision_id="rev-1"),
+    _write("reply", ["--comment-id", "comment.a", "--text", "Done"], comment_id="comment.a", text="Done"),
+    _write("accept-suggestion", ["--suggestion-id", "suggest.a"], suggestion_ids=["suggest.a"]),
+    _write("reject-suggestion", ["--suggestion-id", "suggest.a"], suggestion_id="suggest.a"),
+    _write("delete-suggestion", ["--suggestion-id", "suggest.a"], suggestion_id="suggest.a"),
+    _write("rename", ["--title", "NN Test — new"], title="NN Test — new"),
+    _write("trash", []),
+]
+each_writing_command = pytest.mark.parametrize("command", WRITING_COMMANDS, ids=lambda c: c.name)
+NO_CLEAR_ANSWER = [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError, 500, 503]
+
+
+def _name(value: Any) -> str:
+    return getattr(value, "__name__", str(value))
+
+
+def _names_the_cause(reason: str, failure: Any) -> bool:
+    """The reason gives the HTTP status, or the type of the exception when there was no answer at all."""
+    return re.search(rf"\b{_name(failure)}\b", reason) is not None
+
+
+@pytest.fixture
+def doc(google, monkeypatch):
+    """A doc that every writing command has something to change in."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    doc = google.add(
+        google.text(HEADER),
+        google.text("First words.\nA beta here"),
+        google.text(" and more", inserted_by="suggest.a"),
+        google.text(".\n"),
+        google.table(["Name", "Meaning"], ["one", "A much longer explanation of what the first thing is for."]),
+        google.text("End.\n"),
+        title="NN Test — old",
+    )
+    doc.add_thread("suggestion", "suggest.a", "Agent")
+    doc.add_thread("comment", "comment.a", "Agent")
+    return doc
+
+
+@each_writing_command
+def test_each_command_here_does_write_when_google_answers(google, run_command, doc, command) -> None:
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert result.exit_code == 0 and result.out["changed"] is True, result
+    assert doc.snapshot() != before
+
+
+@each_writing_command
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_write_with_no_clear_answer_says_that_it_may_have_landed(google, run_command, run_mcp_tool, doc, command, failure) -> None:
+    google.write_failure = failure
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code) == ("error", 2), result
+    assert MAY_HAVE_LANDED.search(result.reasons) and re.search(r"\bread\b", result.reasons, re.IGNORECASE), result.reasons
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    assert MAY_HAVE_LANDED.search(tool_result.get("raised", "")), tool_result
+    assert re.search(r"\bread\b", tool_result["raised"], re.IGNORECASE), tool_result
+    assert _names_the_cause(result.reasons, failure) and _names_the_cause(tool_result["raised"], failure), (result, tool_result)
+
+
+@each_writing_command
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=_name)
+def test_a_write_that_landed_without_an_answer_is_not_sent_again(google, run_command, doc, command, failure) -> None:
+    google.write_failure, google.write_lands = failure, True
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert result.state == "error" and MAY_HAVE_LANDED.search(result.reasons), result
+    assert doc.snapshot() != before and google.writes_received == 1
+
+
+@each_writing_command
+@pytest.mark.parametrize("status", [400, 403])
+def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, run_mcp_tool, doc, command, status) -> None:
+    google.write_failure = status
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert result.exit_code != 0 and not MAY_HAVE_LANDED.search(result.reasons), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    assert "raised" in tool_result or tool_result["output_state"] != "ok", tool_result
+    assert not MAY_HAVE_LANDED.search(json.dumps(tool_result)), tool_result
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
+    google.write_failure = failure
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out.get("output_state", "error") == "error", out
+    assert MAY_HAVE_LANDED.search(json.dumps(out)) and re.search(r"\bread\b", json.dumps(out), re.IGNORECASE), out
+    assert _names_the_cause(json.dumps(out), failure), out
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_a_change_list_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_mcp_tool, doc, status) -> None:
+    google.write_failure = status
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("from_markdown", [False, True])
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_create_with_no_clear_answer_says_to_look_for_the_title_in_the_folder(google, run_command, run_mcp_tool, tmp_path, failure, from_markdown) -> None:
+    google.write_failure = failure
+    page = tmp_path / "page.md"
+    page.write_text("# Page\n")
+    result = run_command("create", "--title", "Fresh page", *(["--from-md", str(page)] if from_markdown else []))
+    assert (result.state, result.exit_code) == ("error", 2), result
+    tool_result = run_mcp_tool("gdocs_create", title="Fresh page", **({"markdown": "# Page\n"} if from_markdown else {}))
+    for words in (result.reasons, tool_result.get("raised", "")):
+        assert MAY_HAVE_LANDED.search(words) and "title" in words.lower() and "folder" in words.lower(), words
+        assert _names_the_cause(words, failure), words
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_create_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, run_mcp_tool, status) -> None:
+    google.write_failure = status
+    result = run_command("create", "--title", "Fresh page")
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    tool_result = run_mcp_tool("gdocs_create", title="Fresh page")
+    assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
+
+
+OLD_ENTRIES = "[2026-01-05 09:00 PST — agy → claude] First.\n[2026-01-06 09:00 PST — claude → agy] Second.\n[2026-01-07 09:00 PST — agy → claude] Third.\n"
+
+
+def _archive(google, run_command):
+    options = ["--archive-title-prefix", "NN Test — archive", "--folder", google.nn_folder_id, "--apply"]
+    return run_command("archive-entries", google.doc_id, *options)
+
+
+def test_archive_entries_moves_the_old_entries_when_google_answers(google, run_command) -> None:
+    doc = google.add(google.text(HEADER), google.text(OLD_ENTRIES))
+    assert _archive(google, run_command).state == "ok"
+    assert "First." not in doc.text() and "Third." in doc.text()
+
+
+@pytest.mark.parametrize("writes_before", [0, 1, 2, 3], ids=["first_write", "second_write", "third_write", "fourth_write"])
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_archive_entries_with_no_clear_answer_says_only_to_run_it_again(google, run_command, failure, writes_before) -> None:
+    google.add(google.text(HEADER), google.text(OLD_ENTRIES))
+
+    def fail_from_that_write_on() -> None:
+        if google.writes_received > writes_before:
+            google.write_failure = failure
+
+    google.before_write = fail_from_that_write_on
+    result = _archive(google, run_command)
+    assert google.writes_received > writes_before, "this run makes fewer writes, so nothing failed"
+    assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
+    assert re.search(r"\brun\b.*\bagain\b", result.reasons, re.IGNORECASE), result.reasons
+    assert _names_the_cause(result.reasons, failure), result.reasons
+    # Running it again is safe, so the advice for other commands would only mislead.
+    assert not re.search(r"\bread(ing)? the doc\b|\blook for\b", result.reasons, re.IGNORECASE), result.reasons
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_archive_entries_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, status) -> None:
+    google.add(google.text(HEADER), google.text(OLD_ENTRIES))
+    google.write_failure = status
+    result = _archive(google, run_command)
+    assert result.exit_code != 0 and not MAY_HAVE_LANDED.search(result.reasons), result
+
+
+def _sweep(google, run_sweep_resolve):
+    thread = ["--comment_id", "comment.a", "--last_reply_post_id", "post.a", "--text", "Auto-resolved by comment-thread-sweep: settled."]
+    return run_sweep_resolve(google.doc_id, *thread)
+
+
+@pytest.fixture
+def settled_doc(google):
+    doc = google.add(google.text(HEADER), google.text("Text.\n"))
+    doc.add_thread("comment", "comment.a", "The user")
+    author = {"displayName": "Agent", "me": True}
+    doc.comments[0]["replies"].append({"author": author, "content": "Done: fixed.", "createTime": "2026-01-01T00:00:00Z", "postId": "post.a"})
+    return doc
+
+
+def test_the_sweep_closes_a_settled_thread_when_google_answers(google, run_sweep_resolve, settled_doc) -> None:
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("ok", 0), result
+    assert settled_doc.comments[0]["status"] == "RESOLVED"
+
+
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_the_sweep_with_no_clear_answer_says_that_it_may_have_landed(google, run_sweep_resolve, settled_doc, failure) -> None:
+    google.write_failure = failure
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
+    assert _names_the_cause(result.reasons, failure), result.reasons
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_the_sweep_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_sweep_resolve, settled_doc, status) -> None:
+    google.write_failure = status
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+
+
+SOMEONE_ELSES_CHANGES = {
+    "moves_the_text": lambda doc: doc.someone_inserts("First", "Another line.\n"),
+    "adds_the_same_text_above": lambda doc: doc.someone_inserts("First", "A beta that came later.\n"),
+    "changes_text_below": lambda doc: doc.someone_inserts("End", "Nearly the "),
+    "deletes_the_text": lambda doc: doc.someone_deletes("beta"),
+}
+
+
+@pytest.mark.parametrize("command", [*FINDING_COMMANDS, WRITING_COMMANDS[len(FINDING_COMMANDS)]], ids=lambda c: c.name)
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
+@pytest.mark.parametrize("change", SOMEONE_ELSES_CHANGES.values(), ids=SOMEONE_ELSES_CHANGES)
+def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(google, run_command, run_mcp_tool, doc, command, change, through_mcp) -> None:
+    after_their_change = []
+
+    def someone_changes_the_doc() -> None:
+        if not after_their_change:
+            change(doc)
+            after_their_change.append(doc.snapshot())
+
+    google.before_write = someone_changes_the_doc
+    if through_mcp:
+        out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+        assert out.get("output_state") == "conflict" and out["reasons"], out
+    else:
+        result = run_command(command.name, google.doc_id, *command.argv)
+        assert (result.state, result.exit_code) == ("conflict", 1), result
+    assert after_their_change == [doc.snapshot()]
+
+
+BODY = "First words.\nA beta here.\nLast words.\n"
+CHANGES_TO_CHECK = {
+    "replace": ({"op": "replace", "find": "beta", "text": "NEW"}, "NEW"),
+    "insert_after": ({"op": "insert_after", "find": "beta", "text": " NEW"}, "NEW"),
+    "append": ({"op": "append", "text": "\nNEW"}, "NEW"),
+}
+MOVES = {
+    "paragraph_added_above": lambda doc: doc.someone_inserts("First", "Someone's new paragraph.\n"),
+    "words_added_above": lambda doc: doc.someone_inserts("words", "few 😀 "),
+    "paragraph_deleted_above": lambda doc: doc.someone_deletes("First words.\n"),
+}
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+@pytest.mark.parametrize("op", CHANGES_TO_CHECK)
+def test_a_change_that_only_moved_is_applied(google, run_mcp_tool, op, move, header) -> None:
+    change, new_text = CHANGES_TO_CHECK[op]
+    doc = google.add(google.text(header), google.text(BODY))
+    google.after_write = lambda: move(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+    assert new_text in doc.view()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_a_change_that_only_moved_is_applied_when_an_older_copy_exists(google, run_mcp_tool, move, header) -> None:
+    doc = google.add(google.text(header), google.text(BODY + "An old NEW.\n"))
+    google.after_write = lambda: move(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+
+
+@pytest.mark.parametrize("move", [None, *MOVES.values()], ids=["nothing_moved", *MOVES])
+@pytest.mark.parametrize("copy_is", ["above", "below"])
+@pytest.mark.parametrize("op", CHANGES_TO_CHECK)
+def test_an_older_copy_of_the_text_does_not_count_as_the_change(google, run_command, tmp_path, op, copy_is, move) -> None:
+    change, _ = CHANGES_TO_CHECK[op]
+    old_copy = "Old copy: NEW.\n"
+    body = BODY.replace("A beta", old_copy + "A beta") if copy_is == "above" else BODY.replace("Last", old_copy + "Last")
+    doc = google.add(google.text(HEADER), google.text(body))
+
+    def someone_removes_the_change() -> None:
+        kept_text = doc.view()
+        position = kept_text.rindex("NEW") if op == "append" or copy_is == "above" else kept_text.index("NEW")
+        del doc.tokens[position + 1 : position + 4]
+        doc.revision += 1
+        if move:
+            move(doc)
+
+    google.after_write = someone_removes_the_change
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([change]))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert old_copy in doc.view() and doc.view().count("NEW") == 1, doc.view()
+    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    assert result.out["changes"][0]["status"] == "unverified", result
+
+
+def test_a_change_is_unverified_when_the_doc_can_not_be_read_again(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text(BODY))
+    google.read_failure_after_write = 503
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
+    assert "A NEW here." in doc.view()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_clearing_a_paragraph_that_then_moved_is_applied(google, run_mcp_tool, move, header) -> None:
+    doc = google.add(google.text(header + "First words.\nOnly text.\nLast words.\n"))
+    google.after_write = lambda: move(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+    assert "\n\nLast words." in doc.view()
+
+
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_clearing_a_paragraph_whose_text_is_still_there_after_a_move_is_unverified(google, run_mcp_tool, move) -> None:
+    doc = google.add(google.text(HEADER + "First words.\nOnly text.\nLast words.\n"))
+
+    def someone_puts_the_text_back() -> None:
+        doc.someone_inserts("\nLast", "Only text.")
+        move(doc)
+
+    google.after_write = someone_puts_the_text_back
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    assert "\nOnly text.\nLast words." in doc.view()
+    assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
+
+
+def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run_command, run_mcp_tool, doc) -> None:
+    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
+    commands = [
+        ["read", google.doc_id],
+        ["export", google.doc_id, "--drive-export"],
+        ["edit-append", google.doc_id, "--text", "NEW"],
+        ["create", "--title", "Fresh"],
+    ]
+    for argv in commands:
+        result = run_command(*argv)
+        assert (result.state, result.exit_code) == ("error", 2), result
+        shown = json.dumps(result.out) + result.stderr
+        assert "firsthalf" not in shown and "secondhalf" not in shown, shown
+    for tool, arguments in (
+        ("gdocs_read", {"doc_id_or_url": google.doc_id}),
+        ("gdocs_export_md", {"doc_id_or_url": google.doc_id, "drive_export": True}),
+        ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
+        ("gdocs_create", {"title": "Fresh"}),
+    ):
+        shown = run_mcp_tool(tool, **arguments)["raised"]
+        assert "firsthalf" not in shown and "secondhalf" not in shown, shown
+    assert google.writes_received == 0
+
+
+# A new paragraph, someone else's change to the paragraph above it, and how the doc must then end.
+CHANGES_ABOVE_A_NEW_PARAGRAPH = {
+    "append_and_words_added": (
+        {"op": "append", "text": "\nNEW"},
+        lambda doc: doc.someone_inserts("Last", "The very "),
+        "\nThe very Last words.\nNEW\n",
+    ),
+    "append_and_the_lines_end_deleted": (
+        {"op": "append", "text": "\nNEW"},
+        lambda doc: doc.someone_deletes("ast words."),
+        "\nL\nNEW\n",
+    ),
+    "insert_and_words_added": (
+        {"op": "insert_after", "find": "here.", "text": "\nNEW"},
+        lambda doc: doc.someone_inserts("beta", "better "),
+        "\nA better beta here.\nNEW\nLast words.\n",
+    ),
+    "insert_and_the_found_words_deleted": (
+        {"op": "insert_after", "find": "here.", "text": "\nNEW"},
+        lambda doc: doc.someone_deletes("here."),
+        "\nA beta \nNEW\nLast words.\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(("change", "someone_changes", "end"), CHANGES_ABOVE_A_NEW_PARAGRAPH.values(), ids=CHANGES_ABOVE_A_NEW_PARAGRAPH)
+def test_a_new_paragraph_is_applied_when_the_one_above_it_changes(google, run_mcp_tool, change, someone_changes, end, header) -> None:
+    doc = google.add(google.text(header + BODY))
+    google.after_write = lambda: someone_changes(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert doc.view().endswith(end), doc.view()
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_text_that_ends_a_paragraph_is_applied_when_it_moves_and_the_one_below_changes(google, run_mcp_tool, move, header) -> None:
+    doc = google.add(google.text(header + BODY))
+
+    def someone_changes_both() -> None:
+        doc.someone_inserts("beta", "better ")
+        move(doc)
+
+    google.after_write = someone_changes_both
+    change = {"op": "insert_after", "find": "A ", "text": "NEW\n"}
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert doc.view().endswith("\nA NEW\nbetter beta here.\nLast words.\n"), doc.view()
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+
+
+NEW_PARAGRAPHS = [
+    ({"op": "append", "text": "\nNEW"}, "Last"),
+    ({"op": "insert_after", "find": "here.", "text": "\nNEW"}, "beta"),
+    ({"op": "insert_after", "find": "A ", "text": "NEW\n"}, "beta"),
+]
+
+
+@pytest.mark.parametrize("what", ["gone", "emptied", "changed"])
+@pytest.mark.parametrize("neighbor_changes", [False, True], ids=["alone", "with_the_neighbor"])
+@pytest.mark.parametrize(("change", "neighbor"), NEW_PARAGRAPHS, ids=["append", "insert_after", "ends_with_a_line_break"])
+def test_a_new_paragraph_that_is_gone_or_changed_is_unverified(google, run_mcp_tool, change, neighbor, neighbor_changes, what) -> None:
+    doc = google.add(google.text(HEADER + BODY))
+
+    def someone_changes_the_new_paragraph() -> None:
+        if what == "changed":
+            doc.someone_inserts("EW", "ot n")
+        else:
+            doc.someone_deletes(change["text"] if what == "gone" else "NEW")
+        if neighbor_changes:
+            doc.someone_inserts(neighbor, "very ")
+
+    google.after_write = someone_changes_the_new_paragraph
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert "NEW" not in doc.view()
+    assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
+
+
+COMMANDS_THAT_READ_FIRST = [command for command in WRITING_COMMANDS if command.name not in ("reply", "delete-suggestion")]
+
+
+@pytest.mark.parametrize("command", [_write("read", []), *COMMANDS_THAT_READ_FIRST], ids=lambda c: c.name)
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_read_that_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, command, failure) -> None:
+    google.read_failure = failure
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_change_list_whose_read_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, tmp_path, failure) -> None:
+    google.read_failure = failure
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps(CHANGES))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
+    assert google.writes_received == 0
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("text", "blank_line_goes", "line_above_changes", "status"),
+    [
+        ("\n", False, False, "applied"),
+        ("\n", False, True, "applied"),
+        ("\n", True, True, "unverified"),
+        ("\n\nNEW", False, False, "applied"),
+        ("\n\nNEW", False, True, "applied"),
+        ("\n\nNEW", True, False, "unverified"),
+        ("\n\nNEW", True, True, "unverified"),
+    ],
+)
+def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_tool, text, blank_line_goes, status, line_above_changes, header) -> None:
+    doc = google.add(google.text(header + "First\nLast\n"))
+    above = "Longer first" if line_above_changes else "First"
+
+    def someone_changes_the_doc() -> None:
+        if blank_line_goes:
+            doc.someone_deletes("\n\n")
+            doc.someone_inserts("NEW" if "NEW" in text else "Last", "\n")
+        if line_above_changes:
+            doc.someone_inserts("First", "Longer first")
+            doc.someone_deletes("First")
+
+    google.after_write = someone_changes_the_doc
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "First", "text": text}])
+    left = text.replace("\n\n", "\n") if "NEW" in text and blank_line_goes else "" if blank_line_goes else text
+    assert doc.view() == f"{header}{above}{left}\nLast\n", doc.view()
+    assert out["changes"][0]["status"] == status, out
+    assert out["output_state"] == ("applied" if status == "applied" else "partly_applied"), out

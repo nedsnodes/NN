@@ -25,7 +25,7 @@ import httpx
 from nn_gdocs.coordination_doc_entries_watch import _HEADER, dated_entries
 from nn_gdocs.doc_text_index import _render_structural_content, body_end_index, collect_tab_suggestion_ids, render_document_markdown, select_tab
 from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE, WriteResult, doc_url, extract_doc_id
-from nn_gdocs.nn_gdocs_errors import EntriesArchiveError, RevisionConflictError
+from nn_gdocs.nn_gdocs_errors import EntriesArchiveError, RevisionConflictError, WriteUnconfirmedError
 
 DEFAULT_MIN_AGE_HOURS = 24.0
 # Docs slows down on large docs, so a full archive is followed by a new one.
@@ -46,7 +46,7 @@ class _ArchiveClient(Protocol):
 
     def create_doc(self, title: str, *, folder_id_or_url: str | None = None) -> dict[str, Any]: ...
 
-    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult: ...
+    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult: ...
 
 
 @dataclass(frozen=True)
@@ -263,7 +263,6 @@ def archive_entries(
                         "requests": [{"deleteContentRange": {"range": {"startIndex": batch[0].start_index, "endIndex": batch[-1].end_index}}}],
                         "writeControl": {"requiredRevisionId": raw["revisionId"]},
                     },
-                    map_revision_conflict=True,
                 )
             except RevisionConflictError as exc:
                 conflicts += 1
@@ -277,8 +276,12 @@ def archive_entries(
             entries = split_doc_entries(raw)
             movable, stopped_at = find_movable_entries(entries, oldest_kept=oldest_kept, hold_headers=hold_headers)
     except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+        # A rerun skips what already landed, so leave out that error's advice to read the doc first.
+        # create_doc wraps it when the archive doc was made but its layout wasn't confirmed.
+        unconfirmed = next((e for e in (exc, exc.__cause__) if isinstance(e, WriteUnconfirmedError)), None)
+        cause = unconfirmed.what if unconfirmed else exc
         raise EntriesArchiveError(
-            f"Archiving stopped after {len(moved)} entries moved: {exc}. No entry is lost: each is still in {doc_url(doc_id)} or in an archive doc, "
+            f"Archiving stopped after {len(moved)} entries moved: {cause}. No entry is lost: each is still in {doc_url(doc_id)} or in an archive doc, "
             "and some may be in both. Run the same command again; it picks up where this run stopped. If it stops the same way, tell tools-manager."
         ) from exc
     result.update(

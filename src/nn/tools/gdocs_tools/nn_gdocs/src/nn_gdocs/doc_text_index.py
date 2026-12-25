@@ -14,11 +14,12 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
+from nn_gdocs.nn_gdocs_errors import AmbiguousTextError, TargetNotFoundError
 
 # Google Docs marks both edges of a code block with this private-use character. Reads leave it out, because a command
 # copied with it fails, and the text index skips it but keeps every other character's own Google index.
 CODE_BLOCK_EDGE = "\ue907"
+SNIPPET_CONTEXT_CHARS = 60
 
 
 @dataclass(frozen=True)
@@ -307,7 +308,7 @@ def find_text_range(
     doc: dict[str, Any],
     needle: str,
     *,
-    occurrence: int = 1,
+    occurrence: int | None = None,
     tab_id: str | None = None,
     tab_id_only: bool = False,
     skip_suggested_deletions: bool = True,
@@ -315,13 +316,15 @@ def find_text_range(
 ) -> TextRange:
     """Locate the Nth (1-based) visible occurrence of ``needle`` and validate contiguity.
 
+    Without ``occurrence``, a needle that occurs more than once raises AmbiguousTextError.
+
     Counts visible occurrences first so a discontiguous earlier occurrence never
     silently shifts ``occurrence=1`` onto a later match; instead, the unsafe
     occurrence is rejected cleanly with ``ValueError``.
     """
     if not needle:
         raise ValueError("Search text must not be empty.")
-    if occurrence < 1:
+    if occurrence is not None and occurrence < 1:
         raise ValueError("occurrence must be >= 1.")
 
     doc_tab, resolved_tab_id = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
@@ -333,9 +336,16 @@ def find_text_range(
     )
 
     hits = find_needle_positions(full_text, starts, needle, bulleted_paragraph_starts(body_content, doc_tab.get("lists") or {}))
+    tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
+    if occurrence is None and len(hits) > 1:
+        shown = "; ".join(repr(text_snippet(full_text, pos, length)) for pos, length in hits[:3])
+        raise AmbiguousTextError(
+            f"Text {needle!r} occurs {len(hits)} times in document{tab_note}, so nothing was written. Give more of the text around the one you "
+            f"mean, or pass occurrence (1 to {len(hits)}, counted from the top). {'The first 3' if len(hits) > 3 else 'They'} are: {shown}"
+        )
+    occurrence = occurrence or 1
     found_pos, needle_len = hits[occurrence - 1] if occurrence <= len(hits) else (-1, len(needle))
 
-    tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
     if found_pos == -1:
         raise TargetNotFoundError(f"Text {needle!r} (occurrence {occurrence}) not found in document{tab_note}.")
 
@@ -440,6 +450,13 @@ def paragraph_at(
         if isinstance(start, int) and isinstance(end, int) and start <= index < end:
             return ParagraphPlace(start == index, index == end - 1, isinstance(el["paragraph"].get("bullet"), dict))
     return ParagraphPlace()
+
+
+def text_snippet(text: str, pos: int, length: int) -> str:
+    """The match, between » and «, with some text on both sides of it, on one line."""
+    end = pos + length
+    marked = f"{text[max(0, pos - SNIPPET_CONTEXT_CHARS) : pos]}»{text[pos:end]}«{text[end : end + SNIPPET_CONTEXT_CHARS]}"
+    return marked.replace("\n", " ⏎ ")
 
 
 def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:

@@ -38,7 +38,8 @@ starts a partial set of its own; without the folder the tool saves none and says
 
 The change list is raw: triage it (NN Prose Review__runbook) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
-including a reader that failed or gave no findings list (a lost answer is never a clean read).
+including a reader that failed, gave no findings list, or gave a finding without a problem in words (a lost answer is
+never a clean read).
 """
 
 from __future__ import annotations
@@ -241,15 +242,14 @@ def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
     return f"the anchor occurs {count} times"
 
 
-def read_zero_context_prompt(reader: str) -> str:
-    """The reader's zero-context prompt, read like its standing-context prompt (no fields); an unusable file is an error naming it."""
-    path = COLD_READ_ZERO_CONTEXT_READERS[reader]
+def read_reader_prompt(path: Path) -> str:
+    """A prompt's text as it stands, with no fields to fill (the answer format holds braces); an unusable file is an error naming it."""
     try:
         prompt = path.read_text(encoding="utf-8").rstrip()
     except (OSError, UnicodeDecodeError) as exc:
-        raise ColdReadChangeListWriteError(f"--zero-context: can't read {path}: {exc}; restore it from main or re-export its master") from exc
+        raise ColdReadChangeListWriteError(f"can't read {path}: {exc}; restore it from main or re-export its master") from exc
     if not prompt:
-        raise ColdReadChangeListWriteError(f"--zero-context: {path} is empty; restore it from main or re-export its master")
+        raise ColdReadChangeListWriteError(f"{path} is empty; restore it from main or re-export its master")
     return prompt
 
 
@@ -262,9 +262,9 @@ def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
 
 
 def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False) -> str:
-    prompt = read_zero_context_prompt(reader) if zero_context else COLD_READ_READERS[reader].read_text(encoding="utf-8").rstrip()
+    prompt = read_reader_prompt((COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[reader])
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
-    answer_format = COLD_READ_ANSWER_FORMAT_FILE.read_text(encoding="utf-8").rstrip()
+    answer_format = read_reader_prompt(COLD_READ_ANSWER_FORMAT_FILE)
     return f"{prompt}\n\n{build_about_document(about)}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
 
 
@@ -296,7 +296,7 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
         raise ColdReadChangeListWriteError(
-            f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); run the tool again once; if it fails the same way, report it to tools_manager"
+            f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
     if data.get("revision_id") != target.revision_id:
         raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")
@@ -313,8 +313,14 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
             raise ColdReadChangeListWriteError(f"--file {args.file} is empty; there is nothing to cold-read")
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
     data = _run_nn_gdocs(["read", args.doc], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    text = visible_text_from_gdocs_read(data["text"])
+    if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
+        raise ColdReadChangeListWriteError(
+            f"--doc {args.doc} has no words in the tab that was read; check that it is the doc you meant. If its text is in another tab, "
+            "give that tab's URL as --doc; if it isn't written yet, write it first"
+        )
     return ColdReadTarget(
-        text=visible_text_from_gdocs_read(data["text"]),
+        text=text,
         doc=args.doc,
         title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
@@ -348,7 +354,7 @@ def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdRea
     for reader, findings in findings_by_reader.items():
         for f in findings:
             anchor = clean_anchor(f.get("anchor"))
-            problem = str(f.get("problem") or "").strip()
+            problem = f["problem"].strip()
             where = locate_anchor(anchor, target.text)
             if isinstance(where, str):
                 unplaced.append({"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where})
@@ -372,12 +378,23 @@ def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdRea
     return changes, unplaced
 
 
-def findings_from_record(record: dict) -> list[dict] | None:
-    answer = record.get("answer") if record.get("output_state") == "answered" else None
+def is_usable_finding(finding: object) -> bool:
+    problem = finding.get("problem") if isinstance(finding, dict) else None
+    return isinstance(problem, str) and bool(problem.strip())
+
+
+def findings_from_record(record: dict) -> tuple[list[dict] | None, str]:
+    """The reader's findings and "", or None and why the reader failed. One unusable finding fails the reader: dropping it would lose an answer."""
+    if record.get("output_state") != "answered":
+        return None, "; ".join(record.get("reasons") or []) or "it gave no answer"
+    answer = record.get("answer")
     findings = answer.get("findings") if isinstance(answer, dict) else None
     if not isinstance(findings, list):
-        return None
-    return [f for f in findings if isinstance(f, dict)]
+        return None, "its answer has no findings list"
+    unusable = sum(not is_usable_finding(f) for f in findings)
+    if unusable:
+        return None, f"{unusable} of its {len(findings)} findings aren't an object with a problem in words"
+    return findings, ""
 
 
 def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
@@ -447,10 +464,11 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
     findings_by_reader, reader_rows, reasons = {}, [], []
     for reader, record in records.items():
-        findings = findings_from_record(record)
+        findings, why = findings_from_record(record)
+        output_state = "invalid_findings" if findings is None and record.get("output_state") == "answered" else record.get("output_state")
         row = {
             "reader": reader,
-            "output_state": record.get("output_state"),
+            "output_state": output_state,
             "findings": None if findings is None else len(findings),
             "cost_usd": record.get("cost_usd"),
             "wall_s": record.get("wall_s"),
@@ -473,9 +491,9 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
                 row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None:
-            why = "; ".join(record.get("reasons") or []) or "its answer has no findings list"
             reasons.append(
-                f"the {reader} reader failed ({record.get('output_state')}): {why}. Run the tool again once; if it fails the same way, report it to prose_review_manager."
+                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --change-list-file, "
+                "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_manager."
             )
         else:
             findings_by_reader[reader] = findings

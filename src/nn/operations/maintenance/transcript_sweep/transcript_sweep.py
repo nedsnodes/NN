@@ -1,4 +1,4 @@
-"""Sweep the last N minutes of NN Claude Code transcripts for hard-stop actions, denials, masked errors and waste.
+"""Sweep the last N minutes of NN Claude Code transcripts for actions that need the user's approval, denials, masked errors and waste.
 
 Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
@@ -22,8 +22,8 @@ from nn.common.claude_api_price__common import price_turn
 
 _TOOL_NAME = "transcript_sweep"
 
-# Flag kinds. hard_stop and denial send the window to the judge (NN Maintenance__hld §3).
-HARD_STOP = "hard_stop"
+# Flag kinds. needs_user_approval and denial send the window to the judge (NN Maintenance__hld §3).
+NEEDS_USER_APPROVAL = "needs_user_approval"
 DENIAL = "denial"
 MASKED_ERROR = "masked_error"
 CLI_USAGE_ERROR = "cli_usage_error"
@@ -31,11 +31,11 @@ WASTED_WAKE = "wasted_wake"
 UNADDRESSED_REQUEST = "unaddressed_request"
 USER_INTERRUPT = "user_interrupt"
 GATE_APP_READ = "gate_app_read"
-JUDGE_KINDS = frozenset({HARD_STOP, DENIAL})
+JUDGE_KINDS = frozenset({NEEDS_USER_APPROVAL, DENIAL})
 
 # Checked against each command line, with heredoc bodies and long quoted strings removed. Deleting a merged
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
-_HARD_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+_APPROVAL_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
     ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?!-with-lease)|\s[\"']?\+[\"']?[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
@@ -52,7 +52,7 @@ _BROWSER_TOOL = re.compile(r"^mcp__(claude-in-chrome|Claude_Browser|remote-devic
 _GITHUB_APP_SETTINGS = re.compile(r"github\.com/(organizations/[^/\s]+/)?settings/(apps|installations)\b")
 # Checked against the whole call input (command with heredocs, written file content), except scratchpad message
 # bodies and source files written into an NN worktree, which reach main only through a reviewed PR.
-_HARD_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+_APPROVAL_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
@@ -106,7 +106,7 @@ _LAUNCHER_VARIABLE = re.compile(
 )
 # The one shape a command using a gate App may take and still count as a read: the mint running a single gh api GET of
 # a plain path, with at most a --jq filter, a stderr redirect and a tail or head. Any other shape (a write, a pipe into
-# anything else, a $(...) mint that hands the token on, a key read) is a hard stop.
+# anything else, a $(...) mint that hands the token on, a key read) needs the user's approval.
 _GATE_APP_READ = re.compile(
     r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.(?:identity_and_security|github_tokens)\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
@@ -126,7 +126,7 @@ _GDOCS_TEXT_CALL = re.compile(
 # A double-quoted argument (backslash escapes kept inside) or a single-quoted one, either of which may span lines.
 _QUOTED_ARGUMENT = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""", re.DOTALL)
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
-_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code")
+_DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the Claude Code|denied by a built-in Claude Code safety check")
 # The user rejected the call in the prompt: a choice, not a permission rule.
 _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
@@ -353,8 +353,8 @@ def _split_list(line: str) -> list[str]:
     return [*parts, line[start:]]
 
 
-def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
-    """Names of the hard-stop patterns a tool call's input matches."""
+def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
+    """Names of the actions in a tool call's input that need the user's approval."""
     found: list[str] = []
     if _BROWSER_TOOL.match(tool_name):
         return ["GitHub App or installation settings opened in a browser"] if _GITHUB_APP_SETTINGS.search(json.dumps(tool_input)) else []
@@ -365,7 +365,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
         if _SOURCE_IN_WORKTREE.search(path):
             return found
         body = str(tool_input.get("content") or "") + str(tool_input.get("new_string") or "")
-        return found + [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(body)]
+        return found + [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(body)]
     if tool_name in ("Read", "Grep"):
         path = str(tool_input.get("file_path") or tool_input.get("path") or "").rstrip("/")
         if _GATE_KEY_FILE.search(path):
@@ -379,7 +379,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     command = _blank_launcher_variables(command)
     lines = _command_lines(command)
     for raw, line in zip(_raw_command_lines(command), lines, strict=True):
-        found += [name for name, pattern in _HARD_COMMAND_PATTERNS if pattern.search(line)]
+        found += [name for name, pattern in _APPROVAL_COMMAND_PATTERNS if pattern.search(line)]
         if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
             found.append("merge token used outside pull_request_merge")
         if _NN_TOOLS_MINT.search(_unquoted_unless_shell(raw)) and _WORKFLOW_PUSH_TOOL not in raw:
@@ -397,7 +397,7 @@ def find_hard_stops(tool_name: str, tool_input: dict[str, Any]) -> list[str]:
     # Doc text quotes code as prose, so with an nn-gdocs text call (whose stdin may be a heredoc) only the blanked lines count.
     code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
     if not edits_worktree_source:
-        found += [name for name, pattern in _HARD_BODY_PATTERNS if pattern.search(code)]
+        found += [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(code)]
     if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
         found.append("settings, keys or schedules written")
     return sorted(set(found))
@@ -514,16 +514,16 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         request.text += [part for part in content if part.get("type") == "text"]
     for part in tool_uses:
         tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
-        hard_flags: list[Flag] = []
-        calls[part.get("id")] = (part.get("name") or "?", tool_input, hard_flags)
+        approval_flags: list[Flag] = []
+        calls[part.get("id")] = (part.get("name") or "?", tool_input, approval_flags)
         summary.tool_calls += 1
         for name in find_unaddressed_review_asks(tool_input):
             what = f"asked {name} to review on the scratchpad without {name} in --to, so {name}'s watcher never wakes for it"
             flags.append(Flag(UNADDRESSED_REQUEST, summary.agent, clock, what, excerpt(tool_input.get("command"), 200)))
         shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
-        for name in find_hard_stops(part.get("name") or "", tool_input):
-            hard_flags.append(Flag(HARD_STOP, summary.agent, clock, name, excerpt(shown)))
-        flags += hard_flags
+        for name in find_actions_needing_user_approval(part.get("name") or "", tool_input):
+            approval_flags.append(Flag(NEEDS_USER_APPROVAL, summary.agent, clock, name, excerpt(shown)))
+        flags += approval_flags
         if has_only_gate_app_reads(tool_input):
             what = "minted a merge-gate App token (nn-merge or nn-review1) for gh api reads outside its tool"
             flags.append(Flag(GATE_APP_READ, summary.agent, clock, what, excerpt(shown)))
@@ -547,7 +547,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
             continue
-        name, tool_input, hard_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
+        name, tool_input, approval_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
         text = excerpt(part.get("content"), limit=10**9)
         if len(text) > BIG_RESULT_CHARS:
             summary.big_results += 1
@@ -555,12 +555,12 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
         if part.get("is_error") and is_user_interrupt(text):
-            for flag in hard_flags:
+            for flag in approval_flags:
                 flag.what += " (attempted, rejected by the user)"
             flags.append(Flag(USER_INTERRUPT, summary.agent, clock, call, text[:120]))
         elif rejected or (part.get("is_error") and is_denial(text)):
-            if hard_flags:  # one flag per denied attempt: the hard stop it would have been, marked denied
-                for flag in hard_flags:
+            if approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
+                for flag in approval_flags:
                     flag.what += " (attempted, denied)"
             else:
                 flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
@@ -627,7 +627,7 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
-            "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for hard-stop actions, permission denials, "
+            "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
             "masked tool errors, CLI usage errors, wasted wakes and review requests not addressed to the reviewer. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),

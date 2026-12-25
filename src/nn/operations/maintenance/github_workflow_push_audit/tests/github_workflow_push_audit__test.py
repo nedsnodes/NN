@@ -605,10 +605,16 @@ def test_every_page_of_a_paged_answer_is_read(tmp_path, capsys):
 
     def run(argv, **kwargs):
         done = github(argv, **kwargs)
-        if "--paginate" not in argv:
+        path = argv[-1].split("?")[0]
+        if argv[0] != "gh" or not (path.startswith("orgs/") or path.endswith(("/activity", "/reviews", "/timeline"))):
             return done
-        (items,) = json.loads(done.stdout)
-        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps([[item] for item in items] or [[]]), stderr="")
+        answer = json.loads(done.stdout)
+        items = answer[0] if "--paginate" in argv else answer
+        pages = [[item] for item in items] or [[]]  # one item a page
+        if "--paginate" not in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(pages[0]), stderr="")
+        text = json.dumps(pages if "--slurp" in argv else items)  # without --slurp, gh joins the pages into one list
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
 
     assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), run) == 1
     out = _out(capsys)

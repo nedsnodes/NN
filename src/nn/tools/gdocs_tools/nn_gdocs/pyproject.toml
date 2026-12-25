@@ -32,7 +32,7 @@ exclude = ["*__test.py"]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
-testpaths = ["src"]
+testpaths = ["src", "tests"]
 python_files = ["*__test.py"]
 
 [tool.ruff]

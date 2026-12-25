@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Self
 
-import httpx
 import pytest
 
 from nn_gdocs.change_list_apply import apply_change_list, apply_doc_changes, plan_doc_changes, resolve_write_mode
-from nn_gdocs.google_docs_client import GoogleDocsClient, WriteResult
+from nn_gdocs.google_docs_client import WriteResult
 from nn_gdocs.human_edits_watch import IgnoredAccounts
-from nn_gdocs.nn_gdocs_errors import ApiServerError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
 
 HEADER_EDIT = "Index: x · #edit · #last-edit: 2026-01-01\n"
 HEADER_SUGGEST = "Index: x · #suggest\n"
@@ -217,8 +215,7 @@ class _FakeClient:
         self.comment_reads.append(include_comments)
         return self.reads.pop(0)
 
-    def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
-        assert map_revision_conflict
+    def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
         self.writes.append(payload)
         if self.conflicts:
             self.conflicts -= 1
@@ -295,29 +292,18 @@ def test_a_failed_reread_still_reports_the_write_that_landed() -> None:
     assert len(out["warnings"]) == 1 and "The write went through" in out["warnings"][0] and "HTTP 503" in out["warnings"][0]
 
 
-@pytest.mark.parametrize("error", [httpx.ReadTimeout("timed out"), ApiServerError("docs.documents.batchUpdate failed (HTTP 503)")])
-def test_a_write_without_a_clear_answer_is_never_reported_as_not_made(error: Exception) -> None:
+def test_a_write_without_a_clear_answer_is_never_reported_as_not_made() -> None:
     class _NoAnswer(_FakeClient):
-        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
-            raise error
+        def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
+            raise WriteUnconfirmedError("no clear answer, so it may have landed")
 
     doc = _doc(HEADER_SUGGEST, "Alpha beta.\n")
     change = {"op": "replace", "find": "beta", "text": "B"}
-    with pytest.raises(WriteUnconfirmedError, match="may have landed; read the doc before sending"):
+    with pytest.raises(WriteUnconfirmedError, match="may have landed"):
         apply_doc_changes(_NoAnswer([doc]), "doc1", [change])  # type: ignore[arg-type]
     out = apply_change_list(_NoAnswer([doc, doc]), [{**change, "doc": "a"}, {**change, "doc": "b", "find": "omega"}])  # type: ignore[arg-type]
     assert out["output_state"] == "error" and out["changed"] is None
     assert [d["changed"] for d in out["docs"]] == [None, False] and "may have landed" in out["reasons"][0]
-
-
-def test_the_client_tells_a_server_error_from_a_refused_request() -> None:
-    client = GoogleDocsClient.__new__(GoogleDocsClient)
-    client._creds = SimpleNamespace(token="fake-token")  # type: ignore[assignment]
-    for status, unclear in ((503, True), (400, False)):
-        client._http = httpx.Client(transport=httpx.MockTransport(lambda _r, status=status: httpx.Response(status, json={"error": {"message": "x"}})))
-        with pytest.raises(RuntimeError) as caught:
-            client.batch_update("DOC12345678901234567", {"requests": []}, map_revision_conflict=True)
-        assert isinstance(caught.value, ApiServerError) is unclear
 
 
 def test_apply_rejects_an_empty_change_list() -> None:
@@ -431,7 +417,7 @@ def test_apply_names_the_reply_thread_ids_when_the_write_comes_back_not_found() 
     from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
 
     class _NotFoundClient(_FakeClient):
-        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+        def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
             raise ApiNotFoundError("HTTP 404")
 
     client = _NotFoundClient([_doc(HEADER_SUGGEST, "Alpha.\n")])
@@ -542,10 +528,10 @@ def test_plan_refuses_an_occurrence_past_the_last_match() -> None:
 
 def test_change_list_reports_a_doc_that_keeps_conflicting_and_still_runs_the_others() -> None:
     class _ConflictOnB(_MultiDocClient):
-        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+        def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
             if doc_id == "b":
                 raise RevisionConflictError("changed")
-            return super().batch_update(doc_id, payload, map_revision_conflict=map_revision_conflict)
+            return super().batch_update(doc_id, payload)
 
     b = _doc(HEADER_SUGGEST, "Beta.\n")
     client = _ConflictOnB({"a": [_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")], "b": [b, b]})
@@ -741,7 +727,7 @@ def test_an_explicit_suggest_mode_still_suggests_header_changes() -> None:
     [
         (RevisionConflictError("changed; nothing from this batch was written"), "partly_applied", "not_written"),
         (RuntimeError("HTTP 403"), "error", "not_written"),
-        (ApiServerError("HTTP 503"), "error", "unverified"),
+        (WriteUnconfirmedError("HTTP 503"), "error", "unverified"),
     ],
 )
 def test_header_edits_that_fail_after_the_suggestions_landed_are_reported_not_raised(error: Exception, state: str, status: str) -> None:
@@ -749,10 +735,10 @@ def test_header_edits_that_fail_after_the_suggestions_landed_are_reported_not_ra
     after = _doc(HEADER_OWNED, HR, "Alpha B.\n")
 
     class _SecondWriteFails(_FakeClient):
-        def batch_update(self, doc_id: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+        def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
             if self.writes:
                 raise error
-            return super().batch_update(doc_id, payload, map_revision_conflict=map_revision_conflict)
+            return super().batch_update(doc_id, payload)
 
     changes = [{"op": "replace", "find": "old", "text": "new"}, {"op": "replace", "find": "beta", "text": "B"}]
     out = apply_doc_changes(_SecondWriteFails([before, after, after, after]), "doc1", changes)  # type: ignore[arg-type]

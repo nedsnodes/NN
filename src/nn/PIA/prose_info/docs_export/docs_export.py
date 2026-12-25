@@ -46,8 +46,14 @@ _SUBPROCESS_TIMEOUT_S = 120.0
 DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
 GOOGLE_REDIRECT_RE = re.compile(r"https://www\.google\.com/url\?[^\s\)\]>]+")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
-INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+# A link's text may hold escaped brackets, and pairs of brackets one level deep. It ends at a blank line at the latest,
+# or a long text full of escaped brackets would take seconds to search.
+_LINK_CHARACTER = r"\\.|[^\[\]\\\n]|\\?\n(?!\n)"
+LINK_TEXT = rf"((?:{_LINK_CHARACTER}|\[(?:{_LINK_CHARACTER})*\])+)"
+INLINE_LINK_RE = re.compile(rf"\[{LINK_TEXT}\]\(([^)]+)\)")
 
+LINK_ADDRESS_RE = re.compile(r"\]\([^()\s]*\)")
+MARKDOWN_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
 # Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
@@ -101,6 +107,16 @@ def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
     return chosen
 
 
+def _read_text_list(raw: dict[str, Any], name: str) -> list[str] | None:
+    """The config's list of texts under name, without blanks; None if it isn't there."""
+    values = raw.get(name)
+    if values is None:
+        return None
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise DocsExportError(f"Export config '{name}' must be a list of texts.")
+    return [value.strip() for value in values if value.strip()]
+
+
 def load_export_config(path: Path) -> ExportConfig:
     """Load and validate the local docs-export JSON config (fails closed on invalid config)."""
     try:
@@ -112,8 +128,8 @@ def load_export_config(path: Path) -> ExportConfig:
     if not isinstance(raw, dict):
         raise DocsExportError(f"Export config {path} must be a JSON object.")
 
-    account = str(raw.get("account") or "").strip()
-    if not account:
+    account = raw.get("account")
+    if not isinstance(account, str) or not account.strip():
         raise DocsExportError("Export config 'account' must be a non-empty string.")
 
     raw_map = raw.get("doc_export_map")
@@ -134,36 +150,25 @@ def load_export_config(path: Path) -> ExportConfig:
     if shared_paths:
         raise DocsExportError(f"Export config {path}: 'doc_export_map' sends more than one doc to {', '.join(shared_paths)}. Give each doc its own path.")
 
-    raw_redir = raw.get("redirect_map") or {}
-    if not isinstance(raw_redir, dict):
-        raise DocsExportError("Export config 'redirect_map' must be a JSON object.")
-    redirect_map = {str(k).strip(): str(v).strip() for k, v in raw_redir.items() if str(k).strip() and str(v).strip()}
+    raw_redir = raw.get("redirect_map")
+    if raw_redir is None:
+        raw_redir = {}
+    if not isinstance(raw_redir, dict) or any(not isinstance(value, str) for value in raw_redir.values()):
+        raise DocsExportError("Export config 'redirect_map' must be a JSON object that maps doc IDs to paths.")
+    redirect_map = {k.strip(): v.strip() for k, v in raw_redir.items() if k.strip() and v.strip()}
 
-    raw_drive_only = raw.get("drive_only_ids") or []
-    if not isinstance(raw_drive_only, list):
-        raise DocsExportError("Export config 'drive_only_ids' must be a list of doc IDs.")
-    drive_only_ids = frozenset(str(x).strip() for x in raw_drive_only if str(x).strip())
-
-    raw_retired = raw.get("retired_files") or []
-    if not isinstance(raw_retired, list):
-        raise DocsExportError("Export config 'retired_files' must be a list of repo-relative paths.")
-    retired_files = tuple(str(x).strip() for x in raw_retired if str(x).strip())
-
-    raw_accepted_only = raw.get("accepted_only_files")
-    if raw_accepted_only is None:
-        accepted_only_files = frozenset({"AGENTS.md"})
-    elif isinstance(raw_accepted_only, list):
-        accepted_only_files = frozenset(str(x).strip() for x in raw_accepted_only if str(x).strip())
-    else:
-        raise DocsExportError("Export config 'accepted_only_files' must be a list of paths.")
-
-    raw_never = raw.get("never_overwrite_files")
-    if raw_never is None:
-        never_overwrite_files = frozenset({"README.md"})
-    elif isinstance(raw_never, list):
-        never_overwrite_files = frozenset(str(x).strip() for x in raw_never if str(x).strip())
-    else:
-        raise DocsExportError("Export config 'never_overwrite_files' must be a list of paths.")
+    drive_only_ids = frozenset(_read_text_list(raw, "drive_only_ids") or ())
+    retired_files = tuple(_read_text_list(raw, "retired_files") or ())
+    exported_and_retired = sorted(path_counts.keys() & {os.path.normpath(rel) for rel in retired_files})
+    if exported_and_retired:
+        raise DocsExportError(
+            f"Export config {path}: {', '.join(exported_and_retired)} is in both 'doc_export_map' and 'retired_files', "
+            "so an export would write it and then delete it. Take it out of one of them."
+        )
+    accepted_only = _read_text_list(raw, "accepted_only_files")
+    accepted_only_files = frozenset({"AGENTS.md"} if accepted_only is None else accepted_only)
+    never_overwrite = _read_text_list(raw, "never_overwrite_files")
+    never_overwrite_files = frozenset({"README.md"} if never_overwrite is None else never_overwrite)
 
     raw_forbidden = raw.get("forbidden_substrings", [])
     if not isinstance(raw_forbidden, list) or any(not isinstance(x, str) or not x for x in raw_forbidden):
@@ -171,7 +176,7 @@ def load_export_config(path: Path) -> ExportConfig:
     forbidden_substrings = tuple(raw_forbidden)
 
     return ExportConfig(
-        account=account,
+        account=account.strip(),
         doc_export_map=doc_export_map,
         redirect_map=redirect_map,
         drive_only_ids=drive_only_ids,
@@ -271,7 +276,7 @@ def rewrite_links(
             drive_only_refs.add(ref_id)
 
     for ref_id in drive_only_refs:
-        md = re.sub(rf"\[([^\]]+)\]\[{re.escape(ref_id)}\]", lambda m: m.group(1) + DRIVE_ONLY_SUFFIX, md)
+        md = re.sub(rf"\[{LINK_TEXT}\]\[{re.escape(ref_id)}\]", lambda m: m.group(1) + DRIVE_ONLY_SUFFIX, md)
         md = re.sub(rf"^\[{re.escape(ref_id)}\]:.*(?:\n|$)", "", md, flags=re.MULTILINE)
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
@@ -472,6 +477,14 @@ def find_exports_on_disk(repo_root: Path) -> set[str]:
     return found
 
 
+def _find_visible_text(markdown: str) -> str:
+    """The Markdown without its links' addresses or its escapes, to compare with a suggestion, which nn-gdocs gives as plain text.
+
+    An address can hold the same text as a pending insertion: the path of the page that the insertion names.
+    """
+    return MARKDOWN_ESCAPE_RE.sub(r"\1", LINK_ADDRESS_RE.sub("]", markdown))
+
+
 def verify_export_gate(
     *,
     repo_root: Path,
@@ -569,8 +582,9 @@ def verify_export_gate(
             accepted_text = ""
             if repo_rel in config.accepted_only_files:
                 acc_res = runner(["export", doc_id, "--pending-suggestions", "exclude"])
-                accepted_text = str(acc_res.get("markdown") or "")
+                accepted_text = _find_visible_text(str(acc_res.get("markdown") or ""))
 
+            visible_text = _find_visible_text(exported_text)
             for sid, parts in by_id.items():
                 checked_suggestions += 1
                 del_str = "".join(parts["deletion"]).strip()
@@ -580,7 +594,7 @@ def verify_export_gate(
                         if len(mashed) >= 8 and mashed in exported_text:
                             errors.append(f"MASHED SUGGESTION ({sid}) in {repo_rel}: {mashed[:80]!r}")
                             break
-                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in exported_text:
+                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in visible_text:
                     errors.append(f"LEAKED PENDING INSERTION ({sid}) in {repo_rel}: {ins_str[:80]!r}")
 
     return {

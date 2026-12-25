@@ -75,7 +75,7 @@ class _FakeDocs:
         self.docs[doc_id], self.titles[doc_id], self.revisions[doc_id] = "\n", title, 1
         return {"document_id": doc_id}
 
-    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any], *, map_revision_conflict: bool = False) -> WriteResult:
+    def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
         request = payload["requests"][0]
         if "insertText" in request:
             text = request["insertText"]["text"]

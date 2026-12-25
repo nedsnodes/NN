@@ -1,9 +1,11 @@
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,21 +90,9 @@ def test_the_pr_is_tested_together_with_what_main_gained_since(origin, monkeypat
     assert git(origin.folder, "rev-parse", "HEAD^{tree}") == result.tree_sha
 
 
-def test_a_failure_names_main_the_command_and_the_tests(origin):
-    failed = {"command": "uv run pytest", "returncode": 1, "failed_tests": ["src/a__test.py::test_b"], "output_tail": "1 failed"}
-    others = [passed(command) for _, command in COMMANDS[REPO]["commands"][1:]]
-    result = run(origin, FakeMachine(origin, {"state": "ran", "results": [failed, *others]}))
-    assert result.output_state == "failed" and len(result.reasons) == 1
-    assert result.reasons[0].startswith(f"failed when combined with main at {origin.main[:7]}: uv run pytest exited 1; failed tests: src/a__test.py::test_b")
-
-
 @pytest.mark.parametrize(
     ("machine", "expected"),
-    [
-        ({"report": {"state": "not_run", "reason": "uv sync ran out of time"}}, "uv sync ran out of time"),
-        ({"returncode": 1}, "run the tests as nn-merge-test (exit 1: sudo: a password is required)"),
-        ({"report": {"state": "ran"}}, "results"),
-    ],
+    [({"returncode": 1}, "sudo: a password is required")],
 )
 def test_tests_that_could_not_run_are_not_reported_as_failed(origin, machine, expected):
     result = run(origin, FakeMachine(origin, **machine))
@@ -151,58 +141,6 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
     steps = re.findall(r"^\s+(?:- )?run: (.+)(?:\n\s+working-directory: (.+))?", ci, re.MULTILINE)
     assert [[folder, command] for command, folder in steps] == [["", "uv sync"], *COMMANDS[REPO]["commands"]]
-
-
-@pytest.fixture
-def run_folder(tmp_path, monkeypatch):
-    """The runner's folder, with its commands run by plain bash: CI's machine and the Mac have no bwrap."""
-
-    def build_plain_command(run_folder, folder, command):
-        return ["bash", "-c", f"cd '{run_folder / 'tree' / folder}' && exec bash -c '{command}'"]
-
-    monkeypatch.setattr(run_node, "build_jail_command", build_plain_command)
-    files = io.BytesIO()
-    with tarfile.open(fileobj=files, mode="w") as archive:
-        info = tarfile.TarInfo("inner/marker.txt")
-        info.size = 5
-        archive.addfile(info, io.BytesIO(b"hello"))
-    files.seek(0)
-    monkeypatch.setattr(run_node.sys, "stdin", SimpleNamespace(buffer=files))
-    folder = tmp_path / "run"
-    folder.mkdir()
-    return folder
-
-
-def test_the_runner_reports_each_command_and_its_failed_tests(run_folder):
-    commands = [["inner", "cat marker.txt"], ["", "echo FAILED src/a__test.py::test_b - boom; exit 1"]]
-    report = run_node.run_combined_test({"limit_s": 30, "sync": [["", "true"]], "commands": commands}, run_folder)
-    assert report["state"] == "ran"
-    good, bad = report["results"]
-    assert (good["command"], good["returncode"], good["output_tail"]) == ("cat marker.txt (in inner)", 0, "hello")
-    assert (bad["returncode"], bad["failed_tests"]) == (1, ["src/a__test.py::test_b"])
-
-
-def test_a_failure_is_kept_when_another_command_runs_out_of_time(run_folder):
-    spec = {"limit_s": 1, "sync": [["", "true"]], "commands": [["", "exit 1"], ["", "sleep 60"]]}
-    report = run_node.run_combined_test(spec, run_folder)
-    assert report["state"] == "ran" and [result["returncode"] for result in report["results"]] == [1, None]
-
-
-@pytest.mark.parametrize(
-    ("spec", "expected"),
-    [
-        (
-            {"limit_s": 30, "sync": [["", "true"], ["", "echo no network; exit 2"]], "commands": [["", "true"]]},
-            f"exited 2: no network. {run_node.SYNC_FAILURE_ADVICE}",
-        ),
-        ({"limit_s": 1, "sync": [["", "true"]], "commands": [["", "sleep 60"], ["", "true"]]}, "time ran out while these were running: sleep 60"),
-    ],
-)
-def test_the_runner_says_when_the_tests_did_not_run(run_folder, spec, expected):
-    started = time.monotonic()
-    report = run_node.run_combined_test(spec, run_folder)
-    assert report["state"] == "not_run" and expected in report["reason"]
-    assert time.monotonic() - started < 20
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
@@ -256,16 +194,22 @@ class StandInMachine:
 needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")
 
 
-def run_with_list(origin, machine, text):
-    """Test a PR whose own list of commands is text."""
+def commit_list(origin, text):
+    """Give the PR its own list of commands, and return its new head."""
     git(origin.folder, "switch", "--quiet", "topic")
-    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
+    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True, exist_ok=True)
     (origin.folder / COMMANDS_IN_REPO).write_text(text)
     git(origin.folder, "add", ".")
     git(origin.folder, "commit", "--quiet", "-m", "change the list")
     head = git(origin.folder, "rev-parse", "HEAD")
     git(origin.folder, "update-ref", "refs/pull/7/head", head)
-    return run(origin, machine, head=head)
+    git(origin.folder, "switch", "--quiet", "main")
+    return head
+
+
+def run_with_list(origin, machine, text):
+    """Test a PR whose own list of commands is text."""
+    return run(origin, machine, head=commit_list(origin, text))
 
 
 def entry(commands, sync=(("", "true"),)):
@@ -376,3 +320,173 @@ def test_a_list_that_keeps_every_command_gives_no_warning(origin, tmp_path):
         (origin.folder / folder / "kept.txt").write_text("")
     result = run_with_list(origin, StandInMachine(origin, tmp_path, runs_commands=False), text)
     assert (result.output_state, result.warnings) == ("passed", []), result.reasons
+
+
+def without_command(result, command):
+    """The reasons without the command they quote, which may hold the text that a test looks for."""
+    reasons = " ".join(result.reasons)
+    assert command in reasons
+    return reasons.replace(command, "")
+
+
+def run_own(origin, tmp_path, commands, sync=(("", "true"),), limit_s=200, machine=None):
+    """Test a PR whose own list has these commands, which really run."""
+    head = commit_list(origin, entry(commands, sync=sync))
+    return node.run_pull_request_combined_test(REPO, 7, head, "main", limit_s, runner=machine or StandInMachine(origin, tmp_path))
+
+
+@needs_timeout
+def test_a_failure_names_the_base_the_command_its_exit_code_the_failed_tests_and_the_end_of_its_output(origin, tmp_path):
+    # The names come before the long part, so they must be read from the whole output, not only from its end.
+    script = "echo the-start; echo FAILED src/a__test.py::test_b - boom; echo ERROR src/c__test.py; seq 2000; echo the-end; exit 3"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
+    assert (result.output_state, result.base_sha, len(result.reasons)) == ("failed", origin.main, 1)
+    assert "main" in result.reasons[0] and origin.main[:7] in result.reasons[0]
+    said = without_command(result, script)
+    assert re.search(r"\b3\b", said) and "src/a__test.py::test_b" in said and "src/c__test.py" in said and "the-end" in said
+    assert "the-start" not in said and len(said) < 3500
+
+
+@needs_timeout
+def test_at_most_20_failed_tests_are_named_for_each_command(origin, tmp_path):
+    script = "for n in $(seq 100 150); do echo FAILED src/a__test.py::test_$n; done; seq 2000; exit 1"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
+    assert result.output_state == "failed"
+    assert re.findall(r"a__test.py::test_(\d+)", result.reasons[0]) == [str(n) for n in range(100, 120)]
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    "printed",
+    ["5 passed in 0.1s", '{"state": "ran", "results": []}', '{"command": "uv run pytest", "returncode": 0, "failed_tests": [], "output_tail": ""}'],
+)
+def test_nothing_that_a_failing_command_prints_makes_it_pass(origin, tmp_path, printed):
+    script = f"echo '{printed}'; echo '{printed}' >&2; exit 1"
+    assert run_own(origin, tmp_path, [["", PYTEST], ["", script]]).output_state == "failed"
+
+
+@needs_timeout
+def test_output_that_is_not_utf8_is_no_problem(origin, tmp_path):
+    script = "printf '\\377\\376 bad bytes'; exit 1"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
+    assert result.output_state == "failed" and "bad bytes" in without_command(result, script)
+
+
+@needs_timeout
+def test_the_sync_commands_all_end_before_the_others_start_and_all_share_files_and_home(origin, tmp_path):
+    # Each sync command waits for the other's file, so they pass only if they run at the same time. So do the two others.
+    def meet(mine, other):
+        return f"touch {mine}; for n in $(seq 100); do test -f {other} && break; sleep 0.05; done; test -f {other} || exit 4"
+
+    sync = [["", f"{meet('one', 'two')}; sleep 0.3; echo hello > ~/from-sync; touch synced"], ["", meet("two", "one")]]
+    needs_sync = 'test -f synced && test "$(cat ~/from-sync)" = hello || exit 5; '
+    commands = [["", PYTEST], ["", needs_sync + meet("three", "four")], ["inner", "test -f ../synced || exit 6; " + meet("../four", "../three")]]
+    git(origin.folder, "switch", "--quiet", "topic")
+    (origin.folder / "inner").mkdir()
+    (origin.folder / "inner" / "kept.txt").write_text("")
+    result = run_own(origin, tmp_path, commands, sync=sync)
+    assert result.output_state == "passed", result.reasons
+
+
+@needs_timeout
+def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
+    marker = tmp_path / "the-test-ran"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", "true"], ["", "echo no network; exit 42"]])
+    assert result.output_state == "not_run" and not marker.exists()
+    said = without_command(result, "echo no network; exit 42")
+    assert "no network" in said and "42" in said
+    # Running the merge again can't repair dependencies that only clash when combined.
+    assert re.search(r"\bmerge\b.*\binto the PR's branch\b.*\bfix\b", said, re.IGNORECASE)
+    # A failed download is the exception, and the reader must be told so.
+    assert "download" in said.lower()
+
+
+@needs_timeout
+def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(origin, tmp_path):
+    marker, sync = tmp_path / "the-test-ran", "echo still downloading; exec sleep 60"
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", sync]], limit_s=20)
+    assert result.output_state == "not_run" and not marker.exists()
+    said = without_command(result, sync)
+    assert "into the PR's branch" not in said and "exited" not in said
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [("true", "not_run"), ("echo it broke; exit 1", "failed")],
+)
+def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(origin, tmp_path, other, expected):
+    started = time.monotonic()
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", "exec sleep 60"], ["", other]], limit_s=20)  # the tool keeps some of it for its own work
+    assert time.monotonic() - started < 20
+    assert result.output_state == expected, result.reasons
+    if expected == "not_run":
+        assert "exec sleep 60" in " ".join(result.reasons)
+    else:
+        assert "it broke" in without_command(result, other)
+
+
+@needs_timeout
+@pytest.mark.parametrize(("target", "expected"), [("/etc/passwd", "not_run"), ("../../outside", "not_run"), ("../from_pr.txt", "passed")])
+def test_a_link_that_leaves_the_repo_stops_the_test_and_is_named(origin, tmp_path, target, expected):
+    git(origin.folder, "switch", "--quiet", "topic")
+    (origin.folder / "inner").mkdir()
+    (origin.folder / "inner" / "the-link").symlink_to(target)
+    result = run_own(origin, tmp_path, [["", PYTEST]])
+    assert result.output_state == expected, result.reasons
+    assert expected == "passed" or "inner/the-link" in result.reasons[0]
+
+
+@needs_timeout
+def test_the_prs_code_gets_no_variable_of_the_caller(origin, tmp_path, monkeypatch):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "SOME_VARIABLE"):
+        monkeypatch.setenv(name, "of-the-caller")
+    for where in ("sync", "commands"):
+        lists = {"sync": [["", "true"]], "commands": [["", PYTEST]]}
+        lists[where].append(["", "if env | grep of-the-caller; then exit 1; fi"])
+        folder = tmp_path / where
+        folder.mkdir()
+        assert run_own(origin, folder, lists["commands"], sync=lists["sync"]).output_state == "passed"
+
+
+@needs_timeout
+def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkeypatch):
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    head = commit_list(origin, entry([["", PYTEST], ["", "exit 1"]]))
+    refs = git(origin.folder, "for-each-ref")
+    machine = StandInMachine(origin, tmp_path)
+    assert run(origin, machine, head=head).output_state == "failed"
+    assert git(origin.folder, "for-each-ref") == refs
+    assert list(temporary.iterdir()) == [] and list(machine.home.iterdir()) == []
+
+
+@pytest.mark.parametrize("program", ["git", "sudo"])
+@pytest.mark.parametrize("error", [FileNotFoundError("no such program"), subprocess.TimeoutExpired("a program", 5)])
+def test_a_program_that_is_missing_or_hangs_means_that_the_test_did_not_run(origin, program, error):
+    real = FakeMachine(origin)
+
+    def machine(cmd, **options):
+        if cmd[0] == program:
+            raise error
+        return real(cmd, **options)
+
+    result = run(origin, machine)
+    assert result.output_state == "not_run" and result.reasons
+
+
+def test_a_head_that_github_does_not_serve_yet_is_named_beside_the_one_it_serves(origin):
+    result = run(origin, FakeMachine(origin), head="f" * 40)
+    assert result.output_state == "not_run" and "f" * 7 in result.reasons[0] and origin.head[:7] in result.reasons[0]
+
+
+def test_protected_files_cannot_be_compared_from_a_commit_that_github_lacks(origin, tmp_path):
+    git(tmp_path, "clone", "--quiet", str(origin.folder), "checkout")
+    checkout = tmp_path / "checkout"
+    (checkout / "shared.txt").write_text("not committed\n")
+    assert node.find_newer_nn_files(checkout, ("shared",), runner=FakeMachine(origin)) == []  # it compares commits only
+    git(checkout, "commit", "--quiet", "-a", "-m", "never pushed")
+    with pytest.raises(node.CombinedTestNotRunError):
+        node.find_newer_nn_files(checkout, ("shared",), runner=FakeMachine(origin))

@@ -44,7 +44,6 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN root-cause SKILL.md__instructions": ".agents/skills/root-cause/SKILL.md",
     "NN git-and-github SKILL.md__instructions": ".agents/skills/git-and-github/SKILL.md",
     "NN pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
-    "NN public_name_vetting__prompt": "src/nn/PIA/naming/public_name_vetting/public_name_vetting__prompt.md",
     "NN cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
     "NN cold_read__defect_hunt__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
     "NN cold_read__fast_clarify__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__prompt.md",
@@ -77,6 +76,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
     "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
     "NN pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "NN agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
     "NN browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
     "NN nn-gdocs MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
