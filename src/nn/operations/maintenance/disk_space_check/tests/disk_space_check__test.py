@@ -304,6 +304,45 @@ def test_message_has_only_the_warnings_that_are_due(box: NedBox) -> None:
     assert "/tmp/claude" not in box.messages[1]
 
 
+def _message(box: NedBox) -> str:
+    """The one message that was sent, in lowercase on one line, without the home folder's path, which holds the test's name."""
+    (message,) = box.messages
+    return " ".join(message.replace(str(box.home), "HOME").lower().split())
+
+
+def test_message_says_what_to_do_about_the_folders(box: NedBox) -> None:
+    box.set(tmp=84.6)
+    box.check()
+    message = _message(box)
+    assert "whose" in message or "who owns" in message
+    assert re.search(r"\bask\b[^.]*\bowners?\b[^.]*\b(clear|delete|remove)\b[^.]*\bneed", message)
+
+
+def test_message_says_that_some_folders_are_missing_or_shown_too_small(box: NedBox) -> None:
+    box.set(tmp=84.6)
+    box.check()
+    message = _message(box)
+    assert re.search(r"\b(can't|cannot|couldn't|not|unable to|isn't allowed to)\b[^.]*\bread\b", message)
+    assert re.search(r"\bmissing\b", message) and re.search(r"\btoo (small|low)\b", message)
+
+
+@pytest.mark.parametrize(("percent", "next_levels"), [(84.6, ["80", "90"]), (95.3, ["80"])])
+def test_message_says_when_the_next_one_comes(box: NedBox, percent: float, next_levels: list[str]) -> None:
+    """After a warning at 80%, the next comes at 90%, or at 80% once the measure has been under it. After 90%, only the second is left."""
+    box.set(tmp=percent)
+    box.check()
+    sentences = [sentence for sentence in re.split(r"(?<=[.;])\s", _message(box)) if re.search(r"\b(next|again|another)\b", sentence)]
+    about_next = " ".join(sentences)
+    assert all(re.search(rf"\b{level}\s?%", about_next) for level in next_levels)
+
+
+def test_message_says_to_find_the_folders_with_du_if_they_could_not_be_listed(box: NedBox) -> None:
+    box.du_answer = ""
+    box.set(tmp=84.6)
+    box.check()
+    assert re.search(r"\bfind\b[^.]*\bdu\b|\bdu\b[^.]*\bfind\b", _message(box))
+
+
 # The largest folders
 
 
