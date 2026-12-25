@@ -271,7 +271,7 @@ def test_every_command_has_a_time_limit(machine):
 
 def run_with_failures(tmp_path, job, failure):
     """Run job once for each command it runs, on a new machine each time, and let that command fail.
-    Yields the machine, the steps then reported as done, and the steps of a run without failures."""
+    Yields the machine, the steps then reported as done, and the steps that a run without failures had done by then."""
 
     def build(name):
         (tmp_path / name).mkdir()
@@ -286,9 +286,11 @@ def run_with_failures(tmp_path, job, failure):
 
     whole = build("whole")
     installer = whole.installer()
+    done_before = []
+    whole.before_call = lambda _cmd: done_before.append(relative(installer.done, whole))
     getattr(installer, job)()
-    assert len(whole.calls) > 3
-    for failing in range(len(whole.calls)):
+    assert len(done_before) > 3 and done_before[-1]
+    for failing, steps_before in enumerate(done_before):
         machine = build(f"fails-{failing}")
 
         def fail(cmd, machine=machine, failing=failing):
@@ -306,14 +308,14 @@ def run_with_failures(tmp_path, job, failure):
         with pytest.raises(FAILURES):
             getattr(stopped, job)()
         machine.before_call = None
-        yield machine, relative(stopped.done, machine), relative(installer.done, whole)
+        yield machine, relative(stopped.done, machine), steps_before
 
 
 @pytest.mark.parametrize("job", ["install", "copy_keys"])
 @pytest.mark.parametrize("failure", ["exit 1", "time-out", "cannot start"])
 def test_whichever_command_fails_the_run_stops_there_and_lists_only_the_steps_before(tmp_path, job, failure):
-    for _machine, done, all_steps in run_with_failures(tmp_path, job, failure):
-        assert done == all_steps[: len(done)] and len(done) < len(all_steps)
+    for _machine, done, steps_before in run_with_failures(tmp_path, job, failure):
+        assert done == steps_before
 
 
 def assert_keys_copied(machine):
