@@ -193,6 +193,19 @@ def test_git_in_another_agents_worktree_may_only_read(refusal):
     assert refusal("git -C ~/NN-worktrees/pia_manager log; git -C ~/NN-worktrees/pia_manager stash list") is None
 
 
+@pytest.mark.parametrize("command", ["branch -m x", "branch -M x", "branch --move x", "branch -m a b", "symbolic-ref HEAD refs/heads/x"])
+@pytest.mark.parametrize("agent", [ME, None])
+def test_changing_the_branch_of_another_agents_worktree_is_refused(refusal, command, agent):
+    assert refusal(f"git -C ~/NN-worktrees/pia_manager {command}", agent=agent)
+    assert refusal(f"cd ~/NN-worktrees/pia_manager && git {command}", agent=agent)
+    assert refusal(f"git {command}", agent=agent) is None  # in the agent's own worktree
+
+
+@pytest.mark.parametrize("command", ["symbolic-ref HEAD", "symbolic-ref --short HEAD", "branch", "branch --show-current"])
+def test_reading_the_branch_of_another_agents_worktree_goes_through(refusal, command):
+    assert refusal(f"git -C ~/NN-worktrees/pia_manager {command}") is None
+
+
 def test_codex_ownership_comes_from_the_session_not_from_the_commands_folder(home, shfmt):
     mine, theirs = (str(home / "NN-worktrees" / name) for name in (ME, "pia_manager"))
     call = {"tool_name": "Bash", "cwd": theirs, "tool_input": {"command": "touch x"}}
@@ -261,6 +274,12 @@ def test_other_git_config_outside_nn_goes_through(refusal, command):
     assert refusal(command, cwd="elsewhere") is None
 
 
+@pytest.mark.parametrize("scope", ["--global", "--system"])
+def test_unsetting_the_hooks_path_for_every_repo_goes_through_in_the_agents_own_worktree(refusal, scope):
+    assert refusal(f"git config --unset core.hooksPath {scope}") is None
+    assert refusal(f"git config {scope} --unset core.hooksPath") is None
+
+
 # Fill these in with $HOME, not ~, because neither the shell nor git expands ~ after "=".
 GIT_FOLDER_OPTIONS = ["--git-dir={}/.git", "--git-dir {}/.git", "--work-tree={}", "--work-tree {}"]
 
@@ -296,7 +315,19 @@ def test_skipping_the_hooks_of_a_checkout_named_with_git_dir_or_work_tree_is_ref
 
 
 @pytest.mark.parametrize(
-    "program", ["cp -t {}", "cp -t{}", "cp -rt {}", "cp --target-directory={}", "install -t {}", "ln -st {}", "ln --target-directory={}", "mv -t {}"]
+    "program",
+    [
+        "cp -t {}",
+        "cp -t{}",
+        "cp -rt {}",
+        "cp --target-directory={}",
+        "install -t {}",
+        "ln -st {}",
+        "ln --target-directory={}",
+        "mv -t {}",
+        "mv -t{}",
+        "mv --target-directory={}",
+    ],
 )
 @pytest.mark.parametrize("checkout", ["$HOME/NN", "$HOME/NN-worktrees/pia_manager"])
 def test_a_target_folder_given_as_an_option_is_a_folder_that_is_written(refusal, program, checkout):
@@ -349,6 +380,17 @@ def test_a_source_that_cannot_be_known_may_be_copied_or_linked_into_the_agents_o
 @pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
 def test_a_command_started_through_sudo_is_checked(refusal, command, checkout):
     assert refusal(command.format(checkout))
+
+
+@pytest.mark.parametrize(
+    "starter",
+    ["/usr/bin/sudo", "/usr/bin/sudo -nu root", "/usr/bin/env A=1", "/usr/bin/nohup", "/usr/bin/timeout 5", "/bin/bash -c", "/bin/sh -c", "/usr/bin/zsh -c"],
+)
+def test_a_program_that_starts_another_may_be_given_with_its_path(refusal, starter):
+    started = "'rm {}/f'" if starter.endswith("-c") else "rm {}/f"
+    assert refusal(f"{starter} {started.format('~/NN')}")
+    assert refusal(f"{starter} {started.format('~/NN-worktrees/pia_manager')}")
+    assert refusal(f"{starter} {started.format('/tmp')}") is None
 
 
 @pytest.mark.parametrize("command", ["sudo cat ~/NN/f", "sudo rm /tmp/x", "sudo touch f", "sudo cp ~/NN/f /tmp/", "sudo git -C ~/NN log -1", "sudo -v"])
