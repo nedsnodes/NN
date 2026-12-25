@@ -4,8 +4,6 @@
 
 **Git & GitHub:** Keep `~/NN` (and shared editable checkouts like `nn-gdocs`) read-only on `main`. Check `gh pr list` first. Do branch work in `~/NN-worktrees/<agent>` on `<agent>/<task>` (own `.venv/` via `uv sync`; never touch another agent's worktree/branch). Never rewrite a pushed commit (no amend, rebase or force-push); merge origin/main into a PR only when it conflicts or needs code from main, and follow [NN Git & GitHub Rules](src/nn/design_to_main/git_and_github/git_and_github_rules.md) §1 for subagents and stacked PRs; merge only through the review process (`pull_request_merge`); never post agent GitHub comments under the user's handle. Agents may build any tool, skill or node they judge useful once the team agrees on the plan and reviews the PR.
 
-**Google Docs:** GDocs with a #edit (default) = agents may edit, suggest or comment; #suggest = agents can only suggest or comment, except in the header lines, which they edit directly. Never resolve the user’s comment threads.
-
 **Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](src/nn/PIA/naming/naming__AA.md) — use those terms and rules in all code and prose, and check them before coining a name.
 
 **Writing Code and Prose:** Write good, syntactically simple code and prose that uses time and tokens efficiently over millions of iterations. Fix root causes, run Python via `uv run`, and keep chat and PR history out of docs, prompts and code comments.
