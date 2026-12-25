@@ -23,7 +23,7 @@ def test_home_is_temporary_even_for_paths_built_at_import() -> None:
 
 def test_only_kept_variables_reach_a_test() -> None:
     allowed = KEPT_VARIABLES | {"HOME", "GIT_ALLOW_PROTOCOL"}
-    assert [name for name in os.environ if name not in allowed and not name.startswith(KEPT_PREFIXES)] == []
+    assert [name for name in os.environ if name not in allowed and not name.startswith((*KEPT_PREFIXES, "GIT_CONFIG_"))] == []
 
 
 @pytest.mark.parametrize("program", BLOCKED_PROGRAMS)
@@ -68,7 +68,8 @@ import json, os
 from pathlib import Path
 AT_IMPORT = str(Path.home())
 def test_report():
-    seen = {"home": str(Path.home()), "at_import": AT_IMPORT, "empty": not any(Path.home().iterdir()), "names": sorted(os.environ)}
+    seen = {"home": str(Path.home()), "at_import": AT_IMPORT, "empty": not any(Path.home().iterdir()), "names": sorted(os.environ),
+            "outside_git_config": [name for name, value in os.environ.items() if name.startswith("GIT_CONFIG_") and "outside" in value]}
     Path(__file__).with_suffix(".json").write_text(json.dumps(seen))
 """
 NORMAL, OUTSIDE = "a__test.py", "b__outside_dependency_test.py"
@@ -89,6 +90,10 @@ def _pytest_run(tmp_path: Path, *arguments: str) -> dict[str, dict]:
         "HOME": str(home),
         "SECRET_TOKEN": "x",
         "LC_TEST": "kept",
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "outside.gitconfig"),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "user.name",
+        "GIT_CONFIG_VALUE_0": "outside",
     }
     command = [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", *arguments]
     done = subprocess.run(command, cwd=folder, env=environment, check=False, capture_output=True, text=True, timeout=60)
@@ -107,6 +112,7 @@ def test_a_run_with_any_other_path_is_protected(tmp_path, arguments, ran) -> Non
     for report in seen.values():
         assert report["home"] == report["at_import"] != str(tmp_path / "real_home") and report["empty"]
         assert "SECRET_TOKEN" not in report["names"] and "LC_TEST" in report["names"]
+        assert report["outside_git_config"] == [], "only the protection sets git's configuration"
         assert not Path(report["home"]).exists(), "the temporary home must be removed afterwards"
 
 
@@ -138,3 +144,44 @@ def test_every_promised_program_is_blocked() -> None:
 def test_git_works_with_a_local_folder(tmp_path) -> None:
     subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "origin")], check=True)
     subprocess.run(["git", "clone", "-q", str(tmp_path / "origin"), str(tmp_path / "clone")], check=True, capture_output=True)
+
+
+def _git(folder: Path, *arguments: str, **variables: str) -> str:
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments]
+    return subprocess.run(command, cwd=folder, env={**os.environ, **variables}, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.mark.parametrize("own_setting", [None, "true"], ids=["a new repository", "one that turns it on"])
+def test_git_maintenance_is_off_in_any_repository(tmp_path, own_setting) -> None:
+    _git(tmp_path, "init", "-q")
+    if own_setting:
+        _git(tmp_path, "config", "--local", "maintenance.auto", own_setting)
+    assert _git(tmp_path, "config", "maintenance.auto") == "false"
+
+
+def _clone(tmp_path: Path) -> Path:
+    """A clone, on a new branch main, of a new empty repository."""
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(tmp_path / "origin"))
+    _git(tmp_path, "clone", "-q", str(tmp_path / "origin"), str(tmp_path / "clone"))
+    _git(tmp_path / "clone", "switch", "-q", "-c", "main")
+    return tmp_path / "clone"
+
+
+def _maintenance_started(trace: Path) -> list[str]:
+    """Git's own trace names every program that it starts."""
+    return [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run" in line or "gc --auto" in line]
+
+
+def test_no_git_command_starts_maintenance(tmp_path) -> None:
+    clone, trace = _clone(tmp_path), tmp_path / "trace"
+    for arguments in (
+        ["commit", "-q", "--allow-empty", "-m", "one"],
+        ["fetch", "-q", "origin"],
+        ["switch", "-q", "-c", "other"],
+        ["commit", "-q", "--allow-empty", "-m", "two"],
+        ["switch", "-q", "main"],
+        ["merge", "-q", "--no-ff", "-m", "three", "other"],
+        ["rebase", "-q", "--force-rebase", "HEAD~1"],
+    ):
+        _git(clone, *arguments, GIT_TRACE=str(trace))
+    assert _maintenance_started(trace) == []
