@@ -92,6 +92,8 @@ MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
 # The same for nn-agy's token, and agy's own sign-in.
 MERGE_GATE_AGY_TOKEN_FILE = Path(".config") / "nn-agy" / "github-token"
 MERGE_GATE_AGY_SIGN_IN_FILE = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
+# How agy's last line starts when it has no sign-in or Google rejects it (agy 1.6.4). When it can't reach Google, it says "could not verify" instead.
+MERGE_GATE_AGY_NOT_SIGNED_IN = "Error: not signed in"
 # The login files each second-family review needs, and what they are.
 MERGE_GATE_SECOND_FAMILY_LOGINS = {
     "codex-review": ((MERGE_GATE_CODEX_TOKEN_FILE, Path(".codex") / "auth.json"), "the nn-codex token and the gate's own codex login"),
@@ -126,7 +128,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         allow_abbrev=False,
         description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
         "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
-        "validate-agy-sign-in: 0 signed in, 1 not verified; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
+        "validate-agy-sign-in: 0 signed in, 1 not signed in; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
     for name, what in (
@@ -308,7 +310,7 @@ def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: 
 
 
 def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, str]) -> int:
-    """Print whether agy says that Google accepts the gate's sign-in. agy exits 1 also when it can't reach Google, so its last line is passed on."""
+    """Print whether agy says that Google accepts the gate's sign-in. agy exits 1 also when it can't tell, so its last line decides."""
     try:
         done = runner(
             [str(home / ".local" / "bin" / "agy"), "login", "--status"],
@@ -323,13 +325,15 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
         raise MergeGateError(f"couldn't ask agy about its sign-in: {type(exc).__name__}") from None
     if done.returncode not in (0, 1):
         raise MergeGateError(f"agy login --status ended with exit {done.returncode}")
-    # When signed in, agy names the account's email address, which nobody needs here.
-    said = (done.stderr or "").strip() or (done.stdout or "").strip() or "agy login --status exited 1 and printed nothing"
-    reasons = [said.splitlines()[-1]] if done.returncode else []
-    state = "not_verified" if done.returncode else "signed_in"
+    if done.returncode == 0:
+        state, exit_code, reasons = "signed_in", 0, []  # agy's own line names the account's email address, which nobody needs here
+    else:
+        said = (done.stderr or "").strip() or (done.stdout or "").strip() or "agy login --status exited 1 and printed nothing"
+        reasons = [said.splitlines()[-1]]
+        state, exit_code = ("not_signed_in", 1) if reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN) else ("no_answer", 2)
     json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": reasons}, sys.stdout, indent=2)
     sys.stdout.write("\n")
-    return done.returncode
+    return exit_code
 
 
 def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subprocess.run, user: str | None = None, home: Path | None = None) -> int:
