@@ -1,21 +1,39 @@
-import io
+"""Section 3 of git_and_github__contract. Each test names the promise it checks."""
+
 import json
 import os
 import shutil
 import subprocess
+import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_call_check as check
+from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_call_check
+from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call
 
 ME = "tools_manager"
+OTHER = "pia_manager"
+MINE = f"NN-worktrees/{ME}"
+THEIRS = f"NN-worktrees/{OTHER}"
+SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 REPO = Path(__file__).parents[6]
+SCRIPT = Path(agent_tool_call_check.__file__)
+WORKTREES = (
+    ME,
+    "tools-manager-side",
+    "tools_manager-86-hook",
+    "tools_manager_2",
+    "tools_manager_2-side",
+    OTHER,
+    f"{OTHER}-side",
+)
 
 
 @pytest.fixture(scope="session")
 def shfmt(tmp_path_factory) -> str:
-    """The machine's shfmt, else the pinned one, installed for this run only."""
+    """The machine's shfmt, else the one the contract names, installed for this run only."""
     found = shutil.which("shfmt")
     if found:
         return found
@@ -27,240 +45,590 @@ def shfmt(tmp_path_factory) -> str:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    for folder in ("NN/src", f"NN-worktrees/{ME}/src", "NN-worktrees/tools-manager-side", "NN-worktrees/tools-manager-86-hook", "NN-worktrees/pia_manager/src"):
-        (tmp_path / folder).mkdir(parents=True)
-    (tmp_path / "NN/f").write_text("x\n")
+    for checkout in ("NN", *(f"NN-worktrees/{name}" for name in WORKTREES)):
+        (tmp_path / checkout / "src").mkdir(parents=True)
+        (tmp_path / checkout / "f").write_text("x\n")
     (tmp_path / "NN-worktrees/loose.md").write_text("x\n")
+    (tmp_path / "elsewhere").mkdir()
     return tmp_path
 
 
 @pytest.fixture
 def refusal(home, shfmt):
-    def run(command: str, cwd: str = f"NN-worktrees/{ME}", agent: str | None = ME) -> str | None:
-        environment = {check.AGENT_NAME_VARIABLE: agent} if agent else {}
-        return check.check_call({"tool_name": "Bash", "cwd": str(home / cwd), "tool_input": {"command": command}}, home, environment, shfmt)
+    """The reason to refuse a shell command, or None. By default ME runs it in its own worktree."""
+
+    def check(command: str, cwd: str = MINE, agent: str | None = ME, environ: dict | None = None, hook_folder: str = "") -> str | None:
+        environment = ({SESSION_NAME: agent} if agent is not None else {}) | (environ or {})
+        call = {"tool_name": "Bash", "cwd": str(home / cwd), "tool_input": {"command": command}}
+        return check_call(call, home, environment, shfmt, hook_folder)
+
+    return check
+
+
+# Changing files
+
+WRITES = [
+    "echo x > {}/f",
+    "echo x >> {}/f",
+    "ls &> {}/f",
+    "ls &>> {}/f",
+    "echo x >| {}/f",
+    "cat <> {}/f",
+    "cat > {}/new <<'E'\nx\nE",
+    "chmod 600 {}/f",
+    "chmod -w {}/f",
+    "mkdir {}/new",
+    "mv {}/f /tmp/f",
+    "mv /tmp/f {}/f",
+    "patch {}/f /tmp/x.patch",
+    "rm {}/f",
+    "rm -rf {}/src",
+    "rm /tmp/a {}/f /tmp/b",
+    "rmdir {}/src",
+    "echo x | tee -a {}/f",
+    "touch {}/new",
+    "truncate -s 0 {}/f",
+    "cp a {}/src/",
+    "cp a b {}/src",
+    "install -m 600 a {}/src/a",
+    "ln -s /tmp/a {}/a",
+    "rsync -a a/ {}/src/",
+    "sed -i s/x/y/ {}/f",
+    "sed -Ei s/x/y/ {}/f",
+    "sed --in-place s/x/y/ {}/f",
+    "perl -i -pe s/x/y/ {}/f",
+    "perl -0777pi -e s/x/y/ {}/f",
+]
+
+
+@pytest.mark.parametrize("command", WRITES)
+@pytest.mark.parametrize("checkout", ["~/NN", f"~/{THEIRS}"])
+def test_a_command_that_writes_in_the_shared_checkout_or_anothers_worktree_is_refused(refusal, command, checkout):
+    assert refusal(command.format(checkout))
+
+
+@pytest.mark.parametrize("command", WRITES)
+@pytest.mark.parametrize("folder", ["~/elsewhere", f"~/{MINE}", "~/NN-worktrees/tools-manager-side", "~/NN-worktrees/tools_manager-86-hook"])
+def test_the_same_command_in_the_agents_own_worktrees_or_outside_nn_goes_through(refusal, command, folder):
+    assert refusal(command.format(folder)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd ~/NN && touch new",
+        "cd ~/NN; echo x > f",
+        "pushd ~/NN; rm f",
+        "cd ~/NN/src && rm ../f",
+        "rm ../../NN/f",
+        "N=~/NN; rm $N/f",
+        "N=~/NN; cd $N; touch new",
+        "export N=~/NN; rm ${N}/f",
+        'rm "$HOME/NN/f"',
+        "(cd ~/NN; rm f)",
+        "(rm ~/NN/f)",
+        "cat x | (cd ~/NN && tee f)",
+        "if true; then rm ~/NN/f; fi",
+        "if true; then :; else rm ~/NN/f; fi",
+        "for i in 1 2; do rm ~/NN/f; done",
+        "while true; do rm ~/NN/f; done",
+        "true && rm ~/NN/f",
+        "false || rm ~/NN/f",
+        "bash -c 'rm ~/NN/f'",
+        "bash -lc 'cd ~/NN && rm f'",
+        "sh -c 'rm ~/NN/f'",
+        "zsh -c 'rm ~/NN/f'",
+        "command rm ~/NN/f",
+        "env A=1 rm ~/NN/f",
+        "env -u GH_TOKEN rm ~/NN/f",
+        "exec rm ~/NN/f",
+        "nohup rm ~/NN/f",
+        "timeout 5 rm ~/NN/f",
+        "timeout -s KILL 5 env A=1 rm ~/NN/f",
+        "cat ~/NN/f; rm ~/NN/f",
+    ],
+)
+def test_a_write_is_found_however_the_shell_reaches_it(refusal, command):
+    assert refusal(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat ~/NN/f",
+        "cat < ~/NN/f > /tmp/f",
+        "grep -rn x ~/NN 2>/dev/null",
+        "cp ~/NN/f .",
+        "cp ~/NN/f ~/NN/src/a /tmp/",
+        "install -m 600 ~/NN/f f",
+        "rsync -a ~/NN/src/ src/",
+        "cd ~/NN && rsync -a src/ mac:backup/",
+        "rsync -a src/ mac:NN/src/",
+        "ln -s ~/NN/f",
+        "ln -s ~/NN/f link",
+        "touch -r ~/NN/f x",
+        "sed s/x/y/ ~/NN/f",
+        "sed -n p ~/NN/f",
+        "perl -pe s/x/y/ ~/NN/f",
+        "perl -MList::Util=sum -ne print ~/NN/f",
+        "cd ~/NN && ls > /tmp/out",
+        "cd ~/NN; chmod 600 /tmp/f; mkdir -m 700 /tmp/d; truncate -s 0 /tmp/log",
+        "(cd ~/NN); touch x",
+        "(cd ~/NN && ls); rm f",
+        "cd ~/NN | cat; touch x",
+        "pushd ~/NN; git log -1; popd; touch x",
+        "echo 'rm ~/NN/f'",
+        "rm f",
+        "mv f src/f",
+        "sed -i s/x/y/ f",
+    ],
+)
+def test_a_command_that_only_reads_the_shared_checkout_goes_through(refusal, command):
+    assert refusal(command) is None
+
+
+def test_in_place_editors_count_only_files_that_exist(refusal):
+    assert refusal("sed -i s/x/y/ ~/NN/gone") is None
+    assert refusal("perl -i -pe s/x/y/ ~/NN/gone") is None
+
+
+@pytest.mark.parametrize("command", ["rm -rf ~/NN/.venv", "touch ~/NN/.venv/x", "rm ~/NN/.git/hooks/pre-commit", "touch ~/NN/.git/x"])
+def test_the_shared_checkouts_git_and_venv_folders_may_be_changed(refusal, command):
+    assert refusal(command) is None
+
+
+@pytest.mark.parametrize("command", ["rm -rf ~/NN-worktrees", "mv ~/NN-worktrees /tmp/", "chmod 700 ~/NN-worktrees"])
+@pytest.mark.parametrize(("cwd", "agent"), [(MINE, ME), ("elsewhere", "nn-leader"), ("elsewhere", None)])
+def test_nobody_may_change_the_folder_of_all_worktrees(refusal, command, cwd, agent):
+    assert refusal(command, cwd=cwd, agent=agent)
+
+
+def test_a_loose_file_and_a_worktree_that_does_not_exist_may_be_changed(refusal):
+    assert refusal("rm ~/NN-worktrees/loose.md") is None
+    assert refusal("touch ~/NN-worktrees/new.md") is None
+    assert refusal("mkdir ~/NN-worktrees/maintenance_manager") is None
+
+
+# git in the shared checkout
+
+IN_NN = [
+    "add f",
+    "am x.patch",
+    "apply x.patch",
+    "cherry-pick x",
+    "commit -m x",
+    "commit --amend",
+    "merge x",
+    "merge --no-ff x",
+    "mv f g",
+    "rebase x",
+    "revert x",
+    "rm f",
+]
+OFF_MAIN = [
+    "switch x",
+    "switch -c a/b",
+    "switch -",
+    "switch --detach main",
+    "switch -d main",
+    "checkout x",
+    "checkout -b a/b",
+    "checkout HEAD~1",
+    "checkout --detach main",
+    "checkout f",
+    "pull origin x",
+    "pull --ff-only origin x",
+]
+
+
+@pytest.mark.parametrize("command", IN_NN + OFF_MAIN)
+def test_git_that_changes_the_shared_checkout_or_takes_it_off_main_is_refused(refusal, command):
+    assert refusal(f"git -C ~/NN {command}")
+    assert refusal(f"cd ~/NN && git {command}")
+    assert refusal(f"git {command}", cwd="NN")
+    assert refusal(f"git -c user.name=x -C ~/NN {command}")
+
+
+@pytest.mark.parametrize("command", IN_NN + OFF_MAIN)
+def test_the_same_git_command_in_the_agents_own_worktree_goes_through(refusal, command):
+    assert refusal(f"git {command}") is None
+    assert refusal(f"git -C ~/{MINE} {command}", cwd="NN") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        *(f"{name} --abort" for name in ("am", "cherry-pick", "merge", "rebase", "revert")),
+        *(f"{name} --quit" for name in ("am", "cherry-pick", "merge", "rebase", "revert")),
+        "merge --ff-only origin/main",
+        "add --dry-run f",
+        "add -n f",
+        "apply --check x.patch",
+        "apply --stat x.patch",
+        "checkout -- f",
+        "checkout main",
+        "switch main",
+        "pull",
+        "pull --ff-only",
+        "pull --ff-only origin main",
+        "restore f",
+        "reset --hard origin/main",
+        "clean -fd",
+        "stash",
+        "stash pop",
+        "fetch -q",
+        "log --oneline -3",
+        "diff",
+        "show HEAD",
+        "status",
+        "worktree add ~/NN-worktrees/tools_manager-x -b tools_manager/x origin/main",
+    ],
+)
+def test_git_that_reads_or_repairs_the_shared_checkout_goes_through(refusal, command):
+    assert refusal(f"git -C ~/NN {command}") is None
+    assert refusal(f"git {command}", cwd="NN") is None
+
+
+# git in another agent's worktree
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "add f",
+        "add --dry-run f",
+        "am x.patch",
+        "apply --check x.patch",
+        "checkout main",
+        "cherry-pick x",
+        "clean -n",
+        "commit -m x",
+        "merge --ff-only x",
+        "mv f g",
+        "pull",
+        "push",
+        "rebase --abort",
+        "reset",
+        "restore f",
+        "revert x",
+        "rm f",
+        "stash",
+        "stash pop",
+        "switch main",
+    ],
+)
+@pytest.mark.parametrize("agent", [ME, None])
+def test_git_that_changes_another_agents_worktree_is_refused_with_any_options(refusal, command, agent):
+    assert refusal(f"git -C ~/{THEIRS} {command}", agent=agent)
+    assert refusal(f"cd ~/{THEIRS} && git {command}", agent=agent)
+
+
+@pytest.mark.parametrize("command", ["stash list", "stash show", "log", "diff", "show HEAD", "status", "fetch"])
+def test_git_that_only_reads_another_agents_worktree_goes_through(refusal, command):
+    assert refusal(f"git -C ~/{THEIRS} {command}") is None
+
+
+# Whose worktree it is
+
+
+@pytest.mark.parametrize(
+    ("agent", "folder", "own"),
+    [
+        (ME, ME, True),
+        ("tools-manager", ME, True),
+        (ME, "tools-manager-side", True),
+        (ME, "tools_manager-86-hook", True),
+        (ME, "tools_manager_2", False),
+        ("tools_manager_2", "tools_manager_2", True),
+        ("tools-manager-2", "tools_manager_2", True),
+        ("tools_manager_2", ME, False),
+        ("tools_manager_2", "tools-manager-side", False),
+        (ME, "tools_manager_2-side", True),  # fits two agents, so it is a worktree of both
+        ("tools_manager_2", "tools_manager_2-side", True),
+        (ME, OTHER, False),
+        ("nn-leader", OTHER, False),
+    ],
+)
+def test_the_session_name_says_which_worktrees_are_the_agents_own(refusal, agent, folder, own):
+    assert (refusal(f"touch ~/NN-worktrees/{folder}/x", cwd="elsewhere", agent=agent) is None) is own
+
+
+@pytest.mark.parametrize(
+    ("mine", "folder", "own"),
+    [
+        ("tools_manager", "tools-manager-side", True),
+        ("tools-manager-side", "tools_manager", True),
+        ("tools-manager-side", "tools_manager-86-hook", False),
+        ("tools_manager", "tools_manager_2", False),
+        ("tools_manager_2", "tools_manager", False),
+        ("tools_manager_2", "tools_manager_2-side", True),
+        (OTHER, ME, False),
+    ],
+)
+@pytest.mark.parametrize("no_name", [None, ""])
+def test_without_a_session_name_only_folders_that_differ_by_a_suffix_may_change_each_other(refusal, mine, folder, own, no_name):
+    assert (refusal(f"touch ~/NN-worktrees/{folder}/x", cwd=f"NN-worktrees/{mine}", agent=no_name) is None) is own
+
+
+def test_without_a_session_name_the_caller_is_found_from_the_project_then_the_checks_folder_then_cwd(refusal, home):
+    def touch_theirs(project: str = "", hook_folder: str = "", cwd: str = "elsewhere") -> bool:
+        environ = {"CLAUDE_PROJECT_DIR": str(home / project)} if project else {}
+        folder = str(home / hook_folder) if hook_folder else ""
+        return refusal(f"touch ~/{THEIRS}/x", cwd=cwd, agent=None, environ=environ, hook_folder=folder) is None
+
+    assert touch_theirs(project=THEIRS, hook_folder=MINE, cwd=MINE)
+    assert not touch_theirs(project=MINE, hook_folder=THEIRS, cwd=THEIRS)
+    assert touch_theirs(project="NN", hook_folder=THEIRS, cwd=MINE)  # NN is no worktree, so the next one decides
+    assert not touch_theirs(hook_folder=MINE, cwd=THEIRS)
+    assert touch_theirs(hook_folder="elsewhere", cwd=THEIRS)
+
+
+def test_the_session_name_goes_before_the_folder(refusal, home):
+    environ = {"CLAUDE_PROJECT_DIR": str(home / THEIRS)}
+    assert refusal(f"touch ~/{THEIRS}/x", cwd=THEIRS, agent=ME, environ=environ, hook_folder=str(home / THEIRS))
+
+
+def test_a_session_in_no_worktree_with_no_name_is_kept_only_from_the_shared_checkout_and_from_skipping_hooks(refusal):
+    assert refusal(f"touch ~/{THEIRS}/x", cwd="elsewhere", agent=None) is None
+    assert refusal(f"git -C ~/{THEIRS} commit -m x", cwd="elsewhere", agent=None) is None
+    assert refusal("touch ~/NN/x", cwd="elsewhere", agent=None)
+    assert refusal("git -C ~/NN commit -m x", cwd="elsewhere", agent=None)
+    assert refusal(f"git -C ~/{THEIRS} commit --no-verify -m x", cwd="elsewhere", agent=None)
+
+
+# git worktree move and remove
+
+
+@pytest.mark.parametrize(
+    ("command", "agent", "goes_ahead"),
+    [
+        (f"move ~/{THEIRS} ~/NN-worktrees/x", ME, False),
+        (f"move ~/{THEIRS}-side ~/NN-worktrees/x", ME, False),
+        (f"remove --force ~/{THEIRS}-side", ME, False),
+        (f"remove -f ~/{THEIRS}-side", ME, False),
+        (f"remove ~/{THEIRS}-side", ME, True),
+        (f"remove ~/{THEIRS}", ME, False),
+        ("remove ~/NN-worktrees/tools_manager_2", ME, False),
+        (f"remove ~/{THEIRS}", "nn-leader", True),
+        (f"remove ~/{THEIRS}", "agent_systems_manager", True),
+        (f"remove --force ~/{THEIRS}", "nn-leader", False),
+        (f"remove -f ~/{THEIRS}", "agent_systems_manager", False),
+        ("remove --force ~/NN-worktrees/tools-manager-side", ME, True),
+        ("move ~/NN-worktrees/tools-manager-side ~/NN-worktrees/tools-manager-other", ME, True),
+        ("remove --force /tmp/scratch", ME, True),
+    ],
+)
+def test_git_worktree_move_and_remove(refusal, command, agent, goes_ahead):
+    for run in (f"git -C ~/NN worktree {command}", f"cd ~/NN && git worktree {command}"):
+        assert (refusal(run, cwd="elsewhere", agent=agent) is None) is goes_ahead
+
+
+# Skipping the Git hooks
+
+SKIPS = [
+    *(f"{name} --no-verify" for name in ("commit", "push", "merge", "am", "pull", "rebase")),
+    "commit -m x --no-verify",
+    "commit -n -m x",
+    "commit -nm x",
+    "commit -anm x",
+    "-c core.hooksPath=/dev/null commit -m x",
+    "-c core.hooksPath=/dev/null push",
+    "config core.hooksPath /x",
+    "config --local core.hooksPath /x",
+]
+
+
+@pytest.mark.parametrize("command", SKIPS)
+def test_skipping_the_hooks_is_refused_in_the_shared_checkout_and_in_any_worktree(refusal, command):
+    assert refusal(f"git {command}")
+    assert refusal(f"git -C ~/NN {command}")
+    assert refusal(f"git -C ~/{MINE} {command}", cwd="elsewhere", agent=None)
+
+
+@pytest.mark.parametrize("command", SKIPS)
+def test_skipping_the_hooks_of_another_repo_goes_through(refusal, command):
+    assert refusal(f"git {command}", cwd="elsewhere") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git config core.hooksPath",
+        "git config --get core.hooksPath",
+        "git config --show-origin --get-all core.hooksPath",
+        "git config --unset core.hooksPath",
+        "git config user.name x",
+        "git push -n",
+        "git commit -m -n",
+        "git commit -m --no-verify",
+        "git commit -am 'why --no-verify is bad'",
+        "git log --grep=--no-verify",
+        "echo 'git push --no-verify'",
+    ],
+)
+def test_what_only_looks_like_skipping_the_hooks_goes_through(refusal, command):
+    assert refusal(command) is None
+
+
+def test_a_dry_run_push_does_not_hide_a_commit_that_skips_the_hooks(refusal):
+    assert refusal("git push -n && git commit -n -m x")
+
+
+# Each program's tools
+
+
+def patch(*headers: str) -> str:
+    return "\n".join(["*** Begin Patch", *headers, "*** End Patch"])
+
+
+def edit_call(tool: str, path: str, cwd: str) -> dict:
+    if tool == "apply_patch":
+        return {"tool_name": tool, "cwd": cwd, "tool_input": {"command": patch(f"*** Update File: {path}", "@@", "-x", "+y")}}
+    if tool in ("write_file", "edit_file"):  # agy
+        return {"cwd": cwd, "toolCall": {"name": tool, "args": {"Path": path}}}
+    return {"tool_name": tool, "cwd": cwd, "tool_input": {"notebook_path" if tool == "NotebookEdit" else "file_path": path}}
+
+
+@pytest.mark.parametrize("tool", ["Edit", "Write", "NotebookEdit", "apply_patch", "write_file", "edit_file"])
+def test_every_edit_tool_is_checked_even_without_shfmt(home, tool):
+    def check(path: str) -> str | None:
+        return check_call(edit_call(tool, str(home / path), str(home / MINE)), home, {SESSION_NAME: ME}, None)
+
+    assert check("NN/f") and check("NN/new") and check(f"{THEIRS}/f") and check(f"{THEIRS}/new")
+    assert check(f"{MINE}/f") is None and check("elsewhere/f") is None and check("NN/.venv/x") is None
+
+
+@pytest.mark.parametrize("header", ["Add File", "Update File", "Delete File", "Move to"])
+def test_every_file_that_a_codex_patch_names_counts(home, header):
+    def check(path: str) -> str | None:
+        text = patch("*** Update File: f", "@@", "-x", "+y", f"*** {header}: {path}")
+        return check_call({"tool_name": "apply_patch", "cwd": str(home / MINE), "tool_input": {"command": text}}, home, {}, None)
+
+    assert check("../../NN/f") and check(str(home / THEIRS / "f"))
+    assert check("src/g") is None
+
+
+def test_agys_shell_commands_run_in_the_folder_it_names(home, shfmt):
+    def check(cwd: str) -> str | None:
+        return check_call({"toolCall": {"name": "run_command", "args": {"CommandLine": "touch x", "Cwd": str(home / cwd)}}}, home, {SESSION_NAME: ME}, shfmt)
+
+    assert check("NN") and check(THEIRS)
+    assert check(MINE) is None
+
+
+def test_a_call_that_names_no_file_and_is_no_shell_command_goes_through(home, shfmt):
+    assert check_call({"tool_name": "WebSearch", "cwd": str(home / "NN"), "tool_input": {"query": "rm"}}, home, {SESSION_NAME: ME}, shfmt) is None
+
+
+@pytest.mark.parametrize("settings", [".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"])
+def test_every_programs_settings_run_the_check(settings):
+    assert str(SCRIPT.relative_to(REPO)) in (REPO / settings).read_text()
+
+
+# The command, its answers and its log
+
+
+@pytest.fixture
+def run_command(home, shfmt, tmp_path):
+    """Run the check as an agent's program does: a process of its own, with the call on stdin."""
+
+    def run(call: dict | str, shfmt_program: str | None = shfmt, agent: str | None = ME) -> dict | None:
+        programs = home / "programs"
+        shutil.rmtree(programs, ignore_errors=True)
+        programs.mkdir()
+        if shfmt_program:
+            (programs / "shfmt").symlink_to(shfmt_program)
+        environment = {"HOME": str(home), "PATH": str(programs)} | ({SESSION_NAME: agent} if agent else {})
+        text = call if isinstance(call, str) else json.dumps(call)
+        done = subprocess.run([sys.executable, str(SCRIPT)], input=text, cwd=home, env=environment, capture_output=True, text=True, check=False)
+        assert done.returncode == 0
+        return json.loads(done.stdout) if done.stdout else None
 
     return run
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "echo x > ~/NN/f",
-        'echo x >> "$HOME/NN/f"',
-        "cd ~/NN && echo x > f",
-        "N=~/NN; cd $N; touch new",
-        "echo x | tee -a ~/NN/f",
-        "sed -i s/x/y/ ~/NN/f",
-        "cd ~/NN; sed -Ei 's/x/y/' f",
-        "perl -0777pi -e 's/x/y/' ~/NN/f",
-        "cp a ~/NN/src/",
-        "mv ~/NN/f /tmp/f",
-        "rm -rf ~/NN/src",
-        "cat > ../../NN/f <<'E'\nx\nE",
-        "timeout 5 env A=1 rm ~/NN/f",
-        "bash -c 'rm ~/NN/f'",
-        "bash -lc 'rm ~/NN/f'",
-        "env -u GH_TOKEN timeout -s KILL 5 rm ~/NN/f",
-        "export D=~/NN; rm $D/f",
-        "chmod -w ~/NN/f",
-        "chmod 600 ~/NN/f",
-        "if true; then rm ~/NN/f; fi",
-        "x=$(touch ~/NN/g)",
-    ],
-)
-def test_a_shell_write_in_the_shared_checkout_is_refused(refusal, command):
-    message = refusal(command)
-    assert "is the shared checkout" in message and f"on a branch named {ME}/TASK" in message
+def bash(home: Path, command: str) -> dict:
+    return {"tool_name": "Bash", "cwd": str(home / MINE), "tool_input": {"command": command}}
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "commit -am x",
-        "switch -c a/b",
-        "checkout HEAD~1",
-        "add f",
-        "merge origin/x",
-        "pull origin some-branch",
-        "switch --detach main",
-        "switch -d main",
-        "-c user.name=x commit -m x",
-        "rebase x",
-    ],
-)
-def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
-    message = refusal(f"git -C ~/NN {command}")
-    assert "stays on main" in message and f"git switch --no-track --create {ME}/TASK origin/main" in message
-    assert refusal(f"cd ~/NN && git {command}")
+def log_lines(home: Path) -> list[dict]:
+    log = home / ".local/state/nn-agents/agent_tool_call_check.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git -C ~/NN pull --ff-only",
-        "git -C ~/NN fetch -q; git -C ~/NN log --oneline -3",
-        "git -C ~/NN switch main",
-        "git -C ~/NN checkout -- f",
-        "git -C ~/NN restore f && git -C ~/NN clean -f g",
-        "git -C ~/NN merge --ff-only origin/main",
-        "git -C ~/NN worktree add ~/NN-worktrees/tools_manager-x -b tools_manager/x origin/main",
-        "git -C ~/NN worktree remove ~/NN-worktrees/pia_manager_old_task",
-        "git -C ~/NN worktree remove --force ~/NN-worktrees/tools-manager-side",
-        "git -C ~/NN branch -D tools_manager/x",
-        "git config --show-origin --get-all core.hooksPath",
-        "git config core.hooksPath",
-        "git config --unset core.hooksPath",
-        "git -C ~/NN pull --ff-only origin main",
-        "pushd ~/NN; git log -1; popd; touch x",
-        "f() { cd ~/NN; }; touch x",
-        "cd ~/NN; truncate -s 0 /tmp/log; mkdir -m 700 /tmp/d; touch -d yesterday /tmp/x",
-        "touch -r ~/NN/f x",
-        "cd ~/NN && sleep 1 & touch x",
-        "cd ~/NN | cat; touch x",
-        "ln -s ~/NN/f",
-        "perl -MList::Util=sum -ne print ~/NN/f",
-        "git -C ~/NN rebase --abort",
-        "cd ~/NN && rsync -a docs/ mac:backup/",
-        "cat ~/NN/f > /tmp/f 2>&1; grep -rn x ~/NN 2>/dev/null",
-        "cp ~/NN/f .",
-        "cd ~/NN && uv run python -m x > /tmp/out",
-        "chmod 600 f",
-        "cd ~/NN; chmod 600 /tmp/f",
-        "rm ~/NN-worktrees/loose.md",
-        "rm -rf ~/NN/.venv",
-        "touch ~/NN-worktrees/tools-manager-side/x",
-        "touch ~/NN-worktrees/tools-manager-86-hook/x",
-        "git commit -qam 'why --no-verify is bad'; git push -q origin HEAD",
-        "git commit -m -n",
-        "(cd ~/NN); touch x",
-        "for d in ~/NN ~/x; do rm $d/f; done",
-        "ssh mac 'rm ~/NN/f'",
-        'echo "git push --no-verify"',
-        "cd /tmp/scratch && git commit --no-verify -m x",
-    ],
-)
-def test_ordinary_commands_go_through(refusal, command):
-    assert refusal(command) is None
+def assert_utc(text: str) -> None:
+    assert datetime.fromisoformat(text).utcoffset() == timedelta(0)
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push --no-verify --force origin x",
-        "git commit --no-verify -m x",
-        "git commit -nm x",
-        "git commit -anm x",
-        "git commit -mtest --no-verify",
-        "git rebase -m --no-verify origin/main",
-        "git -c core.hooksPath=/dev/null commit -m x",
-        "git config core.hooksPath /x",
-    ],
-)
-def test_skipping_the_git_hooks_is_refused(refusal, command):
-    assert "would skip NN's Git hooks" in refusal(command)
+def stand_in(folder: Path, script: str) -> str:
+    program = folder / "stand-in-shfmt"
+    program.write_text(f"#!/bin/sh\n{script}\n")
+    program.chmod(0o755)
+    return str(program)
 
 
-@pytest.mark.parametrize("command", ["touch ~/NN-worktrees/pia_manager/x", "cd ~/NN-worktrees/pia_manager && ls | tee x", "rm -rf ~/NN-worktrees/pia_manager"])
+@pytest.mark.parametrize("tool", ["Bash", "Edit", "Write", "NotebookEdit", "apply_patch"])
+def test_claude_code_and_codex_get_a_refusal_they_understand(run_command, home, tool):
+    call = bash(home, "rm ~/NN/f") if tool == "Bash" else edit_call(tool, str(home / "NN/f"), str(home / MINE))
+    answer = run_command(call)["hookSpecificOutput"]
+    assert answer["hookEventName"] == "PreToolUse" and answer["permissionDecision"] == "deny"
+    assert answer["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("tool", ["run_command", "write_file", "edit_file"])
+def test_agy_gets_a_refusal_it_understands(run_command, home, tool):
+    shell = {"toolCall": {"name": tool, "args": {"CommandLine": "rm ~/NN/f", "Cwd": str(home / MINE)}}}
+    answer = run_command(shell if tool == "run_command" else edit_call(tool, str(home / "NN/f"), str(home / MINE)))
+    assert answer["decision"] == "deny" and answer["reason"]
+
+
+def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_call(run_command, home):
+    assert run_command(bash(home, "touch made-by-the-check")) is None
+    assert run_command(edit_call("Write", str(home / MINE / "f"), str(home / MINE))) is None
+    assert log_lines(home) == []
+    assert not (home / MINE / "made-by-the-check").exists()
+    assert run_command(bash(home, "rm ~/NN/f"))
+    assert (home / "NN/f").exists()
+
+
 @pytest.mark.parametrize("agent", [ME, None])
-def test_a_write_in_another_agents_worktree_is_refused(refusal, command, agent):
-    message = refusal(command, agent=agent)
-    assert "another agent's worktree (pia_manager)" in message and "the call-agent skill says how" in message
+def test_each_refusal_adds_one_line_to_the_log(run_command, home, agent):
+    answer = run_command(bash(home, "rm ~/NN/f # secret-word"), agent=agent)
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert (line["event"], line["agent"], line["cwd"]) == ("refused", agent, str(home / MINE))
+    assert line["reason"] == reason.splitlines()[0]
+    assert "secret-word" not in json.dumps(line)
+    run_command(bash(home, "rm ~/NN/f"), agent=agent)
+    assert len(log_lines(home)) == 2
 
 
-def test_a_numbered_agent_is_another_agent(refusal, home):
-    (home / "NN-worktrees/tools_manager_2").mkdir()
-    assert "another agent's worktree (tools_manager_2)" in refusal("touch ~/NN-worktrees/tools_manager_2/x")
-    assert refusal("touch ~/NN-worktrees/tools_manager_2/x", agent="tools_manager_2") is None
+@pytest.mark.parametrize("failure", ["not JSON", "unparsable command", "no shfmt", "failing shfmt", "slow shfmt"])
+def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_command, home, shfmt, failure):
+    write = bash(home, "rm ~/NN/f # secret-word")
+    if failure == "not JSON":
+        answer = run_command("not json secret-word")
+    elif failure == "unparsable command":
+        answer = run_command(bash(home, "rm ~/NN/f; secret-word if then ("))
+    elif failure == "no shfmt":
+        answer = run_command(write, None)
+    else:
+        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else "exec /bin/sleep 20"))
+    assert answer is None
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert line["event"] == "failed" and line["error"]
+    assert "secret-word" not in json.dumps(line)
 
 
-def test_the_folder_of_all_worktrees_is_guarded(refusal):
-    assert "holds every agent's worktree" in refusal("rm -rf ~/NN-worktrees")
+def test_shfmt_is_also_found_in_the_local_bin_folder(run_command, home, shfmt):
+    (home / ".local/bin").mkdir(parents=True)
+    (home / ".local/bin/shfmt").symlink_to(shfmt)
+    assert run_command(bash(home, "rm ~/NN/f"), None)
 
 
-def test_git_in_another_agents_worktree_may_only_read(refusal):
-    assert "another agent's worktree (pia_manager)" in refusal("git -C ~/NN-worktrees/pia_manager commit -am x")
-    assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager_old_task")
-    for force in ("", "--force"):
-        assert "permanent worktree" in refusal(f"git -C ~/NN worktree remove {force} ~/NN-worktrees/pia_manager")
-    assert "permanent worktree" in refusal("git -C ~/NN worktree remove pia_manager")
-    assert "without --force" in refusal("git -C ~/NN worktree remove -ff ~/NN-worktrees/pia_manager_old_task")
-    assert refusal("git -C ~/NN worktree remove --force tools-manager-side; git worktree remove --force /tmp/x/gone") is None
-    for agent in ("nn-leader", "agent_systems_manager"):  # they retire agents
-        assert refusal("git -C ~/NN worktree remove ~/NN-worktrees/pia_manager", agent=agent) is None
-        assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager", agent=agent)
-    assert refusal("git -C ~/NN-worktrees/pia_manager log; git -C ~/NN-worktrees/pia_manager stash list") is None
-
-
-def test_codex_ownership_comes_from_the_session_not_from_the_commands_folder(home, shfmt):
-    mine, theirs = (str(home / "NN-worktrees" / name) for name in (ME, "pia_manager"))
-    call = {"tool_name": "Bash", "cwd": theirs, "tool_input": {"command": "touch x"}}
-    assert "another agent's worktree (pia_manager)" in check.check_call(call, home, {}, shfmt, mine)
-    assert check.check_call(call, home, {}, shfmt, theirs) is None
-
-
-def test_outside_any_worktree_only_the_shared_checkout_is_guarded(refusal):
-    assert refusal("touch ~/NN-worktrees/pia_manager/x", cwd=".", agent=None) is None
-    assert refusal("touch ~/NN/x", cwd=".", agent=None)
-
-
-def test_every_clis_edit_tools_are_checked(home):
-    target, own = str(home / "NN/f"), str(home / f"NN-worktrees/{ME}/f")
-    cwd = str(home / f"NN-worktrees/{ME}")
-
-    def patch(path: str) -> dict:
-        return {"tool_name": "apply_patch", "cwd": cwd, "tool_input": {"command": f"*** Begin Patch\n*** Update File: {path}\n@@\n-x\n+y\n*** End Patch"}}
-
-    calls = [
-        lambda path: {"tool_name": "Edit", "cwd": cwd, "tool_input": {"file_path": path}},
-        lambda path: {"tool_name": "Write", "cwd": cwd, "tool_input": {"file_path": path}},
-        lambda path: {"tool_name": "NotebookEdit", "cwd": cwd, "tool_input": {"notebook_path": path}},
-        patch,
-        # As agy 1.6.4 sent them, captured from its own hook input.
-        lambda path: {"cwd": cwd, "toolCall": {"name": "write_file", "args": {"Content": "hi", "Overwrite": True, "Path": path}}},
-        lambda path: {"cwd": cwd, "toolCall": {"name": "edit_file", "args": {"Path": path, "Replacement": "three", "Target": "two"}}},
-    ]
-    for call in calls:
-        assert "is the shared checkout" in check.check_call(call(target), home, {}, None)
-        assert check.check_call(call(own), home, {}, None) is None
-    assert check.check_call(patch("../../NN/f"), home, {}, None)
-
-
-def test_a_command_that_cannot_be_parsed_is_logged_and_goes_through(monkeypatch, capsys, home, shfmt):
-    call = {"tool_name": "Bash", "cwd": "/", "tool_input": {"command": "rm ~/NN/f; if then broken ("}}
-    assert run_main(monkeypatch, capsys, home, call, shfmt) == ""
-    assert "could not parse" in log_entry(home)["error"]
-
-
-def run_main(monkeypatch, capsys, home: Path, call, shfmt: str | None) -> str:
-    monkeypatch.setattr(check.Path, "home", lambda: home)
-    monkeypatch.setattr(check.shutil, "which", lambda _: shfmt)
-    monkeypatch.setattr("sys.stdin", io.StringIO(call if isinstance(call, str) else json.dumps(call)))
-    assert check.main() == 0
-    return capsys.readouterr().out
-
-
-def log_entry(home: Path) -> dict:
-    return json.loads((home / ".local/state/nn-agents/agent_tool_call_check.jsonl").read_text().splitlines()[-1])
-
-
-def test_each_cli_gets_the_answer_it_understands_and_the_refusal_is_logged(monkeypatch, capsys, home, shfmt):
-    command = "rm ~/NN/f"
-    claude = json.loads(run_main(monkeypatch, capsys, home, {"tool_name": "Bash", "cwd": "/", "tool_input": {"command": command}}, shfmt))
-    assert claude["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "is the shared checkout" in claude["hookSpecificOutput"]["permissionDecisionReason"]
-    antigravity = json.loads(run_main(monkeypatch, capsys, home, {"cwd": "/", "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}, shfmt))
-    assert antigravity["decision"] == "deny" and "is the shared checkout" in antigravity["reason"]
-    assert log_entry(home)["event"] == "refused"
-
-
-@pytest.mark.parametrize("call", ["not json", {"tool_name": "Bash", "cwd": "/", "tool_input": {"command": "rm ~/NN/f"}}])
-def test_a_failing_check_lets_the_call_go_and_logs_why(monkeypatch, capsys, home, call):
-    assert run_main(monkeypatch, capsys, home, call, None) == ""
-    assert log_entry(home)["event"] == "failed"
-
-
-def test_every_cli_runs_the_check():
-    script = str(Path(check.__file__).relative_to(REPO))
-    for settings in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
-        assert script in (REPO / settings).read_text()
+def test_a_log_that_cannot_be_written_changes_no_answer(run_command, home):
+    (home / ".local").write_text("a file where the log's folder should be")
+    assert run_command(bash(home, "rm ~/NN/f"))
+    assert run_command("not json") is None
