@@ -293,6 +293,22 @@ def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool)
     assert tool.file(text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
 
 
+def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_last_ending(tool):
+    _, result = tool.file("--zero-context", text=f"Owner: x · Status: #raw · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
+    assert result["subtype"] == "__handoff" and result["undefined"] == []
+
+
+def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them(tool):
+    head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
+    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head}
+    _, result = tool.doc("--zero-context")
+    assert "Owner: x" in result["header"] and "#suggest" in result["header"]
+    assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
+    assert result["undefined"] == []
+    brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
+    assert "#edit #nonsuch" in brief and meaning("#suggest") in brief
+
+
 # The change list
 
 
@@ -624,7 +640,9 @@ def test_the_exit_code_of_check_cold_read_is_ignored(tool, exit_code):
 def test_a_doc_edited_while_it_is_fetched_stops_the_tool_before_any_reader_runs(tool):
     tool.snapshots.mkdir()
     tool.check["revision_id"] = "LATER"
-    tool.assert_stopped_before_the_readers(*tool.doc())
+    code, result = tool.doc()
+    tool.assert_stopped_before_the_readers(code, result)
+    assert "again" in " ".join(result["reasons"])
     assert not tool.out.exists() and not tool.snapshot.exists()
 
 
@@ -689,18 +707,30 @@ def test_a_missing_or_empty_setup_or_context_file_is_an_error_that_names_it(repo
     assert code == 2 and set(result) == {"output_state", "reasons"} and target.name in " ".join(result["reasons"])
 
 
-@pytest.mark.parametrize("argv", [[], ["--zero-context"]])
-def test_empty_prompts_are_an_error_that_names_one(repo_copy, tmp_path, argv):
-    prompts = {path: path.read_bytes() for path in (repo_copy / "src/nn/PIA/prose_review/cold_read").rglob("*__prompt.md")}
-    assert prompts
-    try:
-        for path in prompts:
-            path.write_bytes(b"")
-        code, result = run_copy(repo_copy, tmp_path, *argv)
-    finally:
-        for path, content in prompts.items():
-            path.write_bytes(content)
-    assert code == 2 and any(path.name in " ".join(result["reasons"]) for path in prompts)
+@pytest.mark.parametrize(
+    ("name", "argv", "breaks"),
+    [
+        ("cold_read__answer_format", [], ["missing"]),
+        ("cold_read__answer_format", ["--zero-context"], ["missing"]),
+        ("cold_read_about_document", [], ["missing", "empty"]),
+        ("cold_read_about_document", ["--zero-context"], ["missing", "empty"]),
+        ("cold_read__fast_clarify", [], ["missing"]),
+        ("cold_read__defect_hunt", ["--reader", "defect-hunt"], ["missing"]),
+        ("cold_read__fast_clarify__zero_context", ["--zero-context"], ["missing", "empty"]),
+        ("cold_read__defect_hunt__zero_context", ["--zero-context", "--reader", "defect-hunt"], ["missing", "empty"]),
+        ("cold_read__zero_context_pack", ["--zero-context"], ["missing", "empty"]),
+    ],
+)
+def test_a_missing_or_empty_prompt_is_an_error_that_names_it(repo_copy, tmp_path, name, argv, breaks):
+    prompt = repo_copy / f"src/nn/PIA/prose_review/cold_read/{name}__prompt.md"
+    content = prompt.read_bytes()
+    for broken in breaks:
+        try:
+            prompt.unlink() if broken == "missing" else prompt.write_bytes(b"")
+            code, result = run_copy(repo_copy, tmp_path, *argv)
+        finally:
+            prompt.write_bytes(content)
+        assert code == 2 and set(result) == {"output_state", "reasons"} and prompt.name in " ".join(result["reasons"])
 
 
 def test_a_glossary_with_no_term_is_an_error(repo_copy, tmp_path):
