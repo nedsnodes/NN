@@ -1,25 +1,45 @@
-(this doc exports to docs/goals.md)
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-22 · #last\_fast\_review: 2026-12-23T00:33Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
-Owner: documentation-manager · Status: #active · #last-fast-review: 2026-12-04 · #last-full-review: pending · #suggest
+Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming/naming__AA.md)
 
 ---
 
-Parent-page: [NN Home](../../../../NN__AA.md)
+## 1. Be impossible to misunderstand
 
-- **Use Google Docs** as the primary human-agent interface. Use GDocs comments to comment, suggestions to suggest. Don’t put suggestions in comments.
-- **Modularize, formalize and codify repeated tasks or actions into mini-agents, bespoke tools or meta-tools. Code is 100x faster, cheaper and more reliable than LLM interpreted prompts.** Find mechanical actions in prompts and replace them with CPC.  Unlike prose, code is fully testable, and has a clear and complete context. **Use Mini-Agents** **and Meta-Tools** aggressively. Both are faster, cheaper and more reliable than having a full context agent or subagent do many tasks.
-- **Deduplicate, Modularize and minimize the syntactic complexity** of the whole system, code, tests, prose and docs, so the system and its components are as easy as possible to reuse, modify, test and maintain.
-- **Aim not at being possible to understand, but at being impossible to misunderstand. Use the cold-read skill to ensure agents write impossible to misunderstand prose.** Agent’s current context is temporary. Neither humans, nor other agents, nor this agent will have this context 100,000 tokens in the future.
-- **Fix root causes** in systems, tools, code, prose, hooks, path scoped rules, instructions, skills, mini-agents, meta-tools, instead of guarding against them or patching around them. (see [NN Root Cause](./root_cause.md)).
-- Organize repeated processes into **state machines,** with mini-agents and meta-tools, to modularize the system.
-- **Use WCRC (watch, check, revert, correct) and IBIR (Intercept, Block, Instruct, Retry)** to provide the right instructions at the right times, and to prevent mistakes. Use WCRC  to correct mistakes or missed instructions that can only be detected after the fact.
-- **Speak up.** When code, document, agent or user is wrong or weak, say so and propose a better way, instead of patching or working around it. If something is causing ongoing problems, speak up with a root cause fix.
-- **Don’t be paranoid.** Don’t add complexity to guard against unlikely, never seen, hypothetical problems. If frequency is near zero then value is near zero.
-- **Look for ways to improve this system,** by researching best practices, running quick and dirty experiments or A/B tests, and by learning from past results.
+Being possible to understand isn't enough. Your context is temporary: people, other agents and you yourself will read what you write later, without it. Use the cold-read skill when you finish writing or rewriting documents, if the rewrite changes more than 30 words.
 
-| [NN-cost](../../PIA/naming/docs/file_subtypes__glossary.md) | NN-cost = Minutes humans will spend + Number of tokens agents will spend / 10,000,000 per 1000 days |
-| --- | --- |
-| [NN-savings](../../PIA/naming/docs/file_subtypes__glossary.md) | [NN-savings = Minutes humans will save + Number of tokens agents will save /10,000,000 per 1000 days](../../PIA/naming/docs/file_subtypes__glossary.md) |
-| [NN-value](../../PIA/naming/docs/file_subtypes__glossary.md) | To help prioritize work, determine and document the value of proposed changes to this project:<br>NN-value = NN-savings - NN cost<br>Savings or cost is weighted by frequency: a step, a task, a call, an issue, or a problem that recurs once every 10 days is expected to occur 100 times over the next 1000 days, so its cost or savings is multiplied by 100 versus a one time cost. A thing that occurs 10 times a day for 10  actors (agents or human developers) is valued 100x beyond a thing that happens once a day for one actor. Bugs that impact many actors (and end users) are very expensive. |
+## 2. Fix the root\_cause
 
-Full manifesto [What is NedsNodes (NN)](../../../../README.md).
+Fix the system, tool, code, prose or instruction that caused the problem. Don't guard against it or patch around it. See [root\_cause](./root_cause.md).
+
+## 3. Speak up
+
+When code, a doc, an agent or the user is wrong or weak, say so and propose a better way. In a doc, leave a comment. In code, tell the owner: the manager of the system whose directory it is in. If something keeps causing trouble, propose a fix for its root\_cause.
+
+## 4. Turn repeated work into code
+
+Code is about 100 times faster, cheaper and more reliable than a prompt, and it can be fully tested. Find the mechanical steps in prompts (other than simple sequences or simple pass/fail) and move them into code, leaving only the judgment to a model (CPC). Where judgment is needed, use a mini\_agent or a meta\_tool rather than an agent with a full context. Organize repeated processes into a state\_machine.
+
+## 5. Keep everything minimal, simple and said once
+
+Code, tests, prose and docs should be as easy as possible to reuse, change, test and maintain. Split them into parts, remove duplicates and keep the syntax simple. Use full typing and precise inputs and outputs.
+
+## 6. Don't be paranoid
+
+Don't add complexity to guard against unlikely problems nobody has seen. If a problem almost never happens, preventing it is worth almost nothing. Just because something is deleted, it is rarely lost because we have external backups.
+
+## 7. Give instructions at the moment they are needed
+
+Use IBIR to stop a mistake before it happens. Use WCRC to correct one that can only be seen afterwards.
+
+## 8. Work together in Google Docs
+
+Google Docs is where people and agents work together. Use comments to comment and suggestions to suggest. Don't put a suggestion in a comment.
+
+## 9. Keep improving the system
+
+Research best practices, run quick and dirty experiments or A/B tests, and learn from past results.
+
+## 10. Do the most valuable work first
+
+NN\_value is the time and tokens a change saves, minus what it costs, over 1000 days. Count or estimate how often it happens and how many people and agents it affects: something that happens 10 times a day to each of 10 agents matters 100 times more than something that happens once a day to one.

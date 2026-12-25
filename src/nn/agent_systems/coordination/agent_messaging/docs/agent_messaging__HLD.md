@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) (this doc exports to docs/agent-messaging\_\_hld.md) · Owner: coordination\_manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-22 · #last-full-review: pending
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T17:37Z · #last\_fast\_review: 2026-12-23T01:54Z · #last\_full\_review: pending
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../tools/tools__list.md)
 
@@ -26,7 +26,7 @@ The agents switched to this on 2026-12-22. Before that they posted dated entries
 
 - A parked agent (one whose session has ended until it is needed) has no session to receive a message, so sending one starts it first. A hook on SendMessage, named\_agent\_message\_wake\_hook, asks the resume daemon on ned-box to start the agent, waits until it can receive, usually 10 to 30 seconds, and then lets the send go. An agent that is parking or handing off is waited for in the same way.
 - If the agent can't be started, because a limit on starts is reached, the start fails or the daemon isn't running, the send is refused. The refusal says why and what to do, and the message is not kept: send it again when the refusal says to.
-- A message is lost if the receiving session stops before reading it, even if that session is resumed later. The user accepts this.
+- A message can be lost if the receiving session stops before reading it, even if that session is resumed later. The user accepts this. At a hand-off it is usually kept: the new session gets the old one's dialog, which lists the unread messages at its end under NEVER READ.
 - A session in a different permission mode from the sender's holds the message for its user's approval. All managers run in the same mode, so theirs go straight through.
 - Between the Mac and ned-box, messages travel over Remote Control, so both sessions must be connected to it (section 4).
 
@@ -40,7 +40,7 @@ check\_named\_agents\_remote\_control lists any running manager that isn't conne
 
 ## 5. Timers and Tools
 
-A timer or tool has no SendMessage, so it runs send\_named\_agent\_message. That saves the text to a file and has a short headless claude tell each agent to read it, for about half a cent and four seconds a send. It reaches only agents on ned-box, and starts a parked one first, as SendMessage does. If a send is refused, the tool exits 1 and the text stays in its file, so the timer can try again on its next run or tell another manager. An alert for nn-leader, which runs on the Mac, goes to agent\_systems\_manager, which passes on what nn-leader must see; each timer names agent\_systems\_manager itself.
+A timer or tool has no SendMessage, so it runs send\_named\_agent\_message. That saves the text to a file and has a short headless claude tell each agent to read it, for about half a cent and four seconds a send. It reaches only agents on ned-box, and starts a parked one first, as SendMessage does. If a send is refused, the tool exits 1 and the text stays in its file, so the timer can try again on its next run or tell another manager. With several recipients, some may already have the message: try again only for those the tool's JSON lists under refused. An alert for nn-leader, which runs on the Mac, goes to agent\_systems\_manager, which passes on what nn-leader must see; each timer names agent\_systems\_manager itself.
 
 ## 6. codex and agy
 
@@ -48,8 +48,9 @@ codex and agy (Gemini) don't get messages. An agent with a question calls them f
 
 Pull request reviews by agy keep their present route for now. Only these still belong on the scratchpad:
 
-- a request to agy to review a pull request, addressed to agy. agy answers with its review on the pull request;
+- a request to agy to review a pull request, addressed to agy. agy posts entries to the author when it starts and finishes, and its review goes on the pull request;
 - the transcript sweep timer's reminder to agy about a pull request that has waited too long.
+- an alert to nn-leader from the resume daemon or the park helper, when neither agent\_systems\_manager nor coordination\_manager could be messaged.
 
 For a codex review, don't post an entry, because its outcome would come back as an entry that nobody watches for. Run the merge gate's codex-review command, given in the merge skill. The resume daemon, the program on ned-box that starts parked agents, also keeps reading the scratchpad, to wake agy for its entries.
 
