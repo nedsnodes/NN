@@ -26,6 +26,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_bad_argument,
     assert_posted_review_holds,
+    assert_reasons_say,
     codex_login_copy,
     finding,
     github_review,
@@ -123,7 +124,8 @@ def assert_posts_nothing(setting, github, expected_code, state, reviewers=None, 
 
 @pytest.mark.parametrize("verdict", ["approve", "request_changes"])
 def test_a_head_it_already_reviewed_is_not_reviewed_again(setting, verdict):
-    assert_posts_nothing(setting, setting.github(reviews=[setting.standing(verdict=verdict)]), 1, "already_reviewed", reviewed=False)
+    result = assert_posts_nothing(setting, setting.github(reviews=[setting.standing(verdict=verdict)]), 1, "already_reviewed", reviewed=False)
+    assert_reasons_say(result, "push a new commit")
 
 
 def test_a_closed_pr_is_not_reviewed(setting):
@@ -200,6 +202,7 @@ def test_a_post_that_fails_may_have_been_saved(setting, problem):
     github = setting.github(post_problem=problem)
     code, result = setting.run(github)
     assert (code, result["output_state"], result["changed"]) == (2, "error", None)
+    assert_reasons_say(result, "may have saved it", "run this again")
 
 
 def test_a_second_run_after_a_failed_post_that_was_saved_posts_nothing(setting):

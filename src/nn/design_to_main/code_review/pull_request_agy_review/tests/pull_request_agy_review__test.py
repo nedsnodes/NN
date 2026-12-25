@@ -16,6 +16,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     CODE_THAT_IS_MAINS,
     CODE_THAT_IS_NOT_MAINS,
     FakeGitHub,
+    assert_reasons_say,
     make_nn_checkout,
     run_command,
 )
@@ -35,6 +36,7 @@ def test_a_gh_signed_in_as_anyone_else_is_an_error_before_the_pr_is_read(capsys,
     github = FakeGitHub(login=login)
     code, result = run(capsys, github)
     assert (code, result["changed"]) == (2, False) and [call[:2] for call in github.calls] == [["api", "user"]]
+    assert_reasons_say(result, "nn-agy")
 
 
 def test_a_gh_signed_in_as_nn_agy_is_used():
