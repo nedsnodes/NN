@@ -327,6 +327,7 @@ def test_the_gate_alone_changes_nothing(setup: Setup) -> None:
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 0
     assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 0
+    assert snapshot(setup.repo) == before
     setup.manifest()
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 1
@@ -652,3 +653,18 @@ def test_the_gate_counts_the_files_and_links_it_checked(setup: Setup) -> None:
     setup.manifest("src/nn/a.md", "src/nn/sub/b.md")
     gate = setup.run("--verify-gate")[1]["gate"]
     assert (gate["ok"], gate["files_checked"], gate["relative_links_checked"], gate["errors"]) == (True, 3, 1, [])
+
+
+def test_export_counts_docs_and_suggestions(setup: Setup) -> None:
+    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", AGENTS: "src/nn/c.md"})
+    no_ids = {"markdown": "# C\n"}
+    setup.docs({A: {"markdown": "# A\n", "ids": ["suggest.1", "suggest.2"]}, B: {"markdown": "# B\n", "ids": ["suggest.3"]}, AGENTS: no_ids})
+    export = setup.run("--export")[1]["export"]
+    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 2, 3)
+
+
+def test_the_gate_counts_the_suggestions_it_compared_with_drive(setup: Setup) -> None:
+    pending = [{"type": "insertion", "text": f"text {number}", "ids": [f"suggest.{number}"]} for number in range(3)]
+    setup.docs({A: {"markdown": "# A\n", "suggestions": pending[:2]}, B: {"markdown": "# B\n", "suggestions": pending[2:]}})
+    assert setup.run("--export")[1]["gate"]["drive_suggestions_checked"] == 3
+    assert setup.run("--verify-gate")[1]["gate"]["drive_suggestions_checked"] == 0
