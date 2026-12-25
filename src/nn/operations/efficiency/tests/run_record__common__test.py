@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from nn.operations.efficiency.run_record__shared import RunRecordError, parse_run_record, read_run_records, write_run_records
+from nn.operations.efficiency.run_record__common import RunRecordError, parse_run_record, read_run_records, write_run_records
 
 GOOD = {
     "harness": "codex",

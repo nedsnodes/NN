@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from nn.operations.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__common import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,

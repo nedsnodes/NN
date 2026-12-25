@@ -34,7 +34,7 @@ from typing import IO, Protocol
 from nn.operations.efficiency.agy_log_read import read_agy_log
 from nn.operations.efficiency.claude_log_read import read_claude_log
 from nn.operations.efficiency.codex_log_read import read_codex_log
-from nn.operations.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__common import (
     RUN_HARNESSES,
     HarnessLogError,
     HarnessLogReading,

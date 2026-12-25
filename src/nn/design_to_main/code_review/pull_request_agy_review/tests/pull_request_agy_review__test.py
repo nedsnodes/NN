@@ -7,8 +7,8 @@ import sys
 import pytest
 
 from nn.design_to_main.code_review.pull_request_agy_review import pull_request_agy_review as tool
-from nn.design_to_main.code_review.pull_request_second_family_review__shared import SecondFamilyReviewError
-from nn.design_to_main.code_review.tests.pull_request_second_family_review__shared__test import FakeGh, fake_review, finding
+from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewError
+from nn.design_to_main.code_review.tests.pull_request_second_family_review__common__test import FakeGh, fake_review, finding
 
 
 def test_agy_is_pinned_to_gemini_neon_high():

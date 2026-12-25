@@ -677,7 +677,7 @@ def test_replay_without_capture_requests_starts_no_proxy(env, capsys):
 
 
 def test_replay_exits_2_when_the_capture_fails(env, capsys, monkeypatch):
-    from nn.agent_systems.mini_agents import claude_request_capture__shared as capture_module
+    from nn.agent_systems.mini_agents import claude_request_capture__common as capture_module
 
     def fail(self):
         raise capture_module.ClaudeRequestCaptureError("a credential was still in the capture")

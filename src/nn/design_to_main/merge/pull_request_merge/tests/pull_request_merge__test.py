@@ -520,7 +520,7 @@ def test_failed_changed_file_lookup_prevents_merge():
         "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
         "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start.py",
         "src/nn/identity_and_security/github_token_mint/github_token_mint.py",
-        "src/nn/identity_and_security/github_tokens__shared.py",
+        "src/nn/identity_and_security/github_tokens__common.py",
         "src/nn/github_tokens/github_token_mint/__main__.py",
         "src/nn/identity_and_security/mac_requests/mac_request_from_ned_box_forced_command.py",
         "src/nn/mac_requests/mac_request_from_ned_box_forced_command.py",

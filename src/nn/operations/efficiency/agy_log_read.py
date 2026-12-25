@@ -26,7 +26,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from nn.operations.efficiency.run_record__shared import (
+from nn.operations.efficiency.run_record__common import (
     HarnessLogError,
     HarnessLogReading,
     RunTokens,

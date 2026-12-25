@@ -5,7 +5,7 @@ import json
 import pytest
 
 from nn.operations.efficiency.codex_log_read import read_codex_log
-from nn.operations.efficiency.run_record__shared import HarnessLogError
+from nn.operations.efficiency.run_record__common import HarnessLogError
 
 
 def record(kind, ts, **payload):

@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.common.claude_api_price__common import price_turn
-from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
 AGENT_SESSION_FORK_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.agent_session_fork"

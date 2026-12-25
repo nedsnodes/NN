@@ -4,7 +4,7 @@ Usage (only through the merge gate's launcher, which alone can read the nn-codex
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
 
 pull_request_merge counts an nn-codex approval of a PR's head as the other model family's approval that merge
-gate files need, so this tool is a gate file itself. Steps 2 to 5 are pull_request_second_family_review__shared's. It:
+gate files need, so this tool is a gate file itself. Steps 2 to 5 are pull_request_second_family_review__common's. It:
   1. Reads the nn-codex token (a fine-grained token of the GitHub user nn-codex) from --token-file, and does
      every GitHub call with it alone.
   2. Stops if the PR isn't open, or if nn-codex already has a standing review of this head against this base
@@ -34,7 +34,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import GH_TIMEOUT_S, REVIEWERS, PullRequestReviewError, review_pull_request
-from nn.design_to_main.code_review.pull_request_second_family_review__shared import (
+from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     GhRunner,
     Review,
     SecondFamilyReviewError,

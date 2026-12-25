@@ -7,7 +7,7 @@ import pytest
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, PullRequestReviewResult, ReviewerOutcome
-from nn.design_to_main.code_review.pull_request_second_family_review__shared import (
+from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SecondFamilyReviewError,
     SecondFamilyReviewMarker,
     SecondFamilyReviewTool,

@@ -12,7 +12,7 @@ from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import build_named_agent_claude_command
-from nn.test_systems.canaries.canary__shared import (
+from nn.test_systems.canaries.canary__common import (
     CANARY_CLAUDE_MODEL,
     validate_claude_flags_accepted,
     validate_claude_version,

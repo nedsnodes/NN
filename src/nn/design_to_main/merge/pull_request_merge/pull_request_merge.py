@@ -43,9 +43,9 @@ from typing import NoReturn
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
-from nn.design_to_main.code_review.pull_request_second_family_review__shared import SecondFamilyReviewMarker, parse_second_family_review_marker
+from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
-from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -59,15 +59,15 @@ GATE_FILE_PREFIXES = (
     # Post as nn-codex and nn-agy, whose approvals count as the other model family's, with the reviewers they run.
     "src/nn/design_to_main/code_review/pull_request_codex_review/",
     "src/nn/design_to_main/code_review/pull_request_agy_review/",
-    "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
+    "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
     "src/nn/design_to_main/code_review/pull_request_review/",
     # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
     "src/nn/design_to_main/git_and_github/pull_request_workflow_push/",
     "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
     "src/nn/agent_systems/mini_agents/mini_agent_start/",
-    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
+    "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/identity_and_security/github_token_mint/",
-    "src/nn/identity_and_security/github_tokens__shared.py",
+    "src/nn/identity_and_security/github_tokens__common.py",
     # The Mac's ssh forced command. The Mac runs it through the forwarder in src/nn/mac_requests/, below.
     "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
@@ -79,6 +79,9 @@ GATE_FILE_PREFIXES = (
     "src/nn/mini_agents/",
     "src/nn/claude_api_price__shared.py",
     "src/nn/prompt_file__shared.py",
+    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
+    "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
+    "src/nn/identity_and_security/github_tokens__shared.py",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/mac_requests/",
     # What the launcher's uv sync installs, as the user holding both App keys.

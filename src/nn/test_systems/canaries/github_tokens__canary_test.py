@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.identity_and_security.github_token_mint.github_token_mint import mint_github_token
-from nn.test_systems.canaries.canary__shared import (
+from nn.test_systems.canaries.canary__common import (
     CANARY_GITHUB_APP_PERMISSIONS,
     canary_github_accounts,
     validate_github_app_mint,

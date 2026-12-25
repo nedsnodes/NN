@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.mini_agents import claude_request_capture__shared as capture_module
-from nn.agent_systems.mini_agents.claude_request_capture__shared import (
+from nn.agent_systems.mini_agents import claude_request_capture__common as capture_module
+from nn.agent_systems.mini_agents.claude_request_capture__common import (
     CLAUDE_API_HOST,
     REDACTED,
     ClaudeExchange,

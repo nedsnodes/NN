@@ -40,7 +40,7 @@ from typing import NoReturn
 
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, merge_pull_request, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
-from nn.identity_and_security.github_tokens__shared import GITHUB_CREDENTIAL_VARIABLES
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME = "pull_request_workflow_push"
 PULL_REQUEST_WORKFLOW_PUSH_COMMAND = "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push"
