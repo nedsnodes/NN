@@ -40,6 +40,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_bad_argument,
     assert_stands_in_a_block,
     codex_login_copy,
+    find_reviewer,
     finding,
     finding_without_line,
     make_codex_environ,
@@ -364,6 +365,12 @@ def test_text_around_an_answer_outside_a_block_makes_it_unusable(setting, family
     assert setting.only(family, reply(family, UNUSABLE_TEXTS[place].format(json.dumps(answer()))))["output_state"] == "error"
 
 
+def test_an_empty_response_from_agy_is_no_answer_even_with_status_success(setting):
+    given = Raw(json.dumps({"status": "SUCCESS", "response": "", "usage": {"total_tokens": 9}}))
+    reviewer = setting.only("gemini", given)
+    assert (reviewer["output_state"], reviewer["summary"], reviewer["findings"]) == ("error", None, []) and reviewer["problems"]
+
+
 @pytest.mark.parametrize("family", FAMILIES)
 def test_an_answer_may_be_json_inside_a_string_but_not_in_result_or_response(setting, family):
     once = json.dumps(answer())
@@ -555,7 +562,7 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     reviewers = FakeReviewers()
     setting.run(None, reviewers, "--families", "gpt")
     call = reviewers.calls[0]
-    start = [Path(arg).name for arg in call.argv].index("codex")
+    _, start = find_reviewer(call.argv)
     bwrap, codex = call.argv[:start], call.argv[start:]
     assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
     assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media"} < set(values_after(bwrap, "--tmpfs"))
@@ -584,6 +591,31 @@ def test_claude_can_only_read_and_starts_in_the_prs_files(setting):
     assert "--json-schema" in call.argv and call.files == {"x.py", "docs/a.md"}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="agy runs in bwrap only on Linux")
+def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_folder(setting, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    program, sign_in = home / "bin/agy", home / ".gemini/antigravity-cli/antigravity-oauth-token"
+    for file in (program, sign_in):
+        file.parent.mkdir(parents=True)
+        file.write_text("made up\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    setting.environ |= {"HOME": str(home), "PATH": f"{program.parent}:/usr/bin:/bin", "MADE_UP_KEY": "a-made-up-key"}
+    reviewers = FakeReviewers()
+    setting.run(None, reviewers, "--families", "gemini")
+    call = reviewers.calls[0]
+    _, start = find_reviewer(call.argv)
+    bwrap = call.argv[:start]
+    assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
+    assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home)} <= set(values_after(bwrap, "--tmpfs"))
+    shown = [Path(source) for source, _ in values_after(bwrap, "--ro-bind", 2)]
+    assert "--bind" not in bwrap and {call.cwd, call.cwd.parent} & set(shown)
+    assert {path for path in shown if path.is_relative_to(home)} == {program, sign_in}
+    assert call.argv[start] == str(program)
+    assert set(call.env) == {"PATH"}
+    assert not any("a-made-up-key" in arg or setting.environ["CODEX_HOME"] in arg for arg in call.argv)
+
+
 def test_agy_can_only_read_and_starts_above_the_prs_files(setting):
     reviewers = FakeReviewers()
     setting.run(FakeGitHub(tree={"x.py": "x = 1\n", ".agents/hooks.json": "{}"}), reviewers, "--families", "gemini")
@@ -591,8 +623,7 @@ def test_agy_can_only_read_and_starts_above_the_prs_files(setting):
     assert {"-p", "--sandbox", "--json-schema"} <= set(call.argv) and values_after(call.argv, "--output-format") == ["json"]
     assert values_after(call.argv, "--model") and "--dangerously-skip-permissions" not in call.argv
     permissions = json.loads(values_after(call.argv, "--settings")[0])["permissions"]
-    assert {rule.split("(")[0] for rule in permissions["allow"]} == {"read_file", "list_dir", "grep_search"}
-    assert all(rule.split("(")[1].startswith(str(call.cwd)) for rule in permissions["allow"])
+    assert sorted(permissions["allow"]) == [f"{tool}({call.cwd})" for tool in ("grep_search", "list_dir", "read_file")]
     assert set(permissions["deny"]) == {"mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"}
     assert "x.py" not in call.files and any(name.endswith("/x.py") for name in call.files) and ".agents/hooks.json" not in call.files
 

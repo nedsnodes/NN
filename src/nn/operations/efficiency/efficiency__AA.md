@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:45Z · #last\_fast\_review: 2026-12-25T06:47Z · #last\_full\_review: pending
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:26Z · #last\_fast\_review: 2026-12-25T06:47Z · #last\_full\_review: pending
 
 Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -76,7 +76,7 @@ Any change that adds to what agents load or carry (AGENTS.md, CLAUDE.md, a skill
 
 ## 7. Running the Tools
 
-The log readers, the runner and the report are built (§4 lists the files). Run an A/B plan with \`uv run python -m nn.operations.efficiency.ab\_benchmark\_run --plan PLAN.json --output runs.jsonl\` (raw logs go to a logs folder beside the output), then rank the variants with \`uv run python -m nn.operations.efficiency.efficiency\_report runs.jsonl --later-calls 10\`. For a plan to copy, see experiments/ab\_always\_on\_glossary\_naming/. efficiency\_\_contract says what each tool promises.
+The log readers, the runner and the report are built (§4 lists the files). Run an A/B plan with \`uv run python -m nn.operations.efficiency.ab\_benchmark\_run --plan PLAN.json --output runs.jsonl\` (raw logs go to a logs folder beside the output), then rank the variants with \`uv run python -m nn.operations.efficiency.efficiency\_report runs.jsonl --later-calls 10\`. The runner scores only by a task's expected\_substring. The plans in experiments/ab\_always\_on\_glossary\_naming/ have their own scorers, so run those with that folder's always\_on\_ab\_run.py (v1 plan) or always\_on\_ab\_v2\_run.py (v2 plans), or they come out unscored. efficiency\_\_contract says what each tool promises.
 
 ## 8. First Results
 

@@ -51,6 +51,8 @@ AGENT_TASK_BLOCKER_USER = "user"
 # "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$state", "#blocked-by", "benefit $/day", "cost $/day", "next step")
+# New column names, each accepted beside the old one until the doc uses it.
+AGENT_TASKS_NEW_COLUMN_NAMES = {"$task_progress": "$state", "#blocked_by": "#blocked-by"}
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _PRICE_RE = re.compile(r"^(?P<about>about\s+)?\$?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
@@ -178,16 +180,17 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     )
 
 
+def _read_column_names(line: str) -> tuple[str, ...]:
+    names = (_unlink(cell).lower() for cell in _split_table_row(line))
+    return tuple(AGENT_TASKS_NEW_COLUMN_NAMES.get(name, name) for name in names)
+
+
 def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     """Parse the one task table in the doc text from `nn-gdocs read`; raise AgentTasksError if it is missing or malformed."""
     base_text, _ = strip_inline_suggestions_to_base(text)
     lines = base_text.splitlines()
     header_index = next(
-        (
-            i
-            for i, line in enumerate(lines)
-            if line.lstrip().startswith("|") and tuple(_unlink(c).lower() for c in _split_table_row(line)) == AGENT_TASKS_TABLE_HEADER
-        ),
+        (i for i, line in enumerate(lines) if line.lstrip().startswith("|") and _read_column_names(line) == AGENT_TASKS_TABLE_HEADER),
         None,
     )
     if header_index is None:

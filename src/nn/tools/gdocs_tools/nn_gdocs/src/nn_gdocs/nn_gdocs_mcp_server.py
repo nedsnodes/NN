@@ -415,7 +415,7 @@ def gdocs_edit_append(
 
 
 @_tool
-def gdocs_replace_all(
+def gdocs_overwrite_body_below_rule(
     doc_id_or_url: str,
     text: str,
     expected_revision_id: str,
@@ -423,7 +423,7 @@ def gdocs_replace_all(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -433,6 +433,23 @@ def gdocs_replace_all(
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         ).model_dump()
+
+
+@_tool
+def gdocs_replace_all(
+    doc_id_or_url: str,
+    text: str | None = None,
+    expected_revision_id: str | None = None,
+    tab_id: str | None = None,
+    mode: str | None = None,
+    dry_run: bool | None = None,
+) -> dict[str, Any]:
+    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_change_list_apply."""
+    reason = (
+        "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
+        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
+    )
+    return {"output_state": "refused", "reasons": [reason]}
 
 
 @_tool

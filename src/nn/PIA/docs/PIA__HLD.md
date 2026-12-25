@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:28Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_user\_approval: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:07Z · #last\_fast\_review: 2026-12-25T07:07Z · #last\_user\_approval: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -16,9 +16,9 @@ Prose says what code is for, and what counts as right. Code shows whether the pr
 2. **Judge.** Judges check the design, one kind of problem at a time, and its owner fixes what they find.
 3. **Rebuild.** Fresh agents, who see only the design, build the project again from nothing, through design\_to\_main.
 4. **Score.** Two scores decide. First, how many of the original project's own tests the new code passes. Second, how well fresh agents then change the rebuilt code, such as adding a feature, with the design to read: how many of their changes pass tests that were written beforehand and that they never see. The first shows whether the design says what the code did. The second shows whether it says enough about why. We also record cost and time, but they don't decide whether a change is kept.
-5. **Change one thing.** If most of the rebuilds fail in the same place, the design probably left something out or said it badly. If only one does, that agent probably made a mistake. Improve one piece, such as a judge, a glossary entry or a page's structure, and run the loop again. Keep the change only if one score gets better and the other doesn't get worse. A score is better or worse only if it moves by more than it does between runs of the same version.
+5. **Change one thing.** If several of the rebuilds fail in the same place, the design probably left something out or said it badly. If only one does, that agent probably made a mistake. Improve one piece, such as a judge, a glossary entry or a page's structure, and run the loop again. Keep the change only if one score gets better and the other doesn't get worse. A score is better or worse only if it moves by more than it does between runs of the same version.
 
-No step has to wait for a person, so the loop can run as often as we can afford. Inside the loop, a question that only a person could answer is recorded as a guess, and the work goes on. That makes most other pieces on this page something we can test, by running the loop with it and without it.
+No step has to wait for a person, so the loop can run as often as we can afford. Inside the loop, when only a person could answer a question, the agent guesses, records the guess, and goes on. The Approved stage below is skipped. That makes most other pieces on this page something we can test, by running the loop with it and without it.
 
 To trust the scores:
 
@@ -40,10 +40,10 @@ A judge looks for one kind of problem. Code has many, such as compilers, tests a
 | **Level** | **What its judges ask** | **What NN has** | **What is missing** |
 | --- | --- | --- | --- |
 | Words | Does the doc use a glossary term wherever it should? Does it use each one correctly? Is a definition unclear, and so causing mistakes in many docs? Is there an idea many docs explain that has no term? | NN\_glossary. The old nedsnodes project has a check we can port: a fresh reader guesses what a word means from the word alone, and a second one says whether the guess matches the definition | All four judges |
-| Names | Does the name explain itself? Does it mean only one thing? | Cold reads, which flag names that break the rules in naming\_\_AA | A way to catch the names they miss, those that a reader's loose guess comes close to |
+| Names | Does the name explain itself? Does it mean only one thing? | Cold reads, which flag names that break the rules in naming\_\_AA | A way to catch the names they miss: misleading ones that a reader guesses almost right |
 | Sentences | Can a reader without the writer's context misread this? | The cold read | Pointed questions instead of the open "what is unclear?", and something that runs it whenever a doc changes |
 | Whole doc | Can someone do the job from this doc alone? | Nothing: the cold read asks what is unclear, but nobody tries the job | A trial in which a fresh agent does the job |
-| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in PIA\_prose\_information\_architecture\_\_AA. It works when an agent is told to follow it | A step that makes an agent ask "where does this go?" before it writes, and both judges |
+| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in PIA\_prose\_information\_architecture\_\_AA. Agents follow it when they are told to, but nothing tells them | A step that makes an agent ask "where does this go?" before it writes, and both judges |
 | Between docs | Do two docs disagree? Which one wins? | documentation\_expert records the conflicts it meets while answering questions | A judge that goes looking for them |
 | Truth | Does the doc match the code and the world today? | Code review asks whether the docs were updated | A judge that checks what a doc says against the code and its other sources |
 | Authority | Is this a decision, a suggestion or a passing remark? Who approved it, and which version? | The #edit and #suggest tags, and #last\_user\_approval | A record of who said it and how binding it is, and a check that an approval is real |
