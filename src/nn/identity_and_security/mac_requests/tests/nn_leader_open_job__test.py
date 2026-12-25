@@ -400,14 +400,14 @@ def test_damaged_lines_do_not_hide_the_tries_beside_them(leader_mac: LeaderMac, 
     assert (code, answer["output_state"], len(leader_mac.starts)) == (1, "not_opened", 3)
 
 
-@pytest.mark.parametrize("why", ["may only be written", "no permission", "a folder is in its place"])
-def test_a_file_of_answers_that_cannot_be_read_starts_nothing(leader_mac: LeaderMac, why: str) -> None:
+@pytest.mark.parametrize("why", ["may only be read", "may only be written", "no permission", "a folder is in its place"])
+def test_a_file_of_answers_that_cannot_be_read_or_written_starts_nothing(leader_mac: LeaderMac, why: str) -> None:
     if why == "a folder is in its place":
         leader_mac.answers.mkdir(parents=True)
     else:
         leader_mac.answers.parent.mkdir(parents=True)
         leader_mac.answers.write_text("")
-        leader_mac.answers.chmod(0o200 if why == "may only be written" else 0o000)
+        leader_mac.answers.chmod({"may only be read": 0o400, "may only be written": 0o200}.get(why, 0o000))
     code = run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
     assert (code, leader_mac.starts) == (2, [])
     assert json.loads(leader_mac.capsys.readouterr().out)["output_state"] == "not_opened"
