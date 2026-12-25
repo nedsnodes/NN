@@ -55,8 +55,8 @@ Output is plain text and the exit status below, not NN's usual JSON and 0/1/2
 and its callers, mac_agent_wake and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
 
 Exit status: 0 woken or opened; 2 refused (even when the refusal could not be logged,
-which stderr then says); 3 an accepted request could not be logged, so nothing
-was done; 6 the wake file could not be written; 7 the doc could not be opened.
+which stderr then says); 3 the request could not be logged, or the log could not be read to
+count the opens, so nothing was done; 6 the wake file could not be written; 7 the doc could not be opened.
 """
 
 import os
@@ -81,15 +81,20 @@ OPEN_PROGRAM = "/usr/bin/open"
 BROWSER = "Brave Browser"
 OPEN_TIMEOUT_SECONDS = 30
 OPEN_ACK = "nn-open-ack"
+UTC_STAMP_PATTERN = re.compile(r"[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}\.[0-9]{6}Z")  # the form utc_stamp writes
 
 EXIT_WOKEN = 0
 EXIT_REFUSED = 2
-EXIT_LOG_UNWRITABLE = 3
+EXIT_LOG_UNUSABLE = 3
 EXIT_WAKE_FAILED = 6
 EXIT_OPEN_FAILED = 7
 
 
 class RequestRefused(Exception):
+    pass
+
+
+class RequestLogUnreadable(Exception):
     pass
 
 
@@ -119,17 +124,21 @@ def google_doc_id(request):
 
 
 def refuse_open_over_hourly_limit():
-    """Raise RequestRefused when the request log holds MAXIMUM_OPENS_PER_HOUR opens accepted within the last hour."""
+    """Raise RequestRefused when the request log holds MAXIMUM_OPENS_PER_HOUR opens accepted within the last hour.
+
+    Raise RequestLogUnreadable when the log can't be read, since the opens can't be counted then."""
     try:
         lines = REQUEST_LOG_PATH.read_text(errors="replace").splitlines()
     except FileNotFoundError:
         return
     except OSError as error:
-        raise RequestRefused(f"the request log {REQUEST_LOG_PATH}, which limits how often a doc opens, could not be read: {error}")
+        raise RequestLogUnreadable(str(error))
     # append_to_request_log writes STAMP OUTCOME REQUEST; the stamps sort as text.
     entries = [line.split(" ", 2) for line in lines]
     hour_ago = utc_stamp(timedelta(hours=1))
-    opens = [e for e in entries if len(e) == 3 and e[0] > hour_ago and e[1] == "accepted" and e[2].startswith(f"'{OPEN_VERB} ")]
+    opens = [
+        e for e in entries if len(e) == 3 and UTC_STAMP_PATTERN.fullmatch(e[0]) and e[0] > hour_ago and e[1] == "accepted" and e[2].startswith(f"'{OPEN_VERB} ")
+    ]
     if len(opens) >= MAXIMUM_OPENS_PER_HOUR:
         raise RequestRefused(
             f"{len(opens)} open requests were accepted within the last hour, and the limit is {MAXIMUM_OPENS_PER_HOUR}; don't send it again within the hour, but give the user the link"
@@ -209,11 +218,18 @@ def main():
         if log_error:
             print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
         return EXIT_REFUSED
+    except RequestLogUnreadable as error:
+        print(
+            f"{PROGRAM}: nothing was done, because the request log {REQUEST_LOG_PATH}, which limits how often a doc opens, could not be read: {error}.",
+            file=sys.stderr,
+        )
+        print("Tell the user this error, and give them the link.", file=sys.stderr)
+        return EXIT_LOG_UNUSABLE
     log_error = append_to_request_log("accepted", request)
     if log_error:
         print(f"{PROGRAM}: nothing was done, because the request could not be added to the request log {REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
         print("Every request ned-box makes of the Mac is logged first. Tell the user this error.", file=sys.stderr)
-        return EXIT_LOG_UNWRITABLE
+        return EXIT_LOG_UNUSABLE
     if doc_id:
         return open_google_doc(request, doc_id)
     wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
