@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -210,11 +211,19 @@ def test_taking_the_shared_checkout_off_main_is_refused_however_it_is_done(refus
     assert refusal(f"cd ~/NN && git {command}")
 
 
-@pytest.mark.parametrize("option", ["-m", "-M", "--move"])
+@pytest.mark.parametrize("option", ["-m", "-M", "--move", "-mf", "-fm"])
 def test_renaming_main_is_refused(refusal, option):
     assert refusal(f"git -C ~/NN branch {option} x")  # main is the current branch there
-    assert refusal("git branch -m main x")  # from any worktree, this renames the branch that the shared checkout is on
+    assert refusal(f"git branch {option} main x")  # from any worktree, this renames the branch that the shared checkout is on
     assert refusal(f"git branch {option} x") is None  # the agent's own current branch
+
+
+@pytest.mark.parametrize("command", ["git branch -m main x", "git -C ~/NN branch -m main x", "git -C ~/NN branch -m x"])
+def test_the_refusal_to_rename_main_says_how_to_start_a_branch_and_not_to_rename_main_elsewhere(refusal, command):
+    message = refusal(command)
+    [start] = re.findall(r"git switch .*", message)
+    assert "create" in start and f"{ME}/" in start and refusal(start) is None
+    assert not re.search(r"branch (-\S*[mM]|--move)", message)
 
 
 @pytest.mark.parametrize(
@@ -312,10 +321,25 @@ def test_ln_with_one_path_writes_in_the_current_folder(refusal, checkout):
 
 @pytest.mark.parametrize(
     "command",
+    ["for f in a b; do cp $f {}/; done", 'cp "$X" {}/f', "install $(ls) {}/src", 'cd {} && ln -s "$X"', 'cp -t {}/src "$X"'],
+)
+@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+def test_a_source_that_cannot_be_known_does_not_hide_the_folder_that_is_written(refusal, command, checkout):
+    assert refusal(command.format(checkout))
+
+
+def test_a_source_that_cannot_be_known_may_be_copied_or_linked_into_the_agents_own_worktree(refusal):
+    assert refusal('cp "$X" src/; ln -s "$X"; for f in a b; do cp $f src/; done') is None
+
+
+@pytest.mark.parametrize(
+    "command",
     [
         "sudo rm {}/f",
         "sudo -u root rm {}/f",
         "sudo -n rm {}/f",
+        "sudo -nu root rm {}/f",
+        "sudo -uroot rm {}/f",
         "echo x | sudo tee {}/f",
         "sudo bash -c 'rm {}/f'",
         "sudo git -C {} commit -m x",
