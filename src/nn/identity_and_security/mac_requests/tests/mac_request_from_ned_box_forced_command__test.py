@@ -185,6 +185,7 @@ def nine() -> str:
         pytest.param(lambda: nine() + "\nnot a log line\n", True, id="other lines"),
         pytest.param(lambda: nine() + log_line("accepted").replace(" accepted ", "  accepted  "), True, id="two spaces"),
         pytest.param(lambda: nine() + log_line("accepted").replace("'", ""), True, id="no quotes"),
+        pytest.param(lambda: nine() + re.sub(r"\S+", "yesterday", log_line("accepted"), count=1), True, id="no time"),
         pytest.param(lambda: nine().encode() + b"\xff\xfe\n", True, id="bytes that aren't text"),
         pytest.param(lambda: nine() + log_line("refused", f"x\n{log_line('accepted')}"), True, id="a refused request that holds an accepted line"),
     ],
@@ -231,7 +232,7 @@ READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER = "a read-only log", "a folder at the l
 @pytest.mark.parametrize(
     ("in_the_way", "request_text", "exit_code"),
     [
-        (READ_ONLY, OPEN_REQUEST, 3),
+        *((in_the_way, OPEN_REQUEST, 3) for in_the_way in (READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER)),
         *((in_the_way, *case) for in_the_way in (READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER) for case in (("wake agy", 3), ("wake codex", 2))),
     ],
 )
