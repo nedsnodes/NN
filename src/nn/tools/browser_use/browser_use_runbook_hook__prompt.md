@@ -1,0 +1,4 @@
+This browser call was stopped once, by NN's browser_use_runbook_hook, and it did nothing. Later browser calls go through. Before the next one, read the Google Doc browser_use__runbook (gdocs_read with that title), which overrides the chrome-browser skill. In short:
+Drive Brave on the Mac, not Chrome: the user works in Chrome, and an agent there takes over their cursor. The tools' names say chrome for both browsers.
+Call list_connected_browsers first. It doesn't say which browser each entry is, and the name it shows can change, so go by deviceId. The user's Chrome is: {chrome_device_id}. For any other ID, find out which browser it is, as the runbook says, before you drive it.
+If it has to be Chrome this time, tell the user before you drive it (through nn-leader, unless you are already talking to the user).

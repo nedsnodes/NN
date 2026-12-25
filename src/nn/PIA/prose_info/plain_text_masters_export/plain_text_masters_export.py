@@ -77,6 +77,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
     "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
     "NN pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "NN browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
     "NN nn-gdocs MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
 
