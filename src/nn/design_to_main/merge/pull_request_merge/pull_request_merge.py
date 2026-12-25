@@ -22,7 +22,8 @@ Then it tests the PR combined with the latest commit of its base branch
 repo keeps it to one PR at a time, since each merge changes what the next is
 combined with.
 It squash-merges with the head commit pinned (so a push after the checks
-can't slip in), then deletes the branch if it lives in the same repo.
+can't slip in), then deletes the branch if it lives in the same repo and no other
+open PR is based on it (GitHub would close that PR).
 
 The token (minted for --app, or read from --token-file) is passed to gh as
 GH_TOKEN for this process only and never printed. Output is one JSON object on
@@ -386,6 +387,28 @@ def find_untested_merge_warning(repo: str, merged_sha: str | None, tested: Combi
     return f"the merged commit {merged_sha[:7]} {problem}: check its CI run, and tell nn-leader if it fails"
 
 
+def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+    """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
+
+    listing = f"gh pr list --repo {repo} --base {branch}"
+
+    def build_advice(numbers: list) -> str:
+        edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
+        delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+        return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
+
+    try:
+        pulls = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/pulls", "-f", "state=open", "-f", f"base={branch}", "-f", "per_page=100"], env))
+        if not isinstance(pulls, list):
+            raise TypeError("GitHub's answer isn't a list")
+        stacked = [int(pull["number"]) for pull in pulls]
+    except (GhError, ValueError, KeyError, TypeError) as exc:
+        return f"couldn't check whether open PRs are based on it ({exc}). List them with: {listing} . {build_advice(['NUMBER'])}"
+    if not stacked:
+        return None
+    return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
+
+
 def merge_tested_pull_request(
     result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float, *, checks_required: bool
 ) -> PullRequestMergeResult:
@@ -412,7 +435,11 @@ def merge_tested_pull_request(
         if dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
             if deletes_branch:
-                result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
+                if keep:
+                    result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
+                else:
+                    result.planned_actions.append(f"delete branch {pr['head']['ref']} in {repo}")
             result.changed = True
             result.output_state = "merged"
             return result
@@ -432,7 +459,10 @@ def merge_tested_pull_request(
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
-        if deletes_branch:
+        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh) if deletes_branch else None
+        if keep:
+            result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
+        elif deletes_branch:
             try:
                 gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
                 result.branch_deleted = True
