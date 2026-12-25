@@ -442,7 +442,7 @@ def test_remove_original_keys_deletes_nothing_unless_every_copy_matches(copied, 
     if damage == "missing":
         copy.unlink()
     else:
-        copy.write_text(f"{KEY_TEXT}- {name}")
+        copy.write_text(f"{KEY_TEXT} {name}".replace("fake", "Fake"))  # as long as the original
     assert is_refused_with_all_originals_kept(copied, "--copy-keys" if damage == "missing" else "")
 
 
@@ -451,6 +451,16 @@ def test_remove_original_keys_deletes_nothing_beside_another_file_named_like_a_k
     (copied.caller / KEY_FOLDER / other).write_text("set aside")
     assert is_refused_with_all_originals_kept(copied, other)
     assert (copied.caller / KEY_FOLDER / other).read_text() == "set aside"
+
+
+def test_remove_original_keys_deletes_nothing_while_an_original_is_renamed(copied):
+    """Someone may set a key aside like this, to try whether the gate works without it."""
+    keys = copied.caller / KEY_FOLDER
+    (keys / "nn-merge.pem").rename(keys / "aside-nn-merge-key.pem")
+    before = snapshot(keys)
+    with pytest.raises(FAILURES, match=re.escape("aside-nn-merge-key.pem")):
+        copied.installer().remove_original_keys()
+    assert snapshot(keys) == before
 
 
 def test_remove_original_keys_leaves_other_apps_keys(copied):
