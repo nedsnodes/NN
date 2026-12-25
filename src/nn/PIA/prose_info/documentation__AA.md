@@ -1,6 +1,6 @@
-Parent: prose\_information\_architecture\_\_AA (Drive only) (this doc exports to docs/documentation\_\_hld.md) · Owner: documentation-manager · Status: #raw · #edit · #last-edit: 2026-12-24 · #last-fast-review: 2026-12-24 · #last-full-review: pending
+Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: 2026-12-25T00:18Z · #last\_full\_review: pending
 
-Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [NN Drives, Directories and File Names](../directory_structure/directory_structure__AA.md)
+Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
 ---
 
@@ -31,7 +31,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 | **Component** | **What it is** |
 | --- | --- |
 | temp-docs | Temporary docs including: logs, reviews, message queues, scratchpads, one-off briefs, … |
-| Docs export | docs/\*.md in nedsnodes/NN: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
+| Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its system's directory: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
 | [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
 | published docs | Docs that have been properly cleaned, formatted, and pushed to main. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
@@ -51,16 +51,16 @@ Aspirational content is welcome, but it should be marked #aspirational.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). #aspirational: some Drive file names still have spaces, and their exports have hyphens. (For example, once renamed, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - Title casing & doc types: object-first so a system's pages sort together.
-- Suggestions on Git export: the copy of a doc in Git (docs/\*.md) includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
+- Suggestions on Git export: the copy of a doc in Git includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
 
 Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds two short paragraphs:
 
-1. Parent: \<parent page link\> (this doc exports to docs/\<file\>.md; omitted on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last-edit: YYYY-MM-DD · #last-fast-review: YYYY-MM-DD or pending · #last-full-review: YYYY-MM-DD or pending
-2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank
+1. Parent: \<parent page link\> · Exports To: src/nn/\<system\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last\_edit: TIME · #last\_fast\_review: TIME or pending · #last\_full\_review: TIME or pending
+2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank, except in a \_\_handoff doc
 
-The owner is a named agent from [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by the documentation manager.
+The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by pia\_manager.
 
 Other metadata lines (for example a Predecessor reference or Builds: line) also go above the --- line. A Drive-only working doc omits the export path. Target behavior (#aspirational): the Git export turns the block above --- into YAML frontmatter, so tools can read a page's parent, owner, status and review dates without parsing prose.
 
@@ -69,7 +69,7 @@ The first line of the page's content, below the header block, is a title in norm
 - An \_\_AA page: "Prose Information Architecture (PIA): what it is, what it's for and why"
 - A \_\_runbook page: "How to park a named agent: the steps"
 
-If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. Never put a title line or a Related line in a \_\_handoff doc: the tools that start and park agents read its Status and cursor from its first line of text.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read #edit or #suggest. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. A \_\_handoff doc gets no title line, Related line or other metadata line above its status line: the tools that start and park agents read its Status and cursor from the first line of text after the Parent line.
 
 ## 6. Document Statuses. See [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -80,13 +80,15 @@ Every page's header carries exactly one status, which says how ready the page is
 - #raw, the default, when it holds real material that the user hasn't approved;
 - #placeholder when it says what the page should become but isn't that yet.
 
-who may edit a page is set by its #edit or #suggest tag. Pages created by agents are initially set to #edit, and pages reviewed by the user, the user may set to #suggest.
+who may edit a page is set by its #edit or #suggest tag. Pages created by agents are initially set to #edit, and pages reviewed by the user, the user may set to #suggest. On a #suggest page, agents still edit the header lines directly, but only the user changes the #edit or #suggest tag (the user, 2026-12-24).
 
 Only the user's approval moves a page from #raw to #aspirational or #live. Mark the exceptions, not the rule: in a #live doc, tag each part that isn't on main yet with its own status (#aspirational, #raw or #placeholder); in an #aspirational doc, tag each part that already runs #live. Every untagged part then matches the doc's status.
 
 ## 7. Reviews and How They Are Tracked
 
-- Every doc carries #last-edit, #last-fast-review and #last-full-review dates in its header. Since users do not set their #last-edit this should be updated by some tool.
+- Every doc carries #last\_edit, #last\_fast\_review and #last\_full\_review in its header, spelled with underscores. A TIME is in UTC, to the minute, and written exactly like 2026-12-24T15:36Z. #last\_user\_approval and #last\_checked hold one too; #revisit\_after holds a plain date or an event.
+- nn-gdocs updates #last\_edit when an agent changes the text below the header. It can't see the user's own edits, or suggestions the user accepts, so doc\_header\_sweep updates the time for those every hour. It uses the time Drive last saw any change to the doc. A comment or header edit after the text edit moves that time too, so #last\_edit can be up to an hour late. One exception: when the user approves a doc, or it is reviewed, and its text also changed since the last hourly run, the sweep can't tell which came first. It then sets #last\_edit no later than the approval or review, so that the doc doesn't look changed since. A real edit in that hour, after the approval, is therefore missed.
+- A plain date, such as 2026-12-22, is from before 2026-12-24 and is a Pacific day. It stays until the next edit, review or approval replaces it. Never guess a time for it.
 - Give every doc a fast cold read as soon as you finish writing it, or a rewrite that changes more than 30 words, even at #raw, while you still have the context to fix what the reader didn't understand. Then stamp it. Only a #placeholder doc needs none. See [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
@@ -115,11 +117,11 @@ Drop every #aspirational part. An agent reading an instruction file follows ever
 
 Drop text whose only reader is a human designer: history, open questions and long rationale. Keep a rule's reason only when it changes how an agent applies the rule.
 
-Replace Google Docs links with links to the exported docs/\*.md files, and never link a Drive-only working doc.
+Replace Google Docs links with links to the exported .md files, and never link a Drive-only working doc.
 
 Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see agent\_instructions\_\_AA › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.information\_architecture.documentation.docs\_export) skips AGENTS.md, so export that file by itself with nn-gdocs export DOC --pending-suggestions exclude, which leaves out pending suggestions. Then run docs\_export with --verify-gate --check-drive-suggestions, which reports any pending suggestion that got in. An agent does the rest of the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. docs\_export (uv run python -m nn.PIA.prose\_info.docs\_export) skips AGENTS.md, so export that file by itself with nn-gdocs export DOC --pending-suggestions exclude -o FILE, which leaves out pending suggestions, then scrub FILE and copy it over AGENTS.md. Then run docs\_export with --verify-gate --check-drive-suggestions. It catches most pending suggestions that got in, but not short insertions or deletions, so compare AGENTS.md with FILE as well. An agent does the rest of the scrub by hand, and the PR description says so.
 
 ## Gotchas
 

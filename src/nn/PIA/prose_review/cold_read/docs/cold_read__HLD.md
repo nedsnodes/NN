@@ -1,6 +1,6 @@
-Index: [NN\_home](../../../../../../NN__AA.md) (this doc exports to `docs/warm-start-cold-readers.md`) · `Owner: prose-review-manager · Status: #aspirational · #edit · #last-edit: 2026-12-22` · `#last-fast-review: pending` · `#last-full-review: pending`
+Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/PIA/prose\_review/cold\_read/docs/cold\_read\_\_HLD.md · `Owner: prose_review_manager · Status: #raw · #edit · #last_edit: 2026-12-23T02:46Z` · `#last_fast_review: pending` · `#last_full_review: pending`
 
-Related: [prose\_review\_\_aa](../../prose_review__AA.md) · [coordination\_\_hld](../../../../agent_systems/coordination/coordination__AA.md) · [named\_agent\_lifecycle\_\_hld](../../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
+Related: [prose\_review\_\_AA](../../prose_review__AA.md) · [coordination\_\_AA](../../../../agent_systems/coordination/coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 
@@ -12,8 +12,8 @@ Related: [prose\_review\_\_aa](../../prose_review__AA.md) · [coordination\_\_hl
 
 Cold-reading is mandatory across NN, and we want two capabilities proven with real measurements before locking them into SOP:
 
-1. **Context-mode clarity (Zero-Context vs. Minimal-Context):** Measure what a **Zero-Context** cold reader (target doc only) catches vs. a **Minimal-Context / Onboarded** cold reader (`AGENTS.md` + `NN_glossary` + `naming_rules`, zero chat history) on real NN docs, determine which belongs in **Fast** cold-reads, and decide whether we need a **Middle** tier between Fast and Full.
-2. **Warm-starting cold readers without leakage:** Pre-load the static prerequisite bundle (`AGENTS.md` + `NN_glossary` + `naming_rules`) so repeat minimal-context cold reads and reviews skip cold-load latency and uncached input tokens — **while strictly preserving the Cardinal Rule (zero leakage from prior target docs)** and auto-invalidating the instant any prerequisite changes.
+1. **Context-mode clarity (Zero-Context vs. Minimal-Context):** Measure what a **Zero-Context** cold reader (target doc only) catches vs. a **Minimal-Context / Onboarded** cold reader (`AGENTS.md` + `NN_glossary` + `naming__AA`, zero chat history) on real NN docs, determine which belongs in **Fast** cold-reads, and decide whether we need a **Middle** tier between Fast and Full.
+2. **Warm-starting cold readers without leakage:** Pre-load the static prerequisite bundle (`AGENTS.md` + `NN_glossary` + `naming__AA`) so repeat minimal-context cold reads and reviews skip cold-load latency and uncached input tokens — **while strictly preserving the Cardinal Rule (zero leakage from prior target docs)** and auto-invalidating the instant any prerequisite changes.
 
 ---
 
@@ -22,7 +22,7 @@ Cold-reading is mandatory across NN, and we want two capabilities proven with re
 | **Mode** | **Loaded Context (Zero Prior Chat History)** | **Primary Bug Classes Caught** | **Known Blind Spot** |
 | --- | --- | --- | --- |
 | **Zero-Context** | Target doc (or diff) alone; no `AGENTS.md`, no Glossary, no tools | Unexplained NN jargon, missing handoffs, broken newcomer onboarding steps | May flag intentional NN shorthand; misses NN-specific rule drift |
-| **Minimal-Context (Onboarded)** | `AGENTS.md` + `NN_glossary` + `naming_rules` + target doc; zero chat history | Glossary drift, naming / `$state` / `#tag` violations, contradictions with `AGENTS.md` | Can silently fill in context a brand-new reader would miss |
+| **Minimal-Context (Onboarded)** | `AGENTS.md` + `NN_glossary` + `naming__AA` + target doc; zero chat history | Glossary drift, naming / `$state` / `#tag` violations, contradictions with `AGENTS.md` | Can silently fill in context a brand-new reader would miss |
 
 ### Proposed Tier Decision (To Validate via A/B Pilot)
 
@@ -38,7 +38,7 @@ Cold-reading is mandatory across NN, and we want two capabilities proven with re
 
 A warm-started cold reader **MUST** satisfy two strict invariants:
 
-1. **Prerequisite freshness:** Prefix begins with `prereq_sha256 = sha256(canonical_prereq_bytes)` (covering `AGENTS.md` + `NN_glossary` + `naming_rules` in deterministic byte order). Changing even 1 byte of any prerequisite produces a new hash and immediately invalidates old cache/base sessions.
+1. **Prerequisite freshness:** Prefix begins with `prereq_sha256 = sha256(canonical_prereq_bytes)` (covering `AGENTS.md` + `NN_glossary` + `naming__AA` in deterministic byte order). Changing even 1 byte of any prerequisite produces a new hash and immediately invalidates old cache/base sessions.
 2. **Zero cross-target leakage:** Every target doc review starts from the clean static prerequisite boundary — never carrying any prior target doc, prior findings, or prior chat turns.
 
 ### Mechanism Comparison Across All Three Harnesses
@@ -53,7 +53,7 @@ A warm-started cold reader **MUST** satisfy two strict invariants:
 
 A deterministic Python meta-tool:
 
-1. Reads current prerequisite bytes (AGENTS.md + [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_rules](../../../naming/naming__AA.md) — \~8,000 tokens post-accept / \~5,000 tokens pre-accept, above every provider's minimum cache prefix size), records exact prereq\_bundle\_mode (accepted vs. post-accept-preview) and prereq\_sha256 at byte 0 of a byte-identical static prefix block.
+1. Reads current prerequisite bytes (AGENTS.md + [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_\_AA](../../../naming/naming__AA.md) — \~8,000 tokens post-accept / \~5,000 tokens pre-accept, above every provider's minimum cache prefix size), records exact prereq\_bundle\_mode (accepted vs. post-accept-preview) and prereq\_sha256 at byte 0 of a byte-identical static prefix block.
 2. Appends **exactly one** target doc (or git diff) + concrete task probe after the boundary.
 3. Dispatches to the selected harness/mode, enforces a hard timeout, asserts fork\_parent\_id == base\_session\_id\[prereq\_sha256\] on every forked session call, validates output structure, and logs inter\_call\_elapsed\_s (to separate TTL expiry from hash invalidation), exact wall-clock seconds, uncached/cached input tokens, output tokens, and cost to a benchmark JSONL file.
 
@@ -64,11 +64,11 @@ A deterministic Python meta-tool:
 ### Experiment 1 — Zero-Context vs. Minimal-Context A/B Pilot
 
 - **3 live un-cold-read / fresh NN targets** spanning different audiences:
-  - [documentation\_\_aa](../../../prose_info/documentation__AA.md) (new `#placeholder` core architecture doc by Claude)
-  - [agent\_instructions\_\_aa](../../../../agent_systems/agent_instructions/agent_instructions__AA.md) (new `#placeholder` internal agent spec by Claude)
+  - [documentation\_\_AA](../../../prose_info/documentation__AA.md) (new `#placeholder` core architecture doc by Claude)
+  - [agent\_instructions\_\_AA](../../../../agent_systems/agent_instructions/agent_instructions__AA.md) (new `#placeholder` internal agent spec by Claude)
   - NN Setup Checklist (practical newcomer + agent operational doc)
 - Protocol (Seeded Defects + Multi-Run + Blind Adjudication):
-- 1\. Prerequisite bundle timing: Record exact prereq\_sha256 and bundle version (accepted vs. post-accept-preview of Claude's restructured [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_rules](../../../naming/naming__AA.md)). Run Pilot v1 on the post-accept-preview layout (the layout readers will actually be onboarded with) and re-verify against accepted text once the user accepts the Glossary restructure.
+- 1\. Prerequisite bundle timing: Record exact prereq\_sha256 and bundle version (accepted vs. post-accept-preview of Claude's restructured [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_\_AA](../../../naming/naming__AA.md)). Run Pilot v1 on the post-accept-preview layout (the layout readers will actually be onboarded with) and re-verify against accepted text once the user accepts the Glossary restructure.
 - 2\. Seeded defects: Freeze plain text of each target copy (strip suggestion markers, exclude comments) and plant 6 known defects per doc (one per class): (a) undefined NN term, (b) contradiction with AGENTS.md, (c) naming-rule or $state/#tag violation, (d) broken path or command, (e) missing operational step, and (f) newcomer-only gap (e.g. unexpanded acronym).
 - 3\. Multi-run execution: Run each mode x model cell 2–3 times (gemini-4-neon-high, plus cross-family check on gpt-6.2-sol) with identical rubric, output cap, and one concrete task probe per doc; report mean and min–max spread.
 - 4\. Two-step blind 3rd-family adjudication: Merge all findings into one deduplicated list with mode/model labels stripped. Pass 1: a fresh Claude Opus session marks each finding real vs. noise BEFORE seeing the seeded-defect key. Pass 2: a separate pass maps findings to seeded defect IDs before un-blinding.
@@ -84,7 +84,7 @@ A deterministic Python meta-tool:
   - Record inter\_call\_elapsed\_s between every consecutive call and keep canary calls tightly spaced (\<60 s apart, well under Anthropic's \~5-minute default prompt-cache TTL) so a TTL expiry is never mistaken for hash invalidation.
   - Pass criteria: Cache behavior follows miss/write -\> cache hit -\> miss/write (invalidated by 1-byte hash change, with inter\_call\_elapsed\_s \< 60 s) -\> cache hit; fork\_parent\_id assertion passes on every fork; both A runs echo the marker; both B runs output ABSENT (proving zero cross-doc leakage).
 - **Workload savings benchmark (Cold vs. Warm across Claude, Codex, and AGY):**
-- **Single-doc prose cold-read** (\~5–10 KB, e.g. `documentation__aa`)
+- **Single-doc prose cold-read** (\~5–10 KB, e.g. `documentation__AA`)
 - **Multi-doc consistency cold-read** (\~30–40 KB, 3–4 interconnected docs)
 - **Code / PR diff review** (\~20–60 KB, real `nn-gdocs` PR diff)
 
@@ -100,7 +100,7 @@ A deterministic Python meta-tool:
 
 ### Key Empirical Findings from Experiment 2 (2026-12-07)
 
-Frozen prerequisite bundle: AGENTS.md + post-accept [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_rules](../../../naming/naming__AA.md) (32,305 bytes / \~8,063 tokens; prereq\_sha256=109590c418e7231e…). Workloads: single-doc ([documentation\_\_aa](../../../prose_info/documentation__AA.md), 8.1 KB), multi-doc (4 interconnected docs, 21.7 KB), and real PR diff (nedsnodes/nn-gdocs PR #10 src/, 38.4 KB). All canary inter-call gaps were \<5 s (well below cache TTLs).
+Frozen prerequisite bundle: AGENTS.md + post-accept [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_\_AA](../../../naming/naming__AA.md) (32,305 bytes / \~8,063 tokens; prereq\_sha256=109590c418e7231e…). Workloads: single-doc ([documentation\_\_AA](../../../prose_info/documentation__AA.md), 8.1 KB), multi-doc (4 interconnected docs, 21.7 KB), and real PR diff (nedsnodes/nn-gdocs PR #10 src/, 38.4 KB). All canary inter-call gaps were \<5 s (well below cache TTLs).
 
 - Claude Code winner (stateless --system-prompt-file): Placing the deterministic prerequisite bundle in --system-prompt-file with --tools "" --exclude-dynamic-system-prompt-sections --no-session-persistence hits Anthropic's automatic 1-hour ephemeral cache breakpoint on every call, cutting per-review cost by 50.7% (single-doc: $0.0977 -\> $0.0481), 40.2% (multi-doc: $0.1301 -\> $0.0778), and 33.5% (PR diff: $0.1511 -\> $0.1004). It matches claude --resume \<base\_id\> --fork-session's exact incremental cost ($0.0478 / $0.0791 / $0.1021, after subtracting cumulative base cost) while eliminating base-session bookkeeping, eliminating the extra BASE\_READY priming turn, and guaranteeing zero cross-target leakage by construction.
 - Codex winner (codex exec fork \<base\_id\>): Stateless codex exec did NOT cache our user-message prerequisite bundle across fresh thread\_ids (0% reliable prereq caching, 29–36 s wall time). By contrast, codex exec fork \<base\_id\> slashed wall-clock latency by 51.3%–68.3% across all three real workloads (29.2s -\> 14.2s single-doc, 30.0s -\> 11.9s multi-doc, 36.4s -\> 11.5s PR diff) and hit 82.2% cached input (-64.0% uncached input tokens vs. Cold) on multi-doc when routed to a warm replica (\*numbers above subtract cumulative base-turn tokens: 31,020 in / 15,232 cached, which codex exec fork includes in turn.completed.usage). Canary caveat: place harness verification instructions outside the target-doc delimiter so gpt-6.2-sol does not reject an in-doc TASK line as prompt injection.
@@ -109,7 +109,7 @@ Frozen prerequisite bundle: AGENTS.md + post-accept [NN\_glossary](../../../glos
 
 ## 6. Measured Benchmark Results — Experiment 1 (Zero-Context vs. Minimal-Context A/B Pilot)
 
-Protocol executed (24/24 complete cells, 271 total anonymized findings): 3 frozen targets ([documentation\_\_aa](../../../prose_info/documentation__AA.md), [agent\_instructions\_\_aa](../../../../agent_systems/agent_instructions/agent_instructions__AA.md), NN Setup Checklist) with 6 surgical seeded defects per doc (18 total, 3 per class) x 2 runs per mode x 2 independent families (gemini-4-neon-high via agy; gpt-6.2-sol medium via codex). Graded by a fresh third-family Claude Opus adjudicator in two strictly separated passes (Pass 1: blind REAL vs. NOISE with mode/model labels stripped and NO seeded key; Pass 2: separate fresh Opus call mapping findings to seeded defect IDs before un-blinding).
+Protocol executed (24/24 complete cells, 271 total anonymized findings): 3 frozen targets ([documentation\_\_AA](../../../prose_info/documentation__AA.md), [agent\_instructions\_\_AA](../../../../agent_systems/agent_instructions/agent_instructions__AA.md), NN Setup Checklist) with 6 surgical seeded defects per doc (18 total, 3 per class) x 2 runs per mode x 2 independent families (gemini-4-neon-high via agy; gpt-6.2-sol medium via codex). Graded by a fresh third-family Claude Opus adjudicator in two strictly separated passes (Pass 1: blind REAL vs. NOISE with mode/model labels stripped and NO seeded key; Pass 2: separate fresh Opus call mapping findings to seeded defect IDs before un-blinding).
 
 Summary by Mode (4 runs each across both model families):
 
@@ -127,15 +127,15 @@ Real Unseeded Live-Doc Bugs Surfaced by Experiment 1 (Bonus Value):
 
 1\. NN Setup Checklist: Step 1 omits \`gh auth login\` before \`gh auth setup-git\`, and Step 5 tells agents to export directly into \`\~/NN/docs/...\` (contradicting AGENTS.md's read-only \`\~/NN\` mirror rule; exports belong in \`\~/NN-worktrees/\<agent\>-\<task\>/docs/...\`).
 
-2\. [agent\_instructions\_\_aa](../../../../agent_systems/agent_instructions/agent_instructions__AA.md): §1 lists instruction kinds (skills, mini-agent prompts, one-off prompts) that are missing from §2's table.
+2\. [agent\_instructions\_\_AA](../../../../agent_systems/agent_instructions/agent_instructions__AA.md): §1 lists instruction kinds (skills, mini-agent prompts, one-off prompts) that are missing from §2's table.
 
-3\. [documentation\_\_aa](../../../prose_info/documentation__AA.md): §3's rule "Docs nearest NN\_home are listed first" is incoherent for top-level docs (every top-level doc is distance 1 from [NN\_home](../../../../../../NN__AA.md)).
+3\. [documentation\_\_AA](../../../prose_info/documentation__AA.md): §3's rule "Docs nearest NN\_\_AA are listed first" is incoherent for top-level docs (every top-level doc is distance 1 from [NN\_\_AA](../../../../../../NN__AA.md)).
 
 ## 7. Empirically Proven SOP Decisions (Ready for Rollout)
 
-1\. Default Fast Cold-Read mode = Minimal-Context (AGENTS.md + [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_rules](../../../naming/naming__AA.md)): On the 4 bundle-independent defect classes (broken commands, missing steps, newcomer gaps, undefined terms), both modes were nearly tied (Zero 92%–100%, Minimal 100%). Minimal-Context's overall recall edge (98.6% vs. 81.9%) comes primarily from the 2 NN-rule classes that require the prerequisite bundle (agents\_md\_contradiction: 100% vs. 50%; naming\_tag\_violation: 91.7% vs. 50%), at equal recall elsewhere, while cutting false-positive noise by 37%–50% (precision 76.6% vs. 64.8%) with zero blind-spot penalty on newcomer unexpanded-acronym gaps (100% recall) when the rubric asks for newcomer friction. (Caveat: n is small — 3 docs, 18 seeds, 2 runs/cell — so treat exact per-cell percentages as directional.)
+1\. Default Fast Cold-Read mode = Minimal-Context (AGENTS.md + [NN\_glossary](../../../glossaries/docs/NN_glossary.md) + [naming\_\_AA](../../../naming/naming__AA.md)): On the 4 bundle-independent defect classes (broken commands, missing steps, newcomer gaps, undefined terms), both modes were nearly tied (Zero 92%–100%, Minimal 100%). Minimal-Context's overall recall edge (98.6% vs. 81.9%) comes primarily from the 2 NN-rule classes that require the prerequisite bundle (agents\_md\_contradiction: 100% vs. 50%; naming\_tag\_violation: 91.7% vs. 50%), at equal recall elsewhere, while cutting false-positive noise by 37%–50% (precision 76.6% vs. 64.8%) with zero blind-spot penalty on newcomer unexpanded-acronym gaps (100% recall) when the rubric asks for newcomer friction. (Caveat: n is small — 3 docs, 18 seeds, 2 runs/cell — so treat exact per-cell percentages as directional.)
 
-2\. Keep Zero-Context for newcomer/public docs & opening briefs (and as the second leg of dual-audience Full cold-reads): Zero-Context surfaced nearly 2x as many real unseeded fresh-eyes structural questions (6.75 vs. 3.75/run; 8.5/run on Codex). Use Zero-Context on README, [setup\_\_aa](../../../../operations/setup/setup__AA.md), and cross-agent opening briefs; in Full 2-family passes on dual-audience docs, pair one Minimal-Context family with one Zero-Context family.
+2\. Keep Zero-Context for newcomer/public docs & opening briefs (and as the second leg of dual-audience Full cold-reads): Zero-Context surfaced nearly 2x as many real unseeded fresh-eyes structural questions (6.75 vs. 3.75/run; 8.5/run on Codex). Use Zero-Context on README, [setup\_\_AA](../../../../operations/setup/setup__AA.md), and cross-agent opening briefs; in Full 2-family passes on dual-audience docs, pair one Minimal-Context family with one Zero-Context family.
 
 3\. No standing Middle tier: Confirmed by all 3 families and data — escalate straight from Fast to Full whenever the task probe fails or a blocking ambiguity remains.
 
