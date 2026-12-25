@@ -293,3 +293,80 @@ def git(folder: Path, *args: str) -> str:
     """Run the real git in folder, with an identity of its own and none of the user's settings."""
     identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
     return subprocess.run(["git", "-C", str(folder), *identity, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def assert_posted_review_holds(body: str, verdict: str, summary: str, findings: list[dict]) -> None:
+    """The review names the verdict, the summary and every finding, with the blocking ones first and the minor ones last."""
+    assert summary in body and verdict in body.lower().replace(" ", "_").replace("changes_requested", "request_changes")
+    places = []
+    for wanted in sorted(findings, key=lambda f: ["blocking", "important", "minor"].index(f["severity"])):
+        assert wanted["file"] in body and wanted["summary"] in body and (wanted["line"] is None or f"{wanted['line']}" in body)
+        places.append(body.index(wanted["summary"]))
+    assert places == sorted(places)
+
+
+def markdown_outside_code(body: str) -> str:
+    """The body without its fenced code blocks and inline code, where Markdown has no effect."""
+    kept, fence = [], None
+    for line in body.splitlines():
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence is None and mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        elif fence is None:
+            kept.append(line)
+        elif mark and mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and not mark[2].strip():
+            fence = None
+    return re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", "", "\n".join(kept), flags=re.DOTALL)
+
+
+# A real NN checkout, for the check that the code is main's
+
+
+def make_nn_checkout(tmp_path: Path, setup: dict | None = None) -> Path:
+    """A clone, on main, of a repository that holds a few files of NN. Its origin is beside it."""
+    source = write_nn_files(tmp_path / "nn-origin", setup)
+    (source / "src/nn/code.py").write_text("x = 1\n")
+    (source / "README.md").write_text("NN\n")
+    (source / ".gitignore").write_text("*.log\n")
+    git(source, "init", "--quiet", "--initial-branch=main")
+    git(source, "add", "--all")
+    git(source, "commit", "--quiet", "--message=First")
+    git(tmp_path, "clone", "--quiet", str(source), "nn-checkout")
+    return tmp_path / "nn-checkout"
+
+
+def _edit(checkout: Path, name: str = "src/nn/code.py", content: str = "x = 2\n") -> None:
+    (checkout / name).write_text(content)
+
+
+def _stage(checkout: Path) -> None:
+    _edit(checkout)
+    git(checkout, "add", "--all")
+
+
+def _commit(checkout: Path) -> None:
+    _stage(checkout)
+    git(checkout, "commit", "--quiet", "--message=Local")
+
+
+def _update_origin(checkout: Path) -> None:
+    origin = checkout.parent / "nn-origin"
+    _edit(origin)
+    git(origin, "commit", "--quiet", "--all", "--message=Newer")
+
+
+# How a checkout can differ from origin/main under src/nn, and how it can differ without that mattering.
+CODE_THAT_IS_NOT_MAINS: dict[str, Callable[[Path], None]] = {
+    "edited": _edit,
+    "staged": _stage,
+    "committed locally": _commit,
+    "deleted": lambda checkout: (checkout / "src/nn/code.py").unlink(),
+    "out of date": _update_origin,
+    "untracked file": lambda checkout: _edit(checkout, "src/nn/new.py"),
+}
+CODE_THAT_IS_MAINS: dict[str, Callable[[Path], None]] = {
+    "clean": lambda checkout: None,
+    "ignored file": lambda checkout: _edit(checkout, "src/nn/run.log"),
+    "edited outside src/nn": lambda checkout: _edit(checkout, "README.md"),
+    "untracked outside src/nn": lambda checkout: _edit(checkout, "notes.md"),
+}
