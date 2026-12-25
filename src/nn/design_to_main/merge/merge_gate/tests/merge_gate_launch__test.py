@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -633,3 +634,116 @@ def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkey
 @pytest.mark.parametrize("subcommand", ["merge", "validate-app-keys"])
 def test_a_job_that_needs_no_login_runs_without_any(tmp_path, subcommand):
     assert run(tmp_path, ARGV[subcommand], FakeRunner(), claude_login=False) == 0
+
+
+class GateWithAgy(FakeRunner):
+    """Really runs a stand-in for agy, which prints the given text and ends with the given exit code."""
+
+    def __init__(self, home: Path, exit_code: int = 0, stdout: str = "", stderr: str = "") -> None:
+        super().__init__()
+        self.agy = home / ".local" / "bin" / "agy"
+        self.agy.parent.mkdir(parents=True, exist_ok=True)
+        (home / "agy-stdout").write_text(stdout)
+        (home / "agy-stderr").write_text(stderr)
+        self.agy.write_text(f"#!/bin/sh\n/bin/cat '{home}/agy-stdout'\n/bin/cat '{home}/agy-stderr' >&2\nexit {exit_code}\n")
+        self.agy.chmod(0o755)
+
+    def __call__(self, cmd, **kwargs):
+        if str(cmd[0]) != str(self.agy):
+            return super().__call__(cmd, **kwargs)
+        self.calls.append((cmd, kwargs))
+        return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
+
+
+EMAIL = "gate@example.com"
+
+
+def validate_agy_sign_in(home, capfd, runner) -> tuple[int, dict, str]:
+    """The exit code, the JSON, which must be all of stdout, and everything printed."""
+    capfd.readouterr()
+    code = run(home, ["validate-agy-sign-in"], runner, claude_login=False)
+    captured = capfd.readouterr()
+    output = json.loads(captured.out)
+    assert output["tool"] == "merge_gate_launch"
+    return code, output, captured.out + captured.err
+
+
+def test_a_working_agy_sign_in_is_signed_in_and_only_agy_is_run(tmp_path, capfd, monkeypatch):
+    """The gate has none of the login files here: agy is asked anyway."""
+    monkeypatch.setenv("GH_TOKEN", "of-the-caller")
+    monkeypatch.setenv("PATH", f"/of-the-caller:{os.environ['PATH']}")
+    runner = GateWithAgy(tmp_path, stdout=f"Signed in as {EMAIL}\n", stderr=f"account: {EMAIL}\n")
+    code, output, printed = validate_agy_sign_in(tmp_path, capfd, runner)
+    assert (code, output["output_state"], output["reasons"]) == (0, "signed_in", [])
+    assert EMAIL not in printed
+    [(cmd, kwargs)] = runner.calls
+    assert [str(part) for part in cmd] == [str(tmp_path / ".local/bin/agy"), "login", "--status"]
+    assert kwargs["timeout"] == 60 and kwargs["env"]["HOME"] == str(tmp_path)
+    assert set(kwargs["env"]) <= {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert not any("of-the-caller" in value for value in kwargs["env"].values())
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "reason"),
+    [
+        ("", "checking\nnot signed in\n", "not signed in"),
+        ("", "not signed in\n\n  \n", "not signed in"),
+        ("checking\nnot signed in\n\n", "", "not signed in"),
+        ("not signed in", "\n  \n", "not signed in"),
+        ("from stdout\n", "from stderr\n", "from stderr"),
+    ],
+)
+def test_an_agy_sign_in_that_fails_is_not_verified_with_agys_last_line(tmp_path, capfd, stdout, stderr, reason):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
+    assert (code, output["output_state"], output["reasons"]) == (1, "not_verified", [reason])
+
+
+@pytest.mark.parametrize("blank", ["", "\n  \n"])
+def test_an_agy_that_fails_and_prints_nothing_still_gives_one_reason(tmp_path, capfd, blank):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, blank, blank))
+    assert (code, output["output_state"]) == (1, "not_verified")
+    [reason] = output["reasons"]
+    assert reason.strip()
+
+
+@pytest.mark.parametrize("failure", ["exit 2", "exit 127", "time-out", "missing"])
+def test_an_agy_that_gives_no_answer_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
+    texts = {"stdout": f"stdout for {EMAIL}\n", "stderr": f"stderr for {EMAIL}\n"}
+
+    class SlowAgy(GateWithAgy):
+        def __call__(self, cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, 60, output=texts["stdout"], stderr=texts["stderr"])
+
+    if failure == "time-out":
+        runner = SlowAgy(tmp_path)
+    else:
+        runner = GateWithAgy(tmp_path, int(failure.split()[1]) if failure.startswith("exit") else 0, **texts)
+    if failure == "missing":
+        runner.agy.unlink()
+    code, output, printed = validate_agy_sign_in(tmp_path, capfd, runner)
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+    assert EMAIL not in printed and "stdout for" not in printed and "stderr for" not in printed
+
+
+def test_only_one_agy_sign_in_check_runs_at_a_time_and_other_jobs_run_beside_it(tmp_path, capfd):
+    give_the_gate_review_logins(tmp_path)
+    codes = {}
+
+    class Outer(GateWithAgy):
+        def __call__(self, cmd, **kwargs):
+            inner = GateWithAgy(tmp_path)
+            code, output, _ = validate_agy_sign_in(tmp_path, capfd, inner)
+            assert (code, output["output_state"], inner.calls) == (2, "error", []) and output["reasons"]
+            codes.update({name: run(tmp_path, argv, FakeRunner()) for name, argv in ARGV.items()})
+            capfd.readouterr()
+            return super().__call__(cmd, **kwargs)
+
+    assert validate_agy_sign_in(tmp_path, capfd, Outer(tmp_path))[0] == 0
+    assert codes == dict.fromkeys(ARGV, 0)
+    assert validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path))[0] == 0  # once the first has ended, it may run again
+
+
+def test_another_user_may_not_check_the_agy_sign_in(tmp_path, capfd):
+    runner = GateWithAgy(tmp_path)
+    assert run(tmp_path, ["validate-agy-sign-in"], runner, user="nedlern") == 2
+    assert runner.calls == [] and json.loads(capfd.readouterr().out)["output_state"] == "error"
