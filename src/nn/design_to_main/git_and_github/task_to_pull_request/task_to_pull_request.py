@@ -227,7 +227,7 @@ def run_task_to_pull_request_cli(
     result = {**result, "dry_run": args.dry_run}
     print(json.dumps(result))
     if result.get("reasons"):
-        sys.stderr.write(f"{TOOL_NAME}: {result['output_state']}: {result['reasons'][0]}\n")
+        sys.stderr.write(f"{TOOL_NAME}: {result['output_state']}: {' '.join(result['reasons'][0].split())}\n")
     return {"started": 0, "opened": 0, "blocked": 1}.get(result["output_state"], 2)
 
 

@@ -9,13 +9,13 @@ Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/
 
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
-   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead.
+   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead. To stack on another pull request's branch, start from that branch: `git fetch origin && git switch --no-track --create AGENT/TASK origin/BRANCH`.
 2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
    Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
-4. **Review and merge** with the merge skill.
-5. **Fix findings** in new commits, then `git push`.
+4. **Review.** Get it reviewed as the merge skill says. Fix findings in new commits, then `git push` and get the new commit reviewed.
+5. **Merge** with the merge skill.
 
 Once a commit is pushed, never amend, rebase or force-push it: reviewers compare against the commit they read. Merge origin/main into your branch only when it conflicts or needs something from main, because every push voids the approval.
 
