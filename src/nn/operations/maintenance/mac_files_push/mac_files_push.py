@@ -147,6 +147,8 @@ def find_codex_folder_values(value: Any, in_tool_call: bool = False) -> Iterator
     elif isinstance(value, list):
         for item in value:
             yield from find_codex_folder_values(item, in_tool_call)
+    elif isinstance(value, dict):
+        raise TypeError("the record must come from parse_json, or a repeated key is lost")
     elif isinstance(value, str) and in_tool_call:
         try:
             text = parse_json(value)
@@ -155,6 +157,16 @@ def find_codex_folder_values(value: Any, in_tool_call: bool = False) -> Iterator
                 raise FolderUnreadable from None
         else:
             yield from find_codex_folder_values(text, in_tool_call)
+
+
+def drop_unfinished_line(content: bytes) -> bytes:
+    """The session without its last line, if codex is still writing it."""
+    start = content.rfind(b"\n") + 1
+    try:
+        parse_json(content[start:].decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return content[:start]
+    return content
 
 
 def read_codex_start_folder(line: str) -> str | None:
@@ -190,8 +202,7 @@ def select_codex_sessions(home: Path) -> Source:
     source = Source("codex")
     for path in list_files(root, ".jsonl"):
         copy = f"{CODEX_SESSIONS}/{path.relative_to(root)}"
-        content = path.read_bytes()
-        content = content[: content.rfind(b"\n") + 1]  # codex may still be writing the last line
+        content = drop_unfinished_line(path.read_bytes())
         folder, reason = read_codex_session_folder(content, home)
         if folder is None:
             source.kept_on_mac[reason] += 1
@@ -326,7 +337,7 @@ def build_push_steps(sources: list[Source], outbox: Path) -> list[tuple[str, lis
     ]
     refused = [name for source in sources for name in source.refused]
     if refused:
-        delete = f"cd {NED_BOX_STATE} && xargs -0 rm -f -- 2>/dev/null"  # rm's errors would name the sessions
+        delete = f"cd {NED_BOX_STATE} && xargs -0 rm -f --"
         steps.append(("delete the copies of sessions that don't qualify", [*SSH.split(), NED_BOX, delete], "\0".join(refused)))
     return steps
 
@@ -337,7 +348,8 @@ def push_files(steps: list[tuple[str, list[str], str | None]], run: Runner) -> l
     for number, (what, command, stdin) in enumerate(steps):
         try:
             done = run(command, input=stdin, capture_output=True, text=True, errors="replace", timeout=RSYNC_TIMEOUT_S)
-            problem = f"exit {done.returncode}: {done.stderr.strip()[-500:]}" if done.returncode else None
+            detail = "its error output may name sessions, so it isn't shown" if stdin else done.stderr.strip()[-500:]
+            problem = f"exit {done.returncode}: {detail}" if done.returncode else None
         except (OSError, subprocess.TimeoutExpired) as error:
             problem = f"{type(error).__name__}: {error}"
         if problem:
