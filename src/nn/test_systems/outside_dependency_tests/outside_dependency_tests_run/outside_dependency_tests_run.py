@@ -6,12 +6,13 @@ Usage (the timer runs it daily; run it by hand the same way):
 outside_dependency_tests (*__outside_dependency_test.py, NN Test Systems__hld §5) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
 src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
-other failure is a verdict.
+other failure is a verdict. A check that needn't run every day skips with a reason that starts with "not due: ", which counts as not_due
+and changes no verdict; any other skip counts as a failure.
 
 Every run appends a results line to ~/.local/state/nn-tests/outside_dependency_tests.jsonl. On fail, no_answer or error it also
 writes an alert file to ~/.local/state/nn-tests/alerts/ and sends TEST_ALERT_RECIPIENT one message.
 
-Output is one JSON object on stdout. output_state: "pass" (every check passed), "fail" (a check failed),
+Output is one JSON object on stdout. output_state: "pass" (every check passed or wasn't due), "fail" (a check failed),
 "no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
 outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for no_answer and error.
 
@@ -49,6 +50,7 @@ OUTSIDE_DEPENDENCY_SENDER = "outside-dependency-tests-run"
 OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "fail": 1}
 OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 20 * 60
 OUTSIDE_DEPENDENCY_NO_ANSWER_EXCEPTION = "OutsideDependencyNoAnswer"
+OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX = "not due: "
 OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[3]  # src/nn
 OUTSIDE_DEPENDENCY_TEST_PATTERN = "*__outside_dependency_test.py"
 
@@ -80,7 +82,7 @@ def build_outside_dependency_pytest_command(python: str, files: Sequence[Path], 
 
 
 def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
-    """Each test's outcome ("pass", "fail" or "no_answer") and reason, keyed by file::test."""
+    """Each test's outcome ("pass", "fail", "no_answer" or "not_due") and reason, keyed by file::test."""
     try:
         root = ElementTree.parse(junit).getroot()
     except (OSError, ElementTree.ParseError) as error:
@@ -95,6 +97,8 @@ def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
         message = " ".join((problem.get("message") or problem.text or problem.tag).split())[:400]
         raised = message.split(":", 1)[0]  # pytest's message starts with the exception's qualified name
         outcome = "no_answer" if problem.tag != "skipped" and raised.rsplit(".", 1)[-1] == OUTSIDE_DEPENDENCY_NO_ANSWER_EXCEPTION else "fail"
+        if problem.tag == "skipped" and message.startswith(OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX):
+            outcome = "not_due"
         checks[name] = {"outcome": outcome, "reason": message if problem.tag != "skipped" else f"skipped: {message}"}
     return checks
 
@@ -124,10 +128,10 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     unskipped = {check["outcome"] for check in checks.values() if not check.get("reason", "").startswith("skipped: ")}
     if completed.returncode == 0 and unskipped - {"pass"}:
         raise OutsideDependencyRunError(f"pytest exited 0 but its report shows {sorted(outcomes)}")
-    if completed.returncode == 1 and outcomes == {"pass"}:
+    if completed.returncode == 1 and outcomes <= {"pass", "not_due"}:
         raise OutsideDependencyRunError("pytest exited 1 but its report shows every check passed")
     state = "fail" if "fail" in outcomes else "no_answer" if "no_answer" in outcomes else "pass"
-    reasons = [f"{name}: {check['reason']}" for name, check in checks.items() if check["outcome"] != "pass"]
+    reasons = [f"{name}: {check['reason']}" for name, check in checks.items() if check["outcome"] not in ("pass", "not_due")]
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 
 
@@ -150,7 +154,7 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
         prog=f"uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}",
         allow_abbrev=False,
         description=(
-            "Exit 0 if every outside_dependency_test check passed, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
+            "Exit 0 if every outside_dependency_test check passed or wasn't due, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
             f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
         ),
     )
