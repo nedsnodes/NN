@@ -78,6 +78,13 @@ class FakeRunner:
         self.claude_cmd: list[str] = []
 
     def __call__(self, cmd, **kwargs):
+        done = self.answer_call(cmd, **kwargs)
+        # As subprocess.run: text when it is asked for, which fails on bytes that aren't UTF-8, and else bytes.
+        wanted, convert = (str, bytes.decode) if kwargs.get("text") else (bytes, str.encode)
+        done.stdout, done.stderr = (out if isinstance(out, wanted) else convert(out) for out in (done.stdout, done.stderr))
+        return done
+
+    def answer_call(self, cmd, **kwargs):
         self.calls.append(cmd)
         self.envs.append(kwargs.get("env"))
         key = self.key(cmd)
@@ -102,6 +109,8 @@ class FakeRunner:
             return self.done(cmd, 1 if self.source_differs else 0, "")
         if key == "git-ls-files":
             return self.done(cmd, 0, self.untracked_source)
+        if key == "git-diff" and any(arg.startswith("--stat") for arg in cmd):
+            return self.done(cmd, 0, " src/nn/x.py | 1 +\n")
         if key == "git-diff":
             return self.done(cmd, 0, self.diff)
         if cmd == ["claude", "--version"]:
@@ -322,6 +331,23 @@ def test_too_large_diff_is_reported_not_truncated(env, capsys):
     code, out = run(env, runner, capsys=capsys)
     assert code == 1 and out["output_state"] == "too_large" and "Split the PR" in out["reasons"][0]
     assert "claude" not in runner.call_kinds() and "gh-post" not in runner.call_kinds()
+
+
+def test_a_diff_that_is_not_utf8_is_reviewed_as_usual(env, capsys):
+    runner = FakeRunner(diff=b"+before = 1\n+name = 'caf\xe9'\n+after = 1\n")
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 0 and out["output_state"] == "approve" and "gh-post" in runner.call_kinds()
+    assert len(runner.briefs) == 2
+    for brief in runner.briefs:
+        assert "+before = 1\n+name = 'caf" in brief and "+after = 1" in brief
+
+
+def test_a_finding_without_a_line_counts_as_one_with_line_null(env, capsys):
+    without_line = {key: value for key, value in CHANGES["findings"][0].items() if key != "line"}
+    runner = FakeRunner(answer={**CHANGES, "findings": [without_line]})
+    code, out = run(env, runner, capsys=capsys)
+    assert code == 1 and out["findings"][0].get("line") is None
+    assert "No test for the error path." in runner.posted_body and "None" not in runner.posted_body
 
 
 def test_invalid_answer_posts_nothing_and_logs_the_spend(env, capsys):

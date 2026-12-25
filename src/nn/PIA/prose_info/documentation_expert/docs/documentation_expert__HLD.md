@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:30Z · #last\_fast\_review: 2026-12-25T00:15Z · #last\_full\_review: pending
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:01Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_full\_review: pending
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -6,11 +6,11 @@ Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_a
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
-Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, documentation\_expert\_refresh (NN PR 55) and the 10-minute user timer nn-documentation-expert-refresh.timer, now on Opus 5.6. The numbers in sections 3 to 7 were measured on ned-box that day, on the origin/main of that day.
+Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, documentation\_expert\_refresh (NN PR 55) and the 10-minute user timer nn-documentation-expert-refresh.timer, now on Opus 5.6. Unless a number in sections 3 to 7 has its own date or is called an estimate, it was measured on ned-box that day.
 
 ## 2. Components
 
@@ -25,7 +25,7 @@ Built and running on ned-box since 2026-12-08: documentation\_expert\_ask, docum
 
 ## 3. The Corpus and the Warm Session
 
-The corpus is the publishable docs as exported to Git, not the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. It lags the Drive by at most one export, and every answer names the commit it comes from.
+The corpus is the publishable docs as exported to Git, not the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. It lags the Drive by at most one export, and every answer names the commit it comes from. It hasn't read docs that stay in Drive, such as handoffs, so not\_in\_docs doesn't mean that no Drive doc has the answer.
 
 Measured on 2026-12-08: 46 files and 470,000 characters, which is 184,000 tokens (the escaped Markdown tables come to about 2.5 characters per token, so a word count underestimates the tokens by half).
 
@@ -43,7 +43,7 @@ An agent runs, on ned-box:
 
 uv run --project \~/NN python -m nn.PIA.prose\_info.documentation\_expert.documentation\_expert\_ask "QUESTION"
 
-From the Mac, the same command goes through ssh ned-box. A question is one question. Several questions in one ask are slower and are what timed out in the old project's equivalent.
+From the Mac, the same command goes through ssh ned-box. A question is one question. Several questions in one ask are slower, and made the equivalent tool in the old nedsnodes project, ghi-guide, time out.
 
 The tool:
 
@@ -68,7 +68,7 @@ The expert answers inside a JSON schema that claude -p --json-schema enforces:
 
 The schema has no oneOf, anyOf or allOf at its top level, because the API refuses those there. claude -p can exit 0 with a null structured\_output when the model never satisfied the schema. The tool treats that as a failed ask, not an answer.
 
-The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. This matters more after diff refreshes, when an older version of a file is still in the context.
+The tool checks every citation against the corpus snapshot, in code: the doc exists, the section heading is one of its headings, and the quote appears in that file (after whitespace and Markdown escapes are normalized). A citation that fails is kept and marked unverified, with a warning. The exit code doesn't change, even if every citation fails, so before relying on an answer with unverified citations, read the places it cites. This matters more after diff refreshes, when an older version of a file is still in the context.
 
 documentation\_expert\_ask turns the expert's kind into output\_state, spelled with underscores, and prints one JSON object, per [tool\_and\_meta\_tool\_writing\_\_AA](../../../../tools/tool_and_meta_tool_writing__AA.md):
 
@@ -87,7 +87,7 @@ When the docs don't answer a question, or conflict on it, the tool passes it on 
 
 ## 6. Staying Current
 
-documentation\_expert\_refresh runs whenever a commit on origin/main touches the corpus. A user systemd timer on ned-box checks every 10 minutes, and an ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock.
+documentation\_expert\_refresh runs whenever a commit on origin/main touches the corpus. A user systemd timer on ned-box checks every 10 minutes, and an ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock. The only ask that builds a session itself is one that finds no warm session at all. If a refresh fails, the old warm session stays in use, and the timer tries again within 10 minutes. Nobody is told: the failure shows only in refresh.log in the expert's home folder, and in answers that keep listing stale\_files.
 
 There are two kinds of refresh. The user, 2026-12-08: past a set size, "we essentially reincarnate it ... and have it start by reading all the docs again", so the expert is not "polluted with old versions of docs".
 
@@ -107,18 +107,18 @@ These are real costs from the fork transcripts at list prices. claude -p reports
 | Diff refresh | about $0.04 (measured) | about $0.08 |
 | Rebuild | $0.74 (measured) | $1.66 (measured) |
 
-Estimated daily spend at 100 questions, 10 refreshes, 1 rebuild and 6 hours without any ask (each rewrites the cache once): about $8 a day on Sonnet 5.5 and $16 on Opus 5.5. There is no spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Over 1,000 days that is about $8,000 or $16,000. An hourly keep-alive ping would cost about $0.04 an hour on Opus and save about $1.65 on each ask after an idle hour, so it is added only if the logs show many expired-cache asks.
+Estimated daily spend at 100 questions, 10 refreshes, 1 rebuild and 6 hours without any ask (the first ask after each idle hour rewrites the cache): about $9 a day on Sonnet 5.5 and $19 on Opus 5.5. There is no spend stop for now (the user, 2026-12-10: "at this point the cost is irrelevant. It's only when we're fully up to scale where the cost is going to make any difference"). Over 1,000 days that is about $9,000 or $19,000. An hourly keep-alive ping would cost about $0.04 an hour on Opus and save about $1.65 on each ask after an idle hour, so it is added only if the logs show many expired-cache asks.
 
-The test in section 8 measures what an ask saves an agent that would otherwise read docs into its own large context.
+An ask also saves an agent from reading docs into its own large context. The test in section 8 didn't measure that saving.
 
-The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5, we should update to say use 5.6"), which NN PR [Move NN's pinned Claude models from 5.5 to 5.6](https://github.com/nedsnodes/NN/pull/182) puts in place. The test (section 8) chose Opus 5.5, and its figures were measured on 5.5; Opus 5.6 costs the same and wasn't re-tested. Opus 5.5 answered every graded question correctly, at about $0.035 a question more than Sonnet 5.5. At 100 questions a day that is about $3.50 a day.
+The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5, we should update to say use 5.6") since NN PR [Move NN's pinned Claude models from 5.5 to 5.6](https://github.com/nedsnodes/NN/pull/182) merged on 2026-12-22. The test (section 8) chose Opus 5.5, and its figures were measured on 5.5; Opus 5.6 costs the same and wasn't re-tested. Opus 5.5 answered every graded question correctly, at about $0.035 a question more than Sonnet 5.5. At 100 questions a day that is about $3.50 a day.
 
 ## 8. Testing
 
 - Unit tests: every output\_state and error path, with claude, git and the clock injected.
 - A live check on ned-box before merge: a rebuild, three asks at once, a diff refresh and an ask after it.
-- A comparison on 20 to 30 real questions mined from recent transcripts. The miners are maintenance-manager's and efficiency-manager's extractors. Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches the docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
-- Results (2026-12-08, 30 questions; the judge failed on 4, which went ungraded):
+- A comparison on 20 to 30 real questions mined from recent transcripts. Half came from efficiency\_manager's extractor and half from maintenance\_manager's; both lists are on ned-box, in those agents' folders in \~/.local/state/nn-agents (doc-questions). Each question goes to documentation-expert on Sonnet 5.5, to documentation-expert on Opus 5.5, and to a mini-agent that searches the docs itself. A blind judge grades each answer correct, partly correct or wrong against the doc text, and the cost and time of each answer are recorded.
+- Results (2026-12-08, 30 questions to each of the three; the judge failed to grade 8 of the 90 answers, so each has 27 or 28 graded):
 - Expert on Opus 5.5: 27 of 27 graded correct. $0.065 a question on average, 12 s median, 18 s at most.
 - Expert on Sonnet 5.5: 25 correct and 2 partial. $0.031, 7 s median.
 - A fresh Opus 5.5 agent searching the docs itself: 24 correct and 4 partial. $0.13, 13 s median. That price leaves out the cost inside a working agent, whose context keeps every doc it read for the rest of its session.
@@ -132,13 +132,13 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 
 ## 10. Other System Experts
 
-The user plans "similar systems experts" for other systems (#aspirational: none is built yet). Each is the same machinery with three inputs:
+The user plans "similar systems experts" for other systems. The first, code\_review\_expert, runs since 2026-12-24: ask it with documentation\_expert\_ask --expert code\_review. Each is the same machinery with three inputs:
 
-1. A corpus: files at the repo's root, and a manifest such as docs\_export's that lists the rest, all on origin/main.
+1. A corpus, all on origin/main: single files, whole folders, and a manifest such as docs\_export's that lists more. A citation of a code file needs a quote, since code has no headings to check.
 2. A system prompt naming the system and its boundaries.
 3. An answer schema, which can be the one above.
 
-The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. The second will be for code\_review, after the directory move and the docs export that follows it. Two weeks later its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). An expert's manager gets the questions that it can't settle.
+The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. Two weeks after agents are told about code\_review\_expert, its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). Questions that an expert can't settle go to its manager: code\_review\_manager for code\_review\_expert.
 
 ## Gotchas
 

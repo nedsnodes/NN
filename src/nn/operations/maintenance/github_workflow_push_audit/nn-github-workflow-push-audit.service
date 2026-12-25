@@ -1,7 +1,8 @@
-# Install on ned-box: copy this file and nn-github-workflow-push-audit.timer to ~/.config/systemd/user/, then
+# Install on ned-box: copy this file, nn-github-workflow-push-audit.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-github-workflow-push-audit.timer
 [Unit]
 Description=NN GitHub workflow-push audit: post nn-tools activity that isn't a reviewed pull_request_workflow_push (NN Maintenance__hld §6)
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot

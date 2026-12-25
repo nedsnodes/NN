@@ -1,0 +1,14 @@
+# Tells maintenance_manager when another job fails. Install on ned-box: copy this file to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload
+# To use it, add this line to the [Unit] section of the job's .service file, and copy and reload that one too:
+#   OnFailure=nn-job-failure-alert@%N.service
+# It sees only what systemd calls a failure: not a timer that has stopped, or an exit code in the job's SuccessExitStatus.
+[Unit]
+Description=Tell maintenance_manager that %i failed, once a day
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv and claude.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/sh %h/NN/src/nn/operations/maintenance/job_failure_alert/job_failure_alert.sh %i
+TimeoutStartSec=10min

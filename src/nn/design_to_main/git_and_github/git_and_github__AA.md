@@ -1,6 +1,6 @@
-Parent: design\_to\_main\_\_AA (Drive only) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-25T04:55Z
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-25T05:56Z
 
-Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
+Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (this system's best practices) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
 
 Related: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../code_review/code_review__AA.md)
 

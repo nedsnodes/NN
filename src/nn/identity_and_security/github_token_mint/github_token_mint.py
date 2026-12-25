@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -65,7 +66,7 @@ class GitHubTokenMintError(Exception):
 
 
 class GitHubUnavailableError(GitHubTokenMintError):
-    """GitHub couldn't be reached, timed out, rate-limited (429) or failed (5xx): nothing is known to be wrong with the App."""
+    """GitHub couldn't be reached, timed out, broke off its answer, rate-limited (429) or failed (5xx): nothing is known to be wrong with the App."""
 
 
 @dataclass(frozen=True)
@@ -157,20 +158,27 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
             f"openssl failed to run ({type(error).__name__}) while signing {app.slug}'s JWT. Run it again once; if it fails the same way, tell tools_manager."
         ) from None
     if completed.returncode != 0 or not completed.stdout:
-        detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+        # openssl's own words are left out: they could quote the key file.
         raise GitHubTokenMintError(
-            f"openssl couldn't sign with {app.key_path} (exit {completed.returncode}: {detail[0] if detail else 'no message'}). "
+            f"openssl couldn't sign with {app.key_path} (exit {completed.returncode}). "
             f"The key file is unreadable or not a private key; nn-leader copies it again from the Mac."
         )
     return f"{header}.{payload}.{encode_base64url(completed.stdout)}"
 
 
-def describe_github_error_body(body: bytes) -> str:
+def withhold_text_with_jwt(text: str, jwt: str) -> str:
+    """Return text that came from outside, unless it shows 16 characters in a row of the JWT's signature, line breaks and spaces aside."""
+    signature, shown = jwt.rpartition(".")[2], "".join(text.split())
+    repeats_jwt = any(signature[start : start + 16] in shown for start in range(max(1, len(signature) - 15)))
+    return "text withheld, because it repeats the JWT" if repeats_jwt else text
+
+
+def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
     try:
-        message = json.loads(body).get("message")
-    except (ValueError, AttributeError):
+        message = json.loads(error.read()).get("message")
+    except (ValueError, AttributeError, OSError, http.client.HTTPException):
         message = None
-    return message if isinstance(message, str) and message else "no message"
+    return withhold_text_with_jwt(message, jwt) if isinstance(message, str) and message else "no message"
 
 
 def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body: dict[str, Any] | None, slug: str) -> dict[str, Any]:
@@ -185,7 +193,7 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
         _status, response_body = open_url(request, GITHUB_API_TIMEOUT_S)
     except urllib.error.HTTPError as error:
         status = error.code
-        message = describe_github_error_body(error.read() or b"")
+        message = describe_github_error_body(error, jwt)
         if status == 401:
             raise GitHubTokenMintError(
                 f"GitHub rejected {slug}'s JWT on {what} (HTTP 401: {message}). Either this machine's clock is off by more than a minute "
@@ -212,9 +220,9 @@ def call_github_api(method: str, path: str, jwt: str, open_url: UrlOpener, body:
                 f"if it fails the same way, tell tools_manager."
             ) from None
         raise GitHubTokenMintError(f"GitHub answered HTTP {status} on {what} ({message}). Tell tools_manager, with this message.") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        reason = getattr(error, "reason", None) or type(error).__name__
-        raise GitHubUnavailableError(f"couldn't reach GitHub for {what} ({reason}). Check the network, then run it again once.") from None
+    except (OSError, http.client.HTTPException) as error:  # OSError covers URLError and TimeoutError
+        reason = withhold_text_with_jwt(str(getattr(error, "reason", None) or type(error).__name__), jwt)
+        raise GitHubUnavailableError(f"didn't get a complete answer from GitHub for {what} ({reason}). Check the network, then run it again once.") from None
     try:
         parsed = json.loads(response_body)
     except ValueError:
@@ -268,14 +276,24 @@ def mint_github_token(
         raise GitHubTokenMintError(
             f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools_manager."
         )
+    granted_permissions = answer.get("permissions")
+    if granted_permissions is None:
+        granted_permissions = {}
     granted_repositories = answer.get("repositories")
+    if not isinstance(granted_permissions, dict) or not (
+        granted_repositories is None or (isinstance(granted_repositories, list) and all(isinstance(repository, dict) for repository in granted_repositories))
+    ):
+        raise GitHubTokenMintError(
+            f"GitHub's access-token answer for App {role} described its permissions or repositories in an unknown form. "
+            "Run it again once; if it fails the same way, tell tools_manager."
+        )
     return GitHubToken(
         role=role,
         token=token,
         expires_at=str(answer.get("expires_at", "")),
-        permissions={str(key): str(value) for key, value in (answer.get("permissions") or {}).items()},
+        permissions={str(key): str(value) for key, value in granted_permissions.items()},
         repository_selection=str(answer.get("repository_selection", "")),
-        repositories=tuple(str(repository.get("name", "")) for repository in granted_repositories) if isinstance(granted_repositories, list) else None,
+        repositories=tuple(str(repository.get("name", "")) for repository in granted_repositories) if granted_repositories is not None else None,
     )
 
 

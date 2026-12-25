@@ -1,4 +1,5 @@
 import base64
+import http.client
 import io
 import json
 import os
@@ -194,7 +195,7 @@ def test_sign_github_app_jwt_openssl_fails(returncode, stdout):
     def run(*args, **kwargs):
         return subprocess.CompletedProcess(args[0], returncode, stdout=stdout, stderr=b"Could not read private key\nmore")
 
-    with pytest.raises(GitHubTokenMintError, match=f"couldn't sign with k.pem \\(exit {returncode}: Could not read private key\\)"):
+    with pytest.raises(GitHubTokenMintError, match=f"couldn't sign with k.pem \\(exit {returncode}\\)"):
         sign_github_app_jwt(GitHubApp("nn-tools", 7, Path("k.pem")), NOW, run)
 
 
@@ -219,8 +220,8 @@ JWT = "header.payload.SECRETjwtSIGNATURE"
         (INSTALLATION_PATH, http_error(429), "HTTP 429 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, http_error(502), "HTTP 502 .*rate-limited or unavailable"),
         (INSTALLATION_PATH, (418, b"<html>teapot</html>"), "HTTP 418 on GET .*\\(no message\\)"),
-        (INSTALLATION_PATH, urllib.error.URLError("Name or service not known"), "couldn't reach GitHub .*Name or service not known"),
-        (INSTALLATION_PATH, TimeoutError(), "couldn't reach GitHub .*TimeoutError"),
+        (INSTALLATION_PATH, urllib.error.URLError("Name or service not known"), "didn't get a complete answer from GitHub .*Name or service not known"),
+        (INSTALLATION_PATH, TimeoutError(), "didn't get a complete answer from GitHub .*TimeoutError"),
         (INSTALLATION_PATH, b"<html>", "wasn't a JSON object"),
         (INSTALLATION_PATH, b"[1, 2]", "wasn't a JSON object"),
     ],
@@ -519,3 +520,159 @@ def test_none_filters_still_mean_no_filter(tmp_path):
     github = FakeGitHub()
     mint_with(tmp_path, github, repositories=None, permissions=None)
     assert github.requests[-1].data is None
+
+
+# Failures of GitHub's answer, as each caller sees them (contract, section 2.3)
+
+BROKEN_CONNECTIONS = [
+    http.client.IncompleteRead(b'{"token": "' + TOKEN.encode(), 100),
+    http.client.IncompleteRead(b""),
+    ConnectionResetError(104, "Connection reset by peer"),
+]
+BOTH_CALLS = [("GET", INSTALLATION_PATH), ("POST", ACCESS_TOKENS_PATH)]
+MALFORMED_FIELDS = [
+    {"permissions": ["contents"]},
+    {"permissions": []},
+    {"permissions": "write"},
+    {"permissions": ""},
+    {"permissions": 5},
+    {"repositories": {"name": "NN"}},
+    {"repositories": {}},
+    {"repositories": "NN"},
+    {"repositories": 5},
+    {"repositories": ["NN"]},
+    {"repositories": [{"name": "NN"}, "nn-gdocs"]},
+    {"repositories": [None]},
+]
+
+
+def mint_uncached(tmp_path, github):
+    return mint_with(tmp_path, github)
+
+
+def mint_through_cache(tmp_path, github):
+    return mint_cached(tmp_path, github, tmp_path / "token.json")
+
+
+both_mint_functions = pytest.mark.parametrize("mint_function", [mint_uncached, mint_through_cache])
+
+
+def malformed_github(fields: dict) -> FakeGitHub:
+    return FakeGitHub({("POST", ACCESS_TOKENS_PATH): {"token": TOKEN, "expires_at": EXPIRES_AT, **fields}})
+
+
+@both_mint_functions
+@pytest.mark.parametrize("call", BOTH_CALLS)
+@pytest.mark.parametrize("error", BROKEN_CONNECTIONS, ids=repr)
+def test_a_connection_that_breaks_during_the_answer_means_github_is_unavailable(tmp_path, mint_function, call, error):
+    github = FakeGitHub({call: error})
+    with pytest.raises(GitHubUnavailableError) as caught:
+        mint_function(tmp_path, github)
+    assert TOKEN not in str(caught.value) and TOKEN not in repr(caught.value)
+    assert len(github.requests) == BOTH_CALLS.index(call) + 1  # nothing is tried again
+
+
+class BrokenBody(io.BytesIO):
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"", 100)
+
+
+@both_mint_functions
+@pytest.mark.parametrize(("status", "unavailable"), [(502, True), (404, None)])
+def test_an_error_answer_that_breaks_off_is_still_a_mint_error(tmp_path, mint_function, status, unavailable):
+    error = urllib.error.HTTPError("https://api.github.com", status, "error", {}, BrokenBody())
+    with pytest.raises(GitHubTokenMintError) as caught:
+        mint_function(tmp_path, FakeGitHub({("GET", INSTALLATION_PATH): error}))
+    # For a 404 that breaks off, the contract doesn't say which of the two errors it is.
+    assert unavailable is None or isinstance(caught.value, GitHubUnavailableError) == unavailable
+
+
+@both_mint_functions
+@pytest.mark.parametrize("fields", MALFORMED_FIELDS, ids=json.dumps)
+def test_an_answer_with_malformed_permissions_or_repositories_is_a_mint_error(tmp_path, mint_function, fields):
+    with pytest.raises(GitHubTokenMintError) as caught:
+        mint_function(tmp_path, malformed_github(fields))
+    assert not isinstance(caught.value, GitHubUnavailableError)
+    assert TOKEN not in str(caught.value) and TOKEN not in repr(caught.value)
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        *(pytest.param(FakeGitHub({("POST", ACCESS_TOKENS_PATH): error}), id=repr(error)) for error in BROKEN_CONNECTIONS),
+        *(pytest.param(malformed_github(fields), id=json.dumps(fields)) for fields in MALFORMED_FIELDS),
+    ],
+)
+def test_cli_reports_a_broken_or_malformed_answer_as_an_error_and_runs_nothing(tmp_path, capsys, github):
+    code, calls = run_cli(tmp_path, ["nn-tools", "--", "gh"], github=github)
+    captured = assert_no_secret(capsys)
+    result = json.loads(captured.out)
+    assert (code, result["output_state"], len(result["reasons"]), calls) == (2, "error", 1, [])
+    assert captured.err.startswith("github_token_mint: ")
+
+
+# No secret in any message (contract, section 2.1)
+
+
+def assert_no_part_shown(secret: str, text: str) -> None:
+    """No 16 characters in a row of SECRET are in TEXT, spaces and line breaks aside."""
+    joined = "".join(text.split())
+    assert not [start for start in range(len(secret) - 15) if secret[start : start + 16] in joined]
+
+
+def in_lines(text: str, length: int, separator: str = "\n") -> str:
+    return separator.join(text[start : start + length] for start in range(0, len(text), length))
+
+
+@pytest.mark.parametrize(
+    ("answer_with", "echo"),
+    [
+        pytest.param(lambda text: (401, text.encode()), lambda signature: signature, id="whole, not JSON"),
+        pytest.param(urllib.error.URLError, lambda signature: signature, id="whole, in a connection reason"),
+        *(
+            pytest.param(lambda text: http_error(401, text), echo, id=name)
+            for name, echo in {
+                "whole": lambda signature: signature,
+                "one line break": lambda signature: in_lines(signature, 180),
+                "a line break in the first 16": lambda signature: f"{signature[:8]}\n{signature[8:]}",
+                "lines of 64": lambda signature: in_lines(signature, 64, "\r\n"),
+                "spaces": lambda signature: in_lines(signature, 10, " "),
+                "first character missing": lambda signature: signature[1:],
+                "last character missing": lambda signature: signature[:-1],
+                "last 20 missing": lambda signature: signature[:-20],
+                "only the first 16": lambda signature: signature[:16],
+                "only 16 from the middle": lambda signature: signature[100:116],
+            }.items()
+        ),
+    ],
+)
+def test_an_answer_that_repeats_the_signed_login_does_not_show_its_signature(tmp_path, capsys, answer_with, echo):
+    def run(arguments, **options):
+        return subprocess.CompletedProcess(arguments, 0, stdout=bytes(range(256)), stderr=b"")  # as long as a real signature
+
+    first = FakeGitHub()
+    run_cli(tmp_path, ["nn-tools"], github=first, run=run)
+    capsys.readouterr()
+    jwt = first.requests[0].get_header("Authorization").removeprefix("Bearer ")  # the fake clock makes every mint's login the same
+    login, _, signature = jwt.rpartition(".")
+    answer = answer_with(f"bad login {login}.{echo(signature)}")
+    code, _ = run_cli(tmp_path, ["nn-tools"], github=FakeGitHub({("GET", INSTALLATION_PATH): answer}), run=run)
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert (code, result["output_state"]) == (2, "error")
+    assert_no_part_shown(signature, result["reasons"][0])
+    assert_no_part_shown(signature, captured.err)
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+@pytest.mark.parametrize("stderr", ["unable to load key: {key}", "{key}\nunable to load key", "first line\n{key}"])
+def test_an_openssl_message_that_shows_the_key_does_not_reach_the_caller(tmp_path, capsys, returncode, stderr):
+    key = "SECRETkeyCONTENTfromTHEpemFILE"
+
+    def run(arguments, **options):
+        return subprocess.CompletedProcess(arguments, returncode, stdout=b"", stderr=stderr.format(key=key).encode())
+
+    code, _ = run_cli(tmp_path, ["nn-tools"], run=run)
+    captured = capsys.readouterr()
+    assert (code, json.loads(captured.out)["output_state"]) == (2, "error")
+    assert_no_part_shown(key, captured.out + captured.err)

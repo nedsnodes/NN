@@ -11,7 +11,8 @@ agent's instructions. Its answer is checked against the signatures it was given,
 A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
 posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
 most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One message lists the new repeats,
-and none is posted on a day without any. maintenance_manager forwards each repeat to its owner. Each run appends one
+and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. None is
+posted on a day without either. maintenance_manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
 """
 
@@ -55,6 +56,7 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
 MAX_REPEATS_POSTED = 12
+MAX_SKIPPED_FILES_POSTED = 12
 MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
 
 # Kinds. ROUTINE_KINDS are counted, never sent to the model or posted.
@@ -268,20 +270,25 @@ class Repeat:
     new: bool = True
 
 
-def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
-    """Repeats from the model's answer, recounted by code; and warnings for parts of the answer that were dropped."""
+def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
+    """Repeats from the model's answer, recounted by code, then those it left out; and warnings for parts of the answer that were dropped."""
     warnings: list[str] = []
-    raw = answer.get("repeats")
+    raw = answer.get("repeats") if isinstance(answer, dict) else None
     if not isinstance(raw, list):
-        return [], ["the mini-agent's answer has no repeats list; no repeats were named this run"]
+        warnings.append("the mini-agent's answer has no repeats list; repeats are listed by signature only")
+        raw = []
     repeats: list[Repeat] = []
     claimed: set[str] = set()
     for item in raw:
         if not isinstance(item, dict):
             warnings.append(f"dropped a repeat that is not an object: {str(item)[:80]}")
             continue
-        signatures = [s for s in item.get("signatures") or [] if isinstance(s, str) and s in groups and s not in claimed]
-        unknown = [s for s in item.get("signatures") or [] if s not in groups]
+        named = item.get("signatures")
+        if not isinstance(named, list) or not all(isinstance(s, str) for s in named):
+            warnings.append(f"dropped a repeat whose signatures aren't a list of strings: {str(item)[:80]}")
+            continue
+        signatures = [s for s in dict.fromkeys(named) if s in groups and s not in claimed]
+        unknown = [s for s in named if s not in groups]
         if unknown:
             warnings.append(f"dropped signatures the mini-agent invented or misspelled: {unknown[:3]}")
         failures = [f for s in signatures for f in groups[s].failures]
@@ -300,7 +307,7 @@ def check_answer(answer: dict[str, Any], groups: dict[str, SignatureGroup]) -> t
                 cause=str(item.get("cause") or "")[:300],
                 fix_kind=fix_kind,
                 fix=str(item.get("fix") or "")[:400],
-                owner=str(item.get("owner") or "unsure")[:60],
+                owner=str(item.get("owner") or "unsure"),
                 first_seen=times[0],
                 last_seen=times[-1],
             )
@@ -350,6 +357,19 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     return "\n".join(lines)
 
 
+def skipped_lines_key(skipped: dict[str, Any]) -> str:
+    """The known-file key of a transcript's unreadable lines. It holds the count, so the file is reported again when it has more."""
+    return f"skipped_lines | {skipped['file']} | {skipped['lines']}"
+
+
+def build_skipped_lines_entry(skipped: list[dict[str, Any]]) -> str:
+    lines = ["Transcript lines that couldn't be read, so any calls or flags in them were missed (maintenance_manager: find out why):"]
+    lines += [f"- {s['file']}: {s['lines']} skipped" for s in skipped[:MAX_SKIPPED_FILES_POSTED]]
+    if len(skipped) > MAX_SKIPPED_FILES_POSTED:
+        lines.append(f"- … and {len(skipped) - MAX_SKIPPED_FILES_POSTED} more files")
+    return "\n".join(lines)
+
+
 Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
 
@@ -384,9 +404,13 @@ def read_known(path: Path, now: datetime) -> dict[str, str]:
     """Known keys of the repeats already posted, and when, without those older than KNOWN_KEEP."""
     if not path.exists():
         return {}
-    known = json.loads(path.read_text(encoding="utf-8"))
+    start_fresh = f"delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
     if not isinstance(known, dict):
-        raise TypeError(f"{path} is not a JSON object; delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)")
+        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
     return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
 
 
@@ -409,7 +433,14 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     counts = summarize_counts(failures)
     groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS])
     known = read_known(paths.known_file, now)
-    result: dict[str, Any] = {"dry_run": dry_run, "window": sweep["window"], "tool_calls": total_calls, **counts, "warnings": list(sweep["warnings"])}
+    result: dict[str, Any] = {
+        "dry_run": dry_run,
+        "window": sweep["window"],
+        "tool_calls": total_calls,
+        **counts,
+        "skipped_lines": sweep["skipped_lines"],
+        "warnings": list(sweep["warnings"]),
+    }
     repeats: list[Repeat] = []
     if any(g.is_repeat for g in groups.values()):
         setup, pack = load_setup()
@@ -417,7 +448,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             job = job_runner(setup, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
         result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
         if job.get("output_state") == "answered":
-            repeats, warnings = check_answer(job["answer"], groups)
+            repeats, warnings = check_answer(job.get("answer"), groups)
             result["warnings"] += warnings
         else:
             repeats, _ = check_answer({"repeats": []}, groups)
@@ -428,15 +459,19 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
         keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
         repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
     new = [r for r in repeats if r.new]
+    new_skipped = [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in known]
     stamp = now.isoformat(timespec="seconds")
+    skipped_entry = build_skipped_lines_entry(new_skipped) if new_skipped else None
     entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
     unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
-    text = "\n\n".join(filter(None, [entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+    text = "\n\n".join(filter(None, [entry, skipped_entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
     result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}"]
         if new:
             result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
+        if new_skipped:
+            result["planned"].append(f"post {len(new_skipped)} transcripts with unreadable lines to {RECIPIENTS}, and record them in {paths.known_file}")
         if unsent:
             result["planned"].append(f"post the digest an earlier run couldn't send to {RECIPIENTS}, then delete {paths.unsent_file}")
         if text:
@@ -452,12 +487,15 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             write_atomically(paths.unsent_file, text)
             reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
             result.update({"output_state": "error", "reasons": [reason]})
-        # Known even if the send failed: the unsent file now holds these repeats, so a later run must not list them again.
+        # Known even if the send failed: the unsent file now holds these repeats and files, so a later run must not list them again.
         known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
+        known.update({skipped_lines_key(s): stamp for s in new_skipped})
         write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
-        logged = {k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats")}
+        logged = {
+            k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines")
+        }
         log.write(json.dumps({"time": stamp, **logged}, ensure_ascii=False) + "\n")
     return result
 
@@ -476,8 +514,9 @@ def run_failed_calls_digest_cli(
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
-            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats to maintenance_manager and efficiency_manager. "
-            "Exit 0 if there was nothing to post, 1 if new repeats, or a digest that an earlier run couldn't send, were posted "
+            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats, and the number of transcript lines that couldn't be read in each file, "
+            "to maintenance_manager and efficiency_manager. "
+            "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, or a digest that an earlier run couldn't send, were posted "
             "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
         allow_abbrev=False,

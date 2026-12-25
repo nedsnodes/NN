@@ -803,3 +803,123 @@ def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
     ]  # fmt: skip
     assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 20}  # before ned-box's 07:45 run and the Mac's 10-minute push
     assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "findings"),
+    [
+        (1, "error connecting to /tmp/tmux-1000/default (No such file or directory)\n", []),  # no tmux server since the last boot
+        (1, "error connecting to /tmp/tmux-1000/default (Permission denied)\n", ["detached"]),
+        (1, "error connecting to /tmp/tmux-1000/default (Connection refused)\n", ["detached"]),
+        (1, "tmux: error while loading shared libraries: libevent.so: No such file or directory\n", ["detached"]),
+    ],
+)
+def test_a_parked_agents_worktree_is_left_out_when_no_tmux_server_has_run_since_boot(tmp_path, capsys, returncode, stderr, findings):
+    paths = _paths(tmp_path)
+    _worktrees(tmp_path)
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {"detached": {}}}))
+    tmux = _tmux(returncode, stderr)
+
+    def run(argv, **kwargs):
+        return (tmux if argv[0] == "tmux" else _NnGdocs([], {}))(argv, **kwargs)
+
+    code = run_instructions_export_drift_check_cli(
+        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert [(finding["kind"], finding["agent"]) for finding in out["findings"]] == [("worktree_behind_main", name) for name in findings]
+    assert code == (1 if findings else 0)
+
+
+# --- the rest of the drift check's promises ---
+
+
+def test_code_keeps_its_backslashes(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    doc = "Run \\~/x and `a\\_b`.\n\n```\ngrep 'a\\.b' c\\_d\n```\n"
+    copy = paths.ned_box_folder / "a__instructions.md"
+    copy.write_text("Run ~/x and `a\\_b`.\n\n```\ngrep 'a\\.b' c\\_d\n```\n")
+    assert _run(paths, _NnGdocs(_files("a"), {"id-a": doc}), [], capsys)[0] == 0
+
+
+def test_apply_replaces_an_earlier_previous_copy(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    copy = paths.ned_box_folder / "a__instructions.md"
+    copy.write_text("newer\n")
+    previous = copy.with_name(copy.name + ".previous")
+    previous.write_text("oldest\n")
+    _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--apply"], capsys)
+    assert (copy.read_text(), previous.read_text()) == (CLEAN_TEXT, "newer\n")
+
+
+def test_two_docs_of_any_type_with_one_title_are_a_finding_and_other_docs_are_still_compared(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
+    files = [*_files("a"), {"id": "1", "name": "NN Goals"}, {"id": "2", "name": "NN Goals"}]
+    _, out = _run(paths, _NnGdocs(files, {"id-a": DOC_TEXT}), [], capsys)
+    assert sorted(finding["kind"] for finding in out["findings"]) == ["content_drift", "duplicate_title"]
+
+
+@pytest.mark.parametrize("text", ["[]", "null", "{oops", ""])
+def test_a_broken_seen_file_sends_nothing_and_is_named(tmp_path, capsys, text):
+    paths, fake = _post_paths(tmp_path), _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
+    seen = tmp_path / ".local/state/nn-agents/maintenance_manager/instructions-drift-seen.json"
+    seen.parent.mkdir(parents=True, exist_ok=True)
+    seen.write_text(text)
+    code, out = _run(paths, fake, ["--post-new"], capsys)
+    assert (code, _posts(fake), seen.read_text()) == (2, [], text)
+    assert any(str(seen) in reason for reason in out["reasons"])
+
+
+def test_a_refused_run_gives_only_output_state_and_reasons(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    assert set(_run(paths, _NnGdocs([], {}), [], capsys, hostname=lambda: "elsewhere")[1]) == {"output_state", "reasons"}
+    assert set(_mac_run(paths, _NnGdocs([], {}), ["--post-new"], capsys)[1]) == {"output_state", "reasons"}
+
+
+def _behind(tmp_path, capsys, now):
+    """Run the whole check at a time, and return the names of the worktrees it reports."""
+    code = run_instructions_export_drift_check_cli(
+        [], paths=DriftPaths(home=tmp_path), run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert code in (0, 1), out["reasons"]
+    return sorted(Path(finding["file"]).name for finding in out["findings"])
+
+
+def _push_to_main(tmp_path, file, text, when):
+    seed = tmp_path / "seed"
+    (seed / file).parent.mkdir(parents=True, exist_ok=True)
+    (seed / file).write_text(text)
+    _git(seed, "add", ".")
+    _git(seed, "commit", "--quiet", "-m", "change", when=when)
+    _git(seed, "push", "--quiet", "origin", "HEAD:main")
+
+
+@pytest.mark.parametrize(("hours", "expected"), [(23, ["detached"]), (24, ["detached", "edits-rules", "plain"])])
+def test_a_branch_waits_24_hours_from_the_first_change_whatever_comes_later(tmp_path, capsys, hours, expected):
+    _paths(tmp_path)
+    _worktrees(tmp_path)
+    _push_to_main(tmp_path, "AGENTS.md", "rule v3\n", MAIN_CHANGED + timedelta(hours=20))
+    (tmp_path / "NN-worktrees" / "synced").rename(tmp_path / "synced")  # behind v3 only, so not part of this
+    assert _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(hours=hours)) == expected
+
+
+def test_a_worktree_whose_file_already_equals_mains_is_not_behind(tmp_path, capsys):
+    _paths(tmp_path)
+    worktree = _worktrees(tmp_path) / "plain"
+    (worktree / "AGENTS.md").write_text("rule v2\n")
+    _git(worktree, "commit", "--quiet", "-am", "copy the rule")
+    assert "plain" not in _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(days=2))
+
+
+@pytest.mark.parametrize(
+    ("file", "counts"),
+    [("CLAUDE.md", True), ("GEMINI.md", True), (".agents/skills/x/SKILL.md", True), (".claude/skills/x/SKILL.md", True), ("README.md", False)],
+)
+def test_which_files_of_main_count_as_rules(tmp_path, capsys, file, counts):
+    _paths(tmp_path)
+    folder = _worktrees(tmp_path)
+    _git(folder / "synced", "checkout", "--quiet", "--detach")
+    _push_to_main(tmp_path, file, "new\n", MAIN_CHANGED)
+    assert ("synced" in _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(hours=1))) is counts

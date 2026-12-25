@@ -241,7 +241,7 @@ def build_named_agent_start_context(
     previous_dialog_prompt: str | None = None,
 ) -> str:
     """The first prompt with the start-up reads preloaded; each failed read is noted in the prompt instead."""
-    snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PST")
+    snapshot = now().astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     handoff_doc = handoff_doc_error = entries = entries_note = None
     try:
         config = read_named_agent_start_context_config(instructions_folder)
@@ -286,7 +286,7 @@ def build_named_agent_start_context(
 
 def build_named_agent_resumed_prompt_or_none(provenance: str) -> str | None:
     try:
-        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M PST"))
+        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z"))
     except PromptFileError:
         return None
     return add_scratchpad_entries([resumed], None, "Not preloaded. Read the scratchpad from your handoff doc's cursor yourself.", provenance)

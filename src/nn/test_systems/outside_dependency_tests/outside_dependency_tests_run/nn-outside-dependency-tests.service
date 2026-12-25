@@ -2,6 +2,8 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-outside-dependency-tests.timer
 [Unit]
 Description=NN outside_dependency_tests: check the outside programs and APIs NN relies on (NN Test Systems__hld §5)
+# For a run that crashes or times out before it can report. No SuccessExitStatus=1: a broken import exits 1 too.
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot
