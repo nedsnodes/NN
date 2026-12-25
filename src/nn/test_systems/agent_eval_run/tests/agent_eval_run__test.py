@@ -648,9 +648,17 @@ def test_an_unusable_verdict_still_costs(folder, start) -> None:
 
 def test_later_runs_are_priced_at_the_dearest_run_so_far(folder, start) -> None:
     folder.cases(_case())
-    fake = FakeClaude(_reply(YES, 0.1), _reply(YES, 0.5))
+    fake = FakeClaude(_reply(YES, 0.1), _reply(YES, 0.5), on_call=lambda call: time.sleep(0.02))
     _, out = start(fake, "--runs", "12", "--max_usd", "2.9")  # six runs cost 2.60: a seventh fits at 0.10, but not at 0.50
     assert len(fake.calls) == 6 and out["cost_usd"] == pytest.approx(2.6), out
+
+
+@pytest.mark.parametrize("seconds", [0, 0.02], ids=["quick calls", "slower calls"])
+def test_a_cheap_first_run_doesnt_let_dearer_ones_pass_max_usd(folder, start, seconds) -> None:
+    folder.cases(*(_case(name) for name in "abcde"))
+    fake = FakeClaude(_reply(YES, 0.05), _reply(YES, 0.17), on_call=lambda call: time.sleep(seconds))
+    _, out = start(fake, "--max_usd", "2")  # twelve runs cost 1.92, and all 25 would cost 4.13
+    assert len(fake.calls) == 12 and out["cost_usd"] == pytest.approx(1.92), out
 
 
 def test_a_run_that_doesnt_fit_yet_waits_for_cheaper_ones(folder, start) -> None:
