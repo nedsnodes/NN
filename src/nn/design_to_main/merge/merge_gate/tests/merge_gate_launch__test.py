@@ -615,7 +615,7 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         ["agy-review"],
         ["store-agy-token", "5"],
         ["store-agy-token", "nn-agy"],
-        ["store-agy-token", "--dry-run"],
+        ["store-agy-token", "--dry"],
         ["store-agy-token", "--token_file", "x"],
         ["store-agy-token", "--repo", "nedsnodes/NN"],
         ["validate-agy-sign-in", "5"],
@@ -730,7 +730,10 @@ UNREADABLE = "Error: failed to load saved credentials: failed to unmarshal token
 )
 def test_an_agy_whose_last_line_says_not_signed_in_is_not_signed_in(tmp_path, capfd, stdout, stderr, reason):
     code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
-    assert (code, output["output_state"], output["reasons"]) == (1, "not_signed_in", [reason])
+    assert (code, output["output_state"]) == (1, "not_signed_in")
+    agys_line, whose_sign_in = output["reasons"]
+    assert agys_line == reason
+    assert "gate" in whose_sign_in and "nn-leader" in whose_sign_in
 
 
 @pytest.mark.parametrize(
@@ -859,11 +862,14 @@ def test_store_agy_token_gives_the_token_on_stdin_to_the_tool_alone(tmp_path, ca
         assert NEW_TOKEN not in " ".join(map(str, cmd)) and not any(NEW_TOKEN in value for value in kwargs["env"].values())
 
 
-def test_store_agy_token_runs_mains_tool_for_nn_agys_token_file(tmp_path):
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_store_agy_token_runs_mains_tool_for_nn_agys_token_file(tmp_path, options):
     runner = FakeRunner()
-    assert run(tmp_path, ["store-agy-token"], runner, claude_login=False) == 0
+    assert run(tmp_path, ["store-agy-token", *options], runner, claude_login=False) == 0
     module, *arguments = tool_args(runner)
     assert module.split(".")[-1] == "github_account_token_store"
-    assert arguments == ["--token_file", str(tmp_path / ".config/nn-agy/github-token"), "nn-agy"]
+    assert [argument for argument in arguments if argument == "--dry-run"] == options
+    without_options = [argument for argument in arguments if argument != "--dry-run"]
+    assert without_options == ["--token_file", str(tmp_path / ".config/nn-agy/github-token"), "nn-agy"]
     assert find_tool_call(runner)[1]["timeout"] == 300
     assert not (tmp_path / ".config" / "nn-agy").exists()  # writing the file is the tool's job
