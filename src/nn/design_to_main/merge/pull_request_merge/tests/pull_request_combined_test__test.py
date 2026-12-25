@@ -401,10 +401,14 @@ def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
     assert "download" in said.lower()
 
 
+# The tool keeps about 15 seconds of its limit for its own work, so this leaves the commands about 2.
+SHORT_LIMIT_S = 17
+
+
 @needs_timeout
 def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(origin, tmp_path):
     marker, sync = tmp_path / "the-test-ran", "echo still downloading; exec sleep 60"
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", sync]], limit_s=20)
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", sync]], limit_s=SHORT_LIMIT_S)
     assert result.output_state == "not_run" and not marker.exists()
     said = without_command(result, sync)
     assert "into the PR's branch" not in said and "exited" not in said
@@ -417,8 +421,8 @@ def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(or
 )
 def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(origin, tmp_path, other, expected):
     started = time.monotonic()
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", "exec sleep 60"], ["", other]], limit_s=20)  # the tool keeps some of it for its own work
-    assert time.monotonic() - started < 20
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", "exec sleep 60"], ["", other]], limit_s=SHORT_LIMIT_S)
+    assert time.monotonic() - started < SHORT_LIMIT_S
     assert result.output_state == expected, result.reasons
     if expected == "not_run":
         assert "exec sleep 60" in " ".join(result.reasons)
