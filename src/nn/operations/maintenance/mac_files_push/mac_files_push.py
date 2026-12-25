@@ -122,7 +122,7 @@ def is_nn_folder(folder: Path, home: Path) -> bool:
 
 
 def find_codex_folder_values(value: Any) -> Iterator[Any]:
-    """Every working folder a codex record names, also inside a tool call's arguments, which are JSON in a string."""
+    """Every working folder a codex record names, also inside a tool call's text: its arguments, which are JSON, or its input, often code."""
     if isinstance(value, list):
         for item in value:
             yield from find_codex_folder_values(item)
@@ -130,14 +130,14 @@ def find_codex_folder_values(value: Any) -> Iterator[Any]:
         for key, item in value.items():
             if key in CODEX_FOLDER_KEYS:
                 yield from (found for found in (item if isinstance(item, list) else [item]) if found is not None)
-            elif key == "arguments" and isinstance(item, str):
+            elif key in ("arguments", "input") and isinstance(item, str):
                 try:
-                    arguments = json.loads(item)
-                except ValueError:  # not every tool takes JSON; the line is about a folder only if a key is in it
+                    call = json.loads(item)
+                except ValueError:  # code or plain text, which can't be read for a folder but may name one
                     if any(name in item for name in CODEX_FOLDER_KEYS):
                         raise FolderUnreadable from None
                     continue
-                yield from find_codex_folder_values(arguments)
+                yield from find_codex_folder_values(call)
             else:
                 yield from find_codex_folder_values(item)
 
@@ -185,7 +185,8 @@ def select_codex_sessions(home: Path) -> Source:
 def select_claude_transcripts(home: Path) -> Source:
     root = home / ".claude" / "projects"
     source = Source("claude")
-    for project in sorted(root.glob(f"{str(home).replace('/', '-')}-NN*")):
+    nn = f"{str(home).replace('/', '-')}-NN"
+    for project in sorted([*root.glob(nn), *root.glob(f"{nn}-worktrees"), *root.glob(f"{nn}-worktrees-*")]):
         if project.is_symlink():
             continue
         for path in list_files(project, ".jsonl"):
