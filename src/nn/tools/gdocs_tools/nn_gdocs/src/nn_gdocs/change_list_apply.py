@@ -146,11 +146,11 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
         return pos
     if not new_text and _paragraph_at(after, pos) == _paragraph_at(expected, pos):
         return pos
-    # A line break at either end of new_text leaves the paragraph beyond it untouched, so that one isn't part of the edit.
-    written = new_text.strip("\n")
-    lead = new_text.find(written) if written else 0
-    start = pos + lead if lead else expected.rfind("\n", 0, pos) + 1
-    end = expected.find("\n", pos + lead + len(written or new_text))
+    # Text that starts or ends with a line break leaves the paragraph beyond that break untouched, so that one isn't checked.
+    line_start = expected.rfind("\n", 0, pos) + 1
+    start = pos + 1 if new_text.startswith("\n") and pos > line_start else line_start
+    ends_line = new_text.endswith("\n") and new_text.strip("\n")
+    end = pos + len(new_text) - 1 if ends_line else expected.find("\n", pos + len(new_text))
     paragraph = expected[start : end if end != -1 else len(expected)]
     if not paragraph.strip() and end != -1:  # a cleared paragraph is only a blank line, so look for it with the line below it
         next_end = expected.find("\n", end + 1)
