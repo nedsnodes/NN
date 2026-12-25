@@ -1,4 +1,4 @@
-"""package.py must refuse to pack a Worker that is missing or holds the public test key."""
+"""package_doc_sync_site.py must refuse to pack a Worker that is missing or holds the public test key."""
 
 import hashlib
 import json
@@ -10,14 +10,14 @@ from zipfile import ZipFile
 
 import pytest
 
-FOLDER = Path(__file__).resolve().parent
+FOLDER = Path(__file__).resolve().parent.parent
 
 
 @pytest.mark.parametrize(
     ("has_static", "key", "exit_code", "reason"),
     [
-        (False, "1" * 64, 2, "prepare.py"),
-        (True, None, 2, "prepare.mjs"),
+        (False, "1" * 64, 2, "build_lerner1_website.py"),
+        (True, None, 2, "build_doc_sync_worker.mjs"),
         (True, "0" * 64, 2, "public test key"),
         (True, "1" * 64, 0, None),
     ],
@@ -26,7 +26,7 @@ def test_package(tmp_path, has_static, key, exit_code, reason):
     doc_sync, build = tmp_path / "doc_sync", tmp_path / "build"
     doc_sync.mkdir()
     build.mkdir()
-    for name in ("package.py", "_routes.json"):
+    for name in ("package_doc_sync_site.py", "_routes.json"):
         shutil.copy(FOLDER / name, doc_sync)
     if has_static:
         with ZipFile(build / "lerner1-cloudflare-pages.zip", "w") as static:
@@ -34,7 +34,7 @@ def test_package(tmp_path, has_static, key, exit_code, reason):
     if key:
         digest = hashlib.sha256(key.encode()).hexdigest()
         (doc_sync / "_worker.js").write_text(f'const PUBLISH_KEY_HASH = "{digest}";')
-    run = subprocess.run([sys.executable, doc_sync / "package.py"], capture_output=True, text=True, check=False)
+    run = subprocess.run([sys.executable, doc_sync / "package_doc_sync_site.py"], capture_output=True, text=True, check=False)
     result = json.loads(run.stdout)
     assert run.returncode == exit_code
     assert (build / "lerner1-doc-sync-pages.zip").exists() == (exit_code == 0)

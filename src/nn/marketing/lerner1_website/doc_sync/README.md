@@ -10,10 +10,10 @@ Never put unapproved text in the first tab, even as a suggestion: the tab is pub
 
 1. Open the biography in Google Docs and select Extensions, Apps Script. Paste `Code.gs` into the bound project. In settings, show the manifest and replace it with `appsscript.json`.
 2. Create a dedicated Workers KV namespace in the Cloudflare account for lerner1. In the Pages project's Production bindings, bind it as `BIOGRAPHY`. There is no Google web app deployment.
-3. Generate a random 32-byte hex key in a private temporary file. Copy the images into `pages/assets/`, then run `uv run python prepare.py`, `node doc_sync/prepare.mjs /path/to/private-key-file` and `uv run python doc_sync/package.py`. The artifact includes only the hash of the key. Upload `build/lerner1-doc-sync-pages.zip` to the lerner1 Pages project.
+3. Generate a random 32-byte hex key in a private temporary file. Copy the images into `pages/assets/`, then run `uv run python build_lerner1_website.py`, `node doc_sync/build_doc_sync_worker.mjs /path/to/private-key-file` and `uv run python doc_sync/package_doc_sync_site.py`. For a later release, `node doc_sync/build_doc_sync_worker.mjs --reuse-verifier` takes the key's hash from the `_worker.js` of the last production build, so the key file isn't needed. The artifact includes only the hash of the key. Upload `build/lerner1-doc-sync-pages.zip` to the lerner1 Pages project.
 4. Save the matching key as `LERNER1_PUBLISH_KEY` in the bound script's Script Properties. If you made a new KV namespace, delete the `LAST_PUBLISHED_SHA` property too, or an unchanged Doc isn't sent. Run `enableBiographySync` once and authorize the service permissions for this Doc and the outbound website request. The first good publication should return HTTP 204 and the live GET should carry `X-Biography-Source: google-docs`. Check the recurring trigger in Apps Script.
 5. If Apps Script has a failed export, review its execution log. The last good publication remains in KV. To stop automatic updates, remove the Apps Script trigger. The preserved static upload is a rollback option.
 
 ## Local checks
 
-Run `node doc_sync/prepare.mjs` with no key, then `node doc_sync/check.mjs`. The no-argument bundle is for testing only. Build again using a real random key before deploying.
+Copy the images into `pages/assets/` and run `uv run python build_lerner1_website.py`. Then run `node doc_sync/build_doc_sync_worker.mjs` with no key, then `node doc_sync/check_doc_sync.mjs`. The no-argument bundle is for testing only. Build again using a real random key before deploying.
