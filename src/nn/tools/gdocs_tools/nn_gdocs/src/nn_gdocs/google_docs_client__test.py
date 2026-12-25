@@ -3748,9 +3748,9 @@ def test_format_tables_is_refused_on_a_suggest_doc_unless_the_user_approved_it()
 
 @pytest.mark.parametrize(
     ("first", "second", "mode"),
-    [("#suggest", "", "SUGGEST"), ("#suggest", "Owner: x · #edit\n", "EDIT"), ("#edit", "", "EDIT"), ("#edit", "Owner: x · #suggest\n", "SUGGEST")],
+    [("#suggest", "", "SUGGEST"), ("#suggest", "Owner: x · #edit\n", "SUGGEST"), ("#edit", "", "EDIT"), ("#edit", "Owner: x · #suggest\n", "SUGGEST")],
 )
-def test_a_tab_without_its_own_tag_follows_the_first_tabs(first: str, second: str, mode: str) -> None:
+def test_a_suggest_tag_in_the_first_tab_covers_every_tab(first: str, second: str, mode: str) -> None:
     from nn_gdocs.doc_text_index import resolve_write_mode
 
     def tab(tid: str, text: str) -> dict[str, Any]:
@@ -3788,18 +3788,6 @@ def _tag_body(*paragraphs: tuple[str, bool]) -> dict[str, Any]:
         content.append({"startIndex": idx, "endIndex": end, "paragraph": {"elements": [{"startIndex": idx, "endIndex": end, **run}]}})
         idx = end
     return {"body": {"content": content}}
-
-
-def test_prose_that_mentions_edit_does_not_override_the_first_tabs_suggest_tag() -> None:
-    from nn_gdocs.doc_text_index import resolve_write_mode
-
-    def mode(*second: tuple[str, bool]) -> str:
-        bodies = {"t.1": _tag_body(("Owner: x · #suggest\n", False)), "t.2": _tag_body(*second)}
-        raw = {"tabs": [{"tabProperties": {"tabId": tid, "title": tid}, "documentTab": body} for tid, body in bodies.items()]}
-        return resolve_write_mode(raw, "auto", "t.2", True)[0]
-
-    assert mode(("Do not use #edit here.\n", False), ("<hr>", False), ("Body.\n", False)) == "SUGGEST"
-    assert mode(("Owner: x · #edit\n", False), ("<hr>", False), ("Body.\n", False)) == "EDIT"
 
 
 def test_pending_insertions_above_the_header_line_do_not_hide_its_tag() -> None:

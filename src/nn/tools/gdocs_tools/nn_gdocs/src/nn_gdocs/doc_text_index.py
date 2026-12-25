@@ -775,7 +775,6 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
 ChangeMode = Literal["auto", "edit", "suggest"]
 _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
-_EDIT_TAG_RE = re.compile(r"(?<![\w-])#edit(?![\w-])")
 
 
 def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None, tab_id_only: bool) -> tuple[str, str]:
@@ -786,9 +785,8 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
         return "SUGGEST", "mode=suggest was passed"
     doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     text = _tab_header_text(doc_tab)
-    # A tab follows the first tab's tag unless its own metadata line says #edit; prose that mentions #edit doesn't count.
-    if tab_id is not None and not (_SUGGEST_TAG_RE.search(text) or _EDIT_TAG_RE.search(_header_line_text(doc_tab.get("body", {}).get("content", [])))):
-        text = _tab_header_text(select_tab(raw)[0])
+    if tab_id is not None and not _SUGGEST_TAG_RE.search(text):
+        text = _tab_header_text(select_tab(raw)[0])  # the first tab's tag covers the whole doc
     if _SUGGEST_TAG_RE.search(text):
         return "SUGGEST", "the doc's header carries #suggest"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
