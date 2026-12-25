@@ -245,6 +245,7 @@ def test_when_either_run_fails_nothing_is_posted(world, failure, which):
     world.claude = [failure, answer()] if which == 1 else [answer(), failure]
     code, result = world.run()
     assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], which)
+    assert_reasons_say(result, "run this again once", "code_review_manager")
 
 
 @pytest.mark.parametrize("shape", UNUSABLE_ANSWERS)
@@ -531,6 +532,8 @@ def test_an_entry_that_is_not_wanted_is_skipped(world, why):
         world.config.unlink()  # without an entry, the config isn't needed
     code, result = world.run(entry=why == "the author runs it")
     assert (code, result["scratchpad_entry"][:7], world.entries, len(world.github.posts)) == (1, "skipped", [], 1)
+    if why == "--no-scratchpad-entry":
+        assert world.github.branch.split("/")[0] in result["scratchpad_entry"]  # the owner, whom the caller must tell
 
 
 @pytest.mark.parametrize("how", ["missing", "slow", "failing"])
