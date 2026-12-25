@@ -14,11 +14,17 @@ import sys
 from bisect import bisect_left
 from typing import Any
 
-from nn_gdocs.doc_text_index import _HEADER_LINE_START_RE, _HEADER_TAG_RE, _MAX_HEADER_PARAGRAPHS, _build_char_index_map_with_links, resolve_write_mode
+from nn_gdocs.doc_text_index import (
+    _FIELD_LINE_RE,
+    _HEADER_LINE_START_RE,
+    _HEADER_TAG_RE,
+    _MAX_HEADER_PARAGRAPHS,
+    _build_char_index_map_with_links,
+    resolve_write_mode,
+)
 
 HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is wholly inside the header, which agents edit directly"
 
-_FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
 _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
 
