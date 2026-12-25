@@ -307,14 +307,14 @@ def test_commits_in_a_merged_pull_request_count_as_pushed_after_its_branch_is_pr
     commit("task work")
     git(clone, "push", "origin", "trial/task", "trial/task:refs/pull/1/head")
     git(clone, "switch", "main")
-    # Someone else's pull request, whose commit this clone doesn't have.
-    other = subprocess.run(
-        ["git", "-C", str(origin), "-c", "user.name=o", "-c", "user.email=o@example.com", "commit-tree", "main^{tree}", "-m", "other"],
+    # Another clone pushed one more commit to the pull request, and this clone never fetched it.
+    final_head = subprocess.run(
+        ["git", "-C", str(origin), "-c", "user.name=o", "-c", "user.email=o@example.com", "commit-tree", "main^{tree}", "-p", "trial/task", "-m", "more"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout.strip()
-    git(origin, "update-ref", "refs/pull/2/head", other)
+    git(origin, "update-ref", "refs/pull/1/head", final_head)
     git(origin, "update-ref", "-d", "refs/heads/trial/task")
     git(clone, "fetch", "--prune", "origin")
     assert find_unpushed_commits("trial", clone, subprocess.run) == ""

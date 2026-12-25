@@ -85,6 +85,7 @@ NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 NAMED_AGENT_PARK_BUSY_WAIT_S = 1800
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
+NAMED_AGENT_PARK_FETCH_TIMEOUT_S = 120
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -170,11 +171,11 @@ def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
     """The commits, one per line, on this worktree's HEAD or a NAME/* branch that are in no branch or pull request on origin.
 
     A merge squashes a pull request and deletes its branch, so after a git fetch --prune no remote-tracking branch has
-    its commits. GitHub keeps every pull request's head as refs/pull/N/head, so those are asked for before refusing.
+    its commits. GitHub keeps every pull request's head as refs/pull/N/head, so those are fetched before refusing.
     """
 
-    def git(*arguments: str) -> str:
-        completed = run_named_agent_park_command(["git", "-C", str(worktree), *arguments], run)
+    def git(*arguments: str, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> str:
+        completed = run_named_agent_park_command(["git", "-C", str(worktree), *arguments], run, timeout=timeout)
         if completed.returncode != 0:
             raise NamedAgentParkError(f"git {arguments[0]} failed in {worktree}: {completed.stderr.strip()}")
         return completed.stdout.strip()
@@ -185,7 +186,11 @@ def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
     if not unpushed:
         return ""
     pull_request_heads = [line.split()[0] for line in git("ls-remote", "origin", "refs/pull/*/head").splitlines()]
-    return git(*log, "--ignore-missing", *pull_request_heads)  # most heads are other agents', and not in this repository
+    if not pull_request_heads:
+        return unpushed
+    # A head may hold this agent's commits and still be missing here, if another clone pushed it.
+    git("fetch", "--quiet", "--no-write-fetch-head", "origin", *pull_request_heads, timeout=NAMED_AGENT_PARK_FETCH_TIMEOUT_S)
+    return git(*log, *pull_request_heads)
 
 
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
