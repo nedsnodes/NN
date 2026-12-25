@@ -38,7 +38,8 @@ except the review itself:
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
 folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
-or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0). With
+or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
+if there is no usable answer). With
 --capture-requests, replay.capture also holds what claude sent to and got from Anthropic's API, with credentials removed
 (nn.agent_systems.mini_agents.claude_request_capture__common), to find what differs between two logins or machines.
 
