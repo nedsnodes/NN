@@ -177,11 +177,10 @@ def test_an_open_that_fails_on_the_mac_is_not_opened_with_every_line_it_printed(
 # Which arguments are accepted
 
 
-@pytest.mark.parametrize("agent", ["agy", "nn-leader"])
-def test_both_agents_can_be_woken(ned_box: NedBox, agent: str) -> None:
-    ned_box.answer_with(f"echo 'nn-wake-ack {agent}'")
-    code, result, _ = ned_box.run(WAKE, agent)
-    assert (code, result["output_state"], result["agent"], result["request"]) == (0, "woken", agent, f"wake {agent}")
+def test_agy_can_be_woken(ned_box: NedBox) -> None:
+    ned_box.answer_with("echo 'nn-wake-ack agy'")
+    code, result, _ = ned_box.run(WAKE, "agy")
+    assert (code, result["output_state"], result["agent"], result["request"]) == (0, "woken", "agy", "wake agy")
 
 
 @both_commands
@@ -192,7 +191,7 @@ def test_setup_is_not_read_for_an_argument_that_is_refused(ned_box: NedBox, comm
     assert (code, result["output_state"], ned_box.requests_sent()) == (1, "refused", [])
 
 
-@pytest.mark.parametrize("name", ["", "codex", "AGY", " agy", "agy ", "agy\n", "agy;true", "../agy", "-agy", "agy nn-leader"], ids=repr)
+@pytest.mark.parametrize("name", ["", "nn-leader", "codex", "AGY", " agy", "agy ", "agy\n", "agy;true", "../agy", "-agy", "agy nn-leader"], ids=repr)
 def test_any_other_name_is_refused_and_not_sent(ned_box: NedBox, name: str) -> None:
     code, result, stderr = ned_box.run(WAKE, name)
     assert (code, result["output_state"], result["agent"], result["request"]) == (1, "refused", name, f"wake {name}")

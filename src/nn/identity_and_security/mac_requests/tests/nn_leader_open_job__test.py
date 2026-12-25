@@ -1,0 +1,384 @@
+"""Tests the job that opens nn-leader on the Mac (contract, section 4.3), with a temporary HOME and fakes for ps, tmux, named_agent_start and the clock."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nn.identity_and_security.mac_requests.nn_leader_open_job import run_nn_leader_open_job
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac
+
+NOON = datetime(2027, 1, 15, 12, tzinfo=UTC)
+CLAUDE = "/opt/homebrew/bin/claude --remote-control"
+SESSION = "session_01MadeUp"
+STARTED = 9001  # the process that named_agent_start starts
+
+
+class LeaderMac:
+    """A made-up Mac: its sessions, processes, tmux sessions and clock. A start makes the new session's record after a delay."""
+
+    def __init__(self, home: Path, capsys: pytest.CaptureFixture):
+        self.home = home
+        self.capsys = capsys
+        self.worktree = home / "NN-worktrees" / "nn-leader"
+        self.sessions = home / ".claude" / "sessions"
+        self.transcripts = home / ".claude" / "projects" / str(self.worktree).replace("/", "-")
+        self.answers = home / ".local" / "state" / "nn-agents" / "nn-leader-open.jsonl"
+        for folder in (self.worktree, home / "NN", self.sessions):
+            folder.mkdir(parents=True)
+        self.time = NOON
+        self.commands = {}  # process number: its command
+        self.tmux_sessions = set()
+        self.failures = {}  # "ps", "tmux" or "start": an exit code, or an exception to raise
+        self.starts = []  # (arguments after named_agent_start, folder)
+        self.not_understood = []
+        self.later = []  # (time, what happens then)
+        self.on_start: Callable[[], None] = lambda: self.after(3, lambda: self.add_session(STARTED, bridgeSessionId=SESSION))
+
+    def after(self, seconds: float, action: Callable[[], None]) -> None:
+        self.later.append((self.time + timedelta(seconds=seconds), action))
+
+    def add_session(self, number: int, command: str | None = CLAUDE, text: str | None = None, **changes) -> Path:
+        """A record of nn-leader's session, unless CHANGES or TEXT say otherwise. COMMAND None: the process has ended."""
+        record = {"pid": number, "cwd": str(self.worktree), **changes}
+        path = self.sessions / f"{number}.json"
+        path.write_text(json.dumps({name: value for name, value in record.items() if value is not None}) if text is None else text, encoding="utf-8")
+        if command:
+            self.commands[number] = command
+        return path
+
+    def now(self) -> datetime:
+        return self.time
+
+    def sleep(self, seconds: float) -> None:
+        assert seconds > 0
+        self.time += timedelta(seconds=seconds)
+        due, self.later = [action for when, action in self.later if when <= self.time], [item for item in self.later if item[0] > self.time]
+        for action in due:
+            action()
+
+    def run(self, arguments, **options) -> subprocess.CompletedProcess:
+        arguments = [str(argument) for argument in arguments]
+        start = next((index for index, argument in enumerate(arguments) if argument.split(".")[-1] == "named_agent_start"), None)
+        stdout = ""
+        if start is not None:
+            kind, code = "start", 0
+            if not isinstance(self.failures.get("start"), FileNotFoundError):  # then nothing ran
+                self.starts.append((arguments[start + 1 :], str(options.get("cwd"))))
+        elif arguments[:4] == ["/bin/ps", "-o", "command=", "-p"] and len(arguments) == 5 and arguments[4].isdigit():
+            kind, stdout = "ps", self.commands.get(int(arguments[4]), "")
+            code, stdout = (0, stdout + "\n") if stdout else (1, "")
+        elif Path(arguments[0]).name == "tmux" and arguments[1:3] == ["has-session", "-t"] and arguments[3:4] and arguments[3].startswith("="):
+            kind, code = "tmux", 0 if arguments[3][1:] in self.tmux_sessions else 1
+        else:
+            self.not_understood.append(arguments)
+            raise FileNotFoundError(arguments[0])
+        failure = self.failures.get(kind)
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            code, stdout = failure, ""
+        elif kind == "start":
+            self.on_start()
+        text = options.get("text") or options.get("encoding") or options.get("universal_newlines")
+        return subprocess.CompletedProcess(arguments, code, stdout=stdout if text else stdout.encode(), stderr="" if text else b"")
+
+    def job(self) -> tuple[int, dict]:
+        """The exit code and the answer, once the answer, its line in the file and the exit code are found to agree."""
+        before = self.answers.read_text(encoding="utf-8") if self.answers.exists() else ""
+        starts, began = len(self.starts), self.time
+        self.capsys.readouterr()
+        code = run_nn_leader_open_job(home=self.home, run=self.run, now=self.now, sleep=self.sleep)
+        assert self.not_understood == [], "the fakes don't know this call, so the test shows nothing about the job"
+        (line,) = self.capsys.readouterr().out.splitlines()
+        assert self.answers.read_text(encoding="utf-8") == f"{before}{line}\n"
+        answer = json.loads(line)
+        assert answer.keys() >= {"output_state", "bridge_session_id", "reasons", "start_tried", "time"}
+        assert (code == 0) == (answer["output_state"] in ("opened", "already_open"))
+        assert code in (0, 1, 2)
+        assert answer["start_tried"] is (len(self.starts) > starts)
+        assert len(self.starts) <= starts + 1
+        moment = datetime.fromisoformat(answer["time"])
+        assert moment.utcoffset() == timedelta(0)
+        assert began - timedelta(seconds=1) <= moment <= self.time
+        if code:
+            assert answer["reasons"] and answer["bridge_session_id"] == ""
+        return code, answer
+
+
+@pytest.fixture
+def leader_mac(tmp_path: Path, capsys: pytest.CaptureFixture) -> LeaderMac:
+    return LeaderMac(tmp_path / "home", capsys)
+
+
+def assert_already_open(leader_mac: LeaderMac, session: str = "") -> None:
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["bridge_session_id"]) == (0, "already_open", session)
+    assert leader_mac.starts == []
+
+
+def assert_opened(leader_mac: LeaderMac, session: str = SESSION) -> None:
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["bridge_session_id"]) == (0, "opened", session)
+    assert len(leader_mac.starts) == 1
+
+
+def assert_starts_nothing(leader_mac: LeaderMac) -> None:
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], leader_mac.starts) == (2, "not_opened", [])
+
+
+# When nn-leader is open
+
+
+@pytest.mark.parametrize("command", [CLAUDE, "/Applications/Claude.app/Contents/MacOS/Claude", "node /usr/lib/CLAUDE/cli.js"])
+@pytest.mark.parametrize("session", [SESSION, None], ids=["with a session ID", "without one"])
+def test_a_running_session_in_its_worktree_is_open(leader_mac: LeaderMac, command: str, session: str | None) -> None:
+    leader_mac.add_session(101, command, bridgeSessionId=session)
+    assert_already_open(leader_mac, session or "")
+
+
+def test_a_running_session_below_its_worktree_is_open(leader_mac: LeaderMac) -> None:
+    leader_mac.add_session(101, cwd=str(leader_mac.worktree / "src" / "nn"))
+    assert_already_open(leader_mac)
+
+
+def test_a_running_session_with_its_name_is_open_in_any_folder(leader_mac: LeaderMac) -> None:
+    leader_mac.add_session(101, cwd="/somewhere/else", name="nn-leader", bridgeSessionId=SESSION)
+    assert_already_open(leader_mac, SESSION)
+
+
+@pytest.mark.parametrize("name", ["nn-leader", "nn-leader-park"])
+def test_a_tmux_session_with_its_name_is_open(leader_mac: LeaderMac, name: str) -> None:
+    leader_mac.tmux_sessions.add(name)
+    assert_already_open(leader_mac)
+
+
+@pytest.mark.parametrize("with_id", [101, 102, 103])
+def test_of_several_records_one_with_a_session_id_is_used(leader_mac: LeaderMac, with_id: int) -> None:
+    for number in (101, 102, 103):
+        leader_mac.add_session(number, bridgeSessionId=SESSION if number == with_id else None)
+    assert_already_open(leader_mac, SESSION)
+
+
+def test_a_record_of_an_ended_session_does_not_give_the_session_id(leader_mac: LeaderMac) -> None:
+    leader_mac.add_session(101, command=None, bridgeSessionId="session_ENDED")
+    leader_mac.add_session(102, bridgeSessionId=SESSION)
+    assert_already_open(leader_mac, SESSION)
+
+
+def test_asking_again_starts_no_second_leader(leader_mac: LeaderMac) -> None:
+    assert_opened(leader_mac)
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["bridge_session_id"]) == (0, "already_open", SESSION)
+    assert len(leader_mac.starts) == 1
+
+
+# When it can't be told
+
+
+UNREADABLE = {
+    "not JSON": {"text": '{"pid": 101, "cw'},
+    "empty": {"text": ""},
+    "a list": {"text": "[]"},
+    "no cwd": {"cwd": None},
+    "not text": {},
+    "no permission": {},
+}
+
+
+def add_unreadable(leader_mac: LeaderMac, kind: str, command: str | None = CLAUDE) -> None:
+    path = leader_mac.add_session(101, command, **UNREADABLE[kind])
+    if kind == "not text":
+        path.write_bytes(b"\xff\xfe\x00")
+    elif kind == "no permission":
+        path.chmod(0o000)
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+def test_an_unreadable_record_of_a_running_claude_starts_nothing(leader_mac: LeaderMac, kind: str) -> None:
+    add_unreadable(leader_mac, kind)
+    assert_starts_nothing(leader_mac)
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+def test_an_unreadable_record_of_an_ended_process_is_ignored(leader_mac: LeaderMac, kind: str) -> None:
+    add_unreadable(leader_mac, kind, command=None)
+    assert_opened(leader_mac)
+
+
+def test_an_unreadable_folder_of_records_starts_nothing(leader_mac: LeaderMac) -> None:
+    leader_mac.add_session(101, bridgeSessionId=SESSION)
+    leader_mac.on_start = lambda: None
+    leader_mac.sessions.chmod(0o000)
+    try:
+        assert_starts_nothing(leader_mac)
+    finally:
+        leader_mac.sessions.chmod(0o700)
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError("no such program"), subprocess.TimeoutExpired(["x"], 5)], ids=["missing", "timeout"])
+@pytest.mark.parametrize("program", ["ps", "tmux"])
+def test_a_check_that_cannot_run_starts_nothing(leader_mac: LeaderMac, program: str, failure: Exception) -> None:
+    leader_mac.add_session(101, cwd="/somewhere/else")
+    leader_mac.failures[program] = failure
+    assert_starts_nothing(leader_mac)
+
+
+# When nn-leader is closed
+
+
+LOOKALIKES = {
+    "its process has ended": {"command": None},
+    "its number is another program's now": {"command": "/usr/bin/vim notes"},
+    "a folder with a longer name": {"cwd": "/WORKTREE-2"},
+    "the folder above": {"cwd": "/WORKTREE/.."},
+    "a longer agent name": {"cwd": "/somewhere", "name": "nn-leader-2"},
+}
+
+
+@pytest.mark.parametrize("what", LOOKALIKES)
+def test_what_only_looks_like_the_leader_does_not_count(leader_mac: LeaderMac, what: str) -> None:
+    changes = dict(LOOKALIKES[what])
+    if what == "the folder above":
+        changes["cwd"] = str(leader_mac.worktree.parent)
+    elif "cwd" in changes:
+        changes["cwd"] = changes["cwd"].replace("/WORKTREE", str(leader_mac.worktree))
+    leader_mac.add_session(101, **changes, bridgeSessionId="session_WRONG")
+    leader_mac.tmux_sessions |= {"nn-leader-2", "nn"}
+    assert_opened(leader_mac)
+
+
+@pytest.mark.parametrize("missing", ["records", "folder"])
+def test_with_no_records_it_is_opened(leader_mac: LeaderMac, missing: str) -> None:
+    if missing == "folder":
+        leader_mac.sessions.rmdir()
+        make = leader_mac.on_start
+        leader_mac.on_start = lambda: (leader_mac.sessions.mkdir(), make())
+    assert_opened(leader_mac)
+
+
+def test_with_no_transcript_it_starts_fresh_in_the_repository(leader_mac: LeaderMac) -> None:
+    assert_opened(leader_mac)
+    [(arguments, folder)] = leader_mac.starts
+    assert (arguments, folder) == (["nn-leader", "nn-claude", "--fresh"], str(leader_mac.home / "NN"))
+
+
+def test_it_goes_on_from_the_newest_transcript(leader_mac: LeaderMac) -> None:
+    """The newest is neither first nor last by name, and newer files that aren't its transcripts are passed over."""
+    leader_mac.transcripts.mkdir(parents=True)
+    other = leader_mac.transcripts.parent / "-another-project"
+    (leader_mac.transcripts / "subagents").mkdir()
+    other.mkdir()
+    ages = {"a.jsonl": 30, "b.jsonl": 10, "c.jsonl": 20, "subagents/d.jsonl": 5, "e.txt": 5, "../-another-project/f.jsonl": 5}
+    for name, minutes in ages.items():
+        path = leader_mac.transcripts / name
+        path.write_text("{}\n")
+        moment = (NOON - timedelta(minutes=minutes)).timestamp()
+        os.utime(path, (moment, moment))
+    assert_opened(leader_mac)
+    [(arguments, folder)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(leader_mac.transcripts / "b.jsonl")]
+    assert folder == str(leader_mac.home / "NN")
+
+
+# Waiting for the new session
+
+
+def test_it_waits_for_the_session_id_that_comes_after_the_record(leader_mac: LeaderMac) -> None:
+    def start() -> None:
+        leader_mac.after(10, lambda: leader_mac.add_session(STARTED))
+        leader_mac.after(35, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
+
+    leader_mac.on_start = start
+    assert_opened(leader_mac)
+
+
+def test_a_new_session_without_an_id_is_opened(leader_mac: LeaderMac) -> None:
+    leader_mac.on_start = lambda: leader_mac.after(3, lambda: leader_mac.add_session(STARTED))
+    assert_opened(leader_mac, session="")
+
+
+@pytest.mark.parametrize("record", ["none", "too late", "another agent's"])
+def test_a_start_without_a_record_in_time_is_not_opened(leader_mac: LeaderMac, record: str) -> None:
+    if record == "too late":
+        leader_mac.on_start = lambda: leader_mac.after(70, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
+    elif record == "another agent's":
+        leader_mac.on_start = lambda: leader_mac.after(3, lambda: leader_mac.add_session(STARTED, cwd="/somewhere/else", bridgeSessionId=SESSION))
+    else:
+        leader_mac.on_start = lambda: None
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
+    assert timedelta(seconds=40) <= leader_mac.time - NOON <= timedelta(seconds=60)
+
+
+START_FAILURES = [1, FileNotFoundError("uv"), subprocess.TimeoutExpired(["uv"], 60)]
+
+
+@pytest.mark.parametrize("failure", START_FAILURES, ids=["exit 1", "missing", "timeout"])
+def test_a_start_that_fails_is_not_opened_and_not_tried_twice(leader_mac: LeaderMac, failure) -> None:
+    leader_mac.failures["start"] = failure
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"]) == (2, "not_opened")
+    assert len(leader_mac.starts) == (0 if isinstance(failure, FileNotFoundError) else 1)
+
+
+# At most 3 tries within an hour
+
+
+def close_leader(leader_mac: LeaderMac) -> None:
+    leader_mac.commands.clear()
+
+
+@pytest.mark.parametrize("fails", [True, False], ids=["failed starts", "good starts"])
+def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, fails: bool) -> None:
+    if fails:
+        leader_mac.failures["start"] = 1
+    for minutes in (0, 20, 40):
+        leader_mac.time = NOON + timedelta(minutes=minutes)
+        assert leader_mac.job()[0] == (2 if fails else 0)
+        close_leader(leader_mac)
+    assert len(leader_mac.starts) == 3
+    leader_mac.failures.clear()
+
+    leader_mac.time = NOON + timedelta(minutes=58)
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], len(leader_mac.starts)) == (1, "not_opened", 3)
+
+    leader_mac.time = NOON + timedelta(minutes=63)
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], len(leader_mac.starts)) == (0, "opened", 4)
+
+
+def test_finding_it_open_is_not_a_try(leader_mac: LeaderMac) -> None:
+    leader_mac.tmux_sessions.add("nn-leader")
+    for _ in range(5):
+        assert_already_open(leader_mac)
+    leader_mac.tmux_sessions.clear()
+    assert_opened(leader_mac)
+
+
+def test_the_limit_does_not_hide_that_it_is_open(leader_mac: LeaderMac) -> None:
+    leader_mac.failures["start"] = 1
+    for _ in range(3):
+        leader_mac.job()
+    leader_mac.add_session(101, bridgeSessionId=SESSION)
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"]) == (0, "already_open")
+
+
+# The job's answer reaches the forced command
+
+
+def test_the_forced_command_understands_the_jobs_answer(leader_mac: LeaderMac, mac: Mac) -> None:
+    leader_mac.job()
+    mac.answer_leader(leader_mac.answers.read_text(encoding="utf-8").strip())
+    result = mac.run("wake nn-leader")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.splitlines()[-2])["bridge_session_id"] == SESSION
