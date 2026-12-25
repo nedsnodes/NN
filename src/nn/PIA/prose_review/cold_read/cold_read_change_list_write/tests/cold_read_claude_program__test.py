@@ -93,8 +93,9 @@ def test_what_claude_replies_becomes_the_change_list_and_the_report(run):
         subprocess.TimeoutExpired("claude", 900),
         subprocess.CompletedProcess(["claude"], 1, "", "Please run /login\n"),
         subprocess.CompletedProcess(["claude"], 1, "Please run /login\n", ""),
+        *[subprocess.CompletedProcess(["claude"], 0, stdout, "") for stdout in ("", "Please run /login\n", "[]", "null")],
     ],
-    ids=["missing", "too slow", "signed out, on stderr", "signed out, on stdout"],
+    ids=["missing", "too slow", "signed out, on stderr", "signed out, on stdout", "no stdout", "stdout is text", "stdout is a list", "stdout is null"],
 )
 def test_when_claude_fails_the_reader_failed_without_a_reply(run, tmp_path, answer):
     code, result, changes = run(Claude(answer))
@@ -104,7 +105,17 @@ def test_when_claude_fails_the_reader_failed_without_a_reply(run, tmp_path, answ
     assert "fast-clarify" in " ".join(result["reasons"]) and not list(tmp_path.glob("*__report.md"))
 
 
-@pytest.mark.parametrize("text", ["It all looks fine to me.", '```json\n{"findings": []}\n```'], ids=["no JSON", "no output_state"])
+def test_a_reply_that_gives_another_output_state_is_judged_by_its_findings(run):
+    code, result, changes = run(Claude(printed(json.dumps({"output_state": "error", "findings": [GOOD]}))))
+    (row,) = result["readers"]
+    assert (code, len(changes), row["output_state"], row["findings"]) == (1, 1, "answered", 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["It all looks fine to me.", '```json\n{"findings": []}\n```', '{"output_state": " ", "findings": []}'],
+    ids=["no JSON", "no output_state", "a blank output_state"],
+)
 def test_a_reply_without_a_json_answer_is_unparsed(run, text):
     code, result, changes = run(Claude(printed(text)))
     (row,) = result["readers"]

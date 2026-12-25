@@ -22,18 +22,20 @@ class Tool:
         self.snapshots = tmp_path / "snapshots"
         self.briefs = []
 
-    def run(self, *argv, answers=None, doc_text=TEXT):
+    def run(self, *argv, answers=None, doc_text=TEXT, all_tabs_text=None, own_state=None):
         answers = {"fast-clarify": [], "defect-hunt": []} | (answers or {})
 
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
             self.briefs.append(brief)
             findings = answers["fast-clarify" if "[s1]" in brief else "defect-hunt"]
             answer = {} if findings is NO_LIST else {"findings": findings}
+            if own_state:
+                answer["output_state"] = own_state
             return {"output_state": "answered", "answer": answer, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60}
 
         def runner(cmd, **kwargs):
             if "check_cold_read" in cmd:
-                shown = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": doc_text}
+                shown = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": doc_text if all_tabs_text is None else all_tabs_text}
             else:
                 shown = {"text": doc_text, "title": "a__HLD", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
             return subprocess.CompletedProcess(cmd, 0, json.dumps(shown), "")
@@ -49,10 +51,10 @@ class Tool:
         shown = self.capsys.readouterr()
         return code, json.loads(shown.out), shown.err
 
-    def run_file(self, *argv, answers):
+    def run_file(self, *argv, answers, own_state=None):
         path = self.tmp_path / "doc.md"
         path.write_text(TEXT, encoding="utf-8")
-        return self.run("--file", str(path), *argv, answers=answers)
+        return self.run("--file", str(path), *argv, answers=answers, own_state=own_state)
 
     def changes(self):
         return json.loads(self.out.read_text(encoding="utf-8"))
@@ -170,3 +172,17 @@ def test_a_reader_whose_answer_has_no_list_of_findings_has_invalid_findings(tool
 def test_a_well_formed_answer_is_accepted(tool, findings, code, state):
     got, result, _ = tool.run_file(answers={"fast-clarify": findings})
     assert (got, result["output_state"], result["readers"][0]["findings"], len(tool.changes())) == (code, state, len(findings), len(findings))
+
+
+@pytest.mark.parametrize("own_state", ["error", "clean", "findings_listed"])
+@pytest.mark.parametrize(("findings", "code", "state"), [([], 0, "answered"), ([GOOD], 1, "answered"), (NO_LIST, 2, "invalid_findings")])
+def test_an_answer_is_judged_by_its_findings_whatever_output_state_it_gives(tool, own_state, findings, code, state):
+    got, result, _ = tool.run_file(answers={"fast-clarify": findings}, own_state=own_state)
+    assert (got, result["readers"][0]["output_state"], len(tool.changes())) == (code, state, 1 if code == 1 else 0)
+
+
+def test_a_tab_with_no_words_is_an_error_even_if_another_tab_has_some(tool):
+    tool.snapshots.mkdir()
+    code, result, err = tool.run("--doc", "DOC9", doc_text="\n", all_tabs_text=TEXT)
+    assert_error(code, result, err)
+    assert len(tool.briefs) == 0 and list(tool.snapshots.iterdir()) == []
