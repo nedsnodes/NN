@@ -52,6 +52,7 @@ _LINK_CHARACTER = r"\\.|[^\[\]\\\n]|\\?\n(?!\n)"
 LINK_TEXT = rf"((?:{_LINK_CHARACTER}|\[(?:{_LINK_CHARACTER})*\])+)"
 INLINE_LINK_RE = re.compile(rf"\[{LINK_TEXT}\]\(([^)]+)\)")
 
+LINK_ADDRESS_RE = re.compile(r"\]\([^()\s]*\)")
 LINK_MD_RE = re.compile(r"\]\(([^)#]+?\.md)(?:#[^)]+)?\)")
 REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\s*$", re.MULTILINE)
 # Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
@@ -583,7 +584,9 @@ def verify_export_gate(
                         if len(mashed) >= 8 and mashed in exported_text:
                             errors.append(f"MASHED SUGGESTION ({sid}) in {repo_rel}: {mashed[:80]!r}")
                             break
-                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in exported_text:
+                # A link's address can hold the same text as a pending insertion: the path of the page that the insertion names.
+                visible_text = LINK_ADDRESS_RE.sub("]", exported_text)
+                if repo_rel in config.accepted_only_files and len(ins_str) >= 16 and ins_str not in accepted_text and ins_str in visible_text:
                     errors.append(f"LEAKED PENDING INSERTION ({sid}) in {repo_rel}: {ins_str[:80]!r}")
 
     return {
