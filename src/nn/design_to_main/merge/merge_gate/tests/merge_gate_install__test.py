@@ -551,13 +551,15 @@ def test_a_second_run_finishes_the_job_whichever_command_failed_in_the_first(tmp
     for machine, *_ in run_with_failures(tmp_path, job, "exit 1"):
         failed = machine.calls[-1][0]
         getattr(machine.installer(), job)()
-        # The contract's three exceptions, which a second run doesn't notice: an unlocked password, a key folder's mode
-        # and, below, the mode of review logs that were moved.
+        # The contract's three exceptions, which a second run doesn't notice: an unlocked password, a key folder's mode,
+        # and the mode of review logs that were moved, for which the contract gives the repair.
         if failed[0] == "passwd":
             machine.locked.add(failed[-1])
         if failed[:2] == ["install", "-d"] and Path(failed[-1]) in machine.key_copies():
             Path(failed[-1]).chmod(0o700)
+        if failed[0] == "chmod" and str(machine.logs) in failed:
+            machine.do_chmod(["-R", "u=rwX,go=rX", str(machine.logs)], "root")
         (assert_installed if job == "install" else assert_keys_copied)(machine)
         if job == "install":
             log = machine.logs / "reviews.jsonl"
-            assert log.read_text() == "old\n" and (failed[0] == "chmod" and str(machine.logs) in failed or mode(log) & 0o066 == 0o044)
+            assert log.read_text() == "old\n" and mode(log) & 0o066 == 0o044
