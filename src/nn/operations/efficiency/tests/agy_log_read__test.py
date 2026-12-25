@@ -12,6 +12,8 @@ INIT = {"event": "init", "init": {"model": MODEL}}
 DELETE = object()
 NUMBERS = ["input_tokens", "cache_read_tokens", "output_tokens"]
 BAD_COUNTS = [-1, 1.5, "1", True]
+# Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
+LINE_SEPARATORS = ["\u2028", "\u2029", "\u0085"]
 
 
 def usage(inp, cached, out, thinking=None):
@@ -180,6 +182,23 @@ def test_stream_number_that_is_not_a_count_is_an_error(read, name, bad):
 def test_stream_reasoning_is_the_sum_of_the_calls_or_else_the_results(read, calls, in_result, reasoning):
     reading = read([INIT, *[step(usage(1, 1, 1, thinking)) for thinking in calls], result(usage=usage(2, 2, 2, in_result))])
     assert reading.tokens.reasoning == reasoning
+
+
+# Both formats
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+@pytest.mark.parametrize(
+    "records",
+    [[call("01:00:00", 1, 2, 3), call("01:00:05", 1, 2, 3)], [INIT, step(usage(1, 2, 3)), step(usage(1, 2, 3)), result()]],
+    ids=["transcript", "stream"],
+)
+def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, records, separator):
+    path = tmp_path / "agy.jsonl"
+    lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    reading = read_agy_log(path)
+    assert (reading.calls, reading.tokens.output) == (2, 6)
 
 
 # Errors

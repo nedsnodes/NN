@@ -745,13 +745,13 @@ def program(tmp_path, monkeypatch):
 
 @pytest.fixture
 def run_variant(tmp_path):
-    def run(harness, *, runs=1, prompt="THE PROMPT", **variant):
+    def run(harness, *, runs=1, prompt="THE PROMPT", expected="one\ntwo", **variant):
         (tmp_path / "work").mkdir(exist_ok=True)
         data = {
             "name": "demo",
             "runs_per_cell": runs,
             "order": "grouped",
-            "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": "one\ntwo"}],
+            "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": expected}],
             "variants": [{"name": "A", "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant],
         }
         return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs", base_dir=tmp_path)
@@ -1014,11 +1014,20 @@ def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(pr
     assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0)
 
 
+# Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
+LINE_SEPARATORS = ["\u2028", "\u2029", "\u0085"]
+
+
+def unescaped(lines):
+    """The lines as a program prints them when it doesn't escape characters outside ASCII."""
+    return "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
+
+
 # codex
 
 
-def codex_answer(thread):
-    messages = [{"type": "item.completed", "item": {"type": "agent_message", "text": text}} for text in ("one", "two")]
+def codex_answer(thread, texts=("one", "two")):
+    messages = [{"type": "item.completed", "item": {"type": "agent_message", "text": text}} for text in texts]
     return [{"type": "thread.started", "thread_id": thread}, messages[0], {"type": "item.completed", "item": {"type": "reasoning", "text": "x"}}, messages[1]]
 
 
@@ -1042,6 +1051,14 @@ def test_codex_run_joins_its_messages_and_passes_effort(program, run_variant):
     (call,) = calls()
     assert "exec" in call["argv"] and "--json" in call["argv"] and "THE PROMPT" in call["stdin"]
     assert any("xhigh" in word for word in call["argv"])
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_codex_message_with_a_line_separator_is_in_the_answer_whole(program, run_variant, separator):
+    texts = (f"one{separator}more", "two")
+    program("codex", [reply(unescaped(codex_answer("t1", texts)), logs=codex_log("t1"))])
+    (record,) = run_variant("codex", expected="\n".join(texts))
+    assert (record.status, record.quality.value) == ("ok", 1)
 
 
 def test_codex_failure_or_missing_log_is_an_error(program, run_variant):
@@ -1076,6 +1093,14 @@ def test_agy_run_saves_its_stream_as_its_log(program, run_variant, tmp_path):
     assert Path(record.source_log).is_relative_to(tmp_path / "logs")
     message = json.loads(calls()[0]["stdin"])
     assert message["event"] == "user" and "THE PROMPT" in message["message"]["content"]
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)
+def test_agy_answer_with_a_line_separator_is_whole_and_its_log_is_read(program, run_variant, separator):
+    text = f"one{separator}more"
+    program("agy", [reply(unescaped(agy_answer(response=text)))])
+    (record,) = run_variant("agy", expected=text)
+    assert (record.status, record.quality.value, record.tokens.input_uncached) == ("ok", 1, 100)
 
 
 LARGE = "x" * 180_000  # more than a pipe holds, so a program that doesn't read it blocks the writer, but within agy's limit
