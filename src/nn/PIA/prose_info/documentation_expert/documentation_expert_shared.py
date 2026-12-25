@@ -31,14 +31,16 @@ DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.PIA.p
 # Its successor Opus 5.6, at the same price, replaced it untested (the user, 2026-12-21: "any place where we say to use
 # 5.5, we should update to say use 5.6").
 DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-6"
-# Rebuild from scratch rather than add a diff that would take the warm context past this line. The user's 800,000
-# (2026-12-08) can't hold: Claude Code auto-compacts the session at its own window, about 400,000 tokens (it compacted
-# at 369,437 on 2026-12-10), and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
-DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 300_000
+# Rebuild from scratch rather than add a diff that would take the warm context past this line. 400,000 is the user's guess at the
+# best size for every named agent (2026-12-24, in place of 800,000), not yet tested; to change it, change only this number. It
+# holds only with EXPERT_ENVIRONMENT below: by default Claude Code compacts a headless session on a 1M-token model at about 367,000
+# tokens, and a compacted session keeps only a summary of the corpus. NN Documentation Expert__hld §6.
+DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS = 400_000
 # Measured: the 537,744-byte corpus filled 207,729 tokens (2.59 bytes a token); a lower figure overestimates, safely.
 CORPUS_BYTES_PER_TOKEN = 2.5
-# A compacted expert answers from a summary, so the expert's sessions turn Claude Code's auto-compaction off;
-# a session that compacts anyway is caught by has_compact_boundary.
+# A compacted expert answers from a summary, so the expert's sessions turn Claude Code's auto-compaction off (tested 2026-12-24
+# on 2.1.358: past the window, a fork compacted without this switch and not with it); a session that compacts anyway is caught by
+# has_compact_boundary.
 EXPERT_ENVIRONMENT = {"DISABLE_AUTO_COMPACT": "1"}
 CORPUS_TOO_BIG = (
     "Claude Code compacted a fresh build of the whole corpus, so the corpus alone passes its auto-compact window and "
