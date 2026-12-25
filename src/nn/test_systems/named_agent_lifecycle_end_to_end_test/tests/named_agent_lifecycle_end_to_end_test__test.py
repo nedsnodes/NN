@@ -254,7 +254,16 @@ class FakeLifecycle:
         if _is_send(cmd):
             message_file = f"/messages/{len(self.sent) + 1}.md"
             self.sent.append({"to": cmd[-2], "text": cmd[-1], "agent_runs": NAME in self.sessions, "daemon_runs": DAEMON in self.sessions})
+            if str(self.daemon_ready_file.parent) not in cmd:
+                return self.refusal(cmd, "no daemon watches this requests folder")
+            # Like the real one, it answers once the daemon has started the agent, and refuses after 180 seconds.
             self.unread.append(message_file)
+            deadline = self.t + 180
+            while self.unread and self.t < deadline:
+                self.sleep(1)
+            if self.unread:
+                self.unread.clear()
+                return self.refusal(cmd, "the daemon didn't start it")
             return ok(json.dumps({"output_state": "sent", "message_file": message_file}))
         if cmd[:2] == ["uv", "run"]:
             module, args = cmd[cmd.index("-m") + 1], cmd[cmd.index("-m") + 2 :]
@@ -279,6 +288,9 @@ class FakeLifecycle:
         if "nn-gdocs" in cmd[0]:
             return self.nn_gdocs(cmd, ok, fail)
         raise AssertionError(f"unexpected command {cmd}")
+
+    def refusal(self, cmd, why: str) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(cmd, 1, json.dumps({"output_state": "not_sent", "refused": {NAME: why}, "unknown": {}}), "")
 
     def nn_gdocs(self, cmd, ok, fail):
         if self.faults.get("drive_down"):
@@ -358,7 +370,10 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     assert len(requests) == 4 and all(f"--config {paths.checkout.parent / 'test.json'}" in b for b in requests)
     assert any("--hand-off" in b for b in requests)
     (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
-    assert str(paths.checkout) in shlex.split(daemon[-1])
+    words = shlex.split(daemon[-1])
+    assert str(paths.checkout) in words and words[words.index("--config") + 1] == str(paths.checkout.parent / "test.json")
+    (send,) = [c for c in world.calls if _is_send(c)]
+    assert words[words.index("--state-file") + 1] + ".wake-requests" in send, "the message must go to the test's own daemon"
     assert not any("REAL-SCRATCH" in word or "REAL-FOLDER" in word for c in world.calls for word in c)
 
 
@@ -644,10 +659,8 @@ def _is_tool(module: str):
         (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "no_answer", "preflight"),
         (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "no_answer", "preflight"),
         (_when(_is_tool("named_agent_start"), _answer(2, json.dumps({"output_state": "error", "reasons": ["no token"]}))), "fail", "start"),
-        (_when(_is_send, _answer(2, '{"output_state": "error", "reasons": ["x"]}')), "no_answer", "resume"),
         (_when(_is_send, _raise(subprocess.TimeoutExpired("uv", 60))), "no_answer", "resume"),
         (_when(_is_send, _raise(FileNotFoundError("uv"))), "no_answer", "resume"),
-        (_when(_is_send, _answer(1, '{"output_state": "not_sent", "reasons": ["x"]}')), "fail", "resume"),
         (_when(_is_send, _answer(1)), "fail", "resume"),
         (_when(_is_send, _answer(0, "not json")), "fail", "resume"),
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "resume"),
@@ -714,11 +727,34 @@ def test_a_message_that_wakes_the_old_session_fails_the_resume_step(paths, capsy
     assert (code, out.get("failed_step")) == (1, "resume") and out["reasons"], out
 
 
-def test_no_daemon_is_left_to_start_the_agent_after_the_run(paths, capsys) -> None:
+@pytest.mark.parametrize(
+    ("answer", "state"),
+    [
+        ({"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
+        ({"output_state": "error", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+        ({"output_state": "error", "refused": {NAME: "WHY"}}, "fail"),
+        ({"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+    ],
+    ids=["error, unknown", "error, nothing unknown", "error, no unknown", "not_sent"],
+)
+def test_a_message_that_isnt_sent_has_the_right_result_and_says_why(paths, capsys, answer, state) -> None:
+    world = FakeLifecycle(override=_when(_is_send, _answer(2 if answer["output_state"] == "error" else 1, json.dumps(answer))))
+    code, out = _run(paths, world, capsys)
+    assert (code, out["output_state"], out["failed_step"]) == ({"fail": 1, "no_answer": 2}[state], state, "resume"), out
+    assert "WHY" in " ".join(out["reasons"]) and not world.sessions, out
+
+
+def test_an_error_that_names_nobody_fails_the_resume_step(paths, capsys) -> None:
+    broken = _answer(2, json.dumps({"output_state": "error", "reasons": ["x"], "refused": {}, "unknown": {}}))
+    code, out = _run(paths, FakeLifecycle(override=_when(_is_send, broken)), capsys)
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "resume") and out["reasons"], out
+
+
+def test_a_refusal_after_a_long_wait_leaves_no_session(paths, capsys) -> None:
     world = FakeLifecycle(daemon_wakes_s=400)
     code, out = _run(paths, world, capsys)
-    assert (code, out["failed_step"]) == (1, "resume") and world.unread, out
-    world.sleep(1000)
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "resume") and world.starts == 3, out
+    assert "the daemon didn't start it" in " ".join(out["reasons"]), out
     assert not world.sessions
 
 
