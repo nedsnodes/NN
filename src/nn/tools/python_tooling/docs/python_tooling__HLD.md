@@ -1,12 +1,12 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Index:** [NN Home](../../../../../NN__AA.md) *(this doc exports to `docs/python-tooling-and-pre-tool-hooks.md`)* · **Owner:** `tools-manager` · `Status: #live · #suggest` · `#last-fast-review`: 2026-12-04 · `#last-full-review`: 2026-12-04 Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../PIA/naming/docs/file_subtypes__glossary.md)
+**Parent:** **tools\_\_AA** (Drive only) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../PIA/naming/docs/file_subtypes__glossary.md)
 
 ---
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [NN Tool Writing\_\_runbook](../../tool_and_meta_tool_writing__AA.md).
+**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md).
 
 **Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../../../../../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 
@@ -20,15 +20,15 @@ Because `~/NN` and `~/NN-worktrees/<worktree-name>` live on **local disk** (neve
 | --- | --- | --- |
 | **1. Install / sync deps** | `uv sync` | Creates/updates the worktree-local `.venv/` with an editable `src/nn/` install (never share one editable venv across concurrent worktrees) |
 | **2. Lint** | `uv run ruff check .` | Runs lint + `TID251` (`banned-api` banning `sys.path` mutations) across `src/nn/` and any future `tests/` |
-| **3. Run unit/integration tests** | `uv run pytest` | Discovers co-located `*__test.py` under `src/nn/<system>/<node>/` using `--import-mode=importlib`; excludes `*__canary_test.py` by default |
-| **4. Run canary tests (explicit)** | `uv run pytest -o addopts="--import-mode=importlib" <path>__canary_test.py` | Explicit opt-in for `*__canary_test.py` contract tests calling real external programs/APIs |
+| **3. Run unit/integration tests** | `uv run pytest` | Discovers \*\_\_test.py files under src/ using `--import-mode=importlib`; skips \*\_\_outside\_dependency\_test.py by default |
+| **4. Run outside\_dependency\_tests (explicit)** | `uv run pytest -o addopts="--import-mode=importlib" <path>__outside_dependency_test.py` | Explicit opt-in for \*\_\_outside\_dependency\_test.py contract tests calling real external programs/APIs |
 | **5. Run module** | `uv run python -m nn.<system>.<module>` | Always run modules through `uv run`—never bare `python src/...` |
 
 - **SMB-mounted repos exception (e.g., `nn-gdocs` on a network drive):** Prefix `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/<repo>-venv"` **only** on that repo's `uv sync` command and invoke its CLI by full venv path—never export `UV_PROJECT_ENVIRONMENT` globally in `~/.zshrc` or `~/.bashrc`.
 
 ## 2. Package, Test & Enforcement Configuration (`pyproject.toml` + CI)
 
-- **Package & test layout (settled):** Single top-level package `src/nn/<system>/<node>/` with co-located `<node>__test.py` beside each node's code, `<node>__prompt.md`, and `<node>__schema.json`. The top-level tests/ directory is reserved for tests that don't fit in one system.
+- **Package & test layout (settled):** Single top-level package `src/nn/<system>/<node>/` with \<node\>\_\_prompt.md and \<node\>\_\_schema.json beside each node's code. Tests go in the tests/ directory of their system or subsystem, as directory\_structure\_\_AA says.
 - **Required `pyproject.toml` settings (to add in the first code PR):**
   - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__canary_test.py"]`.
   - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.

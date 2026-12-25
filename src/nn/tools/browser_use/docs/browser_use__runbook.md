@@ -1,12 +1,12 @@
-Index: [setup\_\_aa](../../../operations/setup/setup__AA.md) (this doc exports to docs/browser-use\_\_runbook.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: tools\_\_AA (Drive only) · Exports To: src/nn/tools/browser\_use/docs/browser\_use\_\_runbook.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-23T21:47Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) §7
+Related: [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) §7
 
 ---
 
 When to read this: before you open a web page or drive a browser for NN work, such as a sign-in page, a GitHub settings page or the Claude extension's browser tools.
 
-Who does it: any agent with a Claude Code session on the Mac or on ned-box; both reach Brave on the Mac through the Claude account. Only one session drives Brave at a time, since every connected session shares the same browser and its sign-ins. The user does every sign-in, account check and Brave restart. nn-leader keeps this runbook current. It overrides the chrome-browser skill wherever that skill assumes Chrome. "Ask the user" below means a scratchpad entry to nn-leader (nn-gdocs entry-post), unless you are already talking to the user.
+Who does it: any agent with a Claude Code session on the Mac or on ned-box; both reach Brave on the Mac through the Claude account. Only one session drives Brave at a time, since every connected session shares the same browser and its sign-ins. The user does every sign-in, account check and Brave restart. nn-leader keeps this runbook current. It overrides the chrome-browser skill wherever that skill assumes Chrome. "Ask the user" below means a message to nn-leader (SendMessage; agy posts on the scratchpad), unless you are already talking to the user.
 
 Done when: the page is open in Brave and driven by your own Claude Code session, the user has done any sign-in it needed, and no secret from it is in your transcript.
 
