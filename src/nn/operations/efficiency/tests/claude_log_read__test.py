@@ -47,6 +47,11 @@ def test_last_time_before_the_first_is_an_error(read):
         read([call("1", "10:00:10", usage(1)), call("2", "10:00:05", usage(1))])
 
 
+def test_start_and_length_skip_records_without_a_time(read):
+    reading = read([call("1", None, usage(1)), USER, call("2", "10:00:20", usage(1)), call("3", None, usage(1))])
+    assert (reading.started_at, reading.wall_s, reading.calls) == ("2026-12-08T10:00:00Z", 20.0, 3)
+
+
 @pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
 def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
     with pytest.raises(ValueError) as raised:

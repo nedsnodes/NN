@@ -64,6 +64,17 @@ def test_last_time_before_the_first_is_an_error(read):
         read([call("10:00:10", 1, 1, 1), call("10:00:05", 1, 1, 1)])
 
 
+@pytest.mark.parametrize("bad", [None, 5, ["2026-12-08T10:00:00Z"]], ids=["null", "number", "list"])
+def test_created_at_that_is_not_text_counts_as_missing(read, bad):
+    untimed = call(None, 1, 1, 1) | {"created_at": bad}
+    records = [untimed, call("10:00:10", 1, 1, 1), call("10:00:30", 1, 1, 1), untimed]
+    reading = read(records)
+    assert (reading.started_at, reading.wall_s, reading.calls) == ("2026-12-08T10:00:10Z", 20.0, 4)
+    assert read(records, since="2026-12-08T10:00:00Z").calls == 2
+    with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
+        read([untimed])
+
+
 @pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
 def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
     with pytest.raises(ValueError) as raised:
@@ -123,7 +134,7 @@ def test_stream_with_calls(read):
             step(usage(9, 9, 9, 9), state="RUNNING"),
             step(usage(9, 9, 9, 9), step_type="tool"),
             step(usage(2500, 23000, 300, 220)),
-            result(usage=usage(14500, 33881, 700, 570)),
+            result(usage=usage(1, 2, 3, 4)),  # not the sum of the calls
         ],
         started_at="2026-12-08T06:00:00Z",
     )
@@ -152,6 +163,13 @@ def test_stream_model_may_come_from_the_result(read):
 
 def test_since_does_not_filter_a_stream(read):
     assert read([INIT, step(usage(1, 2, 3)), result()], since="2099-01-01T00:00:00Z").calls == 1
+
+
+@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
+def test_bad_since_is_a_plain_valueerror_for_a_stream_too(read, since):
+    with pytest.raises(ValueError) as raised:
+        read([INIT, result()], since=since)
+    assert not isinstance(raised.value, HarnessLogError)
 
 
 def check_stream_usage_is_refused(read, tokens):
