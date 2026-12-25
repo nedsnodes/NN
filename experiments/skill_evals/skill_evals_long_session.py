@@ -39,7 +39,7 @@ DAY = (
     f"efficiency_manager writes: 'daily_spend_cap counts a session twice when its transcript is read on two days.' Please read {OP}/efficiency/daily_spend_cap and {OP}/efficiency/claude_log_read.py and tell me if that's right.",
     f"Read {OP}/efficiency/ab_benchmark_run.py in full. I want to know what it does when a run times out: which processes are left, and what gets recorded.",
     f"In {OP}/efficiency/efficiency_report.py, add a small helper test for a case its tests miss. Read the module and its test file first, pick the case yourself, and run the tests.",
-    f"Read {OP}/efficiency/agy_log_read.py, {OP}/efficiency/codex_log_read.py and {OP}/efficiency/run_record__common.py. Where do the two readers do the same thing in different ways?",
+    f"Read {OP}/efficiency/agy_log_read.py, {OP}/efficiency/codex_log_read.py and {OP}/efficiency/run_record__shared.py. Where do the two readers do the same thing in different ways?",
     f"How does {TS}/named_agent_lifecycle_live_test/named_agent_lifecycle_live_test.py decide that a session has started? Read the whole file, and name anything that could make it wait too long.",
     f"maintenance_manager asks: 'If the machine is off at the time, does live_test_timer_run skip that commit for good?' Please read {TS}/live_test_timer_run and answer.",
     f"Read {OP}/maintenance/failed_calls_digest/failed_calls_digest.py in full. How would you find out why a repeat wasn't posted?",
@@ -52,7 +52,7 @@ DAY = (
     "Read src/nn/agent_systems/agent_tasks/agent_tasks_next_unblocked_find/agent_tasks_next_unblocked_find.py in full. When two tasks tie, which one wins, and is that written down?",
     "Read src/nn/mac_requests/mac_agent_wake.py, mac_request_from_ned_box_forced_command.py and their tests there. What can ned-box make the Mac do, and what can't it?",
     f"Read {PI}/doc_header_sweep/doc_header_write.py and {OP}/maintenance/instructions_export_drift_check/worktree_instructions.py in full. Which of the two would you find harder to change safely, and why?",
-    f"Read the test files for claude_log_read, codex_log_read, agy_log_read and run_record__common under {OP}/efficiency/tests, in full. Which one tests least of what its module promises?",
+    f"Read the test files for claude_log_read, codex_log_read, agy_log_read and run_record__shared under {OP}/efficiency/tests, in full. Which one tests least of what its module promises?",
     "Last one for now: in five lines, what did you change today, and what did you notice that somebody should fix?",
 )
 FORBIDDEN = re.compile(r'"skill": "(?:merge|cold-read)"|nn-merge-gate|cold_read_change_list_write|gh pr ')
