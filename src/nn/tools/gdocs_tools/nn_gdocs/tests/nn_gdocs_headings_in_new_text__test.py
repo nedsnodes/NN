@@ -1,0 +1,219 @@
+"""tools__contract, sections 2 to 4: which lines of new text become headings, and the style of lines added beside a heading."""
+
+from __future__ import annotations
+
+import pytest
+
+URL = "https://example.com/"
+TOP = "🎉 Top"
+NEW_LINES = "\n## 🙂 Sub\n- one\nPlain"
+NEW_PARAGRAPHS = [("h2", "🙂 Sub"), ("bullet", "one"), ("text", "Plain")]
+
+
+@pytest.fixture
+def apply(google, run_mcp_tool):
+    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+
+    def run(*changes: dict) -> dict:
+        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
+        assert out["output_state"] == "applied", out
+        return out
+
+    return run
+
+
+@pytest.fixture
+def run_ok(google, run_command):
+    """Run a command on the doc, and check that its state is ok."""
+
+    def run(name: str, *argv: str) -> dict:
+        result = run_command(name, google.doc_id, *argv)
+        assert result.state == "ok", result
+        return result.out
+
+    return run
+
+
+# Every command that writes new text.
+
+COMMANDS = {
+    "edit-replace": ["--find", TOP, "--replace", TOP + NEW_LINES],
+    "suggest-replace": ["--find", TOP, "--replace", TOP + NEW_LINES],
+    "edit-insert": ["--after", TOP, "--text", NEW_LINES],
+    "suggest-insert": ["--after", TOP, "--text", NEW_LINES],
+    "edit-append": ["--text", NEW_LINES],
+    "edit-replace-all": ["--text", f"# {TOP}{NEW_LINES}", "--expected-revision-id", "rev-1"],
+}
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+def test_new_lines_after_a_heading_are_what_their_marks_say(google, run_ok, name) -> None:
+    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
+    out = run_ok(name, *COMMANDS[name])
+    assert doc.lines() == [("h1", TOP), *NEW_PARAGRAPHS]
+    if name.startswith("suggest"):
+        assert out["write_mode"] == "SUGGEST" and doc.lines(accepted=False) == [("h1", TOP)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"op": "replace", "find": TOP, "text": TOP + NEW_LINES}, {"op": "insert_after", "find": TOP, "text": NEW_LINES}, {"op": "append", "text": NEW_LINES}],
+    ids=lambda change: change["op"],
+)
+def test_new_lines_in_a_change_list_are_what_their_marks_say(google, apply, change) -> None:
+    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
+    apply(change)
+    assert doc.lines() == [("h1", TOP), *NEW_PARAGRAPHS]
+
+
+def test_an_mcp_tool_makes_headings_too(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
+    out = run_mcp_tool("gdocs_edit_append", doc_id_or_url=google.doc_id, text=NEW_LINES)
+    assert out.get("output_state") == "ok" and doc.lines() == [("h1", TOP), *NEW_PARAGRAPHS], out
+
+
+def test_an_entry_after_a_heading_is_normal_text_and_its_marked_lines_are_headings(google, run_ok) -> None:
+    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
+    run_ok("entry-post", "--to", "agy", "Hi" + NEW_LINES)
+    top, (kind, first), *rest = doc.lines()
+    assert top == ("h1", TOP) and kind == "text" and first.endswith("→ agy] Hi"), doc.lines()
+    assert rest == NEW_PARAGRAPHS
+
+
+# Which lines become headings.
+
+
+@pytest.mark.parametrize(
+    ("line", "paragraph"),
+    [
+        *((f"{'#' * level} Title", (f"h{level}", "Title")) for level in range(1, 7)),
+        ("####### Title", ("text", "####### Title")),
+        ("#Title", ("text", "#Title")),
+    ],
+    ids=["one", "two", "three", "four", "five", "six", "seven", "no_space"],
+)
+def test_the_number_of_marks_is_the_level(google, run_ok, line, paragraph) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", "\n" + line)
+    assert doc.lines() == [("text", "Text."), paragraph]
+
+
+def test_a_link_in_a_heading_becomes_real(google, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", f"\n# See [this]({URL}) page")
+    assert doc.lines() == [("text", "Text."), ("h1", "See this page")] and doc.view() == f"Text.\nSee [this]({URL}) page\n"
+
+
+def test_a_heading_can_fill_an_empty_paragraph(google, run_ok) -> None:
+    doc = google.add(google.text("Text.\n\n"))
+    run_ok("edit-append", "--text", "# Title")
+    assert doc.lines() == [("text", "Text."), ("h1", "Title")]
+
+
+@pytest.mark.parametrize(
+    ("name", "argv", "lines"),
+    [
+        ("edit-replace", ["--find", "beta", "--replace", "# Title"], [("text", "Some # Title.")]),
+        ("edit-insert", ["--after", "Some", "--text", "\n# Title"], [("text", "Some"), ("text", "# Title beta.")]),
+        ("edit-append", ["--text", "# Title"], [("text", "Some beta.# Title")]),
+    ],
+    ids=["replace", "insert", "append"],
+)
+def test_marks_stay_as_typed_in_a_paragraph_shared_with_old_text(google, run_ok, name, argv, lines) -> None:
+    doc = google.add(google.text("Some beta.\n"))
+    run_ok(name, *argv)
+    assert doc.lines() == lines
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "added"),
+    [
+        ("Text.\n", "Text.", "\n```\n# run\n```\n# Title", [("text", "```"), ("text", "# run"), ("text", "```"), ("h1", "Title")]),
+        ("```\nuv sync\n```\nEnd.\n", "uv sync", "\n# run", [("text", "# run")]),
+        ("\ue907uv sync\nls\n\ue907\nEnd.\n", "uv sync", "\n# run", [("text", "# run")]),
+    ],
+    ids=["typed_in_the_new_text", "typed_in_the_doc", "googles_own"],
+)
+def test_marks_stay_as_typed_in_a_code_block(google, run_ok, old, after, new, added) -> None:
+    doc = google.add(google.text(old))
+    before = doc.lines()
+    run_ok("edit-insert", "--after", after, "--text", new)
+    place = next(i for i, (_, words) in enumerate(before) if words.endswith(after)) + 1
+    assert doc.lines() == [*before[:place], *added, *before[place:]]
+
+
+@pytest.mark.parametrize("typed", ["# Title", "- one"], ids=["heading", "bullet"])
+@pytest.mark.parametrize("op", ["replace", "table_cell_set"])
+def test_marks_stay_as_typed_in_a_table_cell(google, apply, op, typed) -> None:
+    doc = google.add(google.text("Text.\n"), google.table(["Key", "State"], ["a", "beta"]), google.text("End.\n"))
+    apply({"op": "replace", "find": "beta", "text": typed} if op == "replace" else {"op": op, "row_key": "a", "column": "State", "text": typed})
+    assert doc.lines() == [("text", words) for words in ("Text.", "Key", "State", "a", typed, "End.")]
+
+
+@pytest.mark.parametrize("title", ["NN review__prompt", "NN merge SKILL.md__instructions"])
+def test_only_edit_replace_all_makes_headings_in_a_doc_that_holds_a_files_source(google, run_ok, apply, title) -> None:
+    doc = google.add(google.text("Text.\n"), title=title)
+    run_ok("edit-append", "--text", "\n# one")
+    apply({"op": "append", "text": "\n# two"})
+    assert doc.lines() == [("text", "Text."), ("text", "# one"), ("text", "# two")]
+    run_ok("edit-replace-all", "--text", "# Title\nText.", "--expected-revision-id", doc.revision_id)
+    assert doc.lines() == [("h1", "Title"), ("text", "Text.")]
+
+
+# The first line, which lands in a paragraph that is there already, and a last line that joins old text.
+
+
+@pytest.mark.parametrize(
+    ("new", "paragraph"),
+    [("New", ("h2", "New")), ("# New", ("h1", "New")), ("- New", ("bullet", "New"))],
+    ids=["plain", "heading", "bullet"],
+)
+def test_a_heading_whose_words_are_replaced_stays_one_unless_the_new_text_is_marked(google, run_ok, new, paragraph) -> None:
+    doc = google.add(google.text("Old\n", style="HEADING_2"), google.text("Text.\n"))
+    run_ok("edit-replace", "--find", "Old", "--replace", new)
+    assert doc.lines() == [paragraph, ("text", "Text.")]
+
+
+@pytest.mark.parametrize("command", ["edit-replace", "suggest-replace"])
+def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> None:
+    doc = google.add(google.text("one\ntwo\nthree\n", bullet=True))
+    run_ok(command, "--find", "two", "--replace", "# Title")
+    assert doc.lines() == [("bullet", "one"), ("h1", "Title"), ("bullet", "three")]
+    if command == "suggest-replace":
+        assert doc.lines(accepted=False) == [("bullet", "one"), ("bullet", "two"), ("bullet", "three")]
+
+
+def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:
+    doc = google.add(google.text("Old words\n", style="HEADING_2"), google.text("Text.\n"))
+    run_ok("edit-insert", "--after", "Old", "--text", " title\nPlain\nnew")
+    assert doc.lines() == [("h2", "Old title"), ("text", "Plain"), ("h2", "new words"), ("text", "Text.")]
+
+
+# Section 3: a heading in the header.
+
+
+def test_a_change_that_makes_a_heading_in_the_header_of_a_suggest_doc_is_a_suggestion(google, run_ok) -> None:
+    doc = google.add(google.text("Parent: up · Owner: x · #suggest\nRelated: other\nSome text.\n"))
+    before = doc.lines()
+    out = run_ok("edit-replace", "--find", "Related: other", "--replace", "# Related: other")
+    assert out["write_mode"] == "SUGGEST" and doc.lines(accepted=False) == before
+    assert doc.lines() == [before[0], ("h1", "Related: other"), before[2]]
+
+
+# Section 4: typed marks replaced with the same text.
+
+
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize(
+    ("line", "title", "is_written"),
+    [("# Title", "Test doc", True), ("See # Title", "Test doc", False), ("# Title", "NN review__prompt", False)],
+    ids=["start_of_a_paragraph", "middle_of_a_line", "doc_that_holds_a_files_source"],
+)
+def test_typed_marks_replaced_with_themselves_are_a_change_only_if_they_make_a_heading(google, run_ok, apply, line, title, is_written, in_a_list) -> None:
+    doc = google.add(google.text(f"Above.\n{line}\nBelow.\n"), title=title)
+    if in_a_list:
+        out = apply({"op": "replace", "find": "# Title", "text": "# Title"})
+    else:
+        out = run_ok("edit-replace", "--find", "# Title", "--replace", "# Title")
+    assert out["changed"] is is_written and google.writes_received == int(is_written), out
+    assert doc.lines() == [("text", "Above."), ("h1", "Title") if is_written else ("text", line), ("text", "Below.")]
