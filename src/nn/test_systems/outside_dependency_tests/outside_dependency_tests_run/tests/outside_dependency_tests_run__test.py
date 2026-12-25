@@ -105,6 +105,54 @@ def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, caps
     assert (code, out["output_state"]) == (1, "fail") and len(out["reasons"]) == 2, out
 
 
+def _skipped(reason: str, name: str = "s") -> str:
+    """One skipped test, as pytest writes it."""
+    return (
+        f'<testcase classname="c" name="{name}"><skipped type="pytest.skip" message="{reason}">/x__outside_dependency_test.py:2: {reason}</skipped></testcase>'
+    )
+
+
+NOT_DUE = _skipped("not due: it ran 2 days ago", "weekly")
+
+
+@pytest.mark.parametrize("cases", [(NOT_DUE,), (PASS, NOT_DUE), (NOT_DUE, _skipped("not due: x", "monthly"))], ids=["alone", "beside a passed one", "two"])
+def test_a_check_that_isnt_due_is_shown_and_neither_fails_the_run_nor_alerts(paths, capsys, cases) -> None:
+    fake = FakePytestAndGdocs(cases=cases)
+    code = main([], paths=paths, run=fake, python="PY")
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert (code, out["output_state"], out["reasons"], out["warnings"]) == (0, "pass", [], []), out
+    assert len(out["checks"]) == len(cases) and out["checks"]["c::weekly"] == "not_due"
+    assert _lines(paths)[0]["checks"] == out["checks"]
+    assert not fake.posts and not (paths.results_folder / "alerts").exists()
+
+
+@pytest.mark.parametrize(
+    ("other", "pytest_exit", "expected"),
+    [(FAIL, 1, (1, "fail")), (NO_ANSWER, 1, (2, "no_answer")), (SKIPPED, 0, (1, "fail"))],
+    ids=["failed", "no answer", "skipped for another reason"],
+)
+def test_a_check_that_isnt_due_hides_no_other_result(paths, capsys, other, pytest_exit, expected) -> None:
+    fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=(NOT_DUE, other, PASS))
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"]) == expected and out["checks"]["c::weekly"] == "not_due", out
+    assert len(out["reasons"]) == 1 and "weekly" not in out["reasons"][0] and len(fake.posts) == 1, out
+
+
+@pytest.mark.parametrize("reason", ["not due", "not due today", "gh is missing, so not due: x", "no reason"])
+def test_a_skip_whose_reason_doesnt_start_with_not_due_is_a_failure(paths, capsys, reason) -> None:
+    fake = FakePytestAndGdocs(cases=(PASS, _skipped(reason)))
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"], out["checks"]["c::s"]) == (1, "fail", "fail"), out
+    assert len(out["reasons"]) == 1 and "skipped" in out["reasons"][0] and len(fake.posts) == 1
+
+
+def test_a_failure_whose_message_says_not_due_is_still_a_failure(paths, capsys) -> None:
+    case = '<testcase classname="c" name="s"><failure message="not due: x">tb</failure></testcase>'
+    code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(case,)), capsys)
+    assert (code, out["output_state"], out["checks"]) == (1, "fail", {"c::s": "fail"}), out
+
+
 @pytest.mark.parametrize(
     ("fake"),
     [
@@ -115,6 +163,7 @@ def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, caps
         (FakePytestAndGdocs(report="<testsuites />")),
         (FakePytestAndGdocs(exit_code=0, cases=(FAIL,))),
         (FakePytestAndGdocs(exit_code=1, cases=(PASS,))),
+        (FakePytestAndGdocs(exit_code=1, cases=(PASS, NOT_DUE))),
         (FakePytestAndGdocs(raises=subprocess.TimeoutExpired("pytest", 1200))),
         (FakePytestAndGdocs(raises=RuntimeError("boom"))),
     ],
