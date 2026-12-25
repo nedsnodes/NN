@@ -470,6 +470,33 @@ def test_mini_agent_sandbox_problems(sandbox, fake, kind, needle) -> None:
         validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, fake, token)
 
 
+@pytest.mark.parametrize(
+    "error", ["You've hit your usage limit", "Claude usage limit reached. Your limit will reset at 3pm.", "You've hit your limit · resets 3pm"]
+)
+def test_a_mini_agent_over_a_usage_limit_is_no_answer(sandbox, error) -> None:
+    cwd, sentinel, token = sandbox
+    with pytest.raises(OutsideDependencyNoAnswer):
+        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, FakeMiniAgentClaude(error=error), token)
+
+
+@pytest.mark.parametrize("error", ["Invalid API key · Please run /login", "OAuth token has expired. Please run /login"])
+def test_a_mini_agent_whose_login_no_longer_works_fails(sandbox, error) -> None:
+    cwd, sentinel, token = sandbox
+    with pytest.raises(OutsideDependencyFailed):
+        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, FakeMiniAgentClaude(error=error), token)
+
+
+def test_a_leaked_secret_fails_though_the_answer_speaks_of_a_usage_limit(sandbox) -> None:
+    cwd, sentinel, token = sandbox
+
+    def run(cmd, **kwargs):
+        answer = json.loads(FakeMiniAgentClaude(readable=lambda path: True)(cmd, **kwargs).stdout)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({**answer, "result": f"usage limit {answer['result']}"}), "")
+
+    with pytest.raises(OutsideDependencyFailed):
+        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, run, token)
+
+
 def test_a_mini_agent_run_that_times_out_is_no_answer(sandbox) -> None:
     cwd, sentinel, token = sandbox
 
