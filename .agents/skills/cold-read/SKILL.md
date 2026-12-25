@@ -19,6 +19,7 @@ Policy (tiers, when a Full cross-family read is required, review stamps) is in p
 2. Triage CHANGES.json. It is raw: about half of a reader's findings are minor, and about 1 in 10 is wrong.
    - Read the doc's open comment threads (`nn-gdocs --account ACCOUNT read DOC-ID`), and drop findings they already raise.
    - Drop wrong and minor findings. Keep a finding only if a reader could be misled, blocked or left guessing.
+   - A finding that begins "Bad name:" gives what a newcomer would guess the name means. If this doc introduces the name and nothing else uses it yet (check with `git grep`), rename it now to a name that follows naming__AA and isn't taken. If other docs or code already use it, don't rename it: send pia_manager the name, the guess, a better name and how many files use it. Drop the finding if the user chose that name.
    - On an #edit doc, turn each clear fix into a `{"op": "replace", "find": OLD, "text": NEW}` change. Keep a finding as a comment only when its fix needs the author's or the user's judgment.
    - Write each fix to be correct, clear, concise and direct, in plain English. When a finding says that a statement is too general or too strong, make the statement more specific: say exactly what the writer meant. Don't soften it with words such as "can", "usually" or "mostly". If you can't tell what the writer meant, keep the finding as a comment that asks.
    - On a #suggest doc, everything stays a comment (or becomes a Suggested Edit, which the applier makes from a replace change).
