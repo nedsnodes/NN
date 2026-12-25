@@ -7,7 +7,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's tmux session is running and no park helper for NAME is running;
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
-    commit missing from origin (other agents' branches in the shared repository don't count);
+    commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - the first line of NAME's handoff doc ("NN NAME__handoff") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
@@ -166,6 +166,28 @@ def read_named_agent_handoff_doc_first_line(name: str, config: dict[str, str], p
     return handoff_doc_first_body_line(text)
 
 
+def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
+    """The commits, one per line, on this worktree's HEAD or a NAME/* branch that are in no branch or pull request on origin.
+
+    A merge squashes a pull request and deletes its branch, so after a git fetch --prune no remote-tracking branch has
+    its commits. GitHub keeps every pull request's head as refs/pull/N/head, so those are asked for before refusing.
+    """
+
+    def git(*arguments: str) -> str:
+        completed = run_named_agent_park_command(["git", "-C", str(worktree), *arguments], run)
+        if completed.returncode != 0:
+            raise NamedAgentParkError(f"git {arguments[0]} failed in {worktree}: {completed.stderr.strip()}")
+        return completed.stdout.strip()
+
+    # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
+    log = ["log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"]
+    unpushed = git(*log)
+    if not unpushed:
+        return ""
+    pull_request_heads = [line.split()[0] for line in git("ls-remote", "origin", "refs/pull/*/head").splitlines()]
+    return git(*log, "--ignore-missing", *pull_request_heads)  # most heads are other agents', and not in this repository
+
+
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
     """Run every check and collect all failures, so the agent fixes them in one pass."""
     reasons: list[str] = []
@@ -187,12 +209,9 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
         raise NamedAgentParkError(f"git status failed in {worktree}: {status.stderr.strip()}")
     if status.stdout.strip():
         reasons.append(f"{worktree} has uncommitted changes; commit and push them to a {name}/TASK branch:\n{status.stdout.strip()[:500]}")
-    # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
-    unpushed = run_named_agent_park_command(["git", "-C", str(worktree), "log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"], run)
-    if unpushed.returncode != 0:
-        raise NamedAgentParkError(f"git log failed in {worktree}: {unpushed.stderr.strip()}")
-    if unpushed.stdout.strip():
-        reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
+    unpushed = find_unpushed_commits(name, worktree, run)
+    if unpushed:
+        reasons.append(f"commits not on origin, in a branch or a pull request; push them (git push -u origin BRANCH):\n{unpushed[:500]}")
     config = read_named_agent_park_config(paths)
     first_line = read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
