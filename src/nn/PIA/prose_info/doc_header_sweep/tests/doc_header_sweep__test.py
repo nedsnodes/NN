@@ -166,6 +166,14 @@ def add_pia(drive: Drive) -> None:
     drive.add("PIA__AA", page("pia_manager", parent="NN__AA"), "PIA")
 
 
+def add_code_review(drive: Drive, *live: str) -> None:
+    """A system inside another one whose manager and tester are live. The agents in live are live too."""
+    agents = ("design_to_main_manager", "design_to_main_tester", *live)
+    drive.texts["agents_roster"] += "".join(f"| {agent} | Its area | yes |\n" for agent in agents)
+    drive.add("design_to_main__AA", page("design_to_main_manager", parent="NN__AA"), "design_to_main")
+    drive.add("code_review__AA", page("code_review_system_manager", parent="design_to_main__AA"), "design_to_main/code_review")
+
+
 def difference(output: dict[str, Any], title: str, field: str) -> dict[str, Any]:
     (entry,) = [entry for entry in output["differences"] if (entry["doc"], entry["field"]) == (title, field)]
     return entry
@@ -446,6 +454,40 @@ def test_an_owner_that_is_right(sweep: Sweep, title: str, folder: str, owner: st
 def test_a_test_plan_is_the_managers_when_the_tester_is_not_live(sweep: Sweep) -> None:
     sweep.drive.add("b__test_plan", page("tools_manager"))
     assert sweep.run("--field", "owner")[0] == 0
+
+
+def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_the_folder_above(sweep: Sweep) -> None:
+    add_code_review(sweep.drive, "code_review_system_manager", "code_review_system_tester")
+    docs = {"b__HLD": "code_review_system_manager", "b__test_plan": "code_review_system_tester"}
+    for title, owner in docs.items():
+        sweep.drive.add(title, page(owner), "design_to_main/code_review/docs")
+    sweep.drive.add("c__HLD", page("design_to_main_manager"), "design_to_main/docs")
+    sweep.drive.add("c__test_plan", page("design_to_main_tester"), "design_to_main/docs")
+    code, output = sweep.run("--field", "owner")
+    assert (code, output["differences"]) == (0, [])
+    for title, owner in docs.items():
+        sweep.drive.add(title, page("design_to_main_manager"), "design_to_main/code_review/docs")
+    sweep.drive.add("code_review__AA", page("design_to_main_manager"), "design_to_main/code_review")
+    output = sweep.run("--field", "owner")[1]
+    for title, owner in {**docs, "code_review__AA": "code_review_system_manager"}.items():
+        entry = difference(output, title, "owner")
+        assert entry["kind"] == "decide" and f"its folder says {owner}" in entry["why"]
+    assert difference(output, "code_review__AA", "owner")["best_guess"] == "code_review_system_manager"
+
+
+def test_a_systems_test_plan_is_its_managers_when_only_the_tester_of_the_folder_above_is_live(sweep: Sweep) -> None:
+    add_code_review(sweep.drive, "code_review_system_manager")
+    sweep.drive.add("b__test_plan", page("code_review_system_manager"), "design_to_main/code_review/docs")
+    code, output = sweep.run("--field", "owner")
+    assert (code, output["differences"]) == (0, [])
+
+
+def test_the_manager_with_the_ordinary_name_comes_first_but_after_a_tester_for_a_test_plan(sweep: Sweep) -> None:
+    add_code_review(sweep.drive, "code_review_system_manager", "code_review_manager", "code_review_system_tester")
+    sweep.drive.add("code_review__AA", page("code_review_manager", parent="design_to_main__AA"), "design_to_main/code_review")
+    sweep.drive.add("b__test_plan", page("code_review_system_tester"), "design_to_main/code_review/docs")
+    code, output = sweep.run("--field", "owner")
+    assert (code, output["differences"]) == (0, [])
 
 
 def test_a_settled_owner_wins_over_the_folder(sweep: Sweep) -> None:
