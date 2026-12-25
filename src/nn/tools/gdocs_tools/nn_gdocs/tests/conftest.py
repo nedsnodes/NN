@@ -76,8 +76,8 @@ def text(
     return tokens
 
 
-def horizontal_line() -> list[Token]:
-    return [{"kind": "line"}, *text("\n")]
+def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
+    return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
 
 
 def table(*rows: list[str]) -> list[Token]:
@@ -115,7 +115,7 @@ class FakeTab:
         while True:
             token = self.tokens[position]
             if token["kind"] == "line":
-                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}}})
+                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._inserted_by(position)})
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])

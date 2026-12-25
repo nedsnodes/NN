@@ -65,6 +65,14 @@ def test_first_run_runs_the_suite_on_main_and_records_it(paths, capsys) -> None:
     assert record == {"last_attempted_sha": MAIN, "last_run_at": NOW, "last_outcome": "pass", "last_passed_sha": MAIN}
 
 
+def test_a_state_file_without_a_run_of_the_suite_makes_it_due(paths, capsys) -> None:
+    paths.state.parent.mkdir(parents=True)
+    paths.state.write_text("{}", encoding="utf-8")
+    fake = FakeGitAndSuite()
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"]) == (0, "passed") and len(fake.suite_runs) == 1, out
+
+
 def test_a_new_sha_touching_watched_paths_runs(paths, capsys) -> None:
     _state(paths)
     fake = FakeGitAndSuite(changed="docs/x.md\nsrc/nn/test_systems/end_to_end_test_timer_run/a.py\n")
