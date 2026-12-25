@@ -2,6 +2,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -110,7 +111,7 @@ def test_tests_that_could_not_run_are_not_reported_as_failed(origin, machine, ex
 
 def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
     git(origin.folder, "switch", "--quiet", "topic")
-    own = {"sync": [["", "uv sync"]], "commands": [["", "a new check"]]}
+    own = {"sync": [["", "uv sync"]], "commands": [["", "a new check of pytest"]]}
     (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
     (origin.folder / COMMANDS_IN_REPO).write_text(json.dumps({REPO: own}))
     git(origin.folder, "add", ".")
@@ -209,3 +210,127 @@ def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
     assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(jail)
     assert jail.index("/home") < jail.index("--bind")
     assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
+
+
+BWRAP_STAND_IN = """#!{python}
+import os, sys
+args = sys.argv[1:]
+os.chdir(args[args.index("--chdir") + 1])
+env = {{args[i + 1]: args[i + 2] for i, arg in enumerate(args) if arg == "--setenv"}}
+command = args[-3:] if {runs_commands} else ["true"]
+os.execvpe(command[0], command, env | {{"PATH": env.get("PATH", os.defpath)}})
+"""
+
+
+class StandInMachine:
+    """Runs everything for real but the user and the jail, as section 7.2 of the contract describes.
+    With runs_commands=False, each command only pretends to pass."""
+
+    def __init__(self, origin, tmp_path, runs_commands=True):
+        self.origin, self.home, self.bin = origin, tmp_path / "test-home", tmp_path / "bin"
+        self.home.mkdir()
+        self.bin.mkdir()
+        bwrap = self.bin / "bwrap"
+        bwrap.write_text(BWRAP_STAND_IN.format(python=sys.executable, runs_commands=runs_commands))
+        bwrap.chmod(0o755)
+
+    def __call__(self, cmd, **options):
+        env, check = dict(options.pop("env", None) or {}), options.pop("check", False)
+        if cmd[0] == "sudo":
+            cmd = cmd[cmd.index("nn-merge-test") + 1 :]
+            env |= {"HOME": str(self.home), "PATH": f"{self.bin}:{env.get('PATH', '/usr/bin:/bin')}"}
+        url = f"https://github.com/{REPO}.git"
+        return subprocess.run([str(self.origin.folder) if part == url else part for part in cmd], check=check, env=env, **options)
+
+
+needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")
+
+
+def run_with_list(origin, machine, text):
+    """Test a PR whose own list of commands is text."""
+    git(origin.folder, "switch", "--quiet", "topic")
+    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
+    (origin.folder / COMMANDS_IN_REPO).write_text(text)
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", "change the list")
+    head = git(origin.folder, "rev-parse", "HEAD")
+    git(origin.folder, "update-ref", "refs/pull/7/head", head)
+    return run(origin, machine, head=head)
+
+
+def entry(commands, sync=(("", "true"),)):
+    return json.dumps({REPO: {"sync": sync, "commands": commands}})
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (entry([["", "true # pytest"]]), "passed"),
+        (entry([["", "true"], ["", "test -f from_pr.txt # pytest"]]), "passed"),
+        (entry([["", "exit 1 # pytest"]]), "failed"),
+        (entry([]), "not_run"),
+        (entry([["", "true"]]), "not_run"),
+        (entry([["src", "true # pytest"]]), "not_run"),
+        (entry([["", "true"]], sync=[["", "true # pytest"]]), "not_run"),
+    ],
+)
+def test_a_list_without_pytest_at_the_top_of_the_repo_does_not_run(origin, tmp_path, text, expected):
+    """Otherwise a PR that empties the list would pass with no tests run."""
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
+    assert result.output_state == expected, result.reasons
+    if expected == "not_run":
+        assert any("pytest" in reason for reason in result.reasons)
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "null",
+        "[]",
+        "{}",
+        json.dumps({REPO: None}),
+        json.dumps({REPO: []}),
+        json.dumps({REPO: {"sync": [["", "true"]]}}),
+        json.dumps({REPO: {"commands": [["", "true # pytest"]]}}),
+        json.dumps({REPO: {"sync": [["", "true"]], "commands": None}}),
+        json.dumps({REPO: {"sync": None, "commands": [["", "true # pytest"]]}}),
+        json.dumps({REPO: {"sync": [["", "true"]], "commands": "true # pytest"}}),
+        entry(["true # pytest"]),
+        entry([["", "true # pytest"], ["true"]]),
+        entry([["", "true # pytest"], ["", "true", "extra"]]),
+        entry([["", "true # pytest"], [None, "true"]]),
+        entry([["", "true # pytest"], ["", 5]]),
+    ],
+)
+def test_a_list_that_cannot_be_read_or_has_the_wrong_shape_does_not_run(origin, tmp_path, text):
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
+    assert result.output_state == "not_run" and result.reasons
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    ("sync", "command", "expected"),
+    [("true", "true # pytest", "passed"), ("true", "exit 1 # pytest", "failed"), ("exit 3", "true # pytest", "not_run")],
+)
+def test_each_command_that_the_prs_list_drops_is_named_in_a_warning(origin, tmp_path, sync, command, expected):
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), entry([["", command]], sync=[["", sync]]))
+    assert result.output_state == expected, result.reasons
+    warnings = "\n".join(result.warnings)
+    dropped = [name for _, name in COMMANDS[REPO]["sync"] + COMMANDS[REPO]["commands"]]
+    assert dropped and [name for name in dropped if name not in warnings] == []
+
+
+@needs_timeout
+def test_a_list_that_keeps_every_command_gives_no_warning(origin, tmp_path):
+    own = COMMANDS[REPO]
+    text = entry([["", "one more check"], *reversed(own["commands"])], sync=own["sync"])
+    # The folders that the real commands start in must exist, though the commands only pretend to run.
+    git(origin.folder, "switch", "--quiet", "topic")
+    for folder in {folder for folder, _ in own["sync"] + own["commands"] if folder}:
+        (origin.folder / folder).mkdir(parents=True, exist_ok=True)
+        (origin.folder / folder / "kept.txt").write_text("")
+    result = run_with_list(origin, StandInMachine(origin, tmp_path, runs_commands=False), text)
+    assert (result.output_state, result.warnings) == ("passed", []), result.reasons
