@@ -1,0 +1,329 @@
+"""Pre-tool hook for Claude Code, Codex and Antigravity: refuse a call that would break NN's checkout rules, and say what to do instead.
+
+Usage (from .claude/settings.json, .codex/hooks.json and .agents/hooks.json; stdin is the CLI's JSON input):
+    python3 ~/NN/src/nn/design_to_main/git_and_github/agent_tool_call_check/agent_tool_call_check.py
+
+It runs ~/NN's copy, so a branch can't change its own check. It looks at shell commands and at file-edit tools, and refuses:
+  - a change to a file in ~/NN, or a git command that would commit there or take it off main;
+  - a change to a file in another agent's worktree, or a git command that changes that worktree or removes it by force;
+  - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, core.hooksPath).
+Reading is always allowed, and so is repairing ~/NN: git restore, reset, clean, stash, a switch to main, a fast-forward.
+
+Whose worktree: ~/NN-worktrees/FOLDER belongs to the agent FOLDER is named for: FOLDER is AGENT, or AGENT and a suffix, and
+- and _ count as the same. The agent making the call is the one named_agent_start named (Claude Code only), else the one
+whose worktree the session is in. In a session that is in neither, only the ~/NN and Git hook rules apply.
+
+shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
+The check follows cd, simple variables, subshells and sh -c. It can't see a file written by a program (python, a script), a
+path that is only known when the command runs, or a command sent over ssh.
+
+It fails open: if it can't parse or crashes, the call goes ahead. Refusals and failures are logged, without the command,
+in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and runs on the Mac's own python3 (3.9).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+SHFMT_TIMEOUT_S = 5
+PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
+WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
+WRAPPERS = {"command", "env", "exec", "nohup", "timeout"}
+CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "patch", "rm", "rmdir", "tee", "touch", "truncate"}
+CHANGES_LAST_PATH = {"cp", "install", "ln", "rsync"}
+GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+GIT_CHANGES_SHARED_CHECKOUT = {"add", "am", "apply", "cherry-pick", "commit", "merge", "mv", "rebase", "revert", "rm"}
+GIT_CHANGES_WORKTREE = GIT_CHANGES_SHARED_CHECKOUT | {"checkout", "clean", "pull", "push", "reset", "restore", "stash", "switch"}
+
+
+def normalize_name(name: str) -> str:
+    return name.replace("-", "_")
+
+
+def folder_belongs_to(folder: str, agent: str) -> bool:
+    return (normalize_name(folder) + "_").startswith(normalize_name(agent) + "_")
+
+
+class Checkouts:
+    """Where NN's checkouts are, and which of them the calling agent may change."""
+
+    def __init__(self, home: Path, agent_name: str | None, session_folders: list[str]):
+        self.home = home
+        self.shared = home / "NN"
+        self.worktrees = home / "NN-worktrees"
+        self.agent_name = agent_name
+        self.session_folder = None
+        for folder in session_folders:
+            self.session_folder = self.session_folder or self.worktree_folder(Path(folder))
+        self.me = agent_name or self.session_folder or "AGENT"
+
+    def worktree_folder(self, path: Path) -> str | None:
+        return path.relative_to(self.worktrees).parts[0] if self.worktrees in path.parents else None
+
+    def is_shared(self, path: Path) -> bool:
+        if path != self.shared and self.shared not in path.parents:
+            return False
+        return path.relative_to(self.shared).parts[:1] not in ((".venv",), (".git",))
+
+    def other_agents_folder(self, path: Path) -> str | None:
+        folder = self.worktree_folder(path)
+        if folder is None:
+            return None
+        if self.agent_name:
+            return None if folder_belongs_to(folder, self.agent_name) else folder
+        if self.session_folder is None or folder_belongs_to(folder, self.session_folder) or folder_belongs_to(self.session_folder, folder):
+            return None
+        return folder
+
+    def is_nn(self, path: Path) -> bool:
+        return self.is_shared(path) or self.worktree_folder(path) is not None
+
+    def file_refusal(self, path: Path) -> str | None:
+        """Why this file must not be changed, or None."""
+        if self.is_shared(path):
+            return (
+                f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
+                f"Change your own copy, {self.worktrees / self.me / path.relative_to(self.shared)}, on a branch named {self.me}/TASK.\n"
+                f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file."
+            )
+        folder = self.other_agents_folder(path)
+        if folder is None or not (self.worktrees / folder).is_dir():  # a loose file beside the worktrees is nobody's
+            return None
+        return (
+            f"this would change {path}, in another agent's worktree ({folder}); you are {self.me}. Its owner may have work there that you can't see.\n"
+            f"If its owner should make the change, ask them with SendMessage. Otherwise make it in your own worktree, {self.worktrees / self.me}."
+        )
+
+
+class ShellCheck:
+    """Walks shfmt's syntax tree in the order the shell runs it, following cd and simple variables. A value it can't know is None."""
+
+    def __init__(self, checkouts: Checkouts, shfmt: str):
+        self.checkouts = checkouts
+        self.shfmt = shfmt
+
+    def refusal(self, command: str, cwd: Path | None, variables: dict | None = None) -> str | None:
+        done = subprocess.run([self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=SHFMT_TIMEOUT_S, check=False)
+        if done.returncode != 0:
+            return None  # the shell won't run it either
+        state = {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home), **(variables or {})}}
+        return self.walk(json.loads(done.stdout), state)
+
+    def walk(self, node, state: dict) -> str | None:
+        if isinstance(node, list):
+            return next((refusal for refusal in (self.walk(item, state) for item in node) if refusal), None)
+        if not isinstance(node, dict):
+            return None
+        kind = node.get("Type")
+        if kind in ("Subshell", "CmdSubst", "ProcSubst"):
+            state = {"cwd": state["cwd"], "variables": dict(state["variables"])}
+        if kind == "WordIter":  # a loop's variable has many values
+            state["variables"].pop((node.get("Name") or {}).get("Value"), None)
+        for redirect in node.get("Redirs") or []:
+            if redirect.get("Op") in WRITE_REDIRECTS:
+                refusal = self.path_refusal(self.word(redirect.get("Word"), state), state)
+                if refusal:
+                    return refusal
+        refusal = self.walk(list(node.values()), state)
+        if refusal or kind != "CallExpr":
+            return refusal
+        words = [self.word(word, state) for word in node.get("Args") or []]
+        if not words:
+            for assign in node.get("Assigns") or []:
+                state["variables"][assign["Name"]["Value"]] = self.word(assign.get("Value"), state) if assign.get("Value") else None
+            return None
+        return self.call_refusal(words, state)
+
+    def word(self, word: dict | None, state: dict) -> str | None:
+        """The text of a word, or None if only running the command would tell."""
+        parts = (word or {}).get("Parts") or []
+        texts = [self.part(part, state) for part in parts]
+        if not texts or None in texts:
+            return None
+        text = "".join(texts)
+        if parts[0].get("Type") == "Lit" and (text == "~" or text.startswith("~/")):
+            text = str(self.checkouts.home) + text[1:]
+        return text
+
+    def part(self, part: dict, state: dict) -> str | None:
+        kind = part.get("Type")
+        if kind == "Lit":
+            return re.sub(r"\\(.)", r"\1", part["Value"])
+        if kind == "SglQuoted":
+            return part.get("Value", "")
+        if kind == "DblQuoted":
+            texts = [self.part(inner, state) for inner in part.get("Parts") or []]
+            return None if None in texts else "".join(texts)
+        if kind == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param"}:
+            return state["variables"].get(part["Param"]["Value"])
+        return None
+
+    def resolve(self, text: str | None, cwd: Path | None) -> Path | None:
+        if not text or (cwd is None and not text.startswith("/")):
+            return None
+        return Path(os.path.normpath(text if text.startswith("/") else cwd / text))
+
+    def path_refusal(self, text: str | None, state: dict) -> str | None:
+        path = self.resolve(text, state["cwd"])
+        return self.checkouts.file_refusal(path) if path else None
+
+    def call_refusal(self, words: list, state: dict) -> str | None:
+        while words and words[0] in WRAPPERS:
+            wrapper, words = words[0], words[1:]
+            while words and words[0] and (words[0].startswith("-") or (wrapper == "env" and "=" in words[0])):
+                words = words[1:]
+            if wrapper == "timeout":
+                words = words[1:]
+        if not words or words[0] is None:
+            return None
+        name, arguments = os.path.basename(words[0]), words[1:]
+        plain = [word for word in arguments if word and not word.startswith("-")]
+        if name in ("cd", "pushd"):
+            state["cwd"] = self.resolve(plain[0], state["cwd"]) if plain else (self.checkouts.home if not arguments else None)
+            return None
+        if name == "git":
+            return self.git_refusal(arguments, state)
+        if name in ("bash", "sh", "zsh") and "-c" in arguments[:-1]:
+            script = arguments[arguments.index("-c") + 1]
+            return self.refusal(script, state["cwd"], state["variables"]) if script else None
+        if name in CHANGES_EVERY_PATH:
+            targets = plain[1:] if name == "chmod" else plain
+        elif name in CHANGES_LAST_PATH:
+            targets = [arguments[-1]] if len(arguments) > 1 else []
+        elif name in ("sed", "perl") and any(re.match(r"-[a-zA-Z]*i|--in-place", word or "") for word in arguments):
+            paths = [(word, self.resolve(word, state["cwd"])) for word in plain]
+            targets = [word for word, path in paths if path and path.is_file()]  # the script is a word too, but not a file
+        else:
+            return None
+        return next((refusal for refusal in (self.path_refusal(target, state) for target in targets) if refusal), None)
+
+    def git_refusal(self, arguments: list, state: dict) -> str | None:
+        folder, settings = state["cwd"], []
+        while arguments and arguments[0] and arguments[0].startswith("-"):
+            if arguments[0] in GIT_OPTIONS_WITH_VALUE and len(arguments) > 1:
+                if arguments[0] == "-C":
+                    folder = self.resolve(arguments[1], folder)
+                settings.append(arguments[1])
+                arguments = arguments[1:]
+            arguments = arguments[1:]
+        if not arguments or arguments[0] is None or folder is None:
+            return None
+        verb, rest = arguments[0], [word or "" for word in arguments[1:]]
+        # Without --force, git removes only a worktree with nothing uncommitted in it, so nothing is lost.
+        if verb == "worktree" and (rest[:1] == ["move"] or (rest[:1] == ["remove"] and {"--force", "-f"} & set(rest))):
+            paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
+            owner = next((other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other), None)
+            return (
+                f"{owner} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\nAsk them, with SendMessage, or run git worktree remove without --force, which removes it only if nothing would be lost."
+                if owner
+                else None
+            )
+        if not self.checkouts.is_nn(folder):
+            return None
+        sets_hooks_path = any((text or "").lower().startswith("core.hookspath=") for text in settings)
+        if verb == "config":
+            sets_hooks_path = sets_hooks_path or (
+                "core.hookspath" in [word.lower() for word in rest] and not re.search(r"(^| )(--get|--unset|get |unset )", " ".join(rest))
+            )
+        if sets_hooks_path or self.skips_hooks(verb, rest):
+            return (
+                f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that drop pushed commits.\n"
+                "Run it without --no-verify, -n or core.hooksPath. If a hook then refuses it, do what its message says.\n"
+                "If you think the hook is wrong, tell git_and_github_manager with SendMessage, and don't work around it."
+            )
+        if self.checkouts.is_shared(folder):
+            leaves_main = verb in ("switch", "checkout") and "--" not in rest and [word for word in rest if not word.startswith("-")] != ["main"]
+            is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
+            if not leaves_main and (verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or (verb == "merge" and {"--ff-only", "--abort"} & set(rest))):
+                return None
+            me = self.checkouts.me
+            return (
+                f"this git {verb} would change {self.checkouts.shared}, the shared checkout, which stays on main: other agents and running tools use its files.\n"
+                f"Run it in your own worktree: cd {self.checkouts.worktrees / me}\n"
+                f"To start a branch there: git fetch origin && git switch --no-track --create {me}/TASK origin/main\n"
+                f"To bring the shared checkout up to date: git -C {self.checkouts.shared} pull --ff-only"
+            )
+        owner = self.checkouts.other_agents_folder(folder / "x")
+        if owner and verb in GIT_CHANGES_WORKTREE and rest[:1] not in (["list"], ["show"]):
+            return (
+                f"this git {verb} would change another agent's worktree ({owner}); you are {self.checkouts.me}.\n"
+                f"Ask its owner to do it, with SendMessage, or work in your own worktree, {self.checkouts.worktrees / self.checkouts.me}.\n"
+                f"To read that agent's work: git -C {self.checkouts.worktrees / owner} log, diff or show."
+            )
+        return None
+
+    @staticmethod
+    def skips_hooks(verb: str, rest: list) -> bool:
+        options, takes_value = [], False
+        for word in rest:
+            if word == "--":
+                break
+            if not takes_value and word.startswith("-"):
+                options.append(word)
+            takes_value = not takes_value and (word in ("--message", "--file") or bool(re.fullmatch(r"-[a-zA-Z]*[mFCct]", word)))
+        if verb == "commit" and any(re.match(r"-[aqsvepiozS]*n", option) for option in options):
+            return True
+        return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options
+
+
+def check_call(call: dict, home: Path, environ, shfmt: str | None) -> str | None:
+    """Why this tool call must not run, or None. call is the hook input of any of the three CLIs."""
+    antigravity = call.get("toolCall")
+    tool = antigravity["name"] if antigravity else call.get("tool_name")
+    arguments = (antigravity["args"] if antigravity else call.get("tool_input")) or {}
+    cwd = arguments.get("Cwd") or call.get("cwd") or ""
+    session_folders = [environ.get("CLAUDE_PROJECT_DIR") or "", call.get("cwd") or ""]
+    checkouts = Checkouts(home, environ.get(AGENT_NAME_VARIABLE) or None, session_folders)
+    if tool in ("Bash", "run_command"):
+        if shfmt is None:
+            raise FileNotFoundError("shfmt is not installed; run: uv tool install shfmt-py==4.3.0")
+        return ShellCheck(checkouts, shfmt).refusal(arguments.get("command") or arguments.get("CommandLine") or "", Path(cwd) if cwd else None)
+    if tool == "apply_patch":
+        paths = PATCH_FILE.findall(arguments.get("command") or "")
+    else:
+        paths = [arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("Path")]
+    resolved = [Path(os.path.normpath(os.path.join(cwd, path))) for path in paths if path]
+    return next((refusal for refusal in map(checkouts.file_refusal, resolved) if refusal), None)
+
+
+def write_log(home: Path, entry: dict) -> None:
+    log_file = home / ".local" / "state" / "nn-agents" / "agent_tool_call_check.jsonl"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    with log_file.open("a", encoding="utf-8") as log:
+        log.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **entry}) + "\n")  # noqa: UP017 - python 3.9
+
+
+def main() -> int:
+    home = Path.home()
+    try:
+        call = json.load(sys.stdin)
+        local_shfmt = home / ".local" / "bin" / "shfmt"
+        refusal = check_call(call, home, os.environ, shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None))
+        if refusal is None:
+            return 0
+        reason = f"Refused by NN's agent_tool_call_check, and nothing was run: {refusal}"
+        if "toolCall" in call:
+            answer = {"decision": "deny", "reason": reason}
+        else:
+            answer = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+        sys.stdout.write(json.dumps(answer))
+        sys.stdout.flush()
+        write_log(home, {"event": "refused", "agent": os.environ.get(AGENT_NAME_VARIABLE), "cwd": call.get("cwd"), "reason": refusal.splitlines()[0]})
+    except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop an agent's work
+        try:
+            write_log(home, {"event": "failed", "error": repr(error)})
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
