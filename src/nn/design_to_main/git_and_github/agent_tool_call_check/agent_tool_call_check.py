@@ -40,9 +40,12 @@ PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): 
 WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
 # Commands that run another command, and their options that take a separate value.
 WRAPPERS = {"command": (), "env": ("-u", "-C"), "exec": ("-a",), "nohup": (), "timeout": ("-s", "-k")}
+WRAPPERS["sudo"] = ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir")
 OPTIONS_WITH_VALUE = {"mkdir": ("-m",), "touch": ("-d", "-r", "-t"), "truncate": ("-s", "-r")}
 CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "patch", "rm", "rmdir", "tee", "touch", "truncate"}
 CHANGES_LAST_PATH = {"cp", "install", "ln", "rsync"}
+TAKES_TARGET_FOLDER = {"cp", "install", "ln", "mv"}  # with -t FOLDER
+TARGET_FOLDER_OPTION = re.compile(r"--target-directory(?:=(.*))?|-[^-Sgmot]*t(.*)", re.DOTALL)  # -S, -g, -m and -o take the rest of the word
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 GIT_CHANGES_SHARED_CHECKOUT = {"add", "am", "apply", "cherry-pick", "commit", "merge", "mv", "rebase", "revert", "rm"}
 GIT_CHANGES_WORKTREE = GIT_CHANGES_SHARED_CHECKOUT | {"checkout", "clean", "pull", "push", "reset", "restore", "stash", "switch"}
@@ -193,7 +196,7 @@ class ShellCheck:
     def call_refusal(self, words: list, state: dict) -> str | None:
         while words and words[0] in WRAPPERS:
             wrapper, words = words[0], words[1:]
-            while words and words[0] and (words[0].startswith("-") or (wrapper == "env" and "=" in words[0])):
+            while words and words[0] and (words[0].startswith("-") or (wrapper in ("env", "sudo") and "=" in words[0])):
                 words = words[2:] if words[0] in WRAPPERS[wrapper] else words[1:]
             if wrapper == "timeout":
                 words = words[1:]
@@ -214,10 +217,17 @@ class ShellCheck:
         if name in ("bash", "sh", "zsh") and runs_script:
             script = arguments[runs_script[0] + 1]
             return self.refusal(script, state["cwd"], state["variables"]) if script else None
-        if name in CHANGES_EVERY_PATH:
+        target_folders = self.target_folders(arguments) if name in TAKES_TARGET_FOLDER else []
+        if target_folders and name != "mv":
+            targets = target_folders
+        elif name in CHANGES_EVERY_PATH:
             targets = plain[1:] if name == "chmod" and not any(re.match(r"-[rwxXst]", word or "") for word in arguments) else plain
+            targets = targets + target_folders
         elif name in CHANGES_LAST_PATH:
-            targets = [arguments[-1]] if len(plain) > 1 else []
+            named = [word for word in arguments if word is None or not word.startswith("-")]  # an unknown word is a path too
+            targets = named[-1:] if len(named) > 1 else []
+            if name == "ln" and len(named) == 1 and named[0]:  # the link goes in the current folder
+                targets = [os.path.basename(named[0].rstrip("/"))]
             if name == "rsync" and targets and ":" in (targets[0] or ""):  # on another machine
                 return None
         elif name in ("sed", "perl") and any(re.match(r"-(?![MmI])[a-zA-Z0-9]*i|--in-place", word or "") for word in arguments):
@@ -227,18 +237,67 @@ class ShellCheck:
             return None
         return next((refusal for refusal in (self.path_refusal(target, state) for target in targets) if refusal), None)
 
+    @staticmethod
+    def target_folders(arguments: list) -> list:
+        """The folders that -t FOLDER, -tFOLDER or --target-directory names; one that can't be known is None."""
+        folders = []
+        for word, after in zip(arguments, [*arguments[1:], None]):
+            option = TARGET_FOLDER_OPTION.fullmatch(word or "")
+            if option:
+                folders.append(option[1] or option[2] or after)
+        return folders
+
+    @staticmethod
+    def git_dir_checkout(git_dir: Path) -> Path | None:
+        """The checkout whose branch and index are in git_dir."""
+        if git_dir.parent.name == "worktrees" and git_dir.parent.parent.name == ".git":  # an added worktree's; its gitdir file says where that is
+            pointer = git_dir / "gitdir"
+            return Path(pointer.read_text(encoding="utf-8").strip()).parent if pointer.is_file() else None
+        return git_dir.parent if git_dir.name == ".git" else git_dir
+
     def git_refusal(self, arguments: list, state: dict) -> str | None:
-        folder, settings = state["cwd"], []
+        folder, settings, places = state["cwd"], [], {}
         while arguments and arguments[0] and arguments[0].startswith("-"):
+            option, _, value = arguments[0].partition("=")
             if arguments[0] in GIT_OPTIONS_WITH_VALUE and len(arguments) > 1:
-                if arguments[0] == "-C":
-                    folder = self.resolve(arguments[1], folder)
-                settings.append(arguments[1])
+                value = arguments[1]
+                if option == "-C":
+                    folder = self.resolve(value, folder)
+                settings.append(value)
                 arguments = arguments[1:]
+            if option in ("--git-dir", "--work-tree"):
+                places[option] = value
             arguments = arguments[1:]
-        if not arguments or arguments[0] is None or folder is None:
+        if not arguments or arguments[0] is None:
             return None
         verb, rest = arguments[0], [word or "" for word in arguments[1:]]
+        if verb == "config" and {"--global", "--system"} & set(rest) and self.sets_hooks_path(rest):  # for every checkout, so the folder doesn't matter
+            return self.hooks_refusal(verb)
+        # git takes both options from the folder that -C names, wherever they stand
+        git_dir = self.resolve(places["--git-dir"], folder) if "--git-dir" in places else None
+        work_tree = self.resolve(places["--work-tree"], folder) if "--work-tree" in places else folder
+        checkouts = [work_tree, self.git_dir_checkout(git_dir) if git_dir else folder]
+        refusals = (self.git_checkout_refusal(verb, rest, settings, checkout) for checkout in dict.fromkeys(checkouts) if checkout)
+        return next((refusal for refusal in refusals if refusal), None)
+
+    @staticmethod
+    def sets_hooks_path(rest: list) -> bool:
+        """Whether git config with these arguments gives core.hooksPath a value, rather than reading or unsetting it."""
+        named = [word.lower() for word in rest if not word.startswith("-")]
+        if named[:1] in (["get"], ["unset"]) or any(re.match(r"--(?:get|unset)", word) for word in rest):
+            return False
+        return "core.hookspath" in named[:-1]
+
+    @staticmethod
+    def hooks_refusal(verb: str) -> str:
+        return (
+            f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that drop pushed commits.\n"
+            "Run it without --no-verify, -n or core.hooksPath. If a hook then refuses it, do what its message says.\n"
+            "If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it."
+        )
+
+    def git_checkout_refusal(self, verb: str, rest: list, settings: list, folder: Path) -> str | None:
+        """Why git must not run this in the checkout that holds folder, or None."""
         if verb == "worktree" and rest[:1] and rest[0] in ("remove", "move"):
             is_forced = rest[0] == "move" or any(re.fullmatch(r"--force|-f+", word) for word in rest)
             paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
@@ -260,19 +319,18 @@ class ShellCheck:
         if not self.checkouts.is_nn(folder):
             return None
         sets_hooks_path = any((text or "").lower().startswith("core.hookspath=") for text in settings)
-        if verb == "config":
-            sets_hooks_path = sets_hooks_path or bool(re.search(r"core\.hookspath \S", " ".join(rest), re.IGNORECASE))  # a value follows
-        if sets_hooks_path or self.skips_hooks(verb, rest):
-            return (
-                f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that drop pushed commits.\n"
-                "Run it without --no-verify, -n or core.hooksPath. If a hook then refuses it, do what its message says.\n"
-                "If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it."
-            )
-        if self.checkouts.is_shared(folder):
-            named = [word for word in rest if not word.startswith("-")]
+        if sets_hooks_path or (verb == "config" and self.sets_hooks_path(rest)) or self.skips_hooks(verb, rest):
+            return self.hooks_refusal(verb)
+        named = [word for word in rest if not word.startswith("-")]
+        is_shared = self.checkouts.is_shared(folder)
+        is_rename = verb == "branch" and any(re.fullmatch(r"--move|-[a-zA-Z]*[mM]", word) for word in rest)
+        renames_main = is_rename and (named[:1] == ["main"] and len(named) > 1 or is_shared and len(named) == 1)  # git moves every checkout on main along
+        if is_shared or renames_main:
             leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or {"--detach", "-d"} & set(rest))) or (
                 verb == "pull" and len(named) > 1 and named[1:] != ["main"]
             )
+            leaves_main = leaves_main or renames_main or (verb == "stash" and rest[:1] == ["branch"])
+            leaves_main = leaves_main or (verb == "symbolic-ref" and "HEAD" in named[:-1] and named[-1] != "refs/heads/main")
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
             if not leaves_main and (
                 verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or {"--abort", "--quit"} & set(rest) or (verb == "merge" and "--ff-only" in rest)
