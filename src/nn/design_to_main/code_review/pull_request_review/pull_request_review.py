@@ -322,7 +322,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         # variables but CODEX_HOME, which says where to save a refreshed login.
         bwrap_env = {"PATH": REVIEWER_JAIL_PATH, **{k: v for k, v in env.items() if k == "CODEX_HOME"}}
         return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", bwrap_env
-    allowed = f"{review_dir}/**"
+    allowed = str(review_dir)  # it covers the subfolders too; in agy 1.6.4 a rule ending in /** matches no file
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
