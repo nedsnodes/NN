@@ -1,4 +1,4 @@
-# Install on ned-box: copy this file and nn-failed-calls-digest.timer to ~/.config/systemd/user/, then
+# Install on ned-box: copy this file, nn-failed-calls-digest.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-failed-calls-digest.timer
 [Unit]
 Description=NN failed-calls digest: post the day's repeated tool-call mistakes to maintenance_manager and efficiency_manager (NN Maintenance__hld §2)
