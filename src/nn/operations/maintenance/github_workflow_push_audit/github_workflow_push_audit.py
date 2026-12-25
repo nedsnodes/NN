@@ -118,6 +118,8 @@ def find_tree_change_problems(before: dict[str, str], after: dict[str, str]) -> 
         if path.startswith(WORKFLOW_STAGING_FOLDER):
             if path in after:
                 problems.append(f"{path} changed but is still staged")
+            elif after.get(WORKFLOW_FOLDER + path[len(WORKFLOW_STAGING_FOLDER) :]) != before[path]:
+                problems.append(f"{path} was removed but not moved")
         elif path.startswith(WORKFLOW_FOLDER):
             staged = WORKFLOW_STAGING_FOLDER + path[len(WORKFLOW_FOLDER) :]
             if after.get(path) is None or after[path] != before.get(staged):
