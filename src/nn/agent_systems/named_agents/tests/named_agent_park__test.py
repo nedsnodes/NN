@@ -231,6 +231,7 @@ READY = {
         {SCRATCHPAD_ID: f"{CURSOR} a\n" + "".join(f"[2026-12-08 15:5{n} PST — {sender} → trial] b\n" for n, sender in enumerate(["Trial", "other-park", "named-agent-resume-daemon"], 1))}
     ),
     "an archived cursor": lambda box: box.docs.update({SCRATCHPAD_ID: "[2026-12-08 15:51 PST — agy → other] b\n"}),
+    "no place in the config's agents": lambda box: box.write_config(agents={"other": {"github_account": ACCOUNT}}),
     "a repeated cursor header": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n[2026-12-08 15:50 PST — other → trial] b\n{CURSOR} c\n"}),
 }  # fmt: skip
 
@@ -378,11 +379,15 @@ def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing(ready, park
     assert ready.tmux == {NAME} and ready.record.exists()
 
 
-@pytest.mark.parametrize(("options", "status", "quiet_wait_s"), [([], "parked", 45), (["--hand-off"], "active", 0)])
-def test_the_helper_gets_what_the_park_was_given(ready, park, monkeypatch, options, status, quiet_wait_s):
+@pytest.mark.parametrize(
+    ("options", "status", "configured", "quiet_wait_s"),
+    [([], "parked", None, 600), ([], "parked", 0, 0), ([], "parked", 45, 45), (["--hand-off"], "active", 45, 0)],
+    ids=["default", "0", "45", "hand-off"],
+)
+def test_the_helper_gets_what_the_park_was_given(ready, park, monkeypatch, options, status, configured, quiet_wait_s):
     """Runs the command that park gives tmux, up to run_named_agent_park_helper, so that the two halves can't drift apart."""
     set_status(ready, status)
-    ready.write_config(park_quiet_wait_s=45)
+    ready.write_config(park_quiet_wait_s=configured)
     other = ready.folder / "other.json"
     ready.config.rename(other)
     assert park(*options, "--config", str(other), "--docs-account", "agy")[0] == 0
@@ -590,7 +595,9 @@ def test_a_hand_off_passes_on_the_transcript_of_the_session_that_ran_last(ready,
 def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helper, hand_off):
     """The resume daemon, for example, started it between the end of its session and the helper's restart."""
     busy(ready, 0, 5)
+    set_status(ready, "active" if hand_off else "parked")
     ready.docs[SCRATCHPAD_ID] += "" if hand_off else f"{LATE} b\n"
+    before = ready.docs[HANDOFF_ID]
     checks = []
 
     def start_it_first(command):
@@ -601,6 +608,7 @@ def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helpe
 
     ready.answers.append(start_it_first)
     assert helper(hand_off=hand_off)[0] == 0 and ready.alerts == [] and ready.started() == [] and len(checks) >= 2
+    assert ready.docs[HANDOFF_ID] == before
 
 
 @pytest.mark.parametrize("hand_off", [False, True])
@@ -648,6 +656,14 @@ def test_a_handoff_doc_that_has_lost_its_cursor_means_the_cursor_it_held_at_the_
     ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, "")}))
     code, _ = helper()
     assert (code, ready.alerts) == (0, []) and helpers(ready) == ([NAME] if entry_waits else [])
+
+
+def test_the_check_for_late_entries_does_not_ask_whether_the_cursor_is_usable(ready, helper):
+    """The last turn wrote a cursor that no entry has and that is newer than the first entry. Every entry then follows it."""
+    busy(ready, 0, 5)
+    ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, "[2026-12-08 15:59 PST — agy → nobody]")}))
+    code, _ = helper()
+    assert (code, ready.alerts) == (0, []) and helpers(ready) == [NAME]
 
 
 # --- a scratchpad that can't be read after a park

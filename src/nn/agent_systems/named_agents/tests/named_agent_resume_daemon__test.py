@@ -1052,6 +1052,17 @@ def test_a_start_for_a_message_counts_for_the_limits_on_starts(daemon, caps):
     assert daemon.names() == ["a"] and daemon.kinds() == ["woke", "blocked"]
 
 
+def test_the_cooldown_counts_from_a_start_for_a_message_too(daemon):
+    daemon.ask(5, "a")
+    daemon.box.at(15, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
+    daemon.park(20, "a")
+    daemon.post(40, entry(1, "a"))
+    daemon.run(500)
+    [(first, _), (second, _)] = daemon.starts
+    assert first <= 7 and first + 300 <= second <= first + 330
+    assert [told[3] for told in daemon.told() if told[0] == "blocked"] == ["cooldown"]
+
+
 def test_the_daily_cap_is_alerted_and_reported_once_in_24_hours(daemon):
     daemon.caps(max_starts_per_day_total=1, cooldown_seconds=0)
     daemon.post(10, entry(1, "a"))
@@ -1363,7 +1374,8 @@ def cli(daemon):
     def start_process(command):
         if command[1:3] == ["-m", START_MODULE]:
             daemon.processes.append(command[3:])
-            daemon.box.tmux.add(command[3])
+            if "--dry-run" not in command:
+                daemon.box.tmux.add(command[3])
             return subprocess.CompletedProcess(command, 0, json.dumps({"output_state": "started", "tmux_command": ["tmux"], "warnings": [], "reasons": []}), "")
 
     daemon.box.answers.append(start_process)
@@ -1415,6 +1427,16 @@ def test_the_command_starts_an_agent_in_a_new_process(daemon, cli):
     code, events, _ = cli("--once")
     assert code == 0 and [event["kind"] for event in events] == ["woke"] and events[0]["agent"] == "a"
     assert daemon.processes == [["a", ACCOUNT]]
+
+
+def test_a_dry_run_of_the_command_says_whom_it_would_start_and_starts_no_one(daemon, cli):
+    cli("--once")
+    daemon.scratchpad += entry(1, "a")
+    before = daemon.box.files_and_contents()
+    code, events, _ = cli("--once", "--dry-run")
+    assert code == 0 and [(event["kind"], event["output_state"], event["agent"]) for event in events] == [("woke", "ok", "a")]
+    assert all("--dry-run" in process for process in daemon.processes) and daemon.box.tmux == set()
+    assert daemon.box.files_and_contents() == before and daemon.box.alerts == []
 
 
 def test_a_start_that_takes_over_180_seconds_has_failed(daemon, cli, monkeypatch):

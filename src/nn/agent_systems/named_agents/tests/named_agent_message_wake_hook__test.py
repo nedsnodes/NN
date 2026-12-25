@@ -330,7 +330,7 @@ def test_wake_reports_an_unexpected_failure_as_an_error(command, monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac the script would run ssh")
 def test_the_hook_runs_as_a_script(sender):
-    """Claude Code runs the file itself, with the system's Python and without NN's packages."""
+    """Claude Code, and the Mac over ssh, run the file by its path."""
     script = ["python3", hook.__file__, "--config", str(sender.box.config), "--requests-folder", str(sender.requests)]
     denied = subprocess.run(script, input=hook_json(NAME), capture_output=True, text=True, check=False)
     assert denied.returncode == 0
@@ -353,21 +353,21 @@ def no_ssh(command, **options):
 
 
 @pytest.mark.parametrize(
-    ("stdout", "reason"),
+    ("exit_code", "stdout", "reason"),
     [
-        ('{"output_state": "can_receive", "reasons": []}', None),
-        ('{"output_state": "not_a_named_agent", "reasons": []}', None),
-        ('{"output_state": "refused", "reasons": ["the cap."]}', "the cap."),
-        ('{"output_state": "error", "reasons": ["no tmux."]}', "no tmux."),
-        ("", None),
+        (0, '{"output_state": "can_receive", "reasons": []}', None),
+        (0, '{"output_state": "not_a_named_agent", "reasons": []}', None),
+        (1, '{"output_state": "refused", "reasons": ["the cap."]}', "the cap."),
+        (2, '{"output_state": "error", "reasons": ["no tmux."]}', "no tmux."),
+        (255, "", None),
     ],
 )
-def test_the_mac_asks_ned_box(mac_decide, stdout, reason):
+def test_the_mac_asks_ned_box(mac_decide, exit_code, stdout, reason):
     commands = []
 
     def ssh(command, **options):
         commands.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout, "")
+        return subprocess.CompletedProcess(command, exit_code, stdout, "")
 
     decision = mac_decide(NAME, ssh)
     assert decision is None if reason is None else decision["permissionDecision"] == "deny" and reason in decision["permissionDecisionReason"]
