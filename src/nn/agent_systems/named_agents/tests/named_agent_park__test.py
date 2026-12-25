@@ -283,7 +283,7 @@ def test_missing_token_or_instructions_refuses_before_any_kill(paths, capsys) ->
     code = main(["trial", "mac-claud", "--hand-off"], paths=paths, run=world, python="PY")
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and "couldn't be started again" in out["reasons"][0] and "mac-claud.token" in out["reasons"][0]
-    assert not any(c[:2] in (["tmux", "new-session"], ["tmux", "kill-session"]) for c in world.calls)
+    assert world.session and not any(c[:2] == ["tmux", "new-session"] for c in world.calls)
     paths.instructions("trial").unlink()
     code = main(["trial", "mac-claude", "--hand-off"], paths=paths, run=world, python="PY")
     assert code == 1 and "trial__instructions.md" in json.loads(capsys.readouterr().out)["reasons"][0]
@@ -651,11 +651,14 @@ QUIET_WAIT_S = 30
 GRACE_S = 20  # after the helper has taken the name trial-park
 
 
+PARKING_TURN_ENDS = 3  # the turn that ran named_agent_park
+
+
 class QuietParkClock:
     """Time in seconds since the helper started, and the session record Claude Code would show at that time."""
 
-    def __init__(self, world, monkeypatch, *, turn_at=None, unreadable_at=()) -> None:
-        self.now, self.world, self.turn_at, self.unreadable_at = 0, world, turn_at, unreadable_at
+    def __init__(self, world, monkeypatch, *, turn=None, unreadable_at=()) -> None:
+        self.now, self.world, self.turn, self.unreadable_at = 0, world, turn, unreadable_at  # turn: (start, end) of a new turn
         self.renamed_at = self.killed_at = None
         monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.find_live_session", self.find_live_session)
 
@@ -665,7 +668,7 @@ class QuietParkClock:
     def find_live_session(self, name, folder):
         if self.now in self.unreadable_at or not self.world.session:
             return None
-        is_in_turn = self.turn_at is not None and self.turn_at <= self.now < self.turn_at + 2
+        is_in_turn = self.now < PARKING_TURN_ENDS or (self.turn is not None and self.turn[0] <= self.now < self.turn[1])
         return {"status": "busy" if is_in_turn else "idle"}
 
     def run(self, cmd, **kwargs):
@@ -694,20 +697,23 @@ class QuietParkClock:
 
 
 def test_a_park_ends_the_session_only_after_the_quiet_time_and_a_last_look(paths, monkeypatch) -> None:
-    clock = QuietParkClock(FakeWorld(), monkeypatch, unreadable_at=(25, 55))
+    clock = QuietParkClock(FakeWorld(), monkeypatch, unreadable_at=(0, 25, 45))
     code, lines = clock.park(paths)
     assert code == 0 and lines[-1].endswith("trial parked")
-    assert clock.renamed_at == 20 + QUIET_WAIT_S and clock.killed_at == clock.renamed_at + GRACE_S
+    assert clock.renamed_at == PARKING_TURN_ENDS + QUIET_WAIT_S and clock.killed_at == clock.renamed_at + GRACE_S
     assert "Status: parked" in clock.world.state_line
 
 
+RENAMED = PARKING_TURN_ENDS + QUIET_WAIT_S
+
+
 @pytest.mark.parametrize(
-    "turn_at",
-    [21, 20 + QUIET_WAIT_S, 20 + QUIET_WAIT_S + 1, 20 + QUIET_WAIT_S + GRACE_S],
-    ids=["early", "last quiet second", "just after the rename", "last second"],
+    "turn",
+    [(8, 12), (8, 40), (RENAMED, RENAMED + 2), (RENAMED + 1, RENAMED + 3), (RENAMED + GRACE_S, RENAMED + GRACE_S + 2)],
+    ids=["soon after the parking turn", "soon, and long", "last quiet second", "just after the rename", "last second"],
 )
-def test_a_message_during_the_wait_cancels_the_park_and_sets_the_handoff_doc_to_active(paths, monkeypatch, turn_at) -> None:
-    clock = QuietParkClock(FakeWorld(), monkeypatch, turn_at=turn_at)
+def test_a_message_during_the_wait_cancels_the_park_and_sets_the_handoff_doc_to_active(paths, monkeypatch, turn) -> None:
+    clock = QuietParkClock(FakeWorld(), monkeypatch, turn=turn)
     paths.state_folder.mkdir()
     paths.session_record("trial").write_text("{}")
     code, lines = clock.park(paths)
@@ -717,9 +723,19 @@ def test_a_message_during_the_wait_cancels_the_park_and_sets_the_handoff_doc_to_
     assert "cancelled" in lines[-1]
 
 
+def test_parking_again_ends_a_waiting_helper_before_it_reads_the_handoff_doc(paths, capsys) -> None:
+    world = FakeWorld()
+    _main(paths, world, capsys)
+    programs = [call[1] if call[0] == "tmux" else "read" if "read" in call else "" for call in world.calls]
+    assert programs.index("kill-session") < programs.index("read")
+    dry = FakeWorld()
+    _main(paths, dry, capsys, "--dry-run")
+    assert not any(call[:2] == ["tmux", "kill-session"] for call in dry.calls)
+
+
 def test_a_cancelled_park_whose_handoff_doc_cant_be_changed_is_reported(paths, monkeypatch) -> None:
     world = FakeWorld()
-    clock = QuietParkClock(world, monkeypatch, turn_at=25)
+    clock = QuietParkClock(world, monkeypatch, turn=(25, 27))
     original = clock.run
     edits = []
 
@@ -764,4 +780,4 @@ def test_a_bad_quiet_wait_is_an_error_and_nothing_starts(paths, capsys, seconds)
     paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "park_quiet_wait_s": seconds}), encoding="utf-8")
     world = FakeWorld()
     code, output, _ = _main(paths, world, capsys)
-    assert code == 2 and "park_quiet_wait_s" in output["reasons"][0] and not any(call[0] == "tmux" and call[1] != "has-session" for call in world.calls)
+    assert code == 2 and "park_quiet_wait_s" in output["reasons"][0] and not any(call[:2] == ["tmux", "new-session"] for call in world.calls)

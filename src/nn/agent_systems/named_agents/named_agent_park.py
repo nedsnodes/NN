@@ -14,8 +14,8 @@ It checks, in plain code, and refuses unless every check passes:
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
     handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
-Then it starts a helper tmux session, which outlives the agent. It waits 20 seconds for the
-agent's turn to end, and up to 30 minutes longer while the session is still busy (a message that arrived just before the
+Then it starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
+agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park).
 
@@ -23,11 +23,11 @@ A park then keeps the session open until it has been quiet for NAMED_AGENT_PARK_
 often comes within minutes and would cost a new start:
   - While it waits, the helper's session is called NAME-quiet-park, and messages reach NAME as usual. A new turn in NAME
     cancels the park: the helper sets the handoff doc back to "Status: active" and ends, and NAME parks again later.
-    Parking or handing off again replaces a helper that is still waiting.
+    Parking or handing off again first ends a helper that is still waiting, even if a check then refuses the new park.
   - After the quiet time the helper renames its session NAME-park, and named_agent_message_wake_hook then holds new
     messages. A message sent just before that may still be on its way, so the helper watches for 20 seconds more, and a
     new turn still cancels the park.
-A hand-off has no quiet wait, so its helper is called NAME-park from the start. The same goes for a park whose config
+A hand-off has no quiet wait: its helper is called NAME-park from the start, and waits at least 20 seconds for the turn to end. The same goes for a park whose config
 says "park_quiet_wait_s": 0, as the end_to_end_test's does.
 
 To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
@@ -39,8 +39,8 @@ The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, aler
 (send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
-{"folder_id": "...", "scratchpad_id": "..."}, and optionally "park_quiet_wait_s". --config PATH reads another file instead (end_to_end_tests use a test
-config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
+{"folder_id": "...", "scratchpad_id": "..."}, and optionally "park_quiet_wait_s". --config PATH reads another file
+instead (end_to_end_tests use a test config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
 its failure alert use the same scratchpad.
 
 Output is one JSON object on stdout: output_state "parking" or "handing_off" (the helper started),
@@ -320,7 +320,10 @@ def run_named_agent_park_helper(
 ) -> int:
     """Inside the helper session: end NAME's session once it is quiet, then restart it (hand-off) or check for late entries (park)."""
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, cursor={cursor}")
-    sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
+    if quiet_wait_s:
+        wait_until_session_is_readable(name, paths, sleep)  # and no longer: a turn that starts after the parking turn must be seen as a new one
+    else:
+        sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
     waited_s = 0
     while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
         sleep(1)
@@ -385,6 +388,14 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
+
+
+def wait_until_session_is_readable(name: str, paths: NamedAgentParkPaths, sleep: Callable[[float], None]) -> None:
+    """The parking turn is still running, so a first look that finds no session record must not count as its end."""
+    for _ in range(NAMED_AGENT_PARK_HELPER_DELAY_S):
+        if find_live_session(name, paths.sessions_folder):
+            return
+        sleep(1)
 
 
 def wait_until_quiet(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, run: Runner, sleep: Callable[[float], None]) -> bool:
@@ -568,6 +579,10 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
     paths = with_config(paths, args.config)
     output: dict = {"output_state": "error", "name": args.name, "hand_off": args.hand_off, "dry_run": args.dry_run, "changed": False, "reasons": []}
     try:
+        if not args.dry_run:
+            # An earlier park may still be waiting for quiet. End it before the checks, or it could change the handoff doc after they read it.
+            # There is usually none, so a failure is fine.
+            run_named_agent_park_command(["tmux", "kill-session", "-t", f"={args.name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX}"], run)
         checks = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, docs_account=args.docs_account, run=run)
         if checks.reasons:
             output.update(output_state="not_ready_to_park", reasons=checks.reasons)
@@ -592,11 +607,9 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_named_agent_park_output(output)
-        # An earlier park may still be waiting for quiet; this one replaces it. There is usually none, so a failure is fine.
-        run_named_agent_park_command(["tmux", "kill-session", "-t", f"={args.name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX}"], run)
         started = run_named_agent_park_command(command, run)
         if started.returncode != 0:
-            raise NamedAgentParkError(f"tmux could not start {args.name}-park: {started.stderr.strip()}")
+            raise NamedAgentParkError(f"tmux could not start {command[4]}: {started.stderr.strip()}")
         output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
