@@ -1,6 +1,6 @@
 # named\_agent\_lifecycle\_\_HLD
 
-**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-25T05:02Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
+**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-25T15:41Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
 Related: [agents\_roster](../agents_roster.md) · [agent\_reincarnation\_\_runbook](./agent_reincarnation__runbook.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
@@ -42,7 +42,7 @@ What: the agent brings its handoff doc up to date, sets Status: parked and runs 
 
 ### Resume
 
-What: the resume daemon runs named\_agent\_start for a parked agent because work arrived. What wakes an agent: another agent's SendMessage to it ([agent\_messaging\_\_HLD](../../coordination/agent_messaging/docs/agent_messaging__HLD.md), section 3), or a scratchpad entry addressed to it. GitHub issues, reviews and tasks wake nobody, so whoever sees work for a parked agent messages it. Once awake with nothing assigned, an agent whose instructions say so takes its next task from the task list ([agent\_tasks\_\_HLD](../../agent_tasks/docs/agent_tasks__HLD.md)). Limits on the daemon's starts: the caps in \~/.config/nn-agents/nn-agents.json, which nn-leader owns (on 2026-12-24: 30 live sessions, 40 starts an hour, 6 an hour for one agent, 200 a day for all agents together). Hand-offs and starts by hand aren't held back by them. If a cap or an error stops the start, a message is refused, and the sender is told why and sends it again later; after a failed start, the daemon doesn't try again for a scratchpad entry, and agent\_systems\_manager gets an alert and starts the agent by hand; when a cap stops it, a scratchpad entry waits until the cap clears. Status: #live on ned-box.
+What: the resume daemon runs named\_agent\_start for a parked agent because work arrived. What wakes an agent: another agent's SendMessage to it ([agent\_messaging\_\_HLD](../../coordination/agent_messaging/docs/agent_messaging__HLD.md), section 3), or a scratchpad entry addressed to it. GitHub issues, reviews and tasks wake nobody, so whoever sees work for a parked agent messages it. Once awake with nothing assigned, an agent whose instructions say so takes its next task from the task list ([agent\_tasks\_\_HLD](../../agent_tasks/docs/agent_tasks__HLD.md)). Limits on the daemon's starts: the caps in \~/.config/nn-agents/nn-agents.json, which nn-leader owns (on 2026-12-25: 40 live sessions, 40 starts an hour, 6 an hour for one agent, 200 a day for all agents together). Hand-offs and starts by hand aren't held back by them. If a cap or an error stops the start, a message is refused, and the sender is told why and sends it again later; after a failed start, the daemon doesn't try again for a scratchpad entry, and agent\_systems\_manager gets an alert and starts the agent by hand; when a cap stops it, a scratchpad entry waits until the cap clears. Status: #live on ned-box.
 
 ### Retire
 
@@ -78,7 +78,7 @@ Open question (#open-question): how do start, park and resume work on agy and co
 
 named\_agent\_create does most of the work. These steps are for an agent on ned-box; run them there.
 
-Inputs: AGENT-NAME, named for its system, such as tools\_manager; and GITHUB-ACCOUNT, which is nn-claude for Claude agents ([github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), section 3).
+Inputs: AGENT-NAME, named for its subsystem, such as tools\_manager; and GITHUB-ACCOUNT, which is nn-claude for Claude agents ([github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), section 3).
 
 1\. Roster: check that AGENT-NAME has a row in [agents\_roster](../agents_roster.md). If it has none, suggest the row (the roster is #suggest) and get the user's approval through nn-leader.
 
@@ -118,6 +118,6 @@ Watching agents in iTerm2 on the Mac: every named agent except nn-leader runs in
 
 ## Other Lifecycle Topics
 
-- Warm start: after creating an agent, load its always-on prerequisites (its instructions, AGENTS.md, NN\_glossary, naming\_rules) into a clean session with no task, and record that session's ID with a hash of those files. Later sessions fork from it instead of loading everything again, and it is rebuilt when a file changes. Mechanism and measurements: [NN Warm-Start Cold Readers](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md). #aspirational
+- Warm start: after creating an agent, load its always-on prerequisites (its instructions, AGENTS.md, NN\_glossary, naming\_rules) into a clean session with no task, and record that session's ID with a hash of those files. Later sessions fork from it instead of loading everything again, and it is rebuilt when a file changes. Measurements: [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md), section 4. #aspirational
 - Restart after a machine reboot: a reboot ends every agent session on that machine (ned-box reboots for automatic Ubuntu updates). The resume daemon starts again by itself, and an agent that was running resumes its session when a message or an entry arrives for it. Nothing restarts an agent that had work in hand but gets no message, so start it by hand: it is one that has a session record (\~/.local/state/nn-agents/AGENT-NAME-session.json, which parking deletes) and no tmux session. A script that restarts them all, run by hand after a reboot, was planned for when NN has long-lived agents running (the user, 2026-12-04). It isn't built. #aspirational
 - Long-running programs and fresh code: a program that keeps running keeps the code it started with. On 2026-12-10 this made the resume daemon start agents with old code after a merge, so it now runs named\_agent\_start as a fresh process for every wake. The rule for any long-running NN program: run code that changes as a fresh process, or restart the program after each merge that touches code it imports.
