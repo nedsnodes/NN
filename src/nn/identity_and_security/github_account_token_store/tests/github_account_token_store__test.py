@@ -72,6 +72,7 @@ class FakeGh:
         self.folder = folder
         self.saved = {}  # account: (token, whether hosts.yml holds it)
         self.active = None
+        self.installed = True
         self.failures = {}  # subcommand: a (exit code, stderr) pair, or an exception
         self.calls = []
         self.not_understood = []
@@ -98,6 +99,8 @@ class FakeGh:
     def __call__(self, arguments, *, input=None, env=None, **options):
         arguments = [str(argument) for argument in arguments]
         self.calls.append((arguments, env))
+        if not self.installed:
+            raise FileNotFoundError(arguments[0])
         words = " ".join(arguments[1:]).replace("=", " ").split()
         subcommand = words[1] if words[:1] == ["auth"] and len(words) > 1 else None
         if env is None or env.get("GH_CONFIG_DIR") != str(self.folder) or subcommand not in ("token", "login", "switch"):
@@ -369,6 +372,14 @@ def test_refuses_what_is_not_one_github_pat_word(used_machine: Machine, typed: s
     assert used_machine.prompts == 1
 
 
+@pytest.mark.parametrize(("typed", "asks_github"), [("github_pat_", False), ("github_pat_a-b", False), ("github_pat_a", True), ("github_pat__1", True)])
+def test_the_form_of_a_token_has_no_shortest_length(used_machine: Machine, typed: str, asks_github: bool):
+    """GitHub knows none of these, so each is refused. The question is by whom."""
+    used_machine.typed = typed
+    assert_stopped(used_machine, "refused")
+    assert bool(used_machine.github.calls) == asks_github
+
+
 @pytest.mark.parametrize("call", ALL_CALLS, ids=call_name)
 def test_refuses_a_token_that_github_answers_with_401(used_machine: Machine, call: tuple[str, str]):
     used_machine.github.answers[call] = 401
@@ -492,6 +503,14 @@ def test_a_failed_switch_back_is_an_error(used_machine: Machine):
     assert result["output_state"] == "error"
     assert "stored" in " ".join(result["reasons"])
     used_machine.assert_stored()
+
+
+@pytest.mark.parametrize("option", [[], ["--dry-run"], ["--check"]], ids=["store", "dry run", "check"])
+def test_without_gh_nothing_is_written(machine: Machine, option: list[str]):
+    machine.write_token()
+    machine.gh.installed = False
+    assert machine.run(*option, ACCOUNT)["output_state"] == "error"
+    machine.assert_nothing_written()
 
 
 # Storing: a second run, and the warning
@@ -705,6 +724,103 @@ def test_the_token_never_shows_when_the_other_machine_repeats_it(used_machine: M
     assert len(used_machine.ssh.calls) == 1
 
 
+# --token_file
+
+
+class OwnFile:
+    """A file of the caller's own, on a machine whose usual file and gh must be left alone. The usual file can't even be read."""
+
+    def __init__(self, machine: Machine):
+        self.machine = machine
+        self.path = machine.root / "own" / "some-file"
+        machine.token_file().chmod(0o000)
+        machine.write_token(OLD, "spare.token.bak")
+
+    def write(self, content: str = OLD, name: str = "some-file") -> Path:
+        self.path.parent.mkdir(exist_ok=True)
+        path = self.path.parent / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o644)
+        return path
+
+    def run(self, *options: str) -> dict:
+        """The result of a run that changed nothing outside the folder of the caller's file."""
+        result = self.machine.run(*options, "--token_file", str(self.path), ACCOUNT)
+        assert self.machine.gh.calls == []
+        before, after = self.machine.before[0], self.machine.snapshot()[0]
+        own = str(self.path.parent)
+        changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+        assert {path for path in changed if not path.startswith(own)} <= {str(self.machine.root)}  # the folder that holds a new folder
+        return result
+
+    def assert_stored(self) -> None:
+        assert self.path.read_text(encoding="utf-8").rstrip("\n") == NEW
+        assert stat.S_IMODE(self.path.stat().st_mode) == 0o600
+
+
+@pytest.fixture
+def own_file(used_machine: Machine) -> OwnFile:
+    return OwnFile(used_machine)
+
+
+def test_token_file_replaces_only_that_file(own_file: OwnFile):
+    own_file.write()
+    other = own_file.write(OLD, "other.token")
+    result = own_file.run()
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert not named_in(result["warnings"], "other.token")
+    assert not named_in(result["warnings"], "spare.token.bak")
+    assert other.read_text() == OLD
+    own_file.assert_stored()
+    assert set(own_file.machine.github.calls) == set(ALL_CALLS)
+
+    again = own_file.run()
+    own_file.machine.assert_nothing_written()
+    assert (again["output_state"], again["changed"]) == ("stored", False)
+
+
+def test_token_file_in_a_missing_folder_is_open_to_its_owner_only(own_file: OwnFile):
+    usual = os.umask(0)
+    try:
+        assert own_file.run()["output_state"] == "stored"
+    finally:
+        os.umask(usual)
+    own_file.assert_stored()
+    assert stat.S_IMODE(own_file.path.parent.stat().st_mode) == 0o700
+
+
+def test_token_file_that_is_a_link_stays_one(own_file: OwnFile):
+    target = own_file.write(OLD, "target")
+    own_file.path.symlink_to("target")
+    assert own_file.run()["output_state"] == "stored"
+    assert os.readlink(own_file.path) == "target"
+    assert not target.is_symlink()
+    own_file.assert_stored()
+
+
+@pytest.mark.parametrize(("answer", "state"), [(403, "refused"), (401, "refused"), (503, "error")])
+def test_token_file_is_not_written_when_a_check_fails(own_file: OwnFile, answer: int, state: str):
+    own_file.write()
+    own_file.machine.github.answers[POSTS[-1]] = answer
+    assert own_file.run()["output_state"] == state
+    own_file.machine.assert_nothing_written()
+
+
+def test_token_file_that_cannot_be_read_is_an_error(own_file: OwnFile):
+    own_file.write().chmod(0o000)
+    assert own_file.run()["output_state"] == "error"
+    own_file.machine.assert_nothing_written()
+
+
+@pytest.mark.parametrize("content", [None, OLD, NEW], ids=["missing", "old", "same"])
+def test_token_file_with_dry_run_writes_nothing(own_file: OwnFile, content: str | None):
+    if content:
+        own_file.write(content).chmod(0o600)
+    result = own_file.run("--dry-run")
+    own_file.machine.assert_nothing_written()
+    assert (result["output_state"], result["dry_run"], result["changed"]) == ("stored", True, content != NEW)
+
+
 # --check
 
 
@@ -798,6 +914,9 @@ def test_check_on_a_machine_without_proc_is_an_error(checked_machine: Machine):
         [ACCOUNT, "nn-codex"],
         ["--check", "--also_on", OTHER_MACHINE, ACCOUNT],
         ["--also_on", OTHER_MACHINE],
+        ["--token_file", "/nowhere/file"],
+        ["--check", "--token_file", "/nowhere/file", ACCOUNT],
+        ["--also_on", OTHER_MACHINE, "--token_file", "/nowhere/file", ACCOUNT],
     ],
     ids=" ".join,
 )
