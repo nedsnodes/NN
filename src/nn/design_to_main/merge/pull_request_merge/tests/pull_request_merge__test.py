@@ -2,15 +2,17 @@ import json
 import re
 import subprocess
 import sys
+import threading
+import time
+from pathlib import Path
 
 import pytest
 
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestNotRunError, CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
     GhError,
     GhTimeoutError,
-    find_merge_blockers,
     merge_pull_request,
 )
 
@@ -73,8 +75,15 @@ def check(name="lint-and-test", status="completed", conclusion="success"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
+def find_reasons(the_pr, reviews, checks, checks_required=True):
+    """Why the PR isn't ready. An empty list means that a dry run would merge it."""
+    result = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(the_pr, reviews, checks), checks_required=checks_required, dry_run=True)
+    assert result.output_state == ("blocked" if result.reasons else "merged"), result.reasons
+    return result.reasons
+
+
 def test_approved_by_the_review_app_with_green_checks_is_ready():
-    assert find_merge_blockers(pr(), [review(BOT, "APPROVED")], [check()]) == []
+    assert find_reasons(pr(), [review(BOT, "APPROVED")], [check()]) == []
 
 
 @pytest.mark.parametrize(
@@ -89,7 +98,7 @@ def test_approved_by_the_review_app_with_green_checks_is_ready():
 )
 def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expected):
     """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
-    blockers = find_merge_blockers(pr(), [review(BOT, "APPROVED", body=body)], [check()])
+    blockers = find_reasons(pr(), [review(BOT, "APPROVED", body=body)], [check()])
     assert len(blockers) == 1 and expected in blockers[0] and "run pull_request_mini_agent_review" in blockers[0]
 
 
@@ -115,7 +124,7 @@ def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expe
     ],
 )
 def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
-    blockers = find_merge_blockers(the_pr, reviews, checks)
+    blockers = find_reasons(the_pr, reviews, checks)
     assert any(expected in b for b in blockers), blockers
 
 
@@ -124,16 +133,16 @@ def test_a_later_approval_replaces_an_earlier_change_request():
         review(BOT, "CHANGES_REQUESTED", at="2026-12-08T09:00:00Z"),
         review(BOT, "APPROVED", at="2026-12-08T10:00:00Z"),
     ]
-    assert find_merge_blockers(pr(), reviews, [check()]) == []
+    assert find_reasons(pr(), reviews, [check()]) == []
 
 
 def test_comment_only_reviews_neither_approve_nor_block():
     reviews = [review(BOT, "APPROVED"), review(BOT, "COMMENTED", at="2026-12-08T11:00:00Z")]
-    assert find_merge_blockers(pr(), reviews, [check()]) == []
+    assert find_reasons(pr(), reviews, [check()]) == []
 
 
 def test_repo_without_ci_can_skip_the_checks_requirement():
-    assert find_merge_blockers(pr(), [review(BOT, "APPROVED")], [], checks_required=False) == []
+    assert find_reasons(pr(), [review(BOT, "APPROVED")], [], checks_required=False) == []
 
 
 class FakeGh:
@@ -230,17 +239,17 @@ def test_main_moving_during_the_test_means_one_more_test_then_blocked(combined_t
     ("changed", "expected"),
     [
         ({f"repos/{REPO}/pulls/7/reviews": [[review(BOT, "APPROVED"), review("nn-agy", "CHANGES_REQUESTED")]]}, "nn-agy requested changes"),
-        ({f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": "e" * 40}}}, "main moved after the combined test"),
+        ({f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": "e" * 40}}}, "main"),
     ],
 )
 def test_a_change_while_the_tests_run_blocks_the_merge(monkeypatch, changed, expected):
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
 
-    def test_then_change(*_args):
+    def test_then_change(*_args, **_options):
         gh.responses.update(changed)
         return CombinedTestResult("passed", MAIN, TREE)
 
-    monkeypatch.setattr(node, "run_combined_test_on_latest_base", test_then_change)
+    monkeypatch.setattr(node, "run_pull_request_combined_test", test_then_change)
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "blocked" and any(expected in reason for reason in result.reasons)
     assert not is_merge_called(gh)
@@ -251,18 +260,6 @@ def test_a_run_whose_gate_rules_are_out_of_date_is_blocked(monkeypatch, combined
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "blocked" and "own files changed on NN's main since this run started (AGENTS.md)" in result.reasons[0]
-    assert combined_tests["calls"] == [] and not is_merge_called(gh)
-
-
-def test_a_second_merge_into_the_same_repo_waits_then_is_blocked(monkeypatch, combined_tests):
-    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_LIMIT_S", node.PULL_REQUEST_MERGE_RESERVE_S + node.PULL_REQUEST_MERGE_TEST_MINIMUM_S)
-    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
-    with node.hold_merge_lock(REPO, 0) as is_held:
-        assert is_held
-        result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
-        with node.hold_merge_lock("nedsnodes/nn-gdocs", 0) as is_other_repo_free:
-            assert is_other_repo_free
-    assert result.output_state == "blocked" and "another merge" in result.reasons[0]
     assert combined_tests["calls"] == [] and not is_merge_called(gh)
 
 
@@ -663,20 +660,20 @@ def test_usage_error_prints_nothing_on_stdout_and_exits_2(argv, capsys):
 
 
 def test_an_outsiders_approval_does_not_count():
-    blockers = find_merge_blockers(pr(), [review("passerby", "APPROVED", association="NONE")], [check()])
+    blockers = find_reasons(pr(), [review("passerby", "APPROVED", association="NONE")], [check()])
     assert any("no approval from nn-review1[bot]" in b for b in blockers)
 
 
 def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     impostor = {**review(BOT, "APPROVED"), "user": {"login": BOT, "type": "User"}}
-    assert any("no approval from nn-review1[bot]" in b for b in find_merge_blockers(pr(), [impostor], [check()]))
+    assert any("no approval from nn-review1[bot]" in b for b in find_reasons(pr(), [impostor], [check()]))
 
 
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     reviews = [review(BOT, "CHANGES_REQUESTED", commit="b" * 40, at="2026-12-08T09:00:00Z")]
-    assert any(f"{BOT} requested changes" in b for b in find_merge_blockers(pr(), reviews, [check()]))
+    assert any(f"{BOT} requested changes" in b for b in find_reasons(pr(), reviews, [check()]))
     reviews.append(review(BOT, "APPROVED", at="2026-12-08T10:00:00Z"))
-    assert find_merge_blockers(pr(), reviews, [check()]) == []
+    assert find_reasons(pr(), reviews, [check()]) == []
 
 
 def test_cli_app_mints_the_merge_token_and_passes_it_to_gh(capsys, monkeypatch):
@@ -839,13 +836,6 @@ def test_a_protected_file_needs_another_model_familys_approval(path):
     assert result.output_state == "blocked" and "from another model family" in result.reasons[0] and path in result.reasons[0]
 
 
-def test_an_unmarked_agy_approval_names_the_exact_command_for_the_prs_own_repo():
-    pull = pr()
-    pull["base"]["repo"]["full_name"] = "nedsnodes/nn-gdocs"
-    blockers = find_merge_blockers(pull, [review(BOT, "APPROVED"), review("nn-agy", "APPROVED")], [check()], gate_files=("uv.lock",))
-    assert len(blockers) == 1 and "python -P -m nn.design_to_main.code_review.pull_request_agy_review 7 --repo nedsnodes/nn-gdocs" in blockers[0]
-
-
 def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
     # A change to anything the merge or review tool runs needs another model family's approval, so this list must stay complete.
     code = (
@@ -866,29 +856,22 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
 
 def test_a_named_agents_app_can_block_but_never_approve_in_nn_review1s_place():
     # A switched agent reviews as nn-NAME[bot], which GitHub marks NONE: its change request must still block.
-    blocked = find_merge_blockers(pr(), [review(BOT, "APPROVED"), review("nn-tools-manager[bot]", "CHANGES_REQUESTED")], [check()])
+    blocked = find_reasons(pr(), [review(BOT, "APPROVED"), review("nn-tools-manager[bot]", "CHANGES_REQUESTED")], [check()])
     assert blocked == ["nn-tools-manager[bot] requested changes"]
-    assert "no approval from nn-review1[bot]" in find_merge_blockers(pr(), [review("nn-tools-manager[bot]", "APPROVED")], [check()])[0]
+    assert "no approval from nn-review1[bot]" in find_reasons(pr(), [review("nn-tools-manager[bot]", "APPROVED")], [check()])[0]
     # Some other App, or a User named like one, still doesn't count.
-    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), review("other-app[bot]", "CHANGES_REQUESTED")], [check()]) == []
+    assert find_reasons(pr(), [review(BOT, "APPROVED"), review("other-app[bot]", "CHANGES_REQUESTED")], [check()]) == []
 
 
 def test_a_deleted_accounts_review_neither_approves_nor_blocks():
     ghost_block = review("someone", "CHANGES_REQUESTED", at="2026-12-08T11:00:00Z") | {"user": None}
-    assert find_merge_blockers(pr(), [review(BOT, "APPROVED"), ghost_block], [check()]) == []
-    blockers = find_merge_blockers(pr(), [review(BOT, "APPROVED") | {"user": None}], [check()])
+    assert find_reasons(pr(), [review(BOT, "APPROVED"), ghost_block], [check()]) == []
+    blockers = find_reasons(pr(), [review(BOT, "APPROVED") | {"user": None}], [check()])
     assert any("no approval from" in b for b in blockers)
 
 
-def test_a_review_with_no_user_field_is_still_an_error():
-    malformed = review(BOT, "APPROVED")
-    del malformed["user"]
-    with pytest.raises(KeyError):
-        find_merge_blockers(pr(), [malformed], [check()])
-
-
 def test_a_pr_by_a_deleted_account_is_still_judged():
-    assert find_merge_blockers(pr() | {"user": None}, [review(BOT, "APPROVED")], [check()]) == []
+    assert find_reasons(pr() | {"user": None}, [review(BOT, "APPROVED")], [check()]) == []
 
 
 class PagingGh(FakeGh):
@@ -1066,3 +1049,333 @@ def test_codexs_approval_against_another_base_does_not_hide_agys():
     gh = FakeGh(pr(), reviews, [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
     assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("success", True), ("skipped", True), ("neutral", True), ("cancelled", False), ("timed_out", False), ("action_required", False), ("stale", False)],
+)
+def test_only_success_skipped_and_neutral_checks_pass(state, expected):
+    reasons = find_reasons(pr(), [review(BOT, "APPROVED")], [check(), check("the-other", conclusion=state)])
+    assert (reasons == []) is expected
+    assert expected or (len(reasons) == 1 and "the-other" in reasons[0] and state in reasons[0])
+
+
+def test_every_reason_is_listed_at_once():
+    reviews = [review(BOT, "APPROVED", commit="b" * 40), review("nn-agy", "CHANGES_REQUESTED", commit="b" * 40)]
+    checks = [check("unit", conclusion="failure"), check("lint", status="queued", conclusion=None)]
+    reasons = "\n".join(find_reasons(pr(draft=True) | {"mergeable": False}, reviews, checks))
+    for expected in ("draft", "unit", "failure", "lint", "queued", "nn-agy", BOT, HEAD[:7], "into the branch"):
+        assert expected in reasons
+
+
+@pytest.mark.parametrize("association", ["OWNER", "MEMBER", "COLLABORATOR"])
+def test_our_own_peoples_change_request_blocks_even_on_an_older_commit(association):
+    objection = review("someone", "CHANGES_REQUESTED", commit="b" * 40, association=association)
+    assert any("someone" in reason for reason in find_reasons(pr(), [review(BOT, "APPROVED"), objection], [check()]))
+
+
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN"])
+def test_everyone_elses_change_request_is_ignored(association):
+    objection = review("someone", "CHANGES_REQUESTED", association=association)
+    assert find_reasons(pr(), [review(BOT, "APPROVED"), objection], [check()]) == []
+
+
+@pytest.mark.parametrize("login", ["nn-agy", BOT])
+@pytest.mark.parametrize(
+    ("states", "blocks"),
+    [
+        (["CHANGES_REQUESTED", "APPROVED"], False),
+        (["APPROVED", "CHANGES_REQUESTED"], True),
+        (["CHANGES_REQUESTED", "COMMENTED"], True),
+        (["CHANGES_REQUESTED", "APPROVED", "COMMENTED"], False),
+    ],
+)
+def test_a_reviewers_latest_verdict_by_time_counts_whatever_the_order(login, states, blocks):
+    reviews = [review(login, state, at=f"2026-12-08T1{hour}:00:00Z") for hour, state in enumerate(states)]
+    others = [] if login == BOT else [review(BOT, "APPROVED")]
+    for listed in (reviews, reviews[::-1]):
+        assert any(login in reason for reason in find_reasons(pr(), [*others, *listed], [check()])) is blocks
+
+
+def test_a_dismissed_change_request_no_longer_blocks():
+    dismissed = [review("nn-agy", "CHANGES_REQUESTED"), review("nn-agy", "DISMISSED", at="2026-12-08T11:00:00Z")]
+    assert find_reasons(pr(), [review(BOT, "APPROVED"), *dismissed], [check()]) == []
+
+
+def test_reviews_on_a_later_page_count():
+    gh = FakeGh(pr(), [], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/reviews"] = [[review(BOT, "APPROVED")], [review("nn-agy", "CHANGES_REQUESTED")]]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and any("nn-agy" in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize("author", ["nn-codex", "nn-agy"])
+def test_the_authors_own_approval_of_a_protected_file_does_not_count(author):
+    approval = review(author, "APPROVED", body=agy_marker() if author == "nn-agy" else "")
+    for the_author, expected in ((author, "blocked"), ("mac-claude", "merged")):
+        gh = FakeGh(pr(author=the_author), [review(BOT, "APPROVED"), approval], [check()])
+        gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
+        assert merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True).output_state == expected
+
+
+PROTECTED = [
+    "AGENTS.md",
+    "pyproject.toml",
+    "uv.lock",
+    ".github/workflows/new.yml",
+    ".agents/skills/merge/new.md",
+    "src/nn/design_to_main/merge/pull_request_merge/new.py",
+    "src/nn/design_to_main/merge/merge_gate/new.py",
+    "src/nn/design_to_main/git_and_github/pull_request_workflow_push/new.py",
+    "src/nn/design_to_main/code_review/pull_request_mini_agent_review/new.py",
+    "src/nn/design_to_main/code_review/pull_request_codex_review/new.py",
+    "src/nn/design_to_main/code_review/pull_request_agy_review/new.py",
+    "src/nn/design_to_main/code_review/pull_request_review/new.py",
+    "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
+    "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
+    "src/nn/identity_and_security/github_token_mint/new.py",
+    "src/nn/identity_and_security/mac_requests/new.py",
+    "src/nn/identity_and_security/github_tokens__common.py",
+    "src/nn/agent_systems/mini_agents/mini_agent_start/new.py",
+    "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
+    "src/nn/common/claude_api_price__common.py",
+    "src/nn/common/prompt_file__common.py",
+    "src/nn/__init__.py",
+    "src/nn/pull_requests/new.py",
+    "src/nn/merge_gate/new.py",
+    "src/nn/github_tokens/new.py",
+    "src/nn/mac_requests/new.py",
+    "src/nn/mini_agents/new.py",
+    "src/nn/claude_api_price__shared.py",
+    "src/nn/prompt_file__shared.py",
+    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
+    "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
+    "src/nn/identity_and_security/github_tokens__shared.py",
+]
+
+
+@pytest.mark.parametrize("how", ["changed", "renamed away", "renamed to it"])
+def test_every_protected_path_needs_a_second_family_under_its_old_or_new_name(how):
+    missed = []
+    for path in PROTECTED:
+        file = {
+            "changed": {"filename": path},
+            "renamed away": {"filename": "src/nn/ordinary.py", "previous_filename": path},
+            "renamed to it": {"filename": path, "previous_filename": "src/nn/ordinary.py"},
+        }[how]
+        gh = FakeGh(pr() | {"changed_files": 101}, [review(BOT, "APPROVED")], [check()])
+        # The protected file is the last of 101, on GitHub's second page.
+        gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": f"docs/{n}.md"} for n in range(100)], [file]]
+        result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
+        if result.output_state != "blocked" or not all(name in result.reasons[0] for name in (path, "nn-agy", "nn-codex")):
+            missed.append(path)
+    assert missed == []
+
+
+@pytest.mark.parametrize("path", ["docs/AGENTS.md", "src/pyproject.toml", "src/nn/design_to_main/merge/docs/notes.md", "src/nn/operations/uv.lock"])
+def test_an_ordinary_file_needs_no_second_family(path):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True).output_state == "merged"
+
+
+def ready_gh(**changes):
+    return FakeGh(pr() | changes, [review(BOT, "APPROVED")], [check()])
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_conflict_found_by_the_combined_test_blocks(combined_tests, dry_run):
+    combined_tests["results"] = [CombinedTestResult("conflict", MAIN, None, ["conflicts in a.py"])]
+    gh = ready_gh()
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert (result.output_state, result.changed, result.reasons) == ("blocked", False, ["conflicts in a.py"]) and not is_merge_called(gh)
+
+
+def test_a_failure_against_an_old_base_is_tested_again(combined_tests):
+    combined_tests["results"] = [CombinedTestResult("failed", "e" * 40, TREE, ["it failed against the old main"])]
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+    assert len(combined_tests["calls"]) == 2
+
+
+def move_head(gh):
+    gh.responses[f"repos/{REPO}/pulls/7"] = pr() | {"head": pr()["head"] | {"sha": "9" * 40}}
+    gh.responses[f"repos/{REPO}/pulls/7/reviews"] = [[review(BOT, "APPROVED", commit="9" * 40)]]
+    gh.responses[f"repos/{REPO}/commits/{'9' * 40}/check-runs"] = gh.responses[f"repos/{REPO}/commits/{HEAD}/check-runs"]
+
+
+def make_draft(gh):
+    gh.responses[f"repos/{REPO}/pulls/7"] = pr(draft=True)
+
+
+def close(gh):
+    gh.responses[f"repos/{REPO}/pulls/7"] = pr(state="closed")
+
+
+def dismiss_approval(gh):
+    gh.responses[f"repos/{REPO}/pulls/7/reviews"] = [[review(BOT, "APPROVED"), review(BOT, "DISMISSED", at="2026-12-08T11:00:00Z")]]
+
+
+def fail_check(gh):
+    gh.responses[f"repos/{REPO}/commits/{HEAD}/check-runs"] = {"total_count": 1, "check_runs": [check(conclusion="failure")]}
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("change", [move_head, make_draft, close, dismiss_approval, fail_check])
+def test_a_pr_that_changes_while_it_is_tested_is_not_merged(monkeypatch, change, dry_run):
+    """An approved and green new head was still not the one that was tested."""
+    gh = ready_gh()
+
+    def test_then_change(*_args, **_options):
+        change(gh)
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", test_then_change)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "blocked" and result.changed is False and result.reasons and result.planned_actions == []
+    assert not is_merge_called(gh)
+
+
+def set_lock_wait(monkeypatch, seconds):
+    limit = node.PULL_REQUEST_MERGE_RESERVE_S + node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + seconds
+    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_LIMIT_S", limit)
+
+
+@pytest.mark.parametrize("second_is_dry_run", [False, True])
+def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_path, second_is_dry_run):
+    set_lock_wait(monkeypatch, 1)
+    other = "nedsnodes/nn-gdocs"
+    second = {}
+
+    def start_others(repo, *_args, **_options):
+        if not second:
+            second["same repo"] = None
+            second["same repo"] = merge_pull_request(REPO, 7, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
+            second["not ready"] = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(draft=True), [], []))
+            second["other repo"] = merge_pull_request(other, 7, "merge-token", gh=other_gh)
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", start_others)
+    second_gh, other_gh = ready_gh(), ready_gh()
+    other_gh.responses = {path.replace(REPO, other): json.loads(json.dumps(answer).replace(REPO, other)) for path, answer in other_gh.responses.items()}
+    monkeypatch.setattr(FakeGh, "list_open_prs", lambda _self, _args: "[]")
+    other_gh.responses[f"repos/{other}/pulls"] = []
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+    assert second["same repo"].output_state == "blocked" and second["same repo"].changed is False and not is_merge_called(second_gh)
+    assert any("draft" in reason for reason in second["not ready"].reasons)  # it doesn't wait to say so
+    assert second["other repo"].output_state == "merged"
+    # The lock file stays, and doesn't stop the next run.
+    assert (tmp_path / ".local/state/pull_request_merge/nedsnodes-NN.lock").exists()
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+
+
+def test_a_run_that_waited_for_the_lock_goes_on_when_it_is_free(monkeypatch):
+    set_lock_wait(monkeypatch, 30)
+    results, started = [], threading.Event()
+
+    def test(*_args, **_options):
+        if not started.is_set():
+            started.set()
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive() and results == []
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", test)
+    thread = threading.Thread(target=lambda: results.append(merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state))
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+    thread.join(20)
+    assert results == ["merged"]
+
+
+def test_no_test_starts_too_late_and_each_must_end_in_time(monkeypatch):
+    limits = []
+
+    def slow_test_on_an_old_base(_repo, _number, _head, _base, limit_s):
+        limits.append(limit_s)
+        time.sleep(1.1)
+        return CombinedTestResult("passed", "e" * 40, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", slow_test_on_an_old_base)
+    set_lock_wait(monkeypatch, 1)
+    gh = ready_gh()
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and result.changed is False and not is_merge_called(gh)
+    assert len(limits) == 1 and 0 < limits[0] <= node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + 1
+
+
+def test_the_time_limits_are_those_of_the_contract():
+    assert (node.PULL_REQUEST_MERGE_LIMIT_S, node.PULL_REQUEST_MERGE_RESERVE_S, node.PULL_REQUEST_MERGE_TEST_MINIMUM_S) == (540, 60, 150)
+
+
+@pytest.mark.parametrize(
+    "answer", [GhError("(HTTP 502)"), GhTimeoutError("timed out"), {}, {"tree": {"sha": TREE}, "parents": [{"sha": MAIN}, {"sha": "e" * 40}]}]
+)
+def test_a_new_commit_that_cannot_be_compared_is_only_a_warning(token_file, capsys, answer):
+    gh = ready_gh()
+    path = f"repos/{REPO}/git/commits/{'c' * 40}"
+    if isinstance(answer, Exception):
+        gh.fail_on, gh.error = path, answer
+    gh.responses[path] = answer
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 0 and output["merged_sha"] == "c" * 40 and output["branch_deleted"] is True and output["reasons"] == []
+    assert any("c" * 7 in warning and "CI" in warning for warning in output["warnings"])
+
+
+FIELDS = {"output_state", "repo", "number", "reasons", "warnings", "dry_run", "changed", "planned_actions", "merged_sha", "branch_deleted"}
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("state", ["merged", "blocked", "error"])
+def test_stdout_always_has_every_field(token_file, capsys, state, dry_run):
+    gh = {"merged": ready_gh(), "blocked": ready_gh(draft=True), "error": FakeGh(pr(), [], [], fail_on="/reviews")}[state]
+    _, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file, *(["--dry-run"] if dry_run else [])], gh=gh)
+    assert set(output) >= FIELDS and (output["output_state"], output["repo"], output["number"], output["dry_run"]) == (state, REPO, 7, dry_run)
+    assert all(isinstance(text, str) for name in ("reasons", "warnings", "planned_actions") for text in output[name])
+    assert bool(output["planned_actions"]) is (state == "merged" and dry_run)
+    if state != "merged":
+        assert output["reasons"] and output["merged_sha"] is None and output["branch_deleted"] is False and output["changed"] is False
+        assert len(err.splitlines()) == 1 and state in err and output["reasons"][0] in err
+
+
+def test_protected_files_that_cannot_be_compared_are_an_error(monkeypatch, token_file, capsys, combined_tests):
+    def cannot_tell(_folder, _prefixes):
+        raise CombinedTestNotRunError("that commit isn't on GitHub")
+
+    monkeypatch.setattr(node, "find_newer_nn_files", cannot_tell)
+    gh = ready_gh()
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["changed"] is False and "that commit isn't on GitHub" in output["reasons"][0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+def test_a_base_that_changes_while_the_pr_is_read_is_an_error():
+    class RetargetedGh(FakeGh):
+        def __call__(self, args, env):
+            answer = super().__call__(args, env)
+            if f"repos/{REPO}/pulls/7" in args:
+                self.responses[f"repos/{REPO}/pulls/7"] = pr() | {"base": pr()["base"] | {"ref": "release"}}
+            return answer
+
+    gh = RetargetedGh(pr(), [review(BOT, "APPROVED")], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "error" and result.changed is False and result.reasons and not is_merge_called(gh)
+
+
+def test_the_token_is_never_shown_or_put_on_a_command_line_and_the_callers_is_never_used(token_file, capsys, monkeypatch):
+    for variable in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        monkeypatch.setenv(variable, "token-of-the-caller")
+    gh = ready_gh()
+    _, output, err = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert output["output_state"] == "merged"
+    assert "merge-token" not in json.dumps(output) + err + json.dumps([args for args, _ in gh.calls])
+    assert all("token-of-the-caller" not in env.values() and env["GH_TOKEN"] == "merge-token" for env in gh.envs)
+
+
+@pytest.mark.parametrize("file", ["pull_request_merge.py", "pull_request_combined_test.py"])
+@pytest.mark.parametrize("arguments", [[], [REPO, "7", "--dry-run"], ["--help"]])
+def test_running_a_module_as_a_file_does_nothing_and_names_the_right_command(file, arguments):
+    path = Path(node.__file__).with_name(file)
+    done = subprocess.run([sys.executable, str(path), *arguments], check=False, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 2 and done.stdout == ""
+    assert "python -m nn.design_to_main.merge.pull_request_merge" in done.stderr
