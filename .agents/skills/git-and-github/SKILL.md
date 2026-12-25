@@ -23,4 +23,4 @@ Once a commit is pushed, never amend, rebase or force-push it: reviewers compare
 
 **Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` shows who you are. If NN_GITHUB_APP is set, you act as your own GitHub App and that call fails; `gh api installation/repositories --jq .total_count` prints a number if your sign-in works.
 
-For subagents' branches, stacked pull requests and workflow files, read git_and_github_rules, section 1 (docs/git-and-github-rules.md).
+For subagents' branches, stacked pull requests and workflow files, read git_and_github_rules, section 1 (src/nn/design_to_main/git_and_github/git_and_github_rules.md).
