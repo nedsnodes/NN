@@ -619,8 +619,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"output_state": "error", "reasons": [msg]}))
         return 2
 
-    repo_root = args.repo_root.resolve()
+    result: dict[str, Any] = {"output_state": "ok"}
     try:
+        repo_root = args.repo_root.resolve()
         need_config = args.export or args.check_drive_suggestions or args.config.exists()
         config = load_export_config(args.config) if need_config else None
         runner: GdocsRunner | None = None
@@ -629,7 +630,6 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
             nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
             runner = make_subprocess_runner(nn_gdocs_bin, config.account)
 
-        result: dict[str, Any] = {"output_state": "ok"}
         if args.export:
             assert config is not None and runner is not None
             result["export"] = export_docs(repo_root=repo_root, config=config, runner=runner)
@@ -663,8 +663,9 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
 
         print(json.dumps(result, indent=2))
         return 0
-    except (DocsExportError, OSError) as exc:  # an OSError here is a file or folder that can't be read, written or deleted; it names the path
-        msg = " ".join(str(exc).split())
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        msg = " ".join(str(exc).split()) or type(exc).__name__
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "reasons": [msg]}))
+        # If the export had already written its files, result still says what it changed.
+        print(json.dumps({**result, "output_state": "error", "reasons": [msg]}))
         return 2

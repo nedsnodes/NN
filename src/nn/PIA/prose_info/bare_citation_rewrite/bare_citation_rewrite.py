@@ -336,16 +336,15 @@ def run_bare_citation_rewrite_cli(argv: list[str] | None = None) -> int:
         "(a PR body or commit message in that repo): in text spanning repos, 'PR 9' could be another repo's PR 9.",
     )
     args = parser.parse_args(argv)
-    if isinstance(sys.stdin, io.TextIOWrapper):
-        sys.stdin.reconfigure(encoding="utf-8", errors="strict")  # in the C locale Python would let bad bytes through
     try:
-        text = sys.stdin.read()
-    except UnicodeDecodeError as exc:
-        reason = f"The text on stdin isn't UTF-8: {exc}"
+        if isinstance(sys.stdin, io.TextIOWrapper):
+            sys.stdin.reconfigure(encoding="utf-8", errors="strict")  # in the C locale Python would let bad bytes through
+        result = rewrite_bare_citations(sys.stdin.read(), args.default_repo, lookup=fetch_github_item)
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        reason = f"The text on stdin isn't UTF-8: {exc}" if isinstance(exc, UnicodeDecodeError) else " ".join(str(exc).split()) or type(exc).__name__
         print(f"bare_citation_rewrite: {reason}", file=sys.stderr)
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
-    result = rewrite_bare_citations(text, args.default_repo, lookup=fetch_github_item)
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 1 if result.output_state == "needs_human" else 0
