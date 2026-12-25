@@ -51,7 +51,8 @@ def normalize_name(name: str) -> str:
 
 
 def folder_belongs_to(folder: str, agent: str) -> bool:
-    return (normalize_name(folder) + "_").startswith(normalize_name(agent) + "_")
+    rest = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
+    return rest[0] == "" and rest[1] != "" and not re.match(r"\d+_", rest[2])  # AGENT_2 is another agent
 
 
 class Checkouts:
@@ -90,6 +91,8 @@ class Checkouts:
 
     def file_refusal(self, path: Path) -> str | None:
         """Why this file must not be changed, or None."""
+        if path == self.worktrees:
+            return f"this would change {path} itself, which holds every agent's worktree. Name only your own folder in it, {self.worktrees / self.me}."
         if self.is_shared(path):
             return (
                 f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
@@ -101,7 +104,7 @@ class Checkouts:
             return None
         return (
             f"this would change {path}, in another agent's worktree ({folder}); you are {self.me}. Its owner may have work there that you can't see.\n"
-            f"If its owner should make the change, ask them with SendMessage. Otherwise make it in your own worktree, {self.worktrees / self.me}."
+            f"If its owner should make the change, ask them (the call-agent skill says how). Otherwise make it in your own worktree, {self.worktrees / self.me}."
         )
 
 
@@ -125,7 +128,7 @@ class ShellCheck:
         if not isinstance(node, dict):
             return None
         kind = node.get("Type")
-        if kind in ("Subshell", "CmdSubst", "ProcSubst", "FuncDecl"):
+        if kind in ("Subshell", "CmdSubst", "ProcSubst", "FuncDecl") or node.get("Background") or node.get("Op") in ("|", "|&"):
             state = {"cwd": state["cwd"], "variables": dict(state["variables"])}
         if kind == "WordIter":  # a loop's variable has many values
             state["variables"].pop((node.get("Name") or {}).get("Value"), None)
@@ -212,10 +215,10 @@ class ShellCheck:
         if name in CHANGES_EVERY_PATH:
             targets = plain[1:] if name == "chmod" and not any(re.match(r"-[rwxXst]", word or "") for word in arguments) else plain
         elif name in CHANGES_LAST_PATH:
-            targets = [arguments[-1]] if len(arguments) > 1 else []
+            targets = [arguments[-1]] if len(plain) > 1 else []
             if name == "rsync" and targets and ":" in (targets[0] or ""):  # on another machine
                 return None
-        elif name in ("sed", "perl") and any(re.match(r"-[a-zA-Z]*i|--in-place", word or "") for word in arguments):
+        elif name in ("sed", "perl") and any(re.match(r"-(?![MmI])[a-zA-Z]*i|--in-place", word or "") for word in arguments):
             paths = [(word, self.resolve(word, state["cwd"])) for word in plain]
             targets = [word for word, path in paths if path and path.is_file()]  # the script is a word too, but not a file
         else:
@@ -239,7 +242,7 @@ class ShellCheck:
             paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
             owner = next((other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other), None)
             return (
-                f"{owner} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\nAsk them, with SendMessage, or run git worktree remove without --force, which removes it only if nothing would be lost."
+                f"{owner} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\nAsk them (the call-agent skill says how), or run git worktree remove without --force, which removes it only if nothing would be lost."
                 if owner
                 else None
             )
@@ -252,7 +255,7 @@ class ShellCheck:
             return (
                 f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that drop pushed commits.\n"
                 "Run it without --no-verify, -n or core.hooksPath. If a hook then refuses it, do what its message says.\n"
-                "If you think the hook is wrong, tell git_and_github_manager with SendMessage, and don't work around it."
+                "If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it."
             )
         if self.checkouts.is_shared(folder):
             named = [word for word in rest if not word.startswith("-")]
@@ -260,7 +263,9 @@ class ShellCheck:
                 verb == "pull" and len(named) > 1 and named[1:] != ["main"]
             )
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
-            if not leaves_main and (verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or (verb == "merge" and {"--ff-only", "--abort"} & set(rest))):
+            if not leaves_main and (
+                verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or {"--abort", "--quit"} & set(rest) or (verb == "merge" and "--ff-only" in rest)
+            ):
                 return None
             me = self.checkouts.me
             return (
@@ -273,7 +278,7 @@ class ShellCheck:
         if owner and verb in GIT_CHANGES_WORKTREE and rest[:1] not in (["list"], ["show"]):
             return (
                 f"this git {verb} would change another agent's worktree ({owner}); you are {self.checkouts.me}.\n"
-                f"Ask its owner to do it, with SendMessage, or work in your own worktree, {self.checkouts.worktrees / self.checkouts.me}.\n"
+                f"Ask its owner to do it (the call-agent skill says how), or work in your own worktree, {self.checkouts.worktrees / self.checkouts.me}.\n"
                 f"To read that agent's work: git -C {self.checkouts.worktrees / owner} log, diff or show."
             )
         return None

@@ -114,6 +114,11 @@ def test_git_that_changes_the_shared_checkout_is_refused(refusal, command):
         "f() { cd ~/NN; }; touch x",
         "cd ~/NN; truncate -s 0 /tmp/log; mkdir -m 700 /tmp/d; touch -d yesterday /tmp/x",
         "touch -r ~/NN/f x",
+        "cd ~/NN && sleep 1 & touch x",
+        "cd ~/NN | cat; touch x",
+        "ln -s ~/NN/f",
+        "perl -MList::Util=sum -ne print ~/NN/f",
+        "git -C ~/NN rebase --abort",
         "cd ~/NN && rsync -a docs/ mac:backup/",
         "cat ~/NN/f > /tmp/f 2>&1; grep -rn x ~/NN 2>/dev/null",
         "cp ~/NN/f .",
@@ -153,11 +158,21 @@ def test_skipping_the_git_hooks_is_refused(refusal, command):
     assert "would skip NN's Git hooks" in refusal(command)
 
 
-@pytest.mark.parametrize("command", ["touch ~/NN-worktrees/pia_manager/x", "rm -rf ~/NN-worktrees/pia_manager"])
+@pytest.mark.parametrize("command", ["touch ~/NN-worktrees/pia_manager/x", "cd ~/NN-worktrees/pia_manager && ls | tee x", "rm -rf ~/NN-worktrees/pia_manager"])
 @pytest.mark.parametrize("agent", [ME, None])
 def test_a_write_in_another_agents_worktree_is_refused(refusal, command, agent):
     message = refusal(command, agent=agent)
-    assert "another agent's worktree (pia_manager)" in message and "SendMessage" in message
+    assert "another agent's worktree (pia_manager)" in message and "the call-agent skill says how" in message
+
+
+def test_a_numbered_agent_is_another_agent(refusal, home):
+    (home / "NN-worktrees/tools_manager_2").mkdir()
+    assert "another agent's worktree (tools_manager_2)" in refusal("touch ~/NN-worktrees/tools_manager_2/x")
+    assert refusal("touch ~/NN-worktrees/tools_manager_2/x", agent="tools_manager_2") is None
+
+
+def test_the_folder_of_all_worktrees_is_guarded(refusal):
+    assert "holds every agent's worktree" in refusal("rm -rf ~/NN-worktrees")
 
 
 def test_git_in_another_agents_worktree_may_only_read(refusal):
