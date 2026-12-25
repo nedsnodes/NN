@@ -151,7 +151,7 @@ def test_a_suite_that_hangs_past_the_backstop_is_an_error(paths, capsys) -> None
         return original(cmd, **kwargs)
 
     code, out = main([], paths=paths, run=hang, clock=lambda: NOW, python="PY"), json.loads(capsys.readouterr().out)
-    assert code == 2 and out["reasons"]
+    assert code == 2 and "tmux ls" in " ".join(out["reasons"])
 
 
 def test_an_unexpected_crash_is_an_error_json_not_exit_1(paths, capsys) -> None:

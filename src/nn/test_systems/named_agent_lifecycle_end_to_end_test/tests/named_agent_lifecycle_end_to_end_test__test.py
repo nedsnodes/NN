@@ -434,19 +434,19 @@ def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
 def test_missing_haiku_setting_is_refused_with_the_fix(paths, capsys) -> None:
     ((paths.worktrees_folder / NAME) / ".claude" / "settings.local.json").unlink()
     out = _input_error(paths, capsys)
-    assert out["reasons"]
+    assert '{"model": "haiku"}' in " ".join(out["reasons"])
 
 
 def test_presets_needed_is_refused_so_claude_json_is_never_written(paths, capsys) -> None:
     out = _input_error(paths, capsys, FakeLifecycle(presets_needed=True))
-    assert out["reasons"]
+    assert ".claude.json" in " ".join(out["reasons"])
 
 
 def test_test_config_naming_the_shared_scratchpad_is_refused(paths, capsys) -> None:
     config = paths.checkout.parent / "test.json"
     config.write_text(json.dumps({"folder_id": "F", "scratchpad_id": "REAL-SCRATCH", "agents": {NAME: {}}}), encoding="utf-8")
     out = _input_error(paths, capsys)
-    assert out["reasons"]
+    assert "own scratchpad" in " ".join(out["reasons"])
 
 
 def test_test_config_without_the_trial_agent_is_refused(paths, capsys) -> None:

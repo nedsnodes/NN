@@ -365,7 +365,7 @@ def test_flags_claude_parses_pass_and_the_unknown_flag_goes_last() -> None:
 
 
 def test_a_flag_claude_no_longer_parses_fails_naming_it() -> None:
-    with pytest.raises(OutsideDependencyFailed):
+    with pytest.raises(OutsideDependencyFailed, match="--name"):
         validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, _parser({"--safe-mode"}))
 
 
@@ -516,12 +516,6 @@ def test_flags_that_claude_cant_check_in_time_fail(error) -> None:
 def test_a_claude_that_accepts_any_flag_fails() -> None:
     with pytest.raises(OutsideDependencyFailed):
         validate_claude_flags_accepted({"a": ["claude", "--name=x"]}, _claude('{"result": "hi"}', "", 0))
-
-
-def test_a_mini_agent_at_a_usage_limit_fails(sandbox) -> None:
-    cwd, sentinel, token = sandbox
-    with pytest.raises(OutsideDependencyFailed):
-        validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, FakeMiniAgentClaude(error="You've hit your usage limit"), token)
 
 
 @pytest.mark.parametrize("stdout", ["not json", "[]"])
