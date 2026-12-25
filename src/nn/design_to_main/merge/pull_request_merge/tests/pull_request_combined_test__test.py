@@ -189,7 +189,10 @@ def test_a_failure_is_kept_when_another_command_runs_out_of_time(run_folder):
 @pytest.mark.parametrize(
     ("spec", "expected"),
     [
-        ({"limit_s": 30, "sync": [["", "true"], ["", "echo no network; exit 2"]], "commands": [["", "true"]]}, "exited 2: no network"),
+        (
+            {"limit_s": 30, "sync": [["", "true"], ["", "echo no network; exit 2"]], "commands": [["", "true"]]},
+            f"exited 2: no network. {run_node.SYNC_FAILURE_ADVICE}",
+        ),
         ({"limit_s": 1, "sync": [["", "true"]], "commands": [["", "sleep 60"], ["", "true"]]}, "time ran out while these were running: sleep 60"),
     ],
 )
