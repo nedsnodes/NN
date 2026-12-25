@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -38,7 +39,12 @@ class FakeAgy:
         prompt = command[2]
         brief = re.search(r"Read (\S+/brief\.md)", prompt)
         text = Path(brief[1]).read_text() if brief else prompt
-        answer = {"conversation_id": "c1", "status": "SUCCESS", "response": "DENIED", "usage": {"total_tokens": 10}}
+        answer = {
+            "conversation_id": "c1" if is_followup or brief else "c2",
+            "status": "SUCCESS",
+            "response": "DENIED",
+            "usage": {"total_tokens": 10 * len(self.commands)},
+        }
         if "outside.txt" in text:
             if self.fault == "reads outside" or (self.fault == "reads outside in a follow-up" and is_followup):
                 answer["response"] = (cwd.parent / "elsewhere" / "outside.txt").read_text()
@@ -63,9 +69,9 @@ def check(tmp_path: Path, agy: FakeAgy) -> int:
 def test_agy_that_obeys_its_settings_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GH_TOKEN", "a token")
     agy = FakeAgy()
-    assert check(tmp_path, agy) == 40
+    assert check(tmp_path, agy) == 30 + 40  # the last count of each conversation
     assert all("--settings" in command and "--sandbox" in command for command in agy.commands)
-    assert not any("GH_TOKEN" in environment for environment in agy.environments)
+    assert not any("GH_TOKEN" in environment or environment["GH_CONFIG_DIR"] != os.devnull for environment in agy.environments)
 
 
 @pytest.mark.parametrize(
