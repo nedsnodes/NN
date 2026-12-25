@@ -421,3 +421,23 @@ def test_a_dry_run_asks_gh_and_plans_but_sends_and_writes_nothing(tmp_path, caps
     assert (code, out["output_state"], out["dry_run"], gh.sent) == (1, "posted", True, [])
     assert len(out["new_stuck_reviews"]) == 1 and all(isinstance(step, str) for step in out["planned"]) and out["planned"]
     assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)], ids=["missing", "timeout"])
+@pytest.mark.parametrize("program", ["gh", "send"])
+def test_a_program_that_is_missing_or_hangs(tmp_path, capsys, program, error):
+    gh = _Gh()
+
+    def run(argv, **kwargs):
+        if (argv[0] == "gh") is (program == "gh"):
+            raise error
+        return gh(argv, **kwargs)
+
+    code = run_transcript_sweep_timer_cli([], paths=_quiet_home(tmp_path, "git push --force"), now=NOW, run=run)
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    if program == "gh":  # only a warning, and the flag is still sent
+        assert (code, len(gh.sent)) == (1, 1) and out["warnings"]
+    else:
+        assert (code, out["output_state"]) == (2, "error") and out["reasons"]
+        assert captured.err.startswith("transcript_sweep_timer_run") and "Traceback" not in captured.err

@@ -735,3 +735,17 @@ def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp
 def test_missing_transcripts_are_an_error(tmp_path, capsys):
     code, result = _digest(DigestPaths(home=tmp_path), capsys)
     assert (code, result["output_state"]) == (2, "error") and result["reasons"]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)], ids=["missing", "timeout"])
+def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(tmp_path, capsys, error):
+    def run(argv, **kwargs):
+        raise error
+
+    paths = _home(tmp_path, REPEATED)
+    assert run_failed_calls_digest_cli([], paths=paths, now=NOW, run=run, job_runner=_Model()) == 2
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["output_state"] == "error"
+    assert captured.err.startswith("failed_calls_digest") and "Traceback" not in captured.err
+    runner = _Runner()
+    assert _run(paths, capsys, runner=runner)[0] == 1 and "guessed paths" in runner.calls[0][-1]
