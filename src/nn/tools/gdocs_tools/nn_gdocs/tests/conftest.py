@@ -35,6 +35,10 @@ class BadRequest(Exception):
     """A request that Google would answer with HTTP 400."""
 
 
+class NotFound(Exception):
+    """A request that Google would answer with HTTP 404."""
+
+
 def _units(text: str) -> list[str]:
     """Split text into UTF-16 code units, because Google counts positions in them."""
     raw = text.encode("utf-16-le")
@@ -234,7 +238,7 @@ class FakeDoc:
                 action = getattr(self, f"_do_{name}", None)
                 assert action, f"the fake Google can't do {name}"
                 action(arguments, suggestion)
-        except BadRequest:
+        except (BadRequest, NotFound):
             self.tabs, self.comments, self.suggestions = before
             raise
         if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in ("inserted_by", "deleted_by", "style_changes")):
@@ -361,7 +365,7 @@ class FakeDoc:
         for thread in self.comments if kind == "comment" else self.suggestions:
             if thread[f"{kind}Id"] == thread_id:
                 return thread
-        raise BadRequest(f"No {kind} with that ID.")
+        raise NotFound(f"No {kind} with that ID.")
 
     def _settle(self, suggestion_id: str, *, accept: bool) -> None:
         self.suggestions.remove(self._thread("suggestion", suggestion_id))
@@ -375,6 +379,16 @@ class FakeDoc:
                     if accept and style is not None:
                         token["text_style"] = style
 
+    def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
+        for tab in self.tabs:
+            tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
+            for token in tab.tokens:
+                if token["kind"] == "char":
+                    token[cleared] = []
+                    if accept and token["style_changes"]:
+                        token["text_style"] = next(iter(token["style_changes"].values()))
+                    token["style_changes"] = {}
+
     def _do_acceptSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=True)
 
@@ -386,7 +400,13 @@ class FakeDoc:
     # What Google answers to a read.
 
     def as_json(self, parameters: httpx.QueryParams) -> dict[str, Any]:
-        assert parameters.get("suggestionsViewMode") in (None, "DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), "the fake Google can't show that view"
+        view = parameters.get("suggestionsViewMode", "SUGGESTIONS_INLINE")
+        settled = {"PREVIEW_WITHOUT_SUGGESTIONS": ("inserted_by", "deleted_by"), "PREVIEW_SUGGESTIONS_ACCEPTED": ("deleted_by", "inserted_by")}
+        if view in settled:
+            shown = copy.deepcopy(self)
+            shown._settle_all(*settled[view], accept=view == "PREVIEW_SUGGESTIONS_ACCEPTED")
+            return shown.as_json(parameters.remove("suggestionsViewMode"))
+        assert view in ("DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), f"the fake Google can't show the view {view}"
         out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title, "revisionId": self.revision_id}
         tabs = []
         for index, tab in enumerate(self.tabs):
@@ -445,6 +465,14 @@ class FakeGoogle:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return self._answer(request)
+        except AssertionError as error:
+            # The tool may turn this into an ordinary error result, so the test fails when it ends.
+            self.unexpected.append(str(error))
+            raise
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")
@@ -507,6 +535,8 @@ class FakeGoogle:
                 return httpx.Response(200, json=doc.batch_update(json.loads(request.content)))
         except BadRequest as error:
             return _error(400, str(error), "INVALID_ARGUMENT")
+        except NotFound as error:
+            return _error(404, str(error), "NOT_FOUND")
         if host == "www.googleapis.com" and request.method == "PATCH" and path.startswith("/drive/v3/files/"):
             doc = self.docs[path.rsplit("/", 1)[-1]]
             change = json.loads(request.content)
@@ -588,7 +618,7 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     for name in [n for n in sys.modules if n.split(".")[0] == "nn_gdocs"]:
         modules[name] = sys.modules.pop(name)
     sys.modules.update(already_imported)
-    assert not fake.unexpected, f"requests that the fake Google doesn't know: {fake.unexpected}"
+    assert not fake.unexpected, f"requests that the fake Google can't answer: {fake.unexpected}"
 
 
 @pytest.fixture

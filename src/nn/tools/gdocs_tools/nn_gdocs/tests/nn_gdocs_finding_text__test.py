@@ -65,6 +65,22 @@ def test_text_that_occurs_more_than_once_is_refused_with_the_number_of_matches(g
     assert doc.snapshot() == before
 
 
+def _marked_matches(shown: str) -> list[tuple[str, str]]:
+    """The numbered words around each "beta" that has a mark on both sides, whatever the mark is."""
+    return re.findall(r"\b(before\d) [^\w\s]+beta[^\w\s]+ (after\d)\b", shown)
+
+
+@each_command
+@pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
+def test_the_refusal_marks_the_first_three_matches_and_names_both_ways_forward(google, run_command, run_mcp_tool, command, matches, shown) -> None:
+    google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))
+    expected = [(f"before{n}", f"after{n}") for n in range(1, shown + 1)]
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    for reason in (run_command(*command.argv(google.doc_id)).reasons, "\n".join(tool_result["reasons"])):
+        assert _marked_matches(reason) == expected, reason
+        assert re.search(r"\bmore\b.*\btext\b", reason) and re.search(r"\boccurrence\b", reason), reason
+
+
 @pytest.mark.parametrize("command", [c for c in COMMANDS if c.has_dry_run], ids=lambda c: c.name)
 def test_a_dry_run_refuses_repeated_text_too(google, run_command, run_mcp_tool, command) -> None:
     doc = google.add(google.text(HEADER), google.text("One beta.\nTwo beta.\n"))
@@ -186,3 +202,12 @@ def test_edit_links_occurrence_skips_pending_insertions(google, run_command, hea
     assert run_command(*argv, "--occurrence", "3").state == "not_found"
     assert run_command(*argv, "--occurrence", "2").state == "ok"
     assert doc.view() == f"{header}beta one beta, two [beta]({URL}).\n"
+
+
+@pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
+def test_a_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
+    google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    (entry,) = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["changes"]
+    assert entry["status"] == "ambiguous", entry
+    assert [_marked_matches(match) for match in entry["matches"]] == [[(f"before{n}", f"after{n}")] for n in range(1, shown + 1)], entry
