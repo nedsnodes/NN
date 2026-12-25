@@ -204,6 +204,84 @@ def test_outside_any_worktree_only_the_shared_checkout_is_guarded(refusal):
     assert refusal("touch ~/NN/x", cwd=".", agent=None)
 
 
+@pytest.mark.parametrize("command", ["branch -m main x", "symbolic-ref HEAD refs/heads/x", "stash branch x"])
+def test_taking_the_shared_checkout_off_main_is_refused_however_it_is_done(refusal, command):
+    assert refusal(f"git -C ~/NN {command}")
+    assert refusal(f"cd ~/NN && git {command}")
+    assert refusal(f"git {command}") is None  # in the agent's own worktree
+
+
+@pytest.mark.parametrize("command", ["branch -D x", "branch -m x y", "symbolic-ref HEAD", "symbolic-ref --short HEAD", "stash", "stash list", "stash pop"])
+def test_like_commands_that_keep_the_shared_checkout_on_main_go_through(refusal, command):
+    assert refusal(f"git -C ~/NN {command}") is None
+
+
+@pytest.mark.parametrize("cwd", [".", "elsewhere", "NN", f"NN-worktrees/{ME}"])
+@pytest.mark.parametrize("agent", [ME, None])
+def test_turning_the_hooks_off_for_every_repo_is_refused_in_any_folder(refusal, cwd, agent):
+    assert refusal("git config --global core.hooksPath /x", cwd=cwd, agent=agent)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git config --global core.hooksPath",
+        "git config --global --get core.hooksPath",
+        "git config --global --unset core.hooksPath",
+        "git config --global user.name x",
+        "git config core.hooksPath /x",  # sets it for one unrelated repo only
+    ],
+)
+def test_other_git_config_outside_nn_goes_through(refusal, command):
+    assert refusal(command, cwd="elsewhere") is None
+
+
+@pytest.mark.parametrize("option", ["--git-dir={}/.git", "--git-dir {}/.git", "--work-tree={}", "--work-tree {}", "--git-dir={0}/.git --work-tree={0}"])
+@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+def test_a_checkout_named_with_git_dir_or_work_tree_is_guarded(refusal, option, checkout):
+    options = option.format(checkout)
+    assert refusal(f"git {options} commit -m x")
+    assert refusal(f"git {options} rm f")
+    assert refusal(f"git {options} log -1; git {options} status") is None
+
+
+@pytest.mark.parametrize("option", ["--git-dir={}/.git", "--work-tree={}"])
+def test_skipping_the_hooks_of_a_checkout_named_with_git_dir_or_work_tree_is_refused(refusal, option):
+    options = option.format(f"~/NN-worktrees/{ME}")
+    assert refusal(f"git {options} commit --no-verify -m x", cwd="elsewhere")
+    assert refusal(f"git {options} commit -m x", cwd="elsewhere") is None
+
+
+@pytest.mark.parametrize("program", ["cp", "install"])
+@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+def test_a_target_folder_given_with_t_is_a_folder_that_is_written(refusal, program, checkout):
+    assert refusal(f"{program} -t {checkout}/src a b")
+    assert refusal(f"{program} -t {checkout}/src a")
+    assert refusal(f"cd {checkout} && {program} -t src /tmp/a")
+    assert refusal(f"{program} -t src {checkout}/a {checkout}/b") is None  # only reads there
+
+
+@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+def test_ln_with_one_path_writes_in_the_current_folder(refusal, checkout):
+    assert refusal(f"cd {checkout} && ln -s /tmp/a")
+    assert refusal(f"cd {checkout} && ln /tmp/a")
+    assert refusal(f"ln -s {checkout}/a") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["sudo rm {}/f", "sudo -u root rm {}/f", "echo x | sudo tee {}/f", "sudo bash -c 'rm {}/f'", "sudo git -C {} commit -m x", "cd {} && sudo touch f"],
+)
+@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+def test_a_command_started_through_sudo_is_checked(refusal, command, checkout):
+    assert refusal(command.format(checkout))
+
+
+@pytest.mark.parametrize("command", ["sudo cat ~/NN/f", "sudo rm /tmp/x", "sudo touch f", "sudo cp ~/NN/f /tmp/", "sudo git -C ~/NN log -1", "sudo -v"])
+def test_harmless_commands_started_through_sudo_go_through(refusal, command):
+    assert refusal(command) is None
+
+
 def test_every_clis_edit_tools_are_checked(home):
     target, own = str(home / "NN/f"), str(home / f"NN-worktrees/{ME}/f")
     cwd = str(home / f"NN-worktrees/{ME}")
