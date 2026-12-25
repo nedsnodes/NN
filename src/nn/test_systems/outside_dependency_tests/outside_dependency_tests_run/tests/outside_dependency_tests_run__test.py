@@ -146,8 +146,8 @@ def test_a_folder_without_a_check_file_is_an_error(paths, capsys, options) -> No
 def test_a_dry_run_names_each_file_it_would_run(paths, capsys) -> None:
     _, out = _run(paths, FakePytestAndGdocs(), capsys, "--dry-run")
     planned = "\n".join(out["planned_actions"])
-    names = [Path(name).name for name in CHECK_FILES]
-    assert all(planned.count(name) >= names.count(name) for name in names), out
+    assert all(name in planned for name in CHECK_FILES), out
+    assert planned.count("a__outside_dependency_test.py") == 2, "two files with one name, in different folders"
     assert not any(Path(name).name in planned for name in OTHER_FILES), out
 
 
@@ -158,7 +158,7 @@ def test_the_default_folder_is_all_of_nn(capsys) -> None:
     code = main(["--dry-run"], run=fake, python="PY")
     planned = "\n".join(json.loads(capsys.readouterr().out)["planned_actions"])
     assert code == 0 and not fake.pytest_calls and len(expected) > 4
-    assert [path.name for path in expected if path.name not in planned] == []
+    assert [path.name for path in expected if str(path.relative_to(nn_folder)) not in planned] == []
 
 
 def test_a_run_gets_20_minutes(paths, capsys) -> None:
