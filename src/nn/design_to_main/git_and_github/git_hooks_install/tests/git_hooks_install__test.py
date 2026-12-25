@@ -90,12 +90,18 @@ def run_advice(machine: Machine, stderr: str) -> None:
 
 
 def test_commit_in_the_shared_checkout_is_refused(machine):
-    refused(machine.commit(machine.nn, "x", check=False), "stays on main", f"on a branch named {AGENT}/TASK")
+    done = machine.commit(machine.nn, "x", check=False)  # commit -a, whose staging git discards when the hook refuses
+    refused(done, "stays on main", f"on a branch named {AGENT}/TASK")
+    move, clear = (line.partition(": ")[2] for line in done.stderr.splitlines()[-2:])
+    subprocess.run(["bash", "-c", f"set -o pipefail; {move} && {clear.replace('FILES', 'f')}"], check=True)
+    assert (machine.worktree / "f").read_text() == "x\n"
+    assert (machine.nn / "f").read_text() == "0\n"
 
 
 def test_merge_commit_in_the_shared_checkout_is_refused(machine):
     machine.commit(machine.worktree, "x")
-    refused(machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{AGENT}/task", check=False), "stays on main")
+    refused(machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{AGENT}/task", check=False), f"git -C {machine.nn} merge --abort")
+    machine.git(machine.nn, "merge", "--abort")
 
 
 def test_fast_forward_of_the_shared_checkout_goes_through(machine):
@@ -166,13 +172,14 @@ def test_new_branch_new_commits_and_deletion_go_through(machine):
     machine.push("origin", "--delete", f"{AGENT}/task", agent="pia_manager")
 
 
-@pytest.mark.parametrize("how", [["--force"], ["-f"], ["--force-with-lease"]])
-def test_push_after_an_amend_is_refused_and_its_advice_keeps_the_files(machine, how):
+@pytest.mark.parametrize("refspec", [f"{AGENT}/task", "HEAD", f"HEAD:{AGENT}/task"])
+@pytest.mark.parametrize("how", ["--force", "-f", "--force-with-lease"])
+def test_push_after_an_amend_is_refused_and_its_advice_keeps_the_files(machine, how, refspec):
     machine.commit(machine.worktree, "x")
     machine.push("origin", f"{AGENT}/task")
     pushed = machine.remote_head()
     machine.commit(machine.worktree, "y", "--amend")
-    done = machine.push(*how, "origin", f"{AGENT}/task", check=False)
+    done = machine.push(how, "origin", refspec, check=False)
     refused(done, "drop commits already pushed", "never rewritten")
     assert machine.remote_head() == pushed
     run_advice(machine, done.stderr)

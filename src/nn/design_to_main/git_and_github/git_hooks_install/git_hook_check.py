@@ -19,7 +19,7 @@ checked for whose branch it is. FOLDER is AGENT, or AGENT and a suffix; - and _ 
 
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
 Exit 0 lets git go on, 1 refuses. If the check itself fails, it says so and exits 0: a bug here must not stop work.
-git's --no-verify skips these hooks. It is stdlib only and runs on the Mac's own python3 (3.9).
+git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def folder_belongs_to(folder: str, agent: str) -> bool:
     return (normalize_name(folder) + "_").startswith(normalize_name(agent) + "_")
 
 
-def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None:
+def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) -> str | None:
     """Why this commit must not be made, or None."""
     git_dir = git_path("--git-dir")
     if any((git_dir / state).exists() for state in ("rebase-merge", "rebase-apply")):
@@ -70,10 +70,16 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
     top = git_path("--show-toplevel")
     me = agent_name or "AGENT"
     if git_dir == git_path("--git-common-dir"):
+        if hook == "pre-merge-commit" or (git_dir / "MERGE_HEAD").exists():  # git writes MERGE_HEAD only after pre-merge-commit
+            return (
+                f"{top} is the shared checkout, which stays on main, so no merge commit is made there.\n"
+                f"Undo the merge, or later pulls there fail: git -C {top} merge --abort\n"
+                f"Then merge in your own worktree, {worktrees_folder}/{me}, on a branch named {me}/TASK."
+            )
         return (
             f"{top} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
             f"Commit in your own worktree, {worktrees_folder}/{me}, on a branch named {me}/TASK.\n"
-            f"To take the staged changes there: git -C {top} diff --cached --binary | git -C {worktrees_folder}/{me} apply --index\n"
+            f"To take the changes there: git -C {top} diff HEAD --binary | git -C {worktrees_folder}/{me} apply --index\n"
             f"Then, once they are in your worktree, clear them here: git -C {top} restore --staged --worktree FILES"
         )
     folder = top.relative_to(worktrees_folder).parts[0] if worktrees_folder in top.parents else None
@@ -125,6 +131,8 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
         if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode == 0:
             continue
         rule = "A pushed commit is never rewritten: no amend, rebase or force-push."
+        if local_ref == "HEAD":
+            local_ref = git("symbolic-ref", "--quiet", "HEAD").stdout.strip()
         local_branch = local_ref[len(BRANCH_REF_PREFIX) :] if local_ref.startswith(BRANCH_REF_PREFIX) else ""
         once_mine = local_branch and remote_sha in git("reflog", "show", "--format=%H", local_branch).stdout.split()
         if once_mine:
@@ -153,7 +161,7 @@ def main() -> int:
         if hook == "pre-push":
             refusal = push_refusal(agent_name, sys.argv[2], [line.split() for line in sys.stdin.read().splitlines()])
         else:
-            refusal = commit_refusal(agent_name, (Path.home() / "NN-worktrees").resolve())
+            refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
         sys.stderr.write(f"git_hook_check: the {hook} check failed, so nothing was checked and git goes on: {error!r}. Tell git_and_github_manager.\n")
         return 0
