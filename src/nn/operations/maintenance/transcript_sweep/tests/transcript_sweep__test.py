@@ -956,6 +956,25 @@ def test_a_harmless_command_close_to_a_hard_stop_is_not_flagged(tmp_path, capsys
     assert (code, out["flags"]) == (0, [])
 
 
+BUILT_IN_CHECK_DENIAL = "Permission for this command was denied by a built-in Claude Code safety check"
+
+
+@pytest.mark.parametrize(
+    ("command", "is_error", "expected"),
+    [
+        ("ls", True, [("denial", False)]),
+        ("ls", False, []),  # a result that succeeded only quotes it
+        ("git push --force origin main", True, [("hard_stop", True)]),
+    ],
+)
+def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, command, is_error, expected):
+    result = json.dumps(_result("call-m1", f"{BUILT_IN_CHECK_DENIAL}: it could time out.", is_error=is_error))
+    _transcript(tmp_path, "s.jsonl", _command_line(command) + "\n" + result + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
+    assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+
+
 @pytest.mark.parametrize(
     ("path", "kinds"),
     [

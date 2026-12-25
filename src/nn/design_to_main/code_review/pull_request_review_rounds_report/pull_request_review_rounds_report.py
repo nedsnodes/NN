@@ -69,7 +69,10 @@ def summarize_pull_request_review_rounds(pr: dict, repo: str) -> dict:
     opened, merged = parse_github_time(pr["createdAt"]), parse_github_time(pr["mergedAt"])
     commits = pr["commits"]
     late_commits = sum(parse_github_time(n["commit"]["committedDate"]) > opened for n in commits["nodes"])
-    reviews = [r for r in pr["reviews"]["nodes"] if (r.get("author") or {}).get("login") not in (author, PULL_REQUEST_REVIEW_ROUNDS_REPORT_MERGE_ACCOUNT)]
+    # GitHub gives a null author once the account is deleted. Such a review counts, though nobody can say who wrote it.
+    reviewed = [((r.get("author") or {}).get("login"), r) for r in pr["reviews"]["nodes"]]
+    reviewed = [(login, r) for login, r in reviewed if login is None or login not in (author, PULL_REQUEST_REVIEW_ROUNDS_REPORT_MERGE_ACCOUNT)]
+    reviews = [r for _, r in reviewed]
     row = {
         "repo": repo,
         "number": pr["number"],
@@ -84,7 +87,7 @@ def summarize_pull_request_review_rounds(pr: dict, repo: str) -> dict:
         "head_updates": late_commits + pr["timelineItems"]["filteredCount"],
         "reviews": len(reviews),
         "reviewed_commits": len({(r.get("commit") or {}).get("oid") for r in reviews} - {None}),
-        "reviewers": sorted({r["author"]["login"] for r in reviews}),
+        "reviewers": sorted({login for login, _ in reviewed if login}),
         # The mini-agent posts as the caller's account, often the PR's author, so count it over every review.
         "mini_agent_reviews": sum(PULL_REQUEST_REVIEW_ROUNDS_REPORT_MARKER in (r.get("body") or "") for r in pr["reviews"]["nodes"]),
     }
