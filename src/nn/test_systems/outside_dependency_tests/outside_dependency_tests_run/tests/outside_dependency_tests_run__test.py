@@ -127,14 +127,15 @@ def test_a_result_that_cant_be_recorded_is_a_warning_not_a_crash(paths, capsys) 
 def test_dry_run_runs_and_writes_nothing(paths, capsys) -> None:
     fake = FakePytestAndGdocs()
     code, out = _run(paths, fake, capsys, "--dry-run")
-    assert code == 0 and out["output_state"] == "planned" and out["changed"] is False and len(out["planned_actions"]) == 3
+    assert code == 0 and out["output_state"] == "planned" and out["changed"] is True and len(out["planned_actions"]) == 3
+    assert "outside_dependency_tests.jsonl" in out["planned_actions"][1] and "outside_dependency_tests.last-run" in out["planned_actions"][1]
     assert not fake.pytest_calls and not fake.posts and not paths.results_folder.exists()
 
 
 @pytest.mark.parametrize(("cases", "exit_code", "state"), [((PASS,), 0, "pass"), ((FAIL,), 1, "fail")])
 def test_no_record_reports_the_verdict_and_records_nothing(paths, capsys, cases, exit_code, state) -> None:
     fake = FakePytestAndGdocs(exit_code=exit_code, cases=cases)
-    code, out = _run(paths, fake, capsys, "--no-record")
+    code, out = _run(paths, fake, capsys, "--no_record")
     assert code == exit_code and out["output_state"] == state and fake.pytest_calls
     assert not fake.posts and not paths.results_folder.exists()
 

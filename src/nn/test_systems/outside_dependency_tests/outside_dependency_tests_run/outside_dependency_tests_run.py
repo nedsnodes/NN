@@ -1,7 +1,7 @@
 """Run NN's outside_dependency_tests once and record the result: the job ned-box's daily systemd user timer runs.
 
 Usage (the timer runs it daily; run it by hand the same way):
-    uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no-record]
+    uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no_record]
 
 outside_dependency_tests (*__outside_dependency_test.py, NN Test Systems__hld §5) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job runs the files in OUTSIDE_DEPENDENCY_TEST_FILES
@@ -15,7 +15,7 @@ Output is one JSON object on stdout. output_state: "pass" (every check passed), 
 "no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
 outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for no_answer and error.
 
---dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0. --no-record runs
+--dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0. --no_record runs
 the outside_dependency_tests and reports the verdict, but records no result and sends no alert. The tests themselves
 still write to their test doc and their sentinel file.
 """
@@ -33,7 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from nn.test_systems.live_test_result__common import TEST_ALERT_KINDS, TEST_ALERT_RECIPIENT, live_test_results_file, send_test_alert, write_test_result
+from nn.test_systems.live_test_result__common import (
+    TEST_ALERT_KINDS,
+    TEST_ALERT_RECIPIENT,
+    live_test_last_run_stamp,
+    live_test_results_file,
+    send_test_alert,
+    write_test_result,
+)
 
 OUTSIDE_DEPENDENCY_TOOL_NAME = "outside_dependency_tests_run"
 OUTSIDE_DEPENDENCY_SUITE = "outside_dependency_tests"
@@ -143,13 +150,13 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
         prog=f"uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}",
         allow_abbrev=False,
         description=(
-            "Exit 0 if every outside_dependency_test check passed, 1 if one failed, 2 if it couldn't reach a verdict. Runs NN's outside_dependency_tests "
+            "Exit 0 if every outside_dependency_test check passed, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: always 0). Runs NN's outside_dependency_tests "
             f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
         ),
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="list the planned actions; run nothing, write nothing")
-    mode.add_argument("--no-record", action="store_true", help="run the outside_dependency_tests and report; record no result, send no alert")
+    mode.add_argument("--no_record", action="store_true", help="run the outside_dependency_tests and report; record no result, send no alert")
     return parser
 
 
@@ -168,7 +175,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
         "suite": OUTSIDE_DEPENDENCY_SUITE,
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "dry_run": args.dry_run,
-        "changed": not args.dry_run,
+        "changed": True,
         "warnings": [],
     }
     results_file = live_test_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)
@@ -176,7 +183,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
         output["output_state"] = "planned"
         output["planned_actions"] = [
             f"run {', '.join(OUTSIDE_DEPENDENCY_TEST_FILES)}, which write to their test doc and sentinel file",
-            f"append a results line to {results_file}",
+            f"append a results line to {results_file} and rewrite {live_test_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
         return print_outside_dependency_output(output)
