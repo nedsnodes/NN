@@ -206,8 +206,8 @@ def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, m
     cfg_path = tmp_path / "nn-agents.json"
     monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", cfg_path)
     base = {"scratchpad_id": "DOC", "agents": {"tools_manager": {"github_account": "nn-claude"}}}
-    cfg_path.write_text(json.dumps({**base, "mac_agents": ["agy", "nn-leader"]}), encoding="utf-8")
-    assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ("agy", "nn-leader")
+    cfg_path.write_text(json.dumps({**base, "mac_agents": ["agy"]}), encoding="utf-8")
+    assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ("agy",)
     cfg_path.write_text(json.dumps(base), encoding="utf-8")
     assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ()
     for mac_agents, match in [
@@ -218,6 +218,8 @@ def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, m
         (["agy", "agy"], "already listed"),
         (["AGY"], "not one the Mac's forced command wakes"),
         (["codex"], "not one the Mac's forced command wakes"),
+        (["nn-leader"], "nn-leader"),
+        (["agy", "nn-leader"], "nn-leader"),
     ]:
         cfg_path.write_text(json.dumps({**base, "mac_agents": mac_agents}), encoding="utf-8")
         with pytest.raises(NamedAgentResumeDaemonError, match=match):
