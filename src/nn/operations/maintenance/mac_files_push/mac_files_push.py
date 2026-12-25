@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -51,7 +52,8 @@ PROGRAM_INSTRUCTIONS = {
     ".gemini/config/GEMINI.md": "gemini-GEMINI.md",
     ".codex/AGENTS.md": "codex-AGENTS.md",
 }
-CODEX_FOLDER_KEYS = ("cwd", "workdir", "working_directory", "runtime_workspace_roots")
+CODEX_FOLDER_KEYS = ("cwd", "workdir", "workingdirectory", "runtimeworkspaceroots")  # as simplify_name gives them
+URI_START = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)  # also a Windows drive
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 COMMAND_TIMEOUT_S = 60
 RSYNC_TIMEOUT_S = 1800
@@ -99,11 +101,11 @@ def list_files(root: Path, suffix: str) -> Iterator[Path]:
 
 def read_folder(value: Any, base: Path | None = None) -> Path:
     """The folder that a path or a file:// URI names, with its links resolved. A relative path starts from base."""
-    if not isinstance(value, str) or value.startswith(("~", "$")):
+    if not isinstance(value, str) or value.startswith(("~", "$")) or value != value.strip():
         raise FolderUnreadable
-    if value.startswith("file:"):
+    if URI_START.match(value):
         uri = urlsplit(value)
-        if uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
+        if uri.scheme != "file" or uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
             raise FolderUnreadable
         value = unquote(uri.path)
     path = Path(value)
@@ -121,46 +123,65 @@ def is_nn_folder(folder: Path, home: Path) -> bool:
     return any(folder.is_relative_to((home / name).resolve()) for name in ("NN", "NN-worktrees"))
 
 
-def find_codex_folder_values(value: Any) -> Iterator[Any]:
-    """Every working folder a codex record names, also inside a tool call's text: its arguments, which are JSON, or its input, often code."""
-    if isinstance(value, list):
-        for item in value:
-            yield from find_codex_folder_values(item)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if key in CODEX_FOLDER_KEYS:
+class JsonObject(tuple):
+    """A JSON object as its (key, value) pairs, because a dict drops all but the last value of a repeated key."""
+
+
+def parse_json(text: str) -> Any:
+    return json.loads(text, object_pairs_hook=JsonObject)
+
+
+def simplify_name(text: str) -> str:
+    """One spelling for working_directory, workingDirectory and the like."""
+    return text.replace("_", "").lower()
+
+
+def find_codex_folder_values(value: Any, in_tool_call: bool = False) -> Iterator[Any]:
+    """Every working folder a codex record names. A tool call's text is searched too: it is JSON, or often code."""
+    if isinstance(value, JsonObject):
+        for key, item in value:
+            if simplify_name(key) in CODEX_FOLDER_KEYS:
                 yield from (found for found in (item if isinstance(item, list) else [item]) if found is not None)
-            elif key in ("arguments", "input") and isinstance(item, str):
-                try:
-                    call = json.loads(item)
-                except ValueError:  # code or plain text, which can't be read for a folder but may name one
-                    if any(name in item for name in CODEX_FOLDER_KEYS):
-                        raise FolderUnreadable from None
-                    continue
-                yield from find_codex_folder_values(call)
             else:
-                yield from find_codex_folder_values(item)
-
-
-def read_codex_session_folder(path: Path, home: Path) -> tuple[Path | None, str | None]:
-    """The folder the session started in, or why it stays on the Mac."""
-    with path.open(encoding="utf-8", errors="replace") as session:
+                yield from find_codex_folder_values(item, in_tool_call or key in ("arguments", "input"))
+    elif isinstance(value, list):
+        for item in value:
+            yield from find_codex_folder_values(item, in_tool_call)
+    elif isinstance(value, str) and in_tool_call:
         try:
-            first = json.loads(session.readline())
-            if first.get("type") != "session_meta" or not first["payload"].get("cwd"):
-                return None, "no_folder_recorded"
-            start = read_folder(first["payload"]["cwd"])
-            if not is_nn_folder(start, home):
-                return None, "outside_nn"
-            session.seek(0)
-            for line in session:
-                if not any(key in line for key in CODEX_FOLDER_KEYS):
-                    continue
-                for value in find_codex_folder_values(json.loads(line)):
-                    if not is_nn_folder(read_folder(value, start), home):
-                        return None, "outside_nn"
-        except (ValueError, KeyError, AttributeError, RecursionError):
-            return None, "folder_unreadable"
+            text = parse_json(value)
+        except ValueError:  # code or plain text, which can't be read for a folder but may name one
+            if any(key in simplify_name(value) for key in CODEX_FOLDER_KEYS):
+                raise FolderUnreadable from None
+        else:
+            yield from find_codex_folder_values(text, in_tool_call)
+
+
+def read_codex_start_folder(line: str) -> str | None:
+    try:
+        first = dict(parse_json(line))
+        return dict(first["payload"]).get("cwd") if first.get("type") == "session_meta" else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def read_codex_session_folder(content: bytes, home: Path) -> tuple[Path | None, str | None]:
+    """The folder the session started in, or why it stays on the Mac."""
+    lines = content.decode("utf-8", errors="replace").split("\n")
+    start_value = read_codex_start_folder(lines[0])
+    if not start_value:
+        return None, "no_folder_recorded"
+    try:
+        start = read_folder(start_value)
+        for line in filter(None, lines):
+            record = parse_json(line)
+            if not isinstance(record, JsonObject):
+                raise FolderUnreadable
+            for value in find_codex_folder_values(record):
+                if not is_nn_folder(read_folder(value, start), home):
+                    return None, "outside_nn"
+    except (ValueError, RecursionError):
+        return None, "folder_unreadable"
     return start, None
 
 
@@ -169,12 +190,14 @@ def select_codex_sessions(home: Path) -> Source:
     source = Source("codex")
     for path in list_files(root, ".jsonl"):
         copy = f"{CODEX_SESSIONS}/{path.relative_to(root)}"
-        folder, reason = read_codex_session_folder(path, home)
+        content = path.read_bytes()
+        content = content[: content.rfind(b"\n") + 1]  # codex may still be writing the last line
+        folder, reason = read_codex_session_folder(content, home)
         if folder is None:
             source.kept_on_mac[reason] += 1
             source.refused.append(copy)
         else:
-            source.files[copy] = path
+            source.files[copy] = content  # not the path: codex may add a folder outside NN before the file is sent
             source.folders[show_folder(folder, home)] += 1
     compressed = sum(1 for _ in list_files(root, ".jsonl.zst"))
     if compressed:
@@ -303,7 +326,7 @@ def build_push_steps(sources: list[Source], outbox: Path) -> list[tuple[str, lis
     ]
     refused = [name for source in sources for name in source.refused]
     if refused:
-        delete = f"cd {NED_BOX_STATE} && xargs -0 rm -f --"
+        delete = f"cd {NED_BOX_STATE} && xargs -0 rm -f -- 2>/dev/null"  # rm's errors would name the sessions
         steps.append(("delete the copies of sessions that don't qualify", [*SSH.split(), NED_BOX, delete], "\0".join(refused)))
     return steps
 
