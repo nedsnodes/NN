@@ -1021,3 +1021,8 @@ def test_previous_transcript_without_a_path_is_a_bad_argument(box, capsys):
     with pytest.raises(SystemExit) as exit_info:
         main([NAME, ACCOUNT, "--previous_transcript"], box.start_paths, run=box.run)
     assert exit_info.value.code == 2 and capsys.readouterr().out == "" and box.commands == []
+
+
+def test_start_named_agent_with_a_previous_transcript_starts_a_new_session(box):
+    transcript = crash(box)
+    assert start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run, previous_transcript=transcript).session.is_resume is False
