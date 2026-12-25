@@ -63,6 +63,75 @@ def test_a_change_list_still_makes_its_other_changes(google, run_mcp_tool) -> No
     assert (out["output_state"], out["changed"]) == ("applied", True) and doc.view() == "Owner: x · #edit\nA beta.\nThe start.\n", out
 
 
+# Section 4: a replacement with the same text is still checked like any other change in a list.
+
+SAME = {"op": "replace", "find": "one two", "text": "one two"}
+
+
+@pytest.mark.parametrize("same_first", [True, False], ids=["same_first", "same_last"])
+@pytest.mark.parametrize("other", [{"text": "2 3"}, {"text": "two three"}], ids=["real_change", "also_the_same"])
+def test_the_later_of_two_overlapping_changes_is_refused_when_one_has_the_same_text(google, run_mcp_tool, same_first, other) -> None:
+    doc = google.add(google.text(HEADER + "one two three.\n"))
+    before = doc.snapshot()
+    changes = [SAME, {"op": "replace", "find": "two three"} | other]
+    out = _apply(run_mcp_tool, google, *(changes if same_first else reversed(changes)))
+    assert [c["status"] for c in out["changes"]] == ["applied", "overlaps_other_change"] and out["output_state"] == "partly_applied", out
+    if same_first or other["text"] == "two three":
+        assert out["changed"] is False and google.writes_received == 0 and doc.snapshot() == before, out
+    else:
+        assert out["changed"] is True and doc.view().endswith("\none 2 3.\n"), (out, doc.view())
+
+
+@pytest.mark.parametrize("new", ["one more two", "NEW"], ids=["same", "real_change"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_mcp_tool, new, dry_run) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "one "), google.text("more ", inserted_by="suggest.a"), google.text("two three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    change = {"op": "replace", "find": "one more two", "text": new}
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
+    assert [c["status"] for c in out["changes"]] == ["overlaps_pending_suggestion"] and out["output_state"] == "refused", out
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("other", "sets_the_time"),
+    [(None, False), ({"find": "Owner: x", "text": "Owner: y"}, False), ({"find": "end", "text": "start"}, True)],
+    ids=["alone", "with_a_header_change", "with_a_change_below"],
+)
+def test_a_replacement_with_the_same_text_gives_its_paragraph_and_never_sets_the_time(google, run_mcp_tool, other, sets_the_time) -> None:
+    doc = google.add(google.text(HEADER + "one two three.\nThe end.\n"))
+    out = _apply(run_mcp_tool, google, SAME, *([{"op": "replace"} | other] if other else []))
+    assert out["output_state"] == "applied" and {c["status"] for c in out["changes"]} == {"applied"}, out
+    assert out["changes"][0]["paragraph"].startswith("one two"), out
+    assert out["changed"] is bool(other) and ("#last_edit: 2020-01-01\n" not in doc.text()) == sets_the_time, (out, doc.text())
+
+
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize(("line", "is_written"), [("well - one", False), ("- one", True)], ids=["middle_of_a_line", "start_of_a_paragraph"])
+def test_a_typed_hyphen_replaced_with_itself_becomes_a_bullet_only_at_the_start(google, run_command, run_mcp_tool, line, is_written, in_a_list) -> None:
+    doc = google.add(google.text(f"{HEADER}Above.\n{line}\nBelow.\n"))
+    before = doc.snapshot()
+    if in_a_list:
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": "- one", "text": "- one"})
+    else:
+        out = run_command("edit-replace", google.doc_id, "--find", "- one", "--replace", "- one").out
+    assert out["output_state"] == ("applied" if in_a_list else "ok") and out["changed"] is is_written, out
+    if is_written:
+        bullets = [e["paragraph"]["elements"][0]["textRun"]["content"] for e in doc.tabs[0].content() if "bullet" in e.get("paragraph", {})]
+        assert bullets == ["one\n"] and doc.view().endswith("\nAbove.\none\nBelow.\n"), doc.view()
+    else:
+        assert google.writes_received == 0 and doc.snapshot() == before
+
+
+def test_a_header_change_beside_a_replacement_with_the_same_text_is_direct(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("Parent: x · Owner: x · #suggest\nText.\n"))
+    same = {"op": "replace", "find": "Parent", "text": "Parent"}
+    out = _apply(run_mcp_tool, google, same, {"op": "replace", "find": "x", "text": "y", "occurrence": 2})
+    assert (out["output_state"], out["write_mode"], out["changed"]) == ("applied", "EDIT", True), out
+    assert doc.view(accepted=False) == "Parent: x · Owner: y · #suggest\nText.\n" and not doc.suggestions, doc.view()
+
+
 # Section 5: an empty reply.
 
 
@@ -126,6 +195,50 @@ def test_a_line_in_googles_own_code_block_is_not_a_heading(google, run_command, 
         assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, section=words)["output_state"] == "not_found"
     outline = json.dumps(run_command("read", google.doc_id, "--outline-only").out["outline"])
     assert "Commands" in outline and "Next" in outline and not any(words in outline for words in ("install", "run", "again")), outline
+
+
+@pytest.fixture(params=["mcp", "plain", "--include-comments", "--include-suggestions", "--include-links"])
+def read_all(request, google, run_command, run_mcp_tool):
+    """Read the whole text, as the MCP tool or as the command with one of its options."""
+
+    def run() -> dict:
+        if request.param == "mcp":
+            return run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)
+        return run_command("read", google.doc_id, *([] if request.param == "plain" else [request.param])).out
+
+    return run
+
+
+def test_a_read_says_where_googles_own_code_blocks_are(google, read_all) -> None:
+    google.add(google.text("Hi 😀\n\ue907# install\nuv\n\ue907\nBye\n\ue907# z\n\ue907\n"))
+    out = read_all()
+    assert out["text"].rstrip("\n") == "Hi 😀\n# install\nuv\n\nBye\n# z" and out["code_blocks"] == [[5, 18], [23, 26]], out
+
+
+def test_the_places_of_code_blocks_allow_for_what_the_read_adds_above_them(google, read_all) -> None:
+    doc = google.add(
+        google.text("Commands\n", style="HEADING_1"),
+        google.text("one\n", bullet=True),
+        google.table(["a", "b"]),
+        google.text("See "),
+        google.text("this", link=URL),
+        google.text(" new", inserted_by="suggest.a"),
+        google.text(" page.\n\ue907uv sync\n\ue907\nBetween.\n\ue907uv run\n\ue907\nThe end.\n"),
+    )
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    out = read_all()
+    assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\n", "uv run\n"], out
+
+
+def test_a_read_without_the_whole_text_or_without_code_blocks_gives_no_places(google, run_command, run_mcp_tool) -> None:
+    google.add(google.text("Commands\n", style="HEADING_1"), google.text("\ue907uv sync\n\ue907\nThe end.\n"))
+    for name, value in (("section", "Commands"), ("outline_only", True), ("tail_chars", 12)):
+        options = [f"--{name.replace('_', '-')}", *([] if value is True else [str(value)])]
+        for out in (run_command("read", google.doc_id, *options).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **{name: value})):
+            assert out.get("output_state") == "ok" and "code_blocks" not in out, out
+    google.add(google.text("Typed:\n```\nuv sync\n```\nThe end.\n"))
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        assert out.get("output_state") == "ok" and not out.get("code_blocks"), out
 
 
 # Section 9: the sign-in secrets go only to Google.
