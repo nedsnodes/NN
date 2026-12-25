@@ -55,7 +55,7 @@ QUOTA_WAITS_S = (20, 40)
 HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
 LEADER = "nn-leader"
 TEST_DOC_PREFIX = "NN Test —"
-COMMON_FOLDERS = ("common", "shared")  # nn-leader owns it (directory_structure__AA); "shared" is its old name, kept until the Drive folder is renamed
+COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
@@ -183,7 +183,7 @@ class DocTree:
                 return f"{system}_tester"
             if f"{system}_manager" in self.live_agents:
                 return f"{system}_manager"
-        return LEADER if doc.folder.split("/")[0] in COMMON_FOLDERS else ""
+        return LEADER if doc.folder.split("/")[0] == COMMON_FOLDER else ""
 
 
 def normalize_agent_name(name: str) -> str:

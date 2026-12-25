@@ -148,7 +148,6 @@ def test_agents_own_docs(drive, sweep):
         ("b__AA", "tools", "pia_manager", "decide", "tools_manager", "own page"),
         ("a__HLD", "common/docs", "pia-manager", "decide", "pia_manager", "its folder says nn-leader"),
         ("a__HLD", "common/docs", "old-manager", "decide", "nn-leader", "not a live agent"),
-        ("a__HLD", "shared/docs", "old-manager", "decide", "nn-leader", "not a live agent"),
         ("a__HLD", "agents", "pia-manager", "fix", "pia_manager", ""),
         ("a__HLD", "agents", "old-manager", "decide", "", "not a live agent"),
         ("a__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
