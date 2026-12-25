@@ -13,10 +13,13 @@ Without a key flag it does each step that isn't done yet (a rerun with everythin
   3. Clones nedsnodes/NN and nedsnodes/nn-gdocs (both public) into its home.
   4. Installs merge_gate_launch.py, root-owned, as /usr/local/bin/nn-merge-gate.
   5. Writes /etc/sudoers.d/nn-merge-gate (0440, checked with visudo -cf first; a rejected rule installs nothing):
-     the caller may run only that launcher as nn-merge-gate, with no password.
+     the caller may run only that launcher as nn-merge-gate, with no password, and nn-merge-gate may run commands as
+     nn-merge-test, which gives it nothing: that user holds no key, login or sudo rule.
   6. Moves the gate's review cost logs out of its private home into MERGE_GATE_REVIEW_LOG_FOLDER, which everyone can
      read and only the gate can write (NN GitHub Accounts and Tokens__hld), and leaves a link at the old path, where the
      review tools write.
+  7. Creates nn-merge-test (own group, home 700, locked password, no sudo), with its own copy of uv. The combined test
+     runs a PR's code as this user, who can't read the gate's keys (merge__HLD §2.5).
 The gate's claude login is its own, never a copied credentials file (that would share a refresh token with every
 agent on the box). It can have two; merge_gate_launch says when each is used, and only the user makes them:
   - A normal sign-in. An agent starts this in tmux on ned-box:
@@ -56,6 +59,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 MERGE_GATE_USER = "nn-merge-gate"
+MERGE_TEST_USER = "nn-merge-test"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_SUDOERS_PATH = Path("/etc/sudoers.d/nn-merge-gate")
 MERGE_GATE_ROOT_KEY_BACKUP_FOLDER = Path("/root/nn-app-keys")
@@ -77,6 +81,8 @@ def build_merge_gate_sudoers_text(caller: str, launcher: Path = MERGE_GATE_LAUNC
     return (
         f"# Written by merge_gate_install (NN). {caller} may run only the merge gate's launcher as {MERGE_GATE_USER}.\n"
         f"{caller} ALL=({MERGE_GATE_USER}) NOPASSWD: {launcher}\n"
+        f"# The combined test runs a pull request's code as {MERGE_TEST_USER}, which holds nothing.\n"
+        f"{MERGE_GATE_USER} ALL=({MERGE_TEST_USER}) NOPASSWD: ALL\n"
     )
 
 
@@ -101,9 +107,9 @@ def is_merge_gate_file_same(source: Path, target: Path) -> bool:
     return target.is_file() and hash_merge_gate_file(source) == hash_merge_gate_file(target)
 
 
-def is_merge_gate_user_present() -> bool:
+def is_unix_user_present(user: str) -> bool:
     try:
-        pwd.getpwnam(MERGE_GATE_USER)
+        pwd.getpwnam(user)
     except KeyError:
         return False
     return True
@@ -124,7 +130,8 @@ class MergeGateInstaller:
         sudoers_path: Path = MERGE_GATE_SUDOERS_PATH,
         root_key_backup_folder: Path = MERGE_GATE_ROOT_KEY_BACKUP_FOLDER,
         review_log_folder: Path = MERGE_GATE_REVIEW_LOG_FOLDER,
-        is_user_present: Callable[[], bool] = is_merge_gate_user_present,
+        test_home: Path = Path("/home") / MERGE_TEST_USER,
+        is_user_present: Callable[[str], bool] = is_unix_user_present,
     ) -> None:
         self.caller = caller
         self.caller_home = caller_home or Path(pwd.getpwnam(caller).pw_dir)
@@ -133,15 +140,16 @@ class MergeGateInstaller:
         self.sudoers_path = sudoers_path
         self.root_key_backup_folder = root_key_backup_folder
         self.review_log_folder = review_log_folder
+        self.test_home = test_home
         self.is_user_present = is_user_present
         self.dry_run = dry_run
         self.runner = runner
         self.launcher_source = Path(__file__).resolve().with_name("merge_gate_launch.py")
         self.done: list[str] = []
 
-    def run(self, cmd: list[str], what: str, as_gate: bool = False) -> None:
-        if as_gate:
-            cmd = ["runuser", "-u", MERGE_GATE_USER, "--", *cmd]
+    def run(self, cmd: list[str], what: str, as_user: str | None = None) -> None:
+        if as_user:
+            cmd = ["runuser", "-u", as_user, "--", *cmd]
         if self.dry_run:
             self.done.append(what)  # with --dry-run, done lists the planned steps
             return
@@ -159,24 +167,28 @@ class MergeGateInstaller:
             self.run(["install", "-o", owner, "-g", owner, "-m", mode, str(source), str(target)], f"copy {source.name} to {target.parent}")
 
     def install(self) -> None:
-        if not self.is_user_present():
-            self.run(["useradd", "--create-home", "--user-group", "--shell", "/bin/bash", MERGE_GATE_USER], f"create the user {MERGE_GATE_USER}")
-            self.run(["passwd", "--lock", MERGE_GATE_USER], f"lock {MERGE_GATE_USER}'s password")
-        if not self.gate_home.is_dir() or self.gate_home.stat().st_mode & 0o777 != 0o700:
-            self.run(["chmod", "700", str(self.gate_home)], f"make {self.gate_home} private (700)")
-        if not (self.gate_home / ".local" / "bin").is_dir():
-            self.run(["mkdir", "-p", str(self.gate_home / ".local" / "bin")], "make its ~/.local/bin", as_gate=True)
-        for name in MERGE_GATE_BINARIES:
-            source = shutil.which(name, path=f"{self.caller_home}/.local/bin")
-            if source is None:
-                raise MergeGateInstallError(f"{self.caller} has no {name} in ~/.local/bin to copy; install it for {MERGE_GATE_USER} by hand")
-            self.copy_file(Path(source).resolve(), self.gate_home / ".local" / "bin" / name, MERGE_GATE_USER, "755")
+        self.install_user(MERGE_GATE_USER, self.gate_home, MERGE_GATE_BINARIES)
+        self.install_user(MERGE_TEST_USER, self.test_home, ("uv",))
         for folder, url in MERGE_GATE_REPOS.items():
             if not (self.gate_home / folder / ".git").exists():
-                self.run(["git", "clone", "--quiet", url, str(self.gate_home / folder)], f"clone {url} into {self.gate_home / folder}", as_gate=True)
+                self.run(["git", "clone", "--quiet", url, str(self.gate_home / folder)], f"clone {url} into {self.gate_home / folder}", as_user=MERGE_GATE_USER)
         self.copy_file(self.launcher_source, self.launcher_path, "root", "755")
         self.install_sudoers()
         self.share_review_logs()
+
+    def install_user(self, user: str, home: Path, binaries: tuple[str, ...]) -> None:
+        if not self.is_user_present(user):
+            self.run(["useradd", "--create-home", "--user-group", "--shell", "/bin/bash", user], f"create the user {user}")
+            self.run(["passwd", "--lock", user], f"lock {user}'s password")
+        if not home.is_dir() or home.stat().st_mode & 0o777 != 0o700:
+            self.run(["chmod", "700", str(home)], f"make {home} private (700)")
+        if not (home / ".local" / "bin").is_dir():
+            self.run(["mkdir", "-p", str(home / ".local" / "bin")], f"make {user}'s ~/.local/bin", as_user=user)
+        for name in binaries:
+            source = shutil.which(name, path=f"{self.caller_home}/.local/bin")
+            if source is None:
+                raise MergeGateInstallError(f"{self.caller} has no {name} in ~/.local/bin to copy; install it for {user} by hand")
+            self.copy_file(Path(source).resolve(), home / ".local" / "bin" / name, user, "755")
 
     def share_review_logs(self) -> None:
         folder, link = self.review_log_folder, find_merge_gate_review_log_link(self.gate_home)
@@ -189,8 +201,8 @@ class MergeGateInstaller:
             self.run(["mv", "-T", str(link), str(folder)], f"move the review logs in {link} to {folder}")
             self.run(["chmod", "-R", "u=rwX,go=rX", str(folder)], f"let everyone read {folder}")
         else:
-            self.run(["mkdir", "-p", str(link.parent)], f"make {link.parent}", as_gate=True)
-        self.run(["ln", "-s", str(folder), str(link)], f"link {link} to {folder}", as_gate=True)
+            self.run(["mkdir", "-p", str(link.parent)], f"make {link.parent}", as_user=MERGE_GATE_USER)
+        self.run(["ln", "-s", str(folder), str(link)], f"link {link} to {folder}", as_user=MERGE_GATE_USER)
 
     def install_sudoers(self) -> None:
         text = build_merge_gate_sudoers_text(self.caller, self.launcher_path)
@@ -233,7 +245,7 @@ class MergeGateInstaller:
             if not target.is_dir():
                 if owner == MERGE_GATE_USER:
                     # As the gate user, so the parents it creates (~/.config, ~/.local/share) are the gate's, not root's.
-                    self.run(["mkdir", "-p", str(target)], f"make {target} as {MERGE_GATE_USER}", as_gate=True)
+                    self.run(["mkdir", "-p", str(target)], f"make {target} as {MERGE_GATE_USER}", as_user=MERGE_GATE_USER)
                 self.run(["install", "-d", "-o", owner, "-g", owner, "-m", "700", str(target)], f"make {target} (700)")
             for name in MERGE_GATE_KEY_FILES:
                 self.copy_file(source / name, target / name, owner, "600")

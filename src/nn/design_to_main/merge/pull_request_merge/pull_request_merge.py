@@ -17,6 +17,10 @@ nn-merge, with a token minted for this run) or as the account whose token is in
     nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
     the base and the pinned Gemini model (the user, 2026-12-22);
     no person approves by hand (the user, 2026-12-10).
+Then it tests the PR combined with the latest commit of its base branch
+(pull_request_combined_test) and merges only if every test passes. A lock per
+repo keeps it to one PR at a time, since each merge changes what the next is
+combined with.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo.
 
@@ -25,18 +29,21 @@ GH_TOKEN for this process only and never printed. Output is one JSON object on
 stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
 "error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
 for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
-line on stderr. --dry-run runs every readiness check and reports what it would
-merge and delete, without calling either.
+line on stderr. --dry-run runs every readiness check and the combined test, and
+reports what it would merge and delete, without calling either.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
@@ -44,6 +51,12 @@ from typing import NoReturn
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
+    CombinedTestNotRunError,
+    CombinedTestResult,
+    find_newer_nn_files,
+    run_pull_request_combined_test,
+)
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -68,22 +81,21 @@ GATE_FILE_PREFIXES = (
     "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__common.py",
-    # The Mac's ssh forced command. The Mac runs it through the forwarder in src/nn/mac_requests/, below.
+    # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
-    # The old paths: forwarders that the installed launcher, agent instructions and the gh shims still name, and files a
-    # branch from before the move may change, which git's rename detection would apply to the moved files.
+    # The old paths: a branch from before the move may still change files there, and git's rename detection would apply
+    # its changes to the moved files.
     "src/nn/pull_requests/",
     "src/nn/merge_gate/",
     "src/nn/github_tokens/",
+    "src/nn/mac_requests/",
     "src/nn/mini_agents/",
     "src/nn/claude_api_price__shared.py",
     "src/nn/prompt_file__shared.py",
     "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
     "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
     "src/nn/identity_and_security/github_tokens__shared.py",
-    # The Mac's ssh forced command: what ned-box may make the user's Mac do.
-    "src/nn/mac_requests/",
     # The rules every agent works by. A change also needs the user's yes, which this tool can't check (merge__HLD §2.3).
     "AGENTS.md",
     # What the launcher's uv sync installs, as the user holding both App keys.
@@ -112,6 +124,10 @@ PULL_REQUEST_MERGE_TOKEN_PERMISSIONS = {"checks": "read", "contents": "write", "
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.design_to_main.merge.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
+# The merge gate's launcher stops a merge after 600 seconds, so waiting, testing and merging share a shorter limit.
+PULL_REQUEST_MERGE_LIMIT_S = 540
+PULL_REQUEST_MERGE_RESERVE_S = 60  # for the last checks and the merge itself, after the test
+PULL_REQUEST_MERGE_TEST_MINIMUM_S = 150  # NN's combined test takes a little over a minute
 
 
 class GhError(Exception):
@@ -245,24 +261,116 @@ def merge_pull_request(
     """
     env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
+    test_deadline = time.monotonic() + PULL_REQUEST_MERGE_LIMIT_S - PULL_REQUEST_MERGE_RESERVE_S
     try:
-        pr_path = f"repos/{repo}/pulls/{number}"
-        pr = json.loads(gh(["api", pr_path], env))
-        head = pr["head"]["sha"]
-        reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
-        reviews = [r for page in reviews for r in page]
-        checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
-        file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
-        files = [item for page in file_pages for item in page]
-        current_pr = json.loads(gh(["api", pr_path], env))
-        if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
-            raise GhError(f"PR {number} head or base changed while checking gate files. Run the merge check again.")
-        if len({item["filename"] for item in files}) != current_pr["changed_files"]:
-            raise GhError(f"GitHub returned an incomplete changed-file list for PR {number}. Verify its changed files before merging.")
-        gate_files = tuple(
-            sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
-        )
-        result.reasons = find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+        if result.reasons:
+            result.output_state = "blocked"
+            return result
+        with hold_merge_lock(repo, test_deadline - PULL_REQUEST_MERGE_TEST_MINIMUM_S) as is_held:
+            if not is_held:
+                result.output_state = "blocked"
+                result.reasons = [f"another merge into {repo} is still running; run this again"]
+                return result
+            # An earlier merge in the queue may have changed the rules, and this process still has the old ones.
+            newer = find_newer_nn_files(Path(__file__).parent, GATE_FILE_PREFIXES)
+            if newer:
+                result.output_state = "blocked"
+                result.reasons = [f"the merge gate's own files changed on NN's main since this run started ({', '.join(newer)}); run this again"]
+                return result
+            return merge_tested_pull_request(result, pr, env, gh, test_deadline, checks_required=checks_required)
+    except (GhError, CombinedTestNotRunError, json.JSONDecodeError, KeyError) as exc:
+        result.output_state = "error"
+        result.reasons.append(str(exc))
+    return result
+
+
+def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool) -> tuple[dict, list[str]]:
+    """Read the PR and everything its readiness depends on; return it with why it can't merge yet."""
+    pr_path = f"repos/{repo}/pulls/{number}"
+    pr = json.loads(gh(["api", pr_path], env))
+    head = pr["head"]["sha"]
+    reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
+    reviews = [r for page in reviews for r in page]
+    checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
+    file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
+    files = [item for page in file_pages for item in page]
+    current_pr = json.loads(gh(["api", pr_path], env))
+    if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
+        raise GhError(f"PR {number} head or base changed while checking gate files. Run the merge check again.")
+    if len({item["filename"] for item in files}) != current_pr["changed_files"]:
+        raise GhError(f"GitHub returned an incomplete changed-file list for PR {number}. Verify its changed files before merging.")
+    gate_files = tuple(
+        sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
+    )
+    return pr, find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+
+
+@contextmanager
+def hold_merge_lock(repo: str, wait_deadline: float) -> Iterator[bool]:
+    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline."""
+    folder = Path.home() / ".local" / "state" / PULL_REQUEST_MERGE_TOOL_NAME
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / f"{repo.replace('/', '-')}.lock").open("w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= wait_deadline:
+                    yield False
+                    return
+                time.sleep(1)
+        yield True
+
+
+def run_combined_test_on_latest_base(repo: str, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float) -> CombinedTestResult:
+    """Test the PR combined with its base branch, once more if the base moved during the test."""
+    base = pr["base"]["ref"]
+    for _attempt in range(2):
+        left_s = test_deadline - time.monotonic()
+        if left_s < PULL_REQUEST_MERGE_TEST_MINIMUM_S:
+            break
+        tested = run_pull_request_combined_test(repo, pr["number"], pr["head"]["sha"], base, left_s)
+        if tested.output_state == "not_run" or read_branch_commit(repo, base, env, gh) == tested.base_sha:
+            return tested
+    return CombinedTestResult("not_run", reasons=[f"{base} moved during the test, or waiting for another merge left too little time to test; run this again"])
+
+
+def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner) -> str:
+    return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
+
+
+def find_untested_merge_warning(repo: str, merged_sha: str, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
+    """GitHub can't pin the base branch in a merge, so check afterwards that what merged is what was tested."""
+    try:
+        commit = json.loads(gh(["api", f"repos/{repo}/git/commits/{merged_sha}"], env))
+        if commit["tree"]["sha"] == tested.tree_sha and [parent["sha"] for parent in commit["parents"]] == [tested.base_sha]:
+            return None
+        problem = "isn't the combination that was tested"
+    except (GhError, json.JSONDecodeError, KeyError) as exc:
+        problem = f"couldn't be compared with the combination that was tested ({exc})"
+    return f"the merged commit {merged_sha[:7]} {problem}: check its CI run, and tell nn-leader if it fails"
+
+
+def merge_tested_pull_request(
+    result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float, *, checks_required: bool
+) -> PullRequestMergeResult:
+    """Under the merge lock: run the combined test, check again that the PR is ready, and merge it."""
+    repo, number, dry_run = result.repo, result.number, result.dry_run
+    head = pr["head"]["sha"]
+    try:
+        tested = run_combined_test_on_latest_base(repo, pr, env, gh, test_deadline)
+        if tested.output_state != "passed":
+            result.output_state = "blocked"
+            result.reasons = tested.reasons
+            return result
+        # Waiting and testing take minutes, in which a reviewer may object or the author may push.
+        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+        if pr["head"]["sha"] != head:
+            result.reasons.append(f"the head moved from {head[:7]} to {pr['head']['sha'][:7]} during the combined test")
+        if read_branch_commit(repo, pr["base"]["ref"], env, gh) != tested.base_sha:
+            result.reasons.append(f"{pr['base']['ref']} moved after the combined test; run this again")
         if result.reasons:
             result.output_state = "blocked"
             return result
@@ -292,6 +400,9 @@ def merge_pull_request(
                 result.warnings.append(
                     f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
+        warning = find_untested_merge_warning(repo, merged["sha"], tested, env, gh)
+        if warning:
+            result.warnings.append(warning)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))

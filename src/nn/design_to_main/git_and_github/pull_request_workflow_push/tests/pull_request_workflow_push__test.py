@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -81,11 +80,11 @@ def fake_gh(head, head_repo=REPO, heads=None):
 def ready(monkeypatch):
     calls = []
 
-    def readiness(repo, number, token, *, checks_required, dry_run, gh):
-        calls.append({"checks_required": checks_required, "dry_run": dry_run})
-        return SimpleNamespace(output_state="merged", reasons=[])
+    def readiness(repo, number, env, gh, *, checks_required):
+        calls.append({"checks_required": checks_required})
+        return {}, []
 
-    monkeypatch.setattr(node, "merge_pull_request", readiness)
+    monkeypatch.setattr(node, "read_pull_request_blockers", readiness)
     return calls
 
 
@@ -105,7 +104,7 @@ def test_push_moves_only_the_staged_workflows_onto_the_reviewed_head(origin, tmp
     assert git(bare, "show", f"{new}:.github/workflows/ci.yml") == "name: new"
     assert git(bare, "show", f"{new}:.github/workflows/keep.yml") == "name: keep"
     assert git(bare, "log", "-1", "--format=%an", new) == "nn-claude"
-    assert ready == [{"checks_required": True, "dry_run": True}]
+    assert ready == [{"checks_required": True}]
     logged = json.loads((tmp_path / "log.jsonl").read_text())
     assert logged["output_state"] == "pushed" and logged["pushed_head"] == new
 
@@ -131,8 +130,7 @@ def test_dry_run_builds_the_commit_but_pushes_and_logs_nothing(origin, tmp_path,
 
 
 def test_a_pr_that_would_not_merge_is_blocked_and_nothing_is_fetched(origin, tmp_path, monkeypatch):
-    blocked = SimpleNamespace(output_state="blocked", reasons=["no approval from nn-review1[bot]"])
-    monkeypatch.setattr(node, "merge_pull_request", lambda *a, **k: blocked)
+    monkeypatch.setattr(node, "read_pull_request_blockers", lambda *a, **k: ({}, ["no approval from nn-review1[bot]"]))
     result = run(origin, tmp_path)
     assert result.output_state == "blocked" and result.changed is False and result.pushed_head is None
     assert result.reasons == ["the PR would not merge as it stands: no approval from nn-review1[bot]"]

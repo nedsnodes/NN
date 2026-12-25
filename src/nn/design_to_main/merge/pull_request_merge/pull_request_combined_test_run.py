@@ -1,0 +1,98 @@
+"""Run one combined test as the Unix user nn-merge-test: the half of the combined test that touches the PR's code.
+
+pull_request_combined_test passes this file's text to python3 -I -c, because nn-merge-test can't read the merge gate's
+checkout. So it is stdlib only, imports nothing from NN, and runs on the machine's own python3.
+
+Input: one JSON argument (limit_s, and sync and commands as [folder, command] pairs), and a tar of the combined files on
+stdin. Each command runs in its own bwrap jail with an empty home, no other account's files and its own process list,
+so nothing outlives it. The PR's code can't change the verdict: this process, outside the jail, reads the exit codes.
+
+Output: one JSON object on stdout. state is "ran" (results has each command's returncode, failed tests and the end of
+its output) or "not_run" (reason says why). Exit 0 either way; anything else means that it couldn't report.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+OUTPUT_TAIL_CHARACTERS = 3000
+FAILED_TESTS_LISTED = 20
+# Where other accounts keep files, temporary ones and mounted disks included.
+HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
+RESOLVER_FOLDER = Path("/run/systemd/resolve")
+# nn-merge-test's own uv, which merge_gate_install puts there.
+UV_PATH = Path.home() / ".local" / "bin" / "uv"
+
+
+def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]:
+    jail = ["bwrap", "--ro-bind", "/", "/"]
+    for hidden in HIDDEN_FOLDERS:
+        if Path(hidden).is_dir():
+            jail += ["--tmpfs", hidden]
+    if RESOLVER_FOLDER.is_dir():
+        jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
+    jail += ["--dev", "/dev", "--proc", "/proc", "--ro-bind", str(UV_PATH), "/tmp/bin/uv"]
+    # Only these two can be written. The logs stay outside: the PR's code could turn one into a link to another file.
+    for writable in (run_folder / "tree", run_folder / "home"):
+        jail += ["--bind", str(writable), str(writable)]
+    jail += ["--clearenv", "--setenv", "PATH", "/tmp/bin:/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", str(run_folder / "home")]
+    jail += ["--setenv", "LANG", "C.UTF-8", "--chdir", str(run_folder / "tree" / folder)]
+    # With its own process list and --die-with-parent, killing bwrap ends everything the command started.
+    return [*jail, "--unshare-pid", "--die-with-parent", "--new-session", "bash", "-c", command]
+
+
+def run_commands(run_folder: Path, commands: list[list[str]], deadline: float) -> list[dict]:
+    """Run the commands at the same time; a command still running at the deadline is killed, with returncode None."""
+    started = []
+    for number, (folder, command) in enumerate(commands):
+        log = run_folder / "logs" / f"command-{number}.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(build_jail_command(run_folder, folder, command), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+        started.append((folder, command, log, process))
+    results = []
+    for folder, command, log, process in started:
+        try:
+            returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            returncode = None
+        text = log.read_text(encoding="utf-8", errors="replace")
+        failed = re.findall(r"^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$", text, flags=re.MULTILINE)[:FAILED_TESTS_LISTED]
+        name = f"{command} (in {folder})" if folder else command
+        results.append({"command": name, "returncode": returncode, "failed_tests": failed, "output_tail": text[-OUTPUT_TAIL_CHARACTERS:]})
+    return results
+
+
+def run_combined_test(spec: dict, run_folder: Path) -> dict:
+    deadline = time.monotonic() + spec["limit_s"]
+    (run_folder / "home").mkdir()
+    (run_folder / "logs").mkdir()
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+        archive.extractall(run_folder / "tree", filter="data")
+    for sync in run_commands(run_folder, spec["sync"], deadline):
+        if sync["returncode"] != 0:
+            ended = "ran out of time" if sync["returncode"] is None else f"exited {sync['returncode']}"
+            return {"state": "not_run", "reason": f"{sync['command']} {ended}: {sync['output_tail'].strip()}"}
+    results = run_commands(run_folder, spec["commands"], deadline)
+    late = [result["command"] for result in results if result["returncode"] is None]
+    if late and all(result["returncode"] in (0, None) for result in results):
+        return {"state": "not_run", "reason": f"time ran out while these were running: {', '.join(late)}"}
+    return {"state": "ran", "results": results}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.stderr.write("pull_request_combined_test_run: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
+        sys.exit(2)
+    with tempfile.TemporaryDirectory(prefix="run-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
+        try:
+            report = run_combined_test(json.loads(sys.argv[1]), Path(folder))
+        except (OSError, tarfile.TarError) as exc:
+            report = {"state": "not_run", "reason": f"{type(exc).__name__}: {exc}"}
+    print(json.dumps(report))
