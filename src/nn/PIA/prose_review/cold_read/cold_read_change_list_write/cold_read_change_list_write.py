@@ -242,15 +242,14 @@ def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
     return f"the anchor occurs {count} times"
 
 
-def read_zero_context_prompt(reader: str) -> str:
-    """The reader's zero-context prompt, read like its standing-context prompt (no fields); an unusable file is an error naming it."""
-    path = COLD_READ_ZERO_CONTEXT_READERS[reader]
+def read_reader_prompt(path: Path) -> str:
+    """A prompt's text as it stands, with no fields to fill (the answer format holds braces); an unusable file is an error naming it."""
     try:
         prompt = path.read_text(encoding="utf-8").rstrip()
     except (OSError, UnicodeDecodeError) as exc:
-        raise ColdReadChangeListWriteError(f"--zero-context: can't read {path}: {exc}; restore it from main or re-export its master") from exc
+        raise ColdReadChangeListWriteError(f"can't read {path}: {exc}; restore it from main or re-export its master") from exc
     if not prompt:
-        raise ColdReadChangeListWriteError(f"--zero-context: {path} is empty; restore it from main or re-export its master")
+        raise ColdReadChangeListWriteError(f"{path} is empty; restore it from main or re-export its master")
     return prompt
 
 
@@ -263,9 +262,9 @@ def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
 
 
 def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False) -> str:
-    prompt = read_zero_context_prompt(reader) if zero_context else COLD_READ_READERS[reader].read_text(encoding="utf-8").rstrip()
+    prompt = read_reader_prompt((COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[reader])
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
-    answer_format = COLD_READ_ANSWER_FORMAT_FILE.read_text(encoding="utf-8").rstrip()
+    answer_format = read_reader_prompt(COLD_READ_ANSWER_FORMAT_FILE)
     return f"{prompt}\n\n{build_about_document(about)}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
 
 
@@ -297,7 +296,7 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
         raise ColdReadChangeListWriteError(
-            f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); run the tool again once; if it fails the same way, report it to tools_manager"
+            f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
     if data.get("revision_id") != target.revision_id:
         raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")
