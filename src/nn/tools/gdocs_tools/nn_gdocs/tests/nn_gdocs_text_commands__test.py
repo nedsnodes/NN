@@ -39,7 +39,7 @@ COMMANDS = {
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize("name", [name for name in COMMANDS if name != "entry-post"])
+@pytest.mark.parametrize("name", COMMANDS)
 def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command, name, header) -> None:
     doc = google.add(google.text(header + "Some beta.\n"))
     before = doc.snapshot()
@@ -368,4 +368,7 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     out = _apply(run_mcp_tool, google, change, *others)
     assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
     assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out
-    assert out["output_state"] in ("partly_applied", "error"), out  # the contract doesn't yet say which, for a doc that isn't there
+    assert sorted(d["output_state"] for d in out["docs"]) == ["applied", "applied", "not_found"], out
+    assert out["output_state"] == "partly_applied", out
+    out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, others[-1])
+    assert out["output_state"] == "refused", out
