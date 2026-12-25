@@ -172,13 +172,22 @@ def test_archive_entries_moves_the_old_entries_when_google_answers(google, run_c
     assert "First." not in doc.text() and "Third." in doc.text()
 
 
+@pytest.mark.parametrize("writes_before", [0, 1, 2, 3], ids=["first_write", "second_write", "third_write", "fourth_write"])
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_archive_entries_with_no_clear_answer_says_so_and_to_run_it_again(google, run_command, failure) -> None:
+def test_archive_entries_with_no_clear_answer_says_only_to_run_it_again(google, run_command, failure, writes_before) -> None:
     google.add(google.text(HEADER), google.text(OLD_ENTRIES))
-    google.write_failure = failure
+
+    def fail_from_that_write_on() -> None:
+        if google.writes_received > writes_before:
+            google.write_failure = failure
+
+    google.before_write = fail_from_that_write_on
     result = _archive(google, run_command)
+    assert google.writes_received > writes_before, "this run makes fewer writes, so nothing failed"
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
     assert re.search(r"\brun\b.*\bagain\b", result.reasons, re.IGNORECASE), result.reasons
+    # Running it again is safe, so the advice for other commands would only mislead.
+    assert not re.search(r"\bread(ing)? the doc\b|\blook for\b", result.reasons, re.IGNORECASE), result.reasons
 
 
 @pytest.mark.parametrize("status", [400, 403])
