@@ -167,7 +167,8 @@ def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRun
     def _run(args: list[str]) -> Any:
         account_args = ["--account", account] if account else []
         if args and args[0] == _RESOLVE_COMMAND:
-            cmd = [str(Path(nn_gdocs_bin).with_name("python")), "-m", _RESOLVE_MODULE, *args[1:], *account_args]
+            python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
+            cmd = [str(python), "-m", _RESOLVE_MODULE, *args[1:], *account_args]
         else:
             cmd = [nn_gdocs_bin, *account_args, *args]
         try:

@@ -90,7 +90,8 @@ def test_command_resolves_refuses_and_reports_errors(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(_Client, "raw", _raw(status="RESOLVED"))
     assert mod.run_comment_thread_sweep_resolve([*argv, audit]) == 1
-    assert json.loads(capsys.readouterr().out)["output_state"] == "refused"
+    refused = capsys.readouterr()
+    assert json.loads(refused.out)["output_state"] == "refused" and refused.err.startswith("comment_thread_sweep_resolve: Refusing")
 
     with pytest.raises(SystemExit) as usage:
         mod.run_comment_thread_sweep_resolve([*argv, "Done"])
@@ -102,5 +103,6 @@ def test_command_resolves_refuses_and_reports_errors(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(mod, "agent_account_matcher", fail)
     capsys.readouterr()
     assert mod.run_comment_thread_sweep_resolve([*argv, audit]) == 2
-    assert json.loads(capsys.readouterr().out) == {"output_state": "error", "reasons": ["bad config"]}
+    failed = capsys.readouterr()
+    assert json.loads(failed.out) == {"output_state": "error", "reasons": ["bad config"]} and failed.err == "comment_thread_sweep_resolve: bad config\n"
     assert len(_Client.writes) == 1

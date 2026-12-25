@@ -25,6 +25,7 @@ from typing import Any
 from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher, build_reply_comment_requests
 
 MIN_AGE = timedelta(hours=48)
+_TOOL_NAME = "comment_thread_sweep_resolve"
 AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"
 _READY_REPLY_RE = re.compile(r"(?:Done|Suggested)\b")
 
@@ -78,13 +79,13 @@ def run_comment_thread_sweep_resolve(argv: list[str] | None = None) -> int:
             refusal = sweep_resolve_refusal(raw, args.comment_id, args.last_reply_post_id, is_agent=is_agent, now=datetime.now(UTC))
             if refusal:
                 reason = f"Refusing to resolve comment thread {args.comment_id}: {refusal}."
-                print(reason, file=sys.stderr)
+                print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
                 print(json.dumps({"output_state": "refused", "changed": False, "reasons": [reason]}))
                 return 1
             result = client.batch_update(args.doc, build_reply_comment_requests(comment_id=args.comment_id, content=args.text, action="RESOLVE"))
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         reason = " ".join(str(exc).split()) or type(exc).__name__
-        print(reason, file=sys.stderr)
+        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
     print(json.dumps({"output_state": "ok", "changed": True, "document_id": result.document_id, "comment_id": args.comment_id}))

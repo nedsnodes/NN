@@ -848,6 +848,9 @@ def test_resolve_nn_gdocs_bin_and_make_gdocs_runner_error_paths(tmp_path: Path, 
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run_resolve)
     assert make_gdocs_runner("/venv/bin/nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment-id", "c1"]) == {}
+    with monkeypatch.context() as on_path:  # a bare name is looked up on PATH
+        on_path.setattr(mod.shutil, "which", lambda _name: "/venv/bin/nn-gdocs")
+        assert make_gdocs_runner("nn-gdocs", account="claude")([mod._RESOLVE_COMMAND, "D1", "--comment-id", "c1"]) == {}
 
     def fake_run_oserr(_cmd: list[str], **_kw: Any) -> Any:
         raise PermissionError("not executable")
