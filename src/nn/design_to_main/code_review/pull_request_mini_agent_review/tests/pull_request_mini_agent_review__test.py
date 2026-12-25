@@ -36,6 +36,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_reasons_say,
     assert_stands_in_a_block,
     finding,
+    finding_without_line,
     git,
     github_review,
     load_a_module_from,
@@ -253,7 +254,7 @@ def test_an_answer_of_another_shape_is_unusable(world, shape):
 
 
 def test_a_finding_without_a_line_counts_as_one_with_line_null(world):
-    world.claude = answer("request_changes", {key: value for key, value in finding("important").items() if key != "line"})
+    world.claude = answer("request_changes", finding_without_line(severity="important"))
     code, result = world.run()
     body = world.github.posts[0]["body"]
     assert code == 1 and result["findings"][0].get("line") is None and "The name is unclear." in body and "None" not in body

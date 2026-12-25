@@ -146,7 +146,7 @@ def test_a_link_travels_as_its_id_to_the_forced_command_and_back(program: Path, 
     [
         ("echo 'No route to host' >&2; exit 255", 2, "not_opened", "the doc was not opened"),
         # What a Mac whose ~/NN predates this request answers.
-        ("echo 'nothing was done, because' >&2; exit 2", 1, "refused", "nothing was done"),
+        ("echo 'mac-request-from-ned-box-forced-command: nothing was done, because' >&2; exit 2", 1, "refused", "nothing was done"),
         ("exit 0", 2, "not_opened", "the doc may not have opened"),
     ],
 )

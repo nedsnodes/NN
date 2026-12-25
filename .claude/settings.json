@@ -33,6 +33,17 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python \"$CLAUDE_PROJECT_DIR/src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook.py\" 2>/dev/null || true",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [
