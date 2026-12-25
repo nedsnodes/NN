@@ -14,10 +14,26 @@ from nn.design_to_main.merge.merge_gate.merge_gate_install import MergeGateInsta
 
 GATE, TESTER = "nn-merge-gate", "nn-merge-test"
 KEYS = ["nn-merge.pem", "nn-merge.json", "nn-review1.pem", "nn-review1.json"]
+KEY_TEXT = "fake-key-text-93c1"
 KEY_FOLDER = Path(".config/nedsnodes/github-apps")
 LOGS_IN_HOME = Path(".local/state/nn-agents/code-review")
 FAILURES = (MergeGateInstallError, OSError)
 OLD_RULE = "# the old rule\n"
+
+
+def apply_symbolic_mode(path: Path, change: str) -> int:
+    """The mode that chmod gives path for a change such as u=rwX,go-w."""
+    result = stat.S_IMODE(path.stat().st_mode)
+    for part in change.split(","):
+        who, sign, letters = re.fullmatch("([ugoa]*)([+=-])([rwxX]*)", part).groups()
+        if "X" in letters and (path.is_dir() or result & 0o111):
+            letters += "x"
+        bits = sum({"r": 4, "w": 2, "x": 1}[letter] for letter in set(letters) - {"X"})
+        classes = "ugo" if not who or "a" in who else who
+        for shift in {{"u": 6, "g": 3, "o": 0}[one] for one in classes}:
+            kept = result & ~(7 << shift) if sign == "=" else result & ~(bits << shift)
+            result = kept if sign == "-" else kept | bits << shift
+    return result
 
 
 class FakeMachine:
@@ -45,7 +61,7 @@ class FakeMachine:
             path.chmod(0o755)
         (self.caller / KEY_FOLDER).mkdir(parents=True)
         for name in KEYS:
-            (self.caller / KEY_FOLDER / name).write_text(f"secret {name}")
+            (self.caller / KEY_FOLDER / name).write_text(f"{KEY_TEXT} {name}")
         self.sudoers.parent.mkdir()
         self.launcher.parent.mkdir()
 
@@ -82,7 +98,8 @@ class FakeMachine:
         name = next(user for user in (GATE, TESTER) if user in args)
         self.users.add(name)
         home = self.gate if name == GATE else self.test
-        home.mkdir(mode=0o755)
+        home.mkdir()
+        home.chmod(0o755)
         self.owners[home] = name
 
     def do_passwd(self, args, _user):
@@ -104,11 +121,9 @@ class FakeMachine:
             self.owners.setdefault(path, user)
 
     def do_chmod(self, args, _user):
-        mode, path = [arg for arg in args if arg != "-R"]
-        if re.fullmatch("[0-7]+", mode):
-            Path(path).chmod(int(mode, 8))
-        else:
-            subprocess.run(["chmod", *args], check=True)
+        new_mode, top = [arg for arg in args if arg != "-R"]
+        for path in [Path(top), *(Path(top).rglob("*") if "-R" in args else [])]:
+            path.chmod(int(new_mode, 8) if new_mode.isdigit() else apply_symbolic_mode(path, new_mode))
 
     def do_ln(self, args, user):
         target, link = args[-2:]
@@ -170,7 +185,7 @@ def assert_installed(machine):
     assert rules == [f"agentuser ALL=({GATE}) NOPASSWD: {machine.launcher}", f"{GATE} ALL=({TESTER}) NOPASSWD: ALL"]
     assert mode(machine.sudoers) == 0o440 and list(machine.sudoers.parent.iterdir()) == [machine.sudoers]
     assert (machine.gate / LOGS_IN_HOME).resolve() == machine.logs.resolve()
-    assert machine.owners[machine.logs] == GATE and mode(machine.logs) & 0o027 == 0o005
+    assert machine.owners[machine.logs] == GATE and mode(machine.logs) == 0o755
 
 
 def test_install_sets_everything_up_and_leaves_the_keys_alone(machine):
@@ -234,8 +249,12 @@ def test_review_logs_already_in_the_gates_home_move_to_the_shared_folder(machine
     machine.logs.rmdir()
     (machine.gate / LOGS_IN_HOME).mkdir()
     (machine.gate / LOGS_IN_HOME / "reviews.jsonl").write_text("old\n")
+    (machine.gate / LOGS_IN_HOME / "reviews.jsonl").chmod(0o600)
     machine.installer().install()
-    assert (machine.logs / "reviews.jsonl").read_text() == "old\n"
+    assert mode(machine.logs / "reviews.jsonl") & 0o066 == 0o044  # all can read it, and only its owner can write
+    with (machine.gate / LOGS_IN_HOME / "reviews.jsonl").open("a") as log:
+        log.write("new\n")
+    assert (machine.logs / "reviews.jsonl").read_text() == "old\nnew\n"
     assert_installed(machine)
 
 
@@ -324,9 +343,9 @@ def assert_keys_copied(machine):
         assert mode(folder) == 0o700 and machine.owners[folder] == owner
         assert sorted(path.name for path in folder.iterdir()) == sorted(KEYS)
         for name in KEYS:
-            assert (folder / name).read_text() == f"secret {name}"
+            assert (folder / name).read_text() == f"{KEY_TEXT} {name}"
             assert mode(folder / name) == 0o600 and machine.owners[folder / name] == owner
-    assert all((machine.caller / KEY_FOLDER / name).read_text() == f"secret {name}" for name in KEYS)
+    assert all((machine.caller / KEY_FOLDER / name).read_text() == f"{KEY_TEXT} {name}" for name in KEYS)
 
 
 @pytest.fixture
@@ -344,7 +363,7 @@ def copied(installed):
 def test_copy_keys_makes_three_private_copies_and_a_second_run_has_no_steps(installed):
     installer = installed.installer()
     installer.copy_keys()
-    assert installer.done and "secret" not in " ".join(installer.done)
+    assert installer.done and KEY_TEXT not in " ".join(installer.done)
     assert_keys_copied(installed)
     again = installed.installer()
     again.copy_keys()
@@ -374,14 +393,14 @@ def test_a_copy_that_comes_out_different_is_an_error_and_shows_no_key(installed,
 
     def corrupt(cmd):
         if cmd[-1] == target:
-            Path(target).write_text("secret nn-review1.pe")
+            Path(target).write_text(f"{KEY_TEXT} nn-review1.pe")
             return subprocess.CompletedProcess(cmd, 0, "", "")
         return None
 
     installed.before_call = corrupt
     with pytest.raises(FAILURES) as error:
         installed.installer().copy_keys()
-    assert "secret" not in str(error.value)
+    assert KEY_TEXT not in str(error.value)
     assert all((installed.caller / KEY_FOLDER / name).exists() for name in KEYS)
 
 
@@ -389,7 +408,7 @@ def test_remove_original_keys_deletes_them_and_can_be_repeated(copied):
     installer = copied.installer()
     installer.remove_original_keys()
     assert installer.done and list((copied.caller / KEY_FOLDER).iterdir()) == []
-    assert all((folder / name).read_text() == f"secret {name}" for folder in copied.key_copies() for name in KEYS)
+    assert all((folder / name).read_text() == f"{KEY_TEXT} {name}" for folder in copied.key_copies() for name in KEYS)
     again = copied.installer()
     again.remove_original_keys()
     assert again.done == []
@@ -405,8 +424,8 @@ def is_refused_with_all_originals_kept(machine):
     installer = machine.installer()
     with pytest.raises(FAILURES) as error:
         installer.remove_original_keys()
-    assert installer.done == [] and "secret" not in str(error.value)
-    return all((machine.caller / KEY_FOLDER / name).read_text() == f"secret {name}" for name in KEYS)
+    assert installer.done == [] and KEY_TEXT not in str(error.value)
+    return all((machine.caller / KEY_FOLDER / name).read_text() == f"{KEY_TEXT} {name}" for name in KEYS)
 
 
 @pytest.mark.parametrize("damage", ["missing", "one byte differs"])
@@ -417,7 +436,7 @@ def test_remove_original_keys_deletes_nothing_unless_every_copy_matches(copied, 
     if damage == "missing":
         copy.unlink()
     else:
-        copy.write_text(f"Secret {name}")
+        copy.write_text(f"{KEY_TEXT}- {name}")
     assert is_refused_with_all_originals_kept(copied)
 
 
@@ -450,8 +469,11 @@ def test_cli_refuses_a_caller_who_is_not_root_through_sudo(capsys, monkeypatch, 
     monkeypatch.delenv("SUDO_USER", raising=False)
     if sudo_user:
         monkeypatch.setenv("SUDO_USER", sudo_user)
+    recorder = RecordingInstaller()
+    monkeypatch.setattr(install, "MergeGateInstaller", recorder)
     code, output, _ = run_cli(capsys, argv)
-    assert code == 2 and output["output_state"] == "error" and output["reasons"]
+    assert recorder.caller is None and recorder.ran == []
+    assert code == 2 and output["output_state"] == "error" and "sudo" in output["reasons"][0].lower()
     assert output["changed"] is False and output["steps"] == [] and output["dry_run"] is ("--dry-run" in argv)
 
 
@@ -466,7 +488,7 @@ class RecordingInstaller:
     """Stands in for MergeGateInstaller, whose real paths the command would use. Records its job, or raises error in it."""
 
     def __init__(self, error: Exception | None = None, steps=("a step",)) -> None:
-        self.error, self.steps, self.ran = error, steps, []
+        self.error, self.steps, self.ran, self.caller = error, steps, [], None
 
     def __call__(self, caller, dry_run, *_args, **_kwargs):
         self.caller, self.dry_run, self.done = caller, dry_run, []
