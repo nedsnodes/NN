@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createContext, runInContext } from 'node:vm';
 
 const script = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8');
-const fixture = JSON.parse(readFileSync(new URL('./doc-content.json', import.meta.url)));
+const fixture = JSON.parse(readFileSync(new URL('./doc_content.json', import.meta.url)));
 const context = createContext({ fixture });
 runInContext(script, context);
 const data = runInContext('makePublication(fixture)', context);
