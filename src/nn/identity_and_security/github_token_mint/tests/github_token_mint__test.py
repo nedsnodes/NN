@@ -231,7 +231,7 @@ def test_call_github_api_failures_name_the_cause_and_hide_the_jwt(path, answer, 
     with pytest.raises(GitHubTokenMintError, match=message) as caught:
         call_github_api(method, path, JWT, github, None, "nn-tools")
     assert "SECRETjwt" not in str(caught.value)
-    # Only an outage, timeout, 429 or 5xx is "unavailable" (a canary then says it couldn't tell); 403 may be a real refusal.
+    # Only an outage, timeout, 429 or 5xx is "unavailable" (an outside_dependency_test then says it couldn't tell); 403 may be a real refusal.
     status = answer[0] if isinstance(answer, tuple) else None
     unavailable = isinstance(answer, (urllib.error.URLError, TimeoutError)) or status == 429 or (status or 0) >= 500
     assert isinstance(caught.value, GitHubUnavailableError) == unavailable
