@@ -651,16 +651,16 @@ def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
     except json.JSONDecodeError:
         output = {}
     if output.get("output_state") != "sent":
-        problem = output.get("reasons") or sent.stderr.strip()[-300:]
-        kind = EndToEndTestNoAnswer if output.get("output_state") == "error" else EndToEndTestStepFailed
+        unknown = output.get("unknown") or {}
+        # Not output["reasons"], which point to the message file: it is gone by the time anyone reads the alert.
+        problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
+        kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
     live.timings["resume_first_turn_s"] = live.wait_until(
         f"a finished first turn from {name}, started by a message", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
     )
     file = output["message_file"]
-    live.timings["resume_message_received_s"] = live.wait_until(
-        f"the message in {name}'s transcript", lambda: live.count_received(file) > 0, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
-    )
+    live.wait_until(f"the message in {name}'s transcript", lambda: live.count_received(file) > 0, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S)
     live.clock.sleep(END_TO_END_TEST_STAYS_PARKED_S)  # time for a second copy to arrive
     received = live.count_received(file)
     if received != 1:
