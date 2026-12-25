@@ -487,6 +487,9 @@ def test_a_message_lists_12_files_with_skipped_lines_and_says_how_many_more(tmp_
     if more:
         rest = "\n".join(line for line in text.splitlines() if not any(name in line for name in names))
         assert re.search(rf"\b{more}\b", rest)
+    log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()
+    assert all(name in log for name in names)
+    assert _run(paths, capsys, runner=runner)[0] == 0 and len(runner.calls) == 1  # those not listed count as reported too
 
 
 def test_a_dry_run_shows_skipped_lines_but_does_not_record_them_as_reported(tmp_path, capsys):
@@ -507,7 +510,7 @@ def test_skipped_lines_whose_message_failed_are_sent_by_the_next_run(tmp_path, c
     runner = _Runner()
     code, result = _run(paths, capsys, runner=runner)
     assert (code, result["output_state"]) == (1, "posted")
-    assert file in runner.calls[0][-1]
+    assert runner.calls[0][-1].count(file) == 1  # in the kept text, and not listed again
     assert _run(paths, capsys, runner=runner)[0] == 0 and len(runner.calls) == 1
 
 

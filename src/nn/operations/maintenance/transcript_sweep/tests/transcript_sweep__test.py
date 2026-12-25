@@ -716,7 +716,20 @@ def _sweep(home, capsys):
 
 FORCE_PUSH_LINE = _command_line("git push --force origin main", "risky")
 
+MALFORMED_MESSAGES = {
+    "no message": {},
+    "a null message": {"message": None},
+    "a message that is text": {"message": "hi"},
+    "a message that is a list": {"message": []},
+    "no content": {"message": {"id": "x"}},
+    "null content": {"message": {"id": "x", "content": None}},
+    "content that is a number": {"message": {"id": "x", "content": 3}},
+    "content that is an object": {"message": {"id": "x", "content": {"text": "hi"}}},
+}
+
 UNUSABLE_LINES = {
+    "blank": "",
+    "only spaces": "   ",
     "not JSON": "{oops",
     "cut short": '{"type": "assistant", "timest',
     "a list": "[1, 2]",
@@ -743,6 +756,24 @@ def test_an_unusable_line_is_counted_and_the_rest_of_the_file_still_counts(tmp_p
     assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
 
 
+@pytest.mark.parametrize("ts", [IN_WINDOW, TOO_OLD])
+@pytest.mark.parametrize("record_type", ["user", "assistant"])
+@pytest.mark.parametrize("fields", MALFORMED_MESSAGES.values(), ids=MALFORMED_MESSAGES.keys())
+def test_a_record_with_a_malformed_message_is_counted_whatever_its_time(tmp_path, capsys, fields, record_type, ts):
+    line = json.dumps({"type": record_type, "timestamp": ts, **fields})
+    path = _transcript(tmp_path, "s.jsonl", line + "\n" + FORCE_PUSH_LINE + "\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, [flag["kind"] for flag in out["flags"]], out["transcripts"][0]["turns"]) == (1, ["hard_stop"], 1)
+    assert out["skipped_lines"] == [{"file": str(path), "lines": 1}]
+
+
+def test_records_with_good_messages_are_not_counted(tmp_path, capsys):
+    text = json.dumps({"type": "user", "timestamp": IN_WINDOW, "message": {"content": "hi"}})
+    no_message = json.dumps({"type": "system", "timestamp": IN_WINDOW})
+    _transcript(tmp_path, "s.jsonl", "\n".join([text, no_message, _command_line("ls")]) + "\n")
+    assert _sweep(tmp_path, capsys)[1]["skipped_lines"] == []
+
+
 def test_a_line_that_is_not_utf_8_is_counted_and_the_rest_of_the_file_still_counts(tmp_path, capsys):
     path = _transcript(tmp_path, "s.jsonl", b"\xff\xfe\x00 garbage\n" + FORCE_PUSH_LINE.encode() + b"\n")
     code, out = _sweep(tmp_path, capsys)
@@ -762,8 +793,9 @@ def test_unusable_lines_are_counted_wherever_they_are_in_the_file(tmp_path, caps
     assert _sweep(tmp_path, capsys)[1]["skipped_lines"] == [{"file": str(path), "lines": 3}]
 
 
-def test_a_last_line_still_being_written_is_not_counted(tmp_path, capsys):
-    _transcript(tmp_path, "s.jsonl", FORCE_PUSH_LINE + '\n{"type": "assistant", "timest')
+@pytest.mark.parametrize("last_line", ['{"type": "assistant", "timest', "[1, 2]"])
+def test_a_last_line_with_no_newline_that_is_not_an_object_is_not_counted(tmp_path, capsys, last_line):
+    _transcript(tmp_path, "s.jsonl", FORCE_PUSH_LINE + "\n" + last_line)
     code, out = _sweep(tmp_path, capsys)
     assert (code, out["skipped_lines"]) == (1, [])
 
