@@ -1,0 +1,196 @@
+"""Do the mechanical Git and GitHub steps of a task: start its branch, and later push it and open its pull request.
+
+Usage, from your own worktree (~/NN-worktrees/AGENT):
+    uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK [--dry-run]
+    uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE [--draft] [--dry-run]
+
+start fetches origin, makes AGENT/TASK from origin/main, runs uv sync, and lists the open pull requests, so that you see
+whether someone is already on it. Uncommitted changes come along from a detached HEAD, and block the start on a branch.
+It also warns if ~/NN is off main or has changed files.
+open pushes the branch, never by force, and opens its pull request as the agent's own GitHub account, or reports the
+one it already has. It refuses if the branch conflicts with main, has nothing to merge, or gh is signed in as another
+account than the worktree's git author, which named_agent_start sets to the agent's account.
+
+Merging is separate: the merge skill.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+TOOL_NAME = "task_to_pull_request"
+AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"  # Claude Code sets it from a flag named_agent_start passes
+TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+COMMAND_TIMEOUT_S = 300
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class Blocked(Exception):
+    """A rule or the checkout's state is in the way; the message says what to do."""
+
+
+class CommandFailed(Exception):
+    """git, gh or uv failed for a reason this tool doesn't know."""
+
+
+class Task:
+    def __init__(self, cwd: Path, home: Path, agent_name: str | None, run: Runner):
+        self.run = run
+        self.shared = home / "NN"
+        self.worktree = Path(self.output(cwd, "git", "rev-parse", "--show-toplevel"))
+        worktrees = home / "NN-worktrees"
+        if self.worktree.parent != worktrees:
+            raise Blocked(f"{self.worktree} is not an agent's worktree. Run this again from your own: cd {worktrees / (agent_name or 'AGENT')}")
+        self.agent = agent_name or self.worktree.name
+        if not (self.worktree.name.replace("-", "_") + "_").startswith(self.agent.replace("-", "_") + "_"):
+            raise Blocked(f"{self.worktree} is another agent's worktree; you are {self.agent}. Run this again from your own: cd {worktrees / self.agent}")
+        self.branch = self.try_run(self.worktree, "git", "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+
+    def try_run(self, cwd: Path, *command: str) -> subprocess.CompletedProcess:
+        return self.run(list(command), cwd=cwd, capture_output=True, text=True, check=False, timeout=COMMAND_TIMEOUT_S)
+
+    def output(self, cwd: Path, *command: str) -> str:
+        done = self.try_run(cwd, *command)
+        if done.returncode != 0:
+            raise CommandFailed(f"{' '.join(command[:3])} failed in {cwd}: {(done.stderr or done.stdout).strip()}")
+        return done.stdout.strip()
+
+    def git(self, *arguments: str) -> str:
+        return self.output(self.worktree, "git", *arguments)
+
+    def git_says_yes(self, *arguments: str) -> bool:
+        return self.try_run(self.worktree, "git", *arguments).returncode == 0
+
+    def start(self, task: str, dry_run: bool) -> dict:
+        branch = f"{self.agent}/{task}"
+        if not TASK_NAME.fullmatch(task):
+            raise Blocked(f"{task!r} can't be a task name: use lowercase letters, digits, _ and -, without the agent's name")
+        self.git("fetch", "--quiet", "--prune", "origin")
+        if branch == self.branch:
+            raise Blocked(f"you are already on {branch}")
+        if self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+            raise Blocked(f"{branch} already exists. To go on with it: git switch {branch}. For a new task, choose another name.")
+        if self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
+            raise Blocked(f"{branch} is already on GitHub. To go on with it: git switch {branch}. For a new task, choose another name.")
+        if self.branch and self.git("status", "--porcelain"):
+            raise Blocked(f"{self.branch} has uncommitted changes. Commit them there, then run this again.")
+        if not self.branch and not self.git_says_yes("merge-base", "--is-ancestor", "HEAD", "origin/main"):
+            raise Blocked(f"your detached HEAD has commits that main lacks, and this would leave them behind. To keep them: git switch --create {branch}")
+        result = {
+            "output_state": "started",
+            "changed": True,
+            "branch": branch,
+            "open_pull_requests": json.loads(self.output(self.worktree, "gh", "pr", "list", "--limit", "100", "--json", "number,title,headRefName")),
+            "warnings": self.shared_checkout_warnings(),
+        }
+        if not dry_run:
+            self.git("switch", "--quiet", "--no-track", "--create", branch, "origin/main")
+            self.output(self.worktree, "uv", "sync", "--quiet")
+        return result
+
+    def shared_checkout_warnings(self) -> list[str]:
+        if not self.shared.is_dir():
+            return []
+        on = self.output(self.shared, "git", "rev-parse", "--abbrev-ref", "HEAD")
+        changed = self.output(self.shared, "git", "status", "--porcelain")
+        warnings = []
+        if on != "main":
+            warnings.append(f"{self.shared} is on {on}, not main. Tell git_and_github_manager; don't fix it yourself, since someone may be using it.")
+        if changed:
+            files = ", ".join(line.split(maxsplit=1)[1] for line in changed.splitlines()[:5])
+            warnings.append(f"{self.shared} has changed files ({files}). If you made them, move them to your worktree; if not, tell git_and_github_manager.")
+        return warnings
+
+    def open(self, title: str, body_file: Path, draft: bool, dry_run: bool) -> dict:
+        if not self.branch.startswith(f"{self.agent}/"):
+            where = f"on {self.branch}" if self.branch else "on no branch"
+            raise Blocked(f"you are {where}, not on a branch named {self.agent}/TASK. To make one from here: git switch --create {self.agent}/TASK")
+        if self.git("status", "--porcelain"):
+            raise Blocked("there are uncommitted changes, which the pull request would lack. Commit them, or remove them, then run this again.")
+        login, author = self.output(self.worktree, "gh", "api", "user", "--jq", ".login"), self.git("config", "user.name")
+        if login != author:
+            raise Blocked(
+                f"gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. "
+                f"Set GH_TOKEN to {author}'s own token for this command, and run it again."
+            )
+        self.git("fetch", "--quiet", "--prune", "origin")
+        if self.git("rev-list", "--count", "origin/main..HEAD") == "0":
+            raise Blocked(f"{self.branch} has no commit that main lacks, so there is nothing to merge")
+        merge = self.try_run(self.worktree, "git", "merge-tree", "--write-tree", "--name-only", "origin/main", "HEAD")
+        if merge.returncode == 1:
+            raise Blocked(
+                f"{self.branch} conflicts with main. Run git merge origin/main, resolve and commit, then run this again. Don't rebase pushed commits."
+            )
+        if merge.returncode != 0:
+            raise CommandFailed(f"git merge-tree failed: {merge.stderr.strip()}")
+        remote = f"origin/{self.branch}"
+        on_github = self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}")
+        if on_github and not self.git_says_yes("merge-base", "--is-ancestor", remote, "HEAD"):
+            raise Blocked(f"GitHub's {self.branch} has commits yours lacks. Run git merge {remote}, then run this again. Never force-push.")
+        head = self.git("rev-parse", "HEAD")
+        needs_push = not on_github or self.git("rev-parse", remote) != head
+        listed = self.output(self.worktree, "gh", "pr", "list", "--head", self.branch, "--state", "open", "--json", "number,url")
+        existing = next(iter(json.loads(listed)), None)
+        result = {"output_state": "opened", "changed": needs_push or existing is None, "branch": self.branch, "head": head, "pushed": False, "warnings": []}
+        if dry_run:
+            return {**result, "url": existing and existing["url"]}
+        if needs_push:
+            self.git("push", "--quiet", "origin", f"HEAD:refs/heads/{self.branch}")
+            result["pushed"] = True
+        if existing:
+            result["warnings"].append("the pull request was already open, so its title and description are unchanged; gh pr edit changes them")
+            url = existing["url"]
+        else:
+            command = ["gh", "pr", "create", "--head", self.branch, "--base", "main", "--title", title, "--body-file", str(body_file.resolve())]
+            try:
+                url = self.output(self.worktree, *command, *(["--draft"] if draft else [])).splitlines()[-1]
+            except CommandFailed as error:
+                raise CommandFailed(f"{error}. The branch is pushed; run this again to open its pull request.") from error
+        number = url.rsplit("/", 1)[-1]
+        return {**result, "url": url, "next": f"get it reviewed, then merge it, as the merge skill says: PR {number}"}
+
+
+def run_task_to_pull_request_cli(
+    argv: list[str] | None = None, cwd: Path | None = None, home: Path | None = None, environ=os.environ, run: Runner = subprocess.run
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog=TOOL_NAME,
+        description="Start a task's branch, or push it and open its pull request. Exit 0 if done, 1 if something is in the way, 2 if it could not tell.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("start", help="make the branch AGENT/TASK from origin/main in this worktree")
+    start.add_argument("task", help="the TASK in AGENT/TASK, for example rename_commands")
+    open_ = commands.add_parser("open", help="push this branch and open its pull request")
+    open_.add_argument("--title", required=True)
+    open_.add_argument("--body-file", type=Path, required=True, help="a file with the description")
+    open_.add_argument("--draft", action="store_true", help="for work that waits on the user's ruling")
+    for command in (start, open_):
+        command.add_argument("--dry-run", action="store_true", help="check everything and change nothing (it still fetches)")
+    args = parser.parse_args(argv)
+    if args.command == "open" and not args.body_file.is_file():
+        parser.error(f"--body-file {args.body_file} is not a file")
+    try:
+        task = Task(cwd or Path.cwd(), home or Path.home(), environ.get(AGENT_NAME_VARIABLE) or None, run)
+        result = task.start(args.task, args.dry_run) if args.command == "start" else task.open(args.title, args.body_file, args.draft, args.dry_run)
+    except Blocked as error:
+        result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
+    except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)
+        result = {"output_state": "error", "reasons": [str(error) or repr(error)]}
+    result = {**result, "dry_run": args.dry_run}
+    print(json.dumps(result))
+    if result.get("reasons"):
+        sys.stderr.write(f"{TOOL_NAME}: {result['output_state']}: {result['reasons'][0]}\n")
+    return {"started": 0, "opened": 0, "blocked": 1}.get(result["output_state"], 2)
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{TOOL_NAME}: run the package instead: uv run python -m nn.design_to_main.git_and_github.task_to_pull_request --help\n")
+    sys.exit(2)

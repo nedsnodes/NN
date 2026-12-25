@@ -1,0 +1,26 @@
+---
+name: git-and-github
+description: Start a task's branch and open its pull request in NN. Use before your first edit of any file in the NN repo, when you are ready to push or open a pull request, when Git or a hook refuses something, and before you use a subagent's branch or stack one pull request on another.
+---
+
+# Branch, Push and Open a Pull Request in NN
+
+Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/NN is shared: it stays on main and nobody edits it.
+
+1. **Start.** In your worktree:
+   `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
+   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead.
+2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`.
+3. **Open.** Write the description to a file, then:
+   `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
+   Add `--draft` if the change waits on the user's ruling.
+4. **Review and merge** with the merge skill.
+5. **Fix findings** in new commits, then `git push`.
+
+Once a commit is pushed, never amend, rebase or force-push it: reviewers compare against the commit they read. Merge origin/main into your branch only when it conflicts or needs something from main, because every push voids the approval.
+
+**If something is refused,** do what the message says. Don't get around it with --no-verify, a script or another agent. If the refusal is wrong, tell git_and_github_manager.
+
+**Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` shows who you are.
+
+For subagents' branches, stacked pull requests and workflow files, read git_and_github_rules, section 1 (docs/git-and-github-rules.md).
