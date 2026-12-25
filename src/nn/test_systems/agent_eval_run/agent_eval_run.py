@@ -14,6 +14,7 @@ each key and each result means. Stdout is one JSON object; every answer goes to 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import subprocess
@@ -276,7 +277,15 @@ def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int
             cost += judge_cost
         finally:
             spending.finish(cost)
-        return {"case": ready.case.name, "verdict": verdict, "reason": reason, "cost_usd": round(cost, 4), "answer": record.get("result")}
+        return {
+            "case": ready.case.name,
+            "verdict": verdict,
+            "reason": reason,
+            "cost_usd": round(cost, 4),
+            "answer": record.get("result"),
+            "pack_sha256": ready.pack.sha256,
+            "brief_sha256": hashlib.sha256(ready.brief.encode()).hexdigest(),
+        }
 
     jobs = [ready for _ in range(runs) for ready in ready_cases]
     # The first run goes alone: it shows what a run costs, and it puts the context pack in the provider's cache for the others.
