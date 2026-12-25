@@ -34,13 +34,13 @@ says "park_quiet_wait_s": 0, as the end_to_end_test's does.
 To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the
     new session can read what was said (named_agent_session_dialog.py);
-  - without it, rereads the scratchpad and starts NAME again if an entry addressed to it arrived after
+  - without it, rereads the scratchpad (twice if a read fails) and starts NAME again if an entry addressed to it arrived after
     its last handled entry, so a message that raced the park isn't lost.
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
 (send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
-{"folder_id": "...", "scratchpad_id": "..."}, and optionally "park_quiet_wait_s". --config PATH reads another file
+{"folder_id": "...", "scratchpad_id": "..."}, and optionally "park_quiet_wait_s", a whole number, 0 or more. --config PATH reads another file
 instead (end_to_end_tests use a test config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
 its failure alert use the same scratchpad.
 
@@ -153,6 +153,15 @@ def read_named_agent_park_config(paths: NamedAgentParkPaths) -> dict[str, str]:
     if missing:
         raise NamedAgentParkError(f"{paths.config} lacks {missing}; copy the IDs from NN Working Docs")
     return config
+
+
+def read_named_agent_park_quiet_wait_s(paths: NamedAgentParkPaths) -> int:
+    quiet_wait_s = read_named_agent_park_config(paths).get(NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY, NAMED_AGENT_PARK_QUIET_WAIT_S)
+    if type(quiet_wait_s) is not int or quiet_wait_s < 0:  # not isinstance: true and false are ints in Python
+        raise NamedAgentParkError(
+            f"{paths.config}: {NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY} is {quiet_wait_s!r}; it must be a whole number of seconds, 0 or more"
+        )
+    return quiet_wait_s
 
 
 def run_named_agent_park_command(command: list[str], run: Runner, *, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> subprocess.CompletedProcess:
@@ -355,14 +364,9 @@ def run_named_agent_park_helper(
     restart_reason = "hand-off" if hand_off else ""
     if not hand_off:
         try:
-            config = read_named_agent_park_config(paths)
-            # Its last turn may have handled a late entry and moved its cursor past it.
-            cursor_match = HANDOFF_DOC_CURSOR_PATTERN.search(read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run))
-            cursor = cursor_match.group(1) if cursor_match else cursor
-            text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
+            late = find_late_entries(name, cursor, paths, docs_account, run, sleep, log)
         except NamedAgentParkError as error:
             return report_named_agent_park_helper_failure(name, f"parked, but couldn't check for late entries: {error}", paths, docs_account, run, log)
-        late = find_scratchpad_entries_for(text, name, cursor)
         if late:
             restart_reason = f"late entries: {', '.join(late)}"
     if not restart_reason:
@@ -380,6 +384,26 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
+
+
+def find_late_entries(
+    name: str, cursor: str, paths: NamedAgentParkPaths, docs_account: str, run: Runner, sleep: Callable[[float], None], log: Callable[[str], None]
+) -> list[str]:
+    """The headers of the entries for NAME after its handoff doc's cursor. A failed read is tried once more."""
+
+    def read_once() -> list[str]:
+        config = read_named_agent_park_config(paths)
+        # Its last turn may have handled a late entry and moved its cursor past it.
+        cursor_match = HANDOFF_DOC_CURSOR_PATTERN.search(read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run))
+        text = run_nn_gdocs_json(paths, docs_account, ["read", config["scratchpad_id"]], run).get("text", "")
+        return find_scratchpad_entries_for(text, name, cursor_match.group(1) if cursor_match else cursor)
+
+    try:
+        return read_once()
+    except NamedAgentParkError as error:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: couldn't check for late entries, trying once more: {error}")
+    sleep(5)
+    return read_once()
 
 
 def wait_until_quiet(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, run: Runner, sleep: Callable[[float], None]) -> bool:
@@ -567,11 +591,11 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             # An earlier park may still be waiting for quiet. End it before the checks, or it could change the handoff doc after they read it.
             # There is usually none, so a failure is fine.
             run_named_agent_park_command(["tmux", "kill-session", "-t", f"={args.name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX}"], run)
+        quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths)
         checks = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, docs_account=args.docs_account, run=run)
         if checks.reasons:
             output.update(output_state="not_ready_to_park", reasons=checks.reasons)
             return print_named_agent_park_output(output, f"not_ready_to_park: {checks.reasons[0]}")
-        quiet_wait_s = 0 if args.hand_off else read_named_agent_park_config(paths).get(NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY, NAMED_AGENT_PARK_QUIET_WAIT_S)
         command = build_named_agent_park_helper_command(
             args.name,
             args.account,
