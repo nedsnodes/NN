@@ -72,10 +72,13 @@ class Setup:
             assert captured.err.strip()
         return code, output
 
-    def assert_error_and_nothing_written(self, *arguments: str, run: Any = None) -> None:
+    def error_with_nothing_written(self, *arguments: str, run: Any = None) -> str:
+        """The error's reasons, after checking that it is an error and that no file changed."""
         before = self.snapshot()
-        assert self.run(*arguments, run=run)[0] == 2
+        code, output = self.run(*arguments, run=run)
+        assert code == 2
         assert self.snapshot() == before
+        return "\n".join(output["reasons"])
 
 
 @pytest.fixture
@@ -202,30 +205,37 @@ def file_not_in_the_repo(setup: Setup, path: str) -> None:
     (setup.repo / path).unlink()
 
 
-PROBLEMS = [
-    pending_suggestion,
-    missing_doc,
-    second_doc_with_the_title,
-    no_line,
-    link_below_the_line,
-    empty_below_the_line,
-    blank_below_the_line,
-    file_not_in_the_repo,
-]
+PROBLEMS = {
+    pending_suggestion: "pending suggestions",
+    missing_doc: "no doc titled",
+    second_doc_with_the_title: "docs titled",
+    no_line: "no horizontal rule",
+    link_below_the_line: "hyperlink",
+    empty_below_the_line: "empty body",
+    blank_below_the_line: "empty body",
+    file_not_in_the_repo: "isn't in",
+}
 
 
 @pytest.mark.parametrize("path", [FILES[0], FILES[len(FILES) // 2], FILES[-1]])
-@pytest.mark.parametrize("problem", PROBLEMS)
+@pytest.mark.parametrize("problem, words", PROBLEMS.items())
 @pytest.mark.parametrize("arguments", [[], ["--check"]])
-def test_one_bad_master_is_an_error_and_no_file_changes(setup: Setup, problem: Callable[[Setup, str], None], path: str, arguments: list[str]) -> None:
+def test_one_bad_master_is_named_with_its_problem_and_no_file_changes(
+    setup: Setup, problem: Callable[[Setup, str], None], words: str, path: str, arguments: list[str]
+) -> None:
     for other in FILES:
         setup.docs[other] = doc("new\n")
     problem(setup, path)
-    setup.assert_error_and_nothing_written(*arguments)
+    reason = setup.error_with_nothing_written(*arguments)
+    assert words in reason
+    assert path in reason or TITLES[path] in reason
+
+
+STDERR_END = "no access " * 30  # 300 characters
 
 
 def exit_1(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(argv, 1, stdout="{}", stderr="no access")
+    return subprocess.CompletedProcess(argv, 1, stdout="{}", stderr="start " + "x" * 300 + STDERR_END)
 
 
 def not_json(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -240,7 +250,9 @@ def too_slow(argv: list[str]) -> subprocess.CompletedProcess[str]:
 @pytest.mark.parametrize("command", ["list-folder", "read"])
 def test_a_failed_nn_gdocs_call_is_an_error(setup: Setup, command: str, failure: Callable[..., subprocess.CompletedProcess[str]]) -> None:
     setup.instead[command] = failure
-    setup.assert_error_and_nothing_written()
+    reason = setup.error_with_nothing_written()
+    assert f"nn-gdocs {command}" in reason
+    assert failure is not exit_1 or STDERR_END.strip() in reason
 
 
 @pytest.mark.parametrize("config", [None, b"{", b"[]", b"{}", b'{"folder_id": "caf\xe9"}'])
@@ -248,11 +260,11 @@ def test_a_missing_or_bad_config_is_an_error(setup: Setup, config: bytes | None)
     setup.config.unlink()
     if config is not None:
         setup.config.write_bytes(config)
-    setup.assert_error_and_nothing_written()
+    setup.error_with_nothing_written()
 
 
 def test_a_missing_nn_gdocs_is_an_error(setup: Setup) -> None:
-    setup.assert_error_and_nothing_written(run=subprocess.run)
+    setup.error_with_nothing_written(run=subprocess.run)
 
 
 # A write that fails partway
@@ -260,7 +272,7 @@ def test_a_missing_nn_gdocs_is_an_error(setup: Setup) -> None:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 @pytest.mark.parametrize("blocked", [ONE, TWO, GATE_FILES[0]])
-def test_a_failed_write_names_every_differing_file_and_a_second_run_finishes(setup: Setup, blocked: str) -> None:
+def test_a_failed_write_says_which_files_were_rewritten_and_a_second_run_finishes(setup: Setup, blocked: str) -> None:
     differing = [ONE, TWO, GATE_FILES[0]]
     for path in differing:
         setup.docs[path] = doc("new\n")
@@ -272,8 +284,11 @@ def test_a_failed_write_names_every_differing_file_and_a_second_run_finishes(set
         (setup.repo / blocked).parent.chmod(0o755)
         (setup.repo / blocked).chmod(0o644)
     assert code == 2
-    assert all(path in "\n".join(output["reasons"]) for path in differing)
     files = setup.snapshot()
+    reason = "\n".join(output["reasons"])
+    done, left = reason.split("already rewritten: ")[1].split("not rewritten: ")
+    for path in differing:
+        assert (path in done, path in left) == (files[path] == b"new\n", files[path] == OLD.encode())
     assert files[blocked] == OLD.encode()
     assert all(files[path] in (OLD.encode(), b"new\n") for path in differing)
     assert setup.run()[0] == 0
@@ -295,11 +310,15 @@ def test_a_digest_changes_when_and_only_when_the_text_does(setup: Setup) -> None
 
 
 @pytest.mark.parametrize("paths, required", [([ONE], False), ([GATE_FILES[0]], True), ([ONE, GATE_FILES[-1]], True)])
-def test_gate_approval_is_required_only_when_a_gate_file_differs(setup: Setup, paths: list[str], required: bool) -> None:
+def test_gate_approval_is_required_and_explained_only_when_a_gate_file_differs(setup: Setup, paths: list[str], required: bool) -> None:
     for path in paths:
         setup.docs[path] = doc("new\n")
     for arguments in (["--check"], ["--dry-run"], []):
-        assert setup.run(*arguments)[1]["gate_approval_required"] is required
+        output = setup.run(*arguments)[1]
+        assert output["gate_approval_required"] is required
+        explained = [reason for reason in output["reasons"] if "another model family" in reason]
+        assert bool(explained) is required
+        assert all(any(path in reason for reason in explained) for path in paths if path in GATE_FILES)
 
 
 # Outside programs
