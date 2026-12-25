@@ -589,41 +589,41 @@ def test_a_dry_run_refuses_a_bad_token(used_machine: Machine):
 # --also_on
 
 
-def run_on_both(machine: Machine, *options: str, account: str = ACCOUNT) -> dict:
-    return machine.run(*options, "--also_on", OTHER_MACHINE, account)
+def run_on_both(machine: Machine, *options: str) -> dict:
+    return machine.run(*options, "--also_on", OTHER_MACHINE, ACCOUNT)
 
 
-def assert_one_ssh_call(machine: Machine, account: str = ACCOUNT) -> str:
+def assert_one_ssh_call(machine: Machine) -> str:
     """The text for the other machine, once the call is found to be as promised."""
     [(arguments, options)] = machine.ssh.calls
     assert arguments[:-1] == ["ssh", "--", OTHER_MACHINE]
     assert options.get("env") is None
     assert options["input"].strip() == NEW
-    assert arguments[-1].split()[-1] == account
+    assert arguments[-1].split()[-1] == ACCOUNT
     assert "--also_on" not in arguments[-1]
     return arguments[-1]
 
 
-@pytest.mark.parametrize("account", ACCOUNTS)
-def test_the_other_machine_gets_the_token_as_input_once_this_one_is_done(machine: Machine, account: str):
-    machine.github.answers[GET_USER] = (200, {"login": account})
-    machine.write_token(name=f"{account}.token")
-    if account == ACCOUNT:
-        machine.gh.sign_in(ACCOUNT, OLD)
-        machine.gh.sign_in(PERSON, PERSON_SAVED)
-    result = run_on_both(machine, account=account)
+def test_the_other_machine_gets_the_token_as_input_once_this_one_is_done(used_machine: Machine):
+    result = run_on_both(used_machine)
     assert (result["output_state"], result["changed"]) == ("stored", True)
-    assert result["also_on"] == {OTHER_MACHINE: machine.ssh.answer[1]}
-    assert "--dry-run" not in assert_one_ssh_call(machine, account)
-    machine.assert_stored(account)
-    assert machine.at_ssh == [machine.snapshot()]
-    assert machine.prompts == 1
+    assert result["also_on"] == {OTHER_MACHINE: used_machine.ssh.answer[1]}
+    assert "--dry-run" not in assert_one_ssh_call(used_machine)
+    used_machine.assert_stored()
+    assert used_machine.at_ssh == [used_machine.snapshot()]
+    assert used_machine.prompts == 1
 
 
-def test_the_other_machine_is_asked_also_when_nothing_changes_here(machine: Machine):
-    machine.write_token(NEW)
-    assert run_on_both(machine)["output_state"] == "stored"
-    machine.assert_nothing_written()
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize("here", [True, False])
+@pytest.mark.parametrize("there", [True, False])
+def test_changed_is_true_when_either_machine_changes(machine: Machine, here: bool, there: bool, options: list[str]):
+    machine.write_token(OLD if here else NEW)
+    machine.ssh.answer = (0, FakeSsh.result("stored", expires_at=EXPIRY, changed=there), "")
+    result = run_on_both(machine, *options)
+    assert (result["output_state"], result["changed"]) == ("stored", here or there)
+    if options or not here:
+        machine.assert_nothing_written()
     assert_one_ssh_call(machine)
 
 
@@ -691,11 +691,24 @@ def test_any_other_answer_from_the_other_machine_is_an_error(used_machine: Machi
     assert result["output_state"] == "error"
     reasons = " ".join(result["reasons"])
     assert "again" in reasons
+    assert "this machine" in reasons.lower()  # that this one is done
     if OTHER_REASON in str(used_machine.ssh.answer):
         assert OTHER_REASON in reasons
     assert len(used_machine.ssh.calls) == 1
     used_machine.assert_stored()
     assert used_machine.gh.state() == ({ACCOUNT: (NEW, True), PERSON: (PERSON_SAVED, True)}, PERSON)
+
+
+@pytest.mark.parametrize("failure", OTHER_FAILURES)
+def test_a_dry_run_that_fails_on_the_other_machine_says_that_nothing_was_stored(used_machine: Machine, failure: str):
+    used_machine.ssh.answer = OTHER_FAILURES[failure]
+    result = run_on_both(used_machine, "--dry-run")
+    used_machine.assert_nothing_written()
+    assert result["output_state"] == "error"
+    reasons = " ".join(result["reasons"])
+    assert "nothing" in reasons.lower()
+    if OTHER_REASON in str(used_machine.ssh.answer):
+        assert OTHER_REASON in reasons
 
 
 def test_the_same_command_again_finishes_the_other_machine(used_machine: Machine):
@@ -926,6 +939,28 @@ def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str
     assert "usage" in err.lower()
     used_machine.assert_nothing_written()
     assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls, used_machine.ssh.calls) == (0, [], [], [])
+
+
+def assert_bad_arguments(machine: Machine, *arguments: str) -> None:
+    code, out, err = machine.run_raw(*arguments)
+    assert (code, out) == (2, "")
+    assert "usage" in err.lower()
+    machine.assert_nothing_written()
+    assert (machine.prompts, machine.github.calls, machine.gh.calls, machine.ssh.calls) == (0, [], [], [])
+
+
+@pytest.mark.parametrize("option", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize("account", ["nn-codex", "nn-agy"])
+def test_the_other_accounts_tokens_never_go_to_another_machine(used_machine: Machine, account: str, option: list[str]):
+    assert_bad_arguments(used_machine, *option, "--also_on", OTHER_MACHINE, account)
+
+
+BAD_DESTINATIONS = ["", "@", "host", "a@", "@b", "a@b@c", "a@@b", "a b@c", "a@b c", "a@b\n", "\ta@b", "a\u00a0b@c", "-a@b", "-oProxyCommand=x@b"]
+
+
+@pytest.mark.parametrize("destination", BAD_DESTINATIONS, ids=repr)
+def test_a_malformed_destination_is_a_bad_argument(used_machine: Machine, destination: str):
+    assert_bad_arguments(used_machine, f"--also_on={destination}", ACCOUNT)
 
 
 def test_help(used_machine: Machine):
