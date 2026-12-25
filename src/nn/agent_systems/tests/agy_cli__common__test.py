@@ -93,7 +93,6 @@ def test_agy_that_gives_no_verdict_is_no_answer(tmp_path: Path, fault: str) -> N
         ("1.6.4", timedelta(days=7) - timedelta(seconds=1), False),
         ("1.6.4", timedelta(days=7), True),
         ("1.6.5", timedelta(hours=1), True),
-        ("1.6.4", timedelta(hours=-1), True),
     ],
 )
 def test_paid_run_is_due_for_a_new_version_or_an_old_pass(tmp_path: Path, version: str, age: timedelta, is_due: bool) -> None:
@@ -103,12 +102,8 @@ def test_paid_run_is_due_for_a_new_version_or_an_old_pass(tmp_path: Path, versio
     assert reason is None if is_due else reason.startswith("not due: ")
 
 
-@pytest.mark.parametrize("content", [None, "", "[]", '{"version": "1.6.4"}', '{"version": "1.6.4", "passed_at": "2026-12-25T11:00:00"}'])
-def test_paid_run_is_due_without_a_readable_pass(tmp_path: Path, content: str | None) -> None:
-    last_pass_file = tmp_path / "last_pass.json"
-    if content is not None:
-        last_pass_file.write_text(content)
-    assert why_agy_run_not_due("1.6.4", last_pass_file, NOW) is None
+def test_paid_run_is_due_when_there_is_no_pass_yet(tmp_path: Path) -> None:
+    assert why_agy_run_not_due("1.6.4", tmp_path / "last_pass.json", NOW) is None
 
 
 def test_agy_version_must_be_a_number() -> None:

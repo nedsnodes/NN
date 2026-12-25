@@ -40,14 +40,13 @@ def validate_agy_version(run: Runner) -> str:
 
 
 def why_agy_run_not_due(version: str, last_pass_file: Path, now: datetime) -> str | None:
-    """Why no paid run is due, or None if one is: another version than the last that passed, a pass 7 or more days old, or no readable pass."""
+    """Why no paid run is due, or None if one is: another version than the last that passed, a pass 7 or more days old, or no pass yet."""
     try:
         last_pass = json.loads(last_pass_file.read_text(encoding="utf-8"))
-        passed_version, passed_at = last_pass["version"], datetime.fromisoformat(last_pass["passed_at"])
-        age = now - passed_at
-    except (OSError, ValueError, KeyError, TypeError):
+    except FileNotFoundError:
         return None
-    if passed_version != version or not timedelta(0) <= age < AGY_PASS_MAX_AGE:
+    passed_at = datetime.fromisoformat(last_pass["passed_at"])
+    if last_pass["version"] != version or now - passed_at >= AGY_PASS_MAX_AGE:
         return None
     return f"not due: agy {version} passed at {passed_at.isoformat(timespec='seconds')}, less than {AGY_PASS_MAX_AGE.days} days ago"
 
