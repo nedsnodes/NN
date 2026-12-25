@@ -25,7 +25,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 # The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
 OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 OUTSIDE_DEPENDENCY_TOKEN_EXPIRY_WARN_DAYS = 14
-OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS = 8  # end_to_end_test suites run at least weekly (end_to_end_test_timer_run)
+OUTSIDE_DEPENDENCY_LIVE_SUITE_MAX_AGE_DAYS = 8  # live suites run at least weekly (live_test_timer_run)
 OUTSIDE_DEPENDENCY_GH_TIMEOUT_S = 60
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -152,14 +152,12 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
         raise OutsideDependencyFailed(f"{account}'s token expires {expiration} (in {max(days_left, 0):.1f} days); the user must issue a new one before then")
 
 
-def validate_end_to_end_test_stamp_age(suite: str, stamp: Path, now: datetime) -> None:
-    """The suite's last recorded run must have started within OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS."""
+def validate_live_suite_stamp_age(suite: str, stamp: Path, now: datetime) -> None:
+    """The suite's last recorded run must have started within OUTSIDE_DEPENDENCY_LIVE_SUITE_MAX_AGE_DAYS."""
     try:
         text = stamp.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        raise OutsideDependencyFailed(
-            f"end_to_end_test suite {suite} has never recorded a run ({stamp} is missing); is nn-end-to-end-tests.timer enabled?"
-        ) from None
+        raise OutsideDependencyFailed(f"live suite {suite} has never recorded a run ({stamp} is missing); is nn-live-tests.timer enabled?") from None
     except OSError as error:
         raise OutsideDependencyFailed(f"can't read {stamp}: {error.strerror}") from None
     try:
@@ -167,10 +165,10 @@ def validate_end_to_end_test_stamp_age(suite: str, stamp: Path, now: datetime) -
     except ValueError:
         raise OutsideDependencyFailed(f"{stamp} holds {text[:40]!r}, not a time like 2026-12-08T18:36:00-0800") from None
     age_days = (now - last).total_seconds() / 86400
-    if age_days > OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS:
+    if age_days > OUTSIDE_DEPENDENCY_LIVE_SUITE_MAX_AGE_DAYS:
         raise OutsideDependencyFailed(
-            f"end_to_end_test suite {suite} last ran {age_days:.1f} days ago ({text}); check systemctl --user status nn-end-to-end-tests.timer and "
-            f"~/.local/state/nn-tests/end_to_end_test_timer.json on ned-box"
+            f"live suite {suite} last ran {age_days:.1f} days ago ({text}); check systemctl --user status nn-live-tests.timer and "
+            f"~/.local/state/nn-tests/live_test_timer.json on ned-box"
         )
 
 

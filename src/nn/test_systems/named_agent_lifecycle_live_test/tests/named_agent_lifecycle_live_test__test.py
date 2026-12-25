@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_park import build_named_agent_park_parser
-from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle_end_to_end_test import (
-    END_TO_END_TEST_LATE_SENDER,
-    END_TO_END_TEST_SENDER,
+from nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test import (
+    LIVE_TEST_LATE_SENDER,
+    LIVE_TEST_SENDER,
     Clock,
-    EndToEndTestPaths,
+    LiveTestPaths,
     is_finished_model_turn,
     main,
 )
@@ -55,7 +55,7 @@ class FakeLifecycle:
         self.crashed = False
         self.faults = faults
         self.presets_needed = faults.get("presets_needed", False)
-        self.paths: EndToEndTestPaths | None = None  # set by _run
+        self.paths: LiveTestPaths | None = None  # set by _run
         self.session_id = ""
         self.typed = ""
 
@@ -236,8 +236,8 @@ class FakeLifecycle:
 
 
 @pytest.fixture
-def paths(tmp_path: Path) -> EndToEndTestPaths:
-    p = EndToEndTestPaths(
+def paths(tmp_path: Path) -> LiveTestPaths:
+    p = LiveTestPaths(
         checkout=tmp_path / "NN-test",
         worktrees_folder=tmp_path / "wt",
         results_folder=tmp_path / "results",
@@ -295,10 +295,10 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
 def test_late_entry_has_its_own_sender_and_the_cursor_is_the_request(paths, capsys) -> None:
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    late = [i for i, e in enumerate(world.entries) if e[1] == END_TO_END_TEST_LATE_SENDER]
+    late = [i for i, e in enumerate(world.entries) if e[1] == LIVE_TEST_LATE_SENDER]
     assert len(late) == 1
     request_header = world.entries[late[0] - 1][0]
-    assert world.entries[late[0] - 1][1] == END_TO_END_TEST_SENDER and world.entries[late[0]][0] != request_header
+    assert world.entries[late[0] - 1][1] == LIVE_TEST_SENDER and world.entries[late[0]][0] != request_header
 
 
 @pytest.mark.parametrize(
@@ -398,9 +398,7 @@ def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypa
 
 
 def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle_end_to_end_test.END_TO_END_TEST_FIRST_TURN_TIMEOUT_S", 10**6
-    )
+    monkeypatch.setattr("nn.test_systems.named_agent_lifecycle_live_test.named_agent_lifecycle_live_test.LIVE_TEST_FIRST_TURN_TIMEOUT_S", 10**6)
     world = FakeLifecycle(no_turn_at_starts=(1,))
     _, out = _run(paths, world, capsys)
     assert "1800s limit ran out" in out["reasons"][0] and 30 * 60 <= world.t < 30 * 60 + 10
