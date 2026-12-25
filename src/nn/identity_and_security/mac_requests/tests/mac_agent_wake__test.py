@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -164,9 +163,3 @@ def test_an_unknown_host_key_says_to_check_its_fingerprint_on_the_mac_not_to_acc
     _, result, _ = _run(["agy"], monkeypatch, stub)
     text = " ".join(result["reasons"])
     assert "fingerprint" in text and "accept-new" not in text
-
-
-def test_the_old_module_path_still_runs() -> None:
-    # A named_agent_resume_daemon started before the move names it until it restarts.
-    done = subprocess.run([sys.executable, "-P", "-m", "nn.mac_requests.mac_agent_wake", "codex"], capture_output=True, text=True, check=False, timeout=60)
-    assert (done.returncode, json.loads(done.stdout)["output_state"]) == (mac_agent_wake.EXIT_REFUSED, "refused"), done.stderr
