@@ -2,7 +2,7 @@
 
 This runs before any test module is imported, so paths that a module builds from the home folder are covered too:
 - HOME is a new empty folder, and only the variables in KEPT_VARIABLES stay, so no login, token or socket path is left.
-- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message, and git reaches only local repositories.
+- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message. Git reaches only local repositories and starts no background maintenance.
 - Connecting to another machine raises an error. Loopback and Unix sockets still work.
 
 A program that a test starts inherits everything but the connection check. This catches mistakes and isn't a sandbox:
@@ -57,6 +57,8 @@ def protect_machine() -> None:
     os.environ["HOME"] = str(home)
     os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+    # Otherwise git commit, merge and fetch start a background process that writes to the test's repository at any moment.
+    os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
     socket.socket.connect = local_only(socket.socket.connect)
     socket.socket.connect_ex = local_only(socket.socket.connect_ex)
 
