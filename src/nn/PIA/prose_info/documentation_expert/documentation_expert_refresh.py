@@ -8,8 +8,8 @@ Steps (design: NN Documentation Expert__hld, section 6):
   1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
   2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
      (for documentation-expert: AGENTS.md, README.md and every doc in docs_export's manifest);
-  3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt or
-     schema changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus), or
+  3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt, schema
+     or reading list changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus), or
      the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the
      corpus into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
   4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed files' new
@@ -80,7 +80,7 @@ def choose_refresh_action(state: dict | None, target: str, fingerprint: str, reb
     if state is None:
         return "rebuild", "no warm session exists yet"
     if state["fingerprint"] != fingerprint:
-        return "rebuild", "the model or the expert's prompt or schema changed since the warm session was built"
+        return "rebuild", "the model or the expert's prompt, schema or reading list changed since the warm session was built"
     if state["corpus_commit"] == target:
         return "current", f"the warm session already holds the corpus at {target[:12]}"
     return "diff", f"the corpus changed from {state['corpus_commit'][:12]} to {target[:12]}"

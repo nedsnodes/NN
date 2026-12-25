@@ -146,6 +146,7 @@ CODE_REVIEW_EXPERT_CONFIG = SystemExpertConfig(
         "src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md",
         "src/nn/tools/tool_and_meta_tool_writing__AA.md",
         "src/nn/common/docs/root_cause.md",
+        "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md",
     ),
     system_prompt_file=CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_folders=("src/nn/design_to_main/code_review", "src/nn/design_to_main/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"),
@@ -245,9 +246,8 @@ def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
 
 def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
     """Changes whenever the shared flags or the reading list change, so a warm session built with others is rebuilt, not forked."""
-    parts = build_claude_arguments(config, model)
-    if config.corpus_folders:  # its reading list is written here, so an edit to it changes no commit that a refresh would see
-        parts += [*config.corpus_files, *config.corpus_folders, *config.corpus_excluded_parts]
+    # The reading list is written in the config, so an edit to it changes no commit that a refresh would see.
+    parts = [*build_claude_arguments(config, model), *config.corpus_files, *config.corpus_folders, *config.corpus_excluded_parts]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
