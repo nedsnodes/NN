@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
     GhError,
     GhTimeoutError,
@@ -14,6 +15,23 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
 
 REPO = "nedsnodes/NN"
 HEAD = "a" * 40
+MAIN = "b" * 40
+TREE = "d" * 40
+
+
+@pytest.fixture(autouse=True)
+def combined_tests(monkeypatch, tmp_path):
+    """Every test's combined test passes at once, under its own home; a test can queue other results. Holds each call."""
+    calls = []
+    calls_and_results = {"calls": calls, "results": []}
+
+    def run(repo, number, head, base, limit_s):
+        calls.append((repo, number, head, base))
+        return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", run)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return calls_and_results
 
 
 def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
@@ -123,6 +141,8 @@ class FakeGh:
             f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
             f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
             f"repos/{REPO}/git/refs/heads/claude/topic": {},
+            f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
+            f"repos/{REPO}/git/commits/{'c' * 40}": {"tree": {"sha": TREE}, "parents": [{"sha": MAIN}]},
         }
         self.calls = []
         self.envs = []
@@ -149,11 +169,81 @@ def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted()
     assert all(token == "merge-token" for _, token in gh.calls)
 
 
-def test_blocked_pr_is_not_merged():
+def test_blocked_pr_is_not_merged_or_tested(combined_tests):
     gh = FakeGh(pr(), [], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "blocked"
+    assert combined_tests["calls"] == []
     assert not any("PUT" in args for args, _ in gh.calls)
+
+
+def is_merge_called(gh):
+    return any("PUT" in args for args, _ in gh.calls)
+
+
+@pytest.mark.parametrize("state", ["failed", "not_run"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_only_a_passed_combined_test_lets_a_pr_merge(combined_tests, state, dry_run):
+    combined_tests["results"] = [CombinedTestResult(state, MAIN, TREE, ["why it did not pass"])]
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=dry_run)
+    assert result.output_state == "blocked" and result.reasons == ["why it did not pass"] and result.changed is False
+    assert combined_tests["calls"] == [(REPO, 7, HEAD, "main")]
+    assert not is_merge_called(gh)
+
+
+def test_main_moving_during_the_test_means_one_more_test_then_blocked(combined_tests):
+    old = CombinedTestResult("passed", "e" * 40, TREE)
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    combined_tests["results"] = [old]
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+    assert len(combined_tests["calls"]) == 2
+
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    combined_tests["results"] = [old, old]
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and "main moved" in result.reasons[0]
+    assert not is_merge_called(gh)
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        ({f"repos/{REPO}/pulls/7/reviews": [[review(BOT, "APPROVED"), review("nn-agy", "CHANGES_REQUESTED")]]}, "nn-agy requested changes"),
+        ({f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": "e" * 40}}}, "main moved after the combined test"),
+    ],
+)
+def test_a_change_while_the_tests_run_blocks_the_merge(monkeypatch, changed, expected):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+
+    def test_then_change(*_args):
+        gh.responses.update(changed)
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_combined_test_on_latest_base", test_then_change)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "blocked" and any(expected in reason for reason in result.reasons)
+    assert not is_merge_called(gh)
+
+
+def test_a_second_merge_into_the_same_repo_waits_then_is_blocked(monkeypatch, combined_tests):
+    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_LIMIT_S", node.PULL_REQUEST_MERGE_RESERVE_S + node.PULL_REQUEST_MERGE_TEST_MINIMUM_S)
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    with node.hold_merge_lock(REPO, 0) as is_held:
+        assert is_held
+        result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+        with node.hold_merge_lock("nedsnodes/nn-gdocs", 0) as is_other_repo_free:
+            assert is_other_repo_free
+    assert result.output_state == "blocked" and "another merge" in result.reasons[0]
+    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+
+
+@pytest.mark.parametrize("commit", [{"tree": {"sha": "f" * 40}, "parents": [{"sha": MAIN}]}, {"tree": {"sha": TREE}, "parents": [{"sha": "e" * 40}]}])
+def test_a_merge_that_is_not_what_was_tested_warns(commit):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+    gh.responses[f"repos/{REPO}/git/commits/{'c' * 40}"] = commit
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == "merged" and "isn't the combination that was tested" in result.warnings[0]
 
 
 def test_branch_from_a_fork_is_not_deleted():

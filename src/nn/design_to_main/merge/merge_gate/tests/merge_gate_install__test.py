@@ -21,7 +21,7 @@ class FakeSystem:
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(cmd)
-        if cmd[:3] == ["runuser", "-u", "nn-merge-gate"]:
+        if cmd[:2] == ["runuser", "-u"]:
             cmd = cmd[4:]
         if cmd[0] == "install" and "-d" in cmd:
             Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
@@ -62,6 +62,7 @@ def build_installer(tmp_path: Path, system: FakeSystem, dry_run: bool = False, u
     for name in KEYS:
         (keys / name).write_text(f"secret {name}")
     (tmp_path / "gate").mkdir()
+    (tmp_path / "test").mkdir()
     (tmp_path / "sudoers.d").mkdir()
     return install.MergeGateInstaller(
         "agentuser",
@@ -73,14 +74,15 @@ def build_installer(tmp_path: Path, system: FakeSystem, dry_run: bool = False, u
         sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
         root_key_backup_folder=tmp_path / "root-backup",
         review_log_folder=tmp_path / "shared" / "code-review",
-        is_user_present=lambda: user_present,
+        test_home=tmp_path / "test",
+        is_user_present=lambda _user: user_present,
     )
 
 
-def test_sudoers_rule_allows_only_the_launcher_as_the_gate_user():
+def test_sudoers_rules_allow_only_the_launcher_as_the_gate_user_and_the_gate_as_the_test_user():
     text = install.build_merge_gate_sudoers_text("agentuser")
     rule = [line for line in text.splitlines() if not line.startswith("#")]
-    assert rule == ["agentuser ALL=(nn-merge-gate) NOPASSWD: /usr/local/bin/nn-merge-gate"]
+    assert rule == ["agentuser ALL=(nn-merge-gate) NOPASSWD: /usr/local/bin/nn-merge-gate", "nn-merge-gate ALL=(nn-merge-test) NOPASSWD: ALL"]
     assert "SETENV" not in text and "ALL=(ALL" not in text and "!env_reset" not in text
 
 
@@ -88,7 +90,9 @@ def test_install_does_every_step_then_a_rerun_changes_nothing(tmp_path):
     system = FakeSystem()
     installer = build_installer(tmp_path, system)
     installer.install()
-    assert system.kinds() == ["useradd", "passwd", "chmod", "mkdir", "install", "install", "git", "git", "install", "visudo", "install", "mkdir", "ln"]
+    users = ["useradd", "passwd", "chmod", "mkdir", "install", "install", "useradd", "passwd", "chmod", "mkdir", "install"]
+    assert system.kinds() == [*users, "git", "git", "install", "visudo", "install", "mkdir", "ln"]
+    assert [path.name for path in (tmp_path / "test" / ".local" / "bin").iterdir()] == ["uv"]
     assert (tmp_path / "sudoers.d" / "nn-merge-gate").read_text() == install.build_merge_gate_sudoers_text("agentuser", tmp_path / "bin" / "nn-merge-gate")
     assert (tmp_path / "bin" / "nn-merge-gate").read_bytes() == installer.launcher_source.read_bytes()
     assert list((tmp_path / "sudoers.d").iterdir()) == [tmp_path / "sudoers.d" / "nn-merge-gate"]
@@ -135,7 +139,8 @@ def build_installer_again(tmp_path: Path, system: FakeSystem) -> install.MergeGa
         sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
         root_key_backup_folder=tmp_path / "root-backup",
         review_log_folder=tmp_path / "shared" / "code-review",
-        is_user_present=lambda: True,
+        test_home=tmp_path / "test",
+        is_user_present=lambda _user: True,
     )
 
 
@@ -199,7 +204,7 @@ def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
     installer = build_installer(tmp_path, system, dry_run=True)
     installer.install()
     installer.copy_keys()
-    assert system.calls == [] and len(installer.done) == 13 + 2 + 3 + 3 * len(KEYS)
+    assert system.calls == [] and len(installer.done) == 18 + 2 + 3 + 3 * len(KEYS)
     assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
 
 
