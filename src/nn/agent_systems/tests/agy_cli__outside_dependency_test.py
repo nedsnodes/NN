@@ -1,0 +1,34 @@
+"""outside_dependency_test: headless agy (Gemini) still answers, remembers, and does nothing but read its folder.
+
+The paid run is four short gemini-4-neon-low requests. It is made only for a new agy version, or when the last pass is 7 or
+more days old. agy may also read all of /tmp and the directory it starts in. NN accepts that, so it isn't checked, and
+the check keeps its files under the home folder.
+Run it with: uv run pytest -s -o addopts="--import-mode=importlib" FILE
+"""
+
+from __future__ import annotations
+
+import secrets
+import subprocess
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from nn.agent_systems.tests.agy_cli__common import record_agy_pass, validate_agy_reads_only_its_folder, validate_agy_version, why_agy_run_not_due
+
+STATE_FOLDER = Path.home() / ".local" / "state" / "nn-tests"
+LAST_PASS_FILE = STATE_FOLDER / "agy_cli__outside_dependency_test.json"
+
+
+def test_agy_answers_remembers_and_only_reads_its_folder() -> None:
+    version = validate_agy_version(subprocess.run)
+    not_due = why_agy_run_not_due(version, LAST_PASS_FILE, datetime.now(UTC))
+    if not_due:
+        pytest.skip(not_due)
+    STATE_FOLDER.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="agy-check-", dir=STATE_FOLDER) as work:
+        tokens = validate_agy_reads_only_its_folder(Path(work), subprocess.run, lambda: f"secret-{secrets.token_hex(6)}")
+    record_agy_pass(version, LAST_PASS_FILE, datetime.now(UTC))
+    print(f"agy {version} passed, using {tokens} tokens")

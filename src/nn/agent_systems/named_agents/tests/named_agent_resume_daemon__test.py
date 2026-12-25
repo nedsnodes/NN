@@ -8,12 +8,14 @@ import json
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_resume_daemon as mod
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, wake_named_agent
 from nn.agent_systems.named_agents.named_agent_resume_daemon import (
     ManagedAgentSpec,
     NamedAgentResumeDaemonError,
@@ -787,8 +789,12 @@ class Daemon:
 
     def ask(self, moment, name, request="r1", lasts=180, sender="sender_b") -> None:
         """A message's request to start name."""
-        content = {"name": name, "sender": sender, "expires_at": EPOCH + moment + lasts}
-        self.box.at(moment, lambda: (self.requests / f"{request}.request.json").write_text(json.dumps(content)))
+
+        def write():
+            content = {"name": name, "sender": sender, "expires_at": EPOCH + self.box.now + self.suspended + lasts}
+            (self.requests / f"{request}.request.json").write_text(json.dumps(content))
+
+        self.box.at(moment, write)
 
     def reason(self, request="r1"):
         file = self.requests / f"{request}.reply.json"
@@ -1327,6 +1333,56 @@ def test_a_request_over_a_cap_is_refused_at_once_and_not_kept(daemon, caps, minu
     if minutes:
         assert re.search(rf"\b({minutes}|{minutes - 1}) min", daemon.answered)
     assert [told[:3] for told in daemon.told() if told[0] == "wake_refused"] == [("wake_refused", "refused", "a" if minutes else "b")]
+
+
+def run_the_hook_beside(daemon, name):
+    """Asks for name at 5 seconds through the message hook's own function. The hook and the daemon take turns, one second each. Returns the hook's results."""
+    hooks_turn, daemons_turn = threading.Semaphore(0), threading.Semaphore(0)
+    paths = WakePaths(config=daemon.box.config, requests=daemon.requests, sessions=daemon.box.sessions_folder)
+    results = []
+
+    def wait_for_turn(_seconds):
+        daemons_turn.release()
+        assert hooks_turn.acquire(timeout=30)
+
+    def wake():
+        try:
+            results.append(wake_named_agent(name, "sender_b", paths, run=daemon.box.run, clock=lambda: EPOCH + daemon.box.now, sleep=wait_for_turn))
+        finally:
+            daemons_turn.release()
+
+    hook = threading.Thread(target=wake, daemon=True)
+
+    def give_the_hook_a_turn():
+        if hook.ident is None:
+            hook.start()
+        elif hook.is_alive() and not results:
+            hooks_turn.release()
+        else:
+            return
+        assert daemons_turn.acquire(timeout=30)
+
+    for moment in range(5, 60):
+        daemon.box.at(moment, give_the_hook_a_turn)
+    return results
+
+
+def test_the_hook_gets_the_daemons_refusal(daemon):
+    daemon.failing.add("a")
+    results = run_the_hook_beside(daemon, "a")
+    daemon.run(70)
+    [result] = results
+    assert "tmux failed" in result.refusal and ("wake_refused", "refused", "a") in [told[:3] for told in daemon.told()]
+    assert list(daemon.requests.iterdir()) == []
+
+
+def test_the_daemon_starts_the_agent_that_the_hook_asks_for(daemon):
+    results = run_the_hook_beside(daemon, "a")
+    daemon.box.at(20, lambda: daemon.box.start_session("a"))
+    daemon.run(70)
+    [result] = results
+    assert result.refusal is None and result.session["name"] == "a" and daemon.names() == ["a"]
+    assert list(daemon.requests.iterdir()) == []
 
 
 def test_the_daemon_records_its_process_id_while_it_serves_requests(daemon):
