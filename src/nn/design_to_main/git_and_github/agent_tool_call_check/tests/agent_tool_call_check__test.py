@@ -482,7 +482,7 @@ def test_a_dry_run_push_does_not_hide_a_commit_that_skips_the_hooks(refusal):
     assert refusal("git push -n && git commit -n -m x")
 
 
-# What the check let through until PR 344
+# Branch changes, hooks turned off for every repo, --git-dir and --work-tree, target folders, unknown sources and sudo
 
 
 @pytest.mark.parametrize("command", ["branch -m x", "branch -M x", "branch --move x", "branch -m a b", "symbolic-ref HEAD refs/heads/x"])

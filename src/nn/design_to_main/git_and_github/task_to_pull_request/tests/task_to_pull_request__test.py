@@ -369,7 +369,7 @@ def test_open_with_an_open_pull_request_only_pushes_new_commits(started, new_com
     assert (dry["changed"], dry["pushed"], dry["url"]) == (new_commit, False, URL)
     code, result = started.open("--draft")
     assert (code, result["output_state"], result["changed"], result["pushed"], result["url"]) == (0, "opened", new_commit, new_commit, URL)
-    assert result["warnings"]
+    assert "draft" in " ".join(result["warnings"])
     assert started.github()[f"{ME}/fix"] == started.git(started.worktree, "rev-parse", "HEAD")
     assert all(call == LOGIN or call[:3] == LIST_MINE[:3] for call in started.calls)  # nothing changes the pull request
 
