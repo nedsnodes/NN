@@ -6,6 +6,7 @@ comment_thread_sweep closes a thread early on this answer, so any doubt counts a
 from __future__ import annotations
 
 import html
+import sys
 import unicodedata
 from collections.abc import Iterator
 from typing import Any
@@ -71,3 +72,8 @@ def _texts(node: Any, skip: str | None) -> Iterator[str]:
 def _comparable(text: str) -> str:
     """Decode HTML entities; drop whitespace, and the control and private-use characters Google puts in for things that aren't text."""
     return "".join(ch for ch in html.unescape(text) if not ch.isspace() and unicodedata.category(ch)[0] != "C")
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)
