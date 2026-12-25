@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 from nn.operations.efficiency.ab_benchmark_run import parse_ab_plan, run_ab_benchmark
 from nn.operations.efficiency.agy_log_read import read_agy_log
 from nn.operations.efficiency.claude_log_read import read_claude_log
@@ -26,7 +27,7 @@ CODEX_USAGE = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens"
 AGY_USAGE = ["input_tokens", "cache_read_tokens", "output_tokens"]
 # What a program says when its service, its login or the usage limit is the trouble, and not its output.
 NO_ANSWER = re.compile(
-    r"\b(401|429|50[0-4]|529)\b|(usage|rate|session|weekly|hour) limit|hit your limit|limit reached|quota|exhausted|overloaded|unavailable"
+    r"\b(401|429|50[0-4]|529)\b|(usage|rate|session|weekly|hour) limit|hit your limit|limit reached|out of credits|spend cap|quota|exhausted|overloaded|unavailable"
     r"|log ?in\b|logged (in|out)|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|disconnected|unable to connect|error sending request|discovery failed|time(d )?out"
     r"|could not resolve|no such host|temporary failure|name or service not known",
     re.IGNORECASE,
@@ -35,8 +36,8 @@ NO_ANSWER = re.compile(
 
 @pytest.fixture(autouse=True)
 def no_real_harness(monkeypatch):
-    """Replace the fixture in conftest.py that hides the real programs: this file is meant to run them, without the caller's GitHub token."""
-    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+    """Replace the fixture in conftest.py that hides the real programs: this file is meant to run them, without the caller's GitHub tokens."""
+    for name in GITHUB_CREDENTIAL_VARIABLES:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -92,7 +93,7 @@ def test_claude_prints_and_logs_the_fields_the_contract_names(tmp_path):
     except json.JSONDecodeError:
         printed = None
     if done.returncode or not isinstance(printed, dict) or printed.get("is_error"):
-        said = [printed.get("result"), printed.get("errors")] if isinstance(printed, dict) else [done.stdout[-300:]]
+        said = [printed.get("result"), printed.get("errors"), printed.get("api_error_status")] if isinstance(printed, dict) else [done.stdout[-300:]]
         stop("claude", f"exit {done.returncode}: {said} {done.stderr[-300:]}")
     require_fields("claude's printed answer", printed, ["session_id", "result", "num_turns", "total_cost_usd", "usage", "is_error"])
     require_fields("claude's printed usage", printed["usage"], CLAUDE_USAGE)
@@ -123,6 +124,9 @@ def test_codex_prints_and_logs_the_fields_the_contract_names(tmp_path):
 
     reading, records = read_log("codex", read_codex_log, the_log("codex", ".codex/sessions", f"**/*{threads[0]}*.jsonl"))
     require(reading.window, "codex's log gives no model_context_window")
+    # Without this record the reader still gives a count, but of usage records, and there can be more of those than calls.
+    models = [record["payload"].get("model") for record in records if record.get("type") == "token_usage_record"]
+    require(len(models) == 1 and models[0], f"codex's log has {len(models)} token_usage_record lines, not one that names its model")
     payloads = [record["payload"] for record in records if record.get("type") == "event_msg"]
     infos = [payload["info"] for payload in payloads if payload.get("type") == "token_count" and payload.get("info")]
     for info in infos:
