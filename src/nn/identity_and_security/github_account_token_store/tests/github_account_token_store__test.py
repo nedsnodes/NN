@@ -46,6 +46,7 @@ class FakeGitHub:
 
     def __init__(self, on_call):
         self.answers = {GET_USER: (200, {"login": ACCOUNT}), **dict.fromkeys(POSTS, 422)}
+        self.more_headers = {}  # call: headers
         self.expiry = EXPIRY
         self.on_call = on_call
         self.calls = []
@@ -62,6 +63,8 @@ class FakeGitHub:
         headers = Message()  # finds a header in any letter case, as a real answer does
         if self.expiry:
             headers["GitHub-Authentication-Token-Expiration"] = self.expiry
+        for name, value in self.more_headers.get(call, {}).items():
+            headers[name] = value
         return status, headers, body if isinstance(body, bytes) else json.dumps(body).encode()
 
 
@@ -397,6 +400,18 @@ def test_refuses_a_token_of_another_account(used_machine: Machine, login: str):
 def test_refuses_a_token_that_may_not_write_everywhere(used_machine: Machine, call: tuple[str, str], status: int):
     used_machine.github.answers[call] = status
     assert_stopped(used_machine, "refused")
+
+
+@pytest.mark.parametrize(
+    ("headers", "state"),
+    [({"X-RateLimit-Remaining": "0"}, "error"), ({"Retry-After": "60"}, "error"), ({"X-RateLimit-Remaining": "4999"}, "refused")],
+    ids=["none remaining", "retry-after", "many remaining"],
+)
+@pytest.mark.parametrize("call", POSTS, ids=call_name)
+def test_a_403_for_a_rate_limit_is_an_error_and_not_a_refusal(used_machine: Machine, call: tuple[str, str], headers: dict[str, str], state: str):
+    used_machine.github.answers[call] = 403
+    used_machine.github.more_headers[call] = headers
+    assert_stopped(used_machine, state)
 
 
 @pytest.mark.parametrize("answer", [429, 500, 503, 302, OSError("no answer"), TimeoutError("too slow")], ids=repr)
