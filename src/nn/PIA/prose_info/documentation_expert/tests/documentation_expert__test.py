@@ -761,7 +761,7 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     assert [citation["verified"] for citation in output["citations"]] == [True, False]
     (warning,) = output["warnings"]
     assert "unverified citation" in warning and "no quote to check" in warning
-    assert output["passed_on"] is True and "code_review_manager" in world.spawned[0][1:]
+    assert output["passed_on"] is True and "code_review_system_manager" in world.spawned[0][1:]
     world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
     assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
     world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})
@@ -810,7 +810,7 @@ print(json.dumps({{"session_id": session, "is_error": False, "duration_ms": 1, "
 """
 
 
-@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_expert")])
+@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_system_expert")])
 def test_the_commands_as_real_processes_use_the_promised_places(world: World, tmp_path: Path, expert_name: str, folder: str) -> None:
     if expert_name == "code_review":
         world.commit(CODE_FILES, stubs=True)
