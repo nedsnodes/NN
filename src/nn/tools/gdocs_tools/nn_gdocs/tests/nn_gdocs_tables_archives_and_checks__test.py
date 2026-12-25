@@ -293,7 +293,7 @@ def test_an_entry_longer_than_an_archive_may_be_gets_one_of_its_own(google, run_
     assert held == {"Archive 2020-01-01": [0], "Archive 2020-01-02": [1], "Archive 2020-01-03": [2]}
 
 
-def test_an_entry_header_inside_a_paragraph_stops_the_run_before_anything_moves(google, run_command) -> None:
+def test_an_entry_header_after_a_line_break_in_a_paragraph_stops_the_run_before_anything_moves(google, run_command) -> None:
     # \v is a line break within a paragraph.
     entries = [_dated("2020-01-01", "One."), _dated("2020-01-02", "Two.\v" + _dated("2020-01-03", "Three.").strip()), _dated("2020-01-04", "Four.")]
     doc = google.add(google.text(HEADER + "".join(entries)))
@@ -301,6 +301,15 @@ def test_an_entry_header_inside_a_paragraph_stops_the_run_before_anything_moves(
     result = _archive(run_command, google)
     assert (result.state, result.exit_code) == ("error", 2), result
     assert google.writes_received == 0 and doc.snapshot() == before and not _archives(google)
+
+
+def test_a_header_quoted_in_an_entrys_line_is_part_of_its_text(google, run_command) -> None:
+    quoting = _dated("2020-01-01", "One. " + _dated("2020-01-02", "Quoted.").strip())
+    newest = _dated("2020-01-03", "Newest.")
+    doc = google.add(google.text(HEADER + quoting + newest))
+    assert _archive(run_command, google).state == "ok" and doc.view() == HEADER + newest
+    (archive,) = _archives(google)
+    assert archive.title == "Archive 2020-01-01" and quoting.strip() in archive.view()
 
 
 @pytest.mark.parametrize(("changes", "state"), [(2, "ok"), (3, "error")])
@@ -609,6 +618,28 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     assert (result.state, result.exit_code) == (state, exit_code), result
     # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
+    assert "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_auth_status_checks_when_the_sign_in_expires_with_google_only(google, run_command, monkeypatch) -> None:
+    from nn_gdocs import agent_oauth_tokens  # imported here, because the google fixture imports nn_gdocs afresh
+
+    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
+    answer = {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+    asked = []
+
+    def answer_check(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        return httpx.Response(200, json=answer)
+
+    real_check = agent_oauth_tokens.refresh_token_expires_in
+    client = httpx.Client(transport=httpx.MockTransport(answer_check))
+    refreshed = SimpleNamespace(status=200, headers={}, data=json.dumps(answer).encode())
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: lambda *_args, **_more: refreshed)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda account: real_check(account, http_client=client))
+    result = run_command("auth", "status")
+    assert asked and all(host.endswith(".googleapis.com") for host in asked), asked
     assert "made-up-" not in json.dumps(result.out) + result.stderr
 
 
