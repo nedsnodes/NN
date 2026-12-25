@@ -231,8 +231,8 @@ def start_named_agent(
 ) -> NamedAgentStartResult:
     """Check the inputs, set the worktree's git author, write the Claude Code presets, move the worktree to main, and start NAME's tmux session.
 
-    If NAME's last session crashed, resume it and leave the worktree alone, unless fresh. After a hand-off,
-    previous_transcript is the transcript of the session that handed off.
+    If NAME's last session crashed, resume it and leave the worktree alone, unless fresh. previous_transcript is the
+    transcript of the session that the new one follows, as after a hand-off; with it, the session is always new.
 
     With dry_run, make the same checks and report what a real run would write
     and run, without writing or starting anything.
@@ -273,8 +273,8 @@ def start_named_agent(
             "was started. Make the file and its folder writable, or free disk space.",
             git_author_written=git_author_written,
         ) from error
-    session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh)
-    if previous_transcript and not session.is_resume:  # a resumed session has its own conversation
+    session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh or previous_transcript is not None)
+    if previous_transcript:
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     worktree_refreshed = False
@@ -474,7 +474,7 @@ def main(
                 paths,
                 run=run,
                 dry_run=args.dry_run,
-                fresh=args.fresh or args.previous_transcript is not None,
+                fresh=args.fresh,
                 previous_transcript=args.previous_transcript,
             )
         except NamedAgentAlreadyRunningError as error:
