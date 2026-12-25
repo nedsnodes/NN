@@ -855,23 +855,27 @@ def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[s
 def _accepted_lines(body: list[dict[str, Any]]) -> Iterator[tuple[str | None, list[dict[str, Any]]]]:
     """Yield each non-empty line of accepted text with the paragraphs that hold it, and None for anything else, such as a rule or a table.
 
-    A line break or a rule that is only a pending insertion ends no line, so a pending suggestion can't hide a tag.
+    A line break or a rule that is only a pending insertion ends no line, so a pending suggestion can't hide a tag. A paragraph
+    whose text is all pending holds nothing of a line.
     """
     text = ""
     held: list[dict[str, Any]] = []
     for el in body:
         parts = (el.get("paragraph") or {}).get("elements") or []
-        is_text = "paragraph" in el and not any("horizontalRule" in pe and not pe["horizontalRule"].get("suggestedInsertionIds") for pe in parts)
-        if is_text:
-            text += _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
-            held.append(el)
+        rule = next((i for i, pe in enumerate(parts) if "horizontalRule" in pe and not pe["horizontalRule"].get("suggestedInsertionIds")), None)
+        if "paragraph" in el:
+            before_rule = {**el, "paragraph": {**el["paragraph"], "elements": parts[:rule]}}
+            part = _build_char_index_map_with_links([before_rule], skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
+            text += part
+            if part.strip():
+                held.append(el)
             last_run = (parts[-1].get("textRun") if parts else None) or {}
-            if last_run.get("suggestedInsertionIds") and str(last_run.get("content") or "").endswith("\n"):
+            if rule is None and last_run.get("suggestedInsertionIds") and str(last_run.get("content") or "").endswith("\n"):
                 continue
         if text.strip():
             yield text.strip(), held
         text, held = "", []
-        if not is_text:
+        if rule is not None or "paragraph" not in el:
             yield None, [el]
     if text.strip():
         yield text.strip(), held
