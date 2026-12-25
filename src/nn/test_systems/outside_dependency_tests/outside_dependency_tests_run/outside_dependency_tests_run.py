@@ -122,7 +122,9 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     if not checks:
         raise OutsideDependencyRunError("pytest's report lists no outside_dependency_test checks")
     outcomes = {check["outcome"] for check in checks.values()}
-    if completed.returncode == 0 and outcomes != {"pass"}:
+    # pytest exits 0 when checks were skipped and none failed; a skipped check counts as fail here.
+    unskipped = {check["outcome"] for check in checks.values() if not check.get("reason", "").startswith("skipped: ")}
+    if completed.returncode == 0 and unskipped - {"pass"}:
         raise OutsideDependencyRunError(f"pytest exited 0 but its report shows {sorted(outcomes)}")
     if completed.returncode == 1 and outcomes == {"pass"}:
         raise OutsideDependencyRunError("pytest exited 1 but its report shows every check passed")
