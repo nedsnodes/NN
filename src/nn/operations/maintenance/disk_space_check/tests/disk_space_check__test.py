@@ -15,7 +15,8 @@ from nn.operations.maintenance.disk_space_check.disk_space_check import DiskSpac
 
 SENDER_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
 BLOCK = 4096
-LIMIT = 1_000_000  # what ordinary users can use, in blocks or files
+LIMIT = 1_000_000  # the limit of every measure, in blocks or files
+TMP_TOTAL = 1_250_000  # blocks of /tmp, whose limit is 80% of them
 RESERVED = 100_000  # what only root can use besides
 TMP_SPACE, TMP_FILES, MAIN_SPACE = ("/tmp", "space"), ("/tmp", "files"), ("/", "space")
 Measure = tuple[str, str]
@@ -29,16 +30,17 @@ DEFAULT_TREES: dict[Measure, Tree] = {
 }
 
 
-def _usage(space: float, files: float | None = None) -> SimpleNamespace:
-    """What os.statvfs says of a disk with these percentages used. files is None if the disk has no fixed number of files."""
+def _usage(disk: str, space: float, files: float | None = None) -> SimpleNamespace:
+    """What os.statvfs says of the disk with these percentages used. files is None if it has no fixed number of files."""
     used = round(space * LIMIT / 100)
     used_files = round((files or 0) * LIMIT / 100)
     has_files = files is not None
+    total, reserved = (TMP_TOTAL, 0) if disk == "/tmp" else (LIMIT + RESERVED, RESERVED)
     return SimpleNamespace(
         f_frsize=BLOCK,
-        f_blocks=LIMIT + RESERVED,
-        f_bfree=LIMIT + RESERVED - used,
-        f_bavail=LIMIT - used,
+        f_blocks=total,
+        f_bfree=total - used,
+        f_bavail=total - used - reserved,
         f_files=LIMIT + RESERVED if has_files else 0,
         f_ffree=LIMIT + RESERVED - used_files if has_files else 0,
         f_favail=LIMIT - used_files if has_files else 0,
@@ -64,7 +66,7 @@ class NedBox:
         self.home = home
         self.capsys = capsys
         self.state_file = home / ".local/state/nn-agents/maintenance_manager/disk-space-warned.json"
-        self.disks: dict[str, SimpleNamespace | OSError] = {"/tmp": _usage(10, 10), "/": _usage(10)}
+        self.disks: dict[str, SimpleNamespace | OSError] = {"/tmp": _usage("/tmp", 10, 10), "/": _usage("/", 10)}
         self.trees = dict(DEFAULT_TREES)
         self.du_answer: str | Exception | None = None  # given in place of a tree
         self.du_exit = 0
@@ -76,7 +78,7 @@ class NedBox:
         self.stderr = ""
 
     def set(self, tmp: float = 10, tmp_files: float | None = 10, main: float = 10) -> None:
-        self.disks = {"/tmp": _usage(tmp, tmp_files), "/": _usage(main)}
+        self.disks = {"/tmp": _usage("/tmp", tmp, tmp_files), "/": _usage("/", main)}
 
     def _read_usage(self, disk: str) -> SimpleNamespace:
         answer = self.disks[disk]
@@ -173,8 +175,36 @@ def test_measures(box: NedBox) -> None:
     assert {key: measure["limit"] for key, measure in measures.items()} == {TMP_SPACE: LIMIT * BLOCK, TMP_FILES: LIMIT, MAIN_SPACE: LIMIT * BLOCK}
 
 
+@pytest.mark.parametrize(
+    ("total", "free", "available", "limit"),
+    [
+        (1_250_001, 1_150_001, 1_150_001, 4_096_003_276),  # 80% of the disk is 4,096,003,276.8 bytes
+        (2_000_000, 1_900_000, 1_499_999, 1_599_999 * BLOCK),  # just less than 80% of the disk
+        (2_000_000, 1_900_000, 1_500_001, 1_600_000 * BLOCK),  # just more than 80% of the disk
+    ],
+)
+def test_limit_of_the_space_of_tmp(box: NedBox, total: int, free: int, available: int, limit: int) -> None:
+    """The limit is used + available, or 80% of the disk's total size if that is less."""
+    tmp = box.disks["/tmp"]
+    assert isinstance(tmp, SimpleNamespace)
+    tmp.f_blocks, tmp.f_bfree, tmp.f_bavail = total, free, available
+    _, output = box.check()
+    (measure,) = [each for each in output["measures"] if (each["disk"], each["measure"]) == TMP_SPACE]
+    assert (measure["used"], measure["limit"]) == (100_000 * BLOCK, limit)
+
+
+def test_space_of_tmp_can_pass_100_percent(box: NedBox) -> None:
+    box.set(tmp=112.3)
+    code, output = box.check()
+    assert (code, output["output_state"]) == (1, "nearly_full")
+    (warning,) = output["new_warnings"]
+    assert (warning["percent"], warning["level"]) == (112.3, 90)
+    assert "112.3" in box.messages[0]
+    assert box.warned() == []
+
+
 def test_main_disk_with_a_fixed_number_of_files_is_measured_in_files_too(box: NedBox) -> None:
-    box.disks["/"] = _usage(10, 85)
+    box.disks["/"] = _usage("/", 10, 85)
     box.trees["/", "files"] = {"/": 900, "/srv": 800}
     code, output = box.check()
     assert (code, len(output["measures"])) == (1, 4)
@@ -472,7 +502,7 @@ def test_disk_cleared_in_a_run_whose_message_fails_is_warned_about_again(box: Ne
 
 @pytest.mark.parametrize(("unread", "other"), [("/tmp", "/"), ("/", "/tmp")])
 def test_disk_that_cannot_be_read(box: NedBox, unread: str, other: str) -> None:
-    full = {"/tmp": _usage(85, 10), "/": _usage(85)}
+    full = {"/tmp": _usage("/tmp", 85, 10), "/": _usage("/", 85)}
     box.disks[unread] = full[unread]
     assert box.warned() == [(unread, "space", 80)]
     box.disks = {unread: OSError(5, "Input/output error"), other: full[other]}
