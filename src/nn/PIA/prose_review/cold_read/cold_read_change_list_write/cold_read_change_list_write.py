@@ -315,8 +315,8 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
     data = _run_nn_gdocs(["read", args.doc], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text = visible_text_from_gdocs_read(data["text"])
-    if not text.strip():
-        raise ColdReadChangeListWriteError(f"--doc {args.doc} has no text; there is nothing to cold-read")
+    if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
+        raise ColdReadChangeListWriteError(f"--doc {args.doc} has no words to cold-read; check that it is the doc you meant, and write its text first if it is")
     return ColdReadTarget(
         text=text,
         doc=args.doc,
@@ -490,7 +490,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         reader_rows.append(row)
         if findings is None:
             reasons.append(
-                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once; if it fails the same way, report it to prose_review_manager."
+                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --change-list-file, "
+                "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_manager."
             )
         else:
             findings_by_reader[reader] = findings
