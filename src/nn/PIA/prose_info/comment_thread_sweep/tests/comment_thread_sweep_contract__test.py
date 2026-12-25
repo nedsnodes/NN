@@ -373,7 +373,10 @@ def test_one_failure_does_not_stop_the_others(drive: Drive) -> None:
         ["THREAD_0", "THREAD_3"],
         ["THREAD_0", "THREAD_3"],
     )
-    assert len(output["errors"]) == 2
+    in_doc, in_thread = sorted(output["errors"], key=lambda entry: "comment_id" in entry)
+    assert (in_doc["doc_id"], in_doc["doc_title"]) == ("DOC_2", "Page 2")
+    assert (in_thread["doc_id"], in_thread["doc_title"], in_thread["comment_id"]) == ("DOC_1", "Page 1", "THREAD_1")
+    assert "no access" in in_doc["error"] and "no access" in in_thread["error"]
 
 
 def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
@@ -382,9 +385,11 @@ def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
     output = drive.sweep(dry_run=False, max_close=1, min_age_hours=50)
     assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
     assert datetime.fromisoformat(output["run_at_utc"]) == NOW
-    lists = {name: len(output[name]) for name in ("candidates", "capped_candidates", "closed", "aborted", "skipped", "skipped_docs", "errors")}
-    assert {name: output["counts"][name] for name in lists} == lists
-    assert (lists["closed"], lists["capped_candidates"], lists["skipped"], lists["skipped_docs"]) == (1, 1, 1, 1)
+    counts = output["counts"]
+    assert {name: counts[name] for name in ("closed", "aborted", "skipped", "errors")} == {"closed": 1, "aborted": 0, "skipped": 1, "errors": 0}
+    assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
+    assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
+    assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
 
 
 def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive) -> None:
@@ -500,8 +505,9 @@ def test_the_command_limits_docs_and_passes_the_account_on(command: Command) -> 
 
 
 def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
-    code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE")
+    code, output = command.run("--apply", "--doc", "DOC_1", "--doc", "ELSEWHERE", "--doc", "NOWHERE")
     assert (code, output["output_state"], command.calls("python")) == (1, "not_found", [])
+    assert "ELSEWHERE" in " ".join(output["reasons"]) and "NOWHERE" in " ".join(output["reasons"])
 
 
 @pytest.mark.parametrize(
@@ -511,6 +517,7 @@ def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(comm
 def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command, arguments: tuple[str, ...]) -> None:
     code, output = command.run("--apply", *arguments)
     assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
+    assert arguments[0] != "--min-age-hours" or "48" in " ".join(output["reasons"]).replace("47.9", "")
 
 
 @pytest.mark.parametrize(
@@ -525,13 +532,16 @@ def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(command:
 def test_a_bad_config_is_an_error_and_nothing_is_done(command: Command, change: dict[str, Any]) -> None:
     command.config.write_text(json.dumps({name: value for name, value in {**CONFIG, **change}.items() if value is not None}))
     code, output = command.run("--apply")
-    assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
+    assert (code, output["output_state"], command.calls("python")) == (2, "error", [])
+    assert any(name in " ".join(output["reasons"]) for name in change)
 
 
 @pytest.mark.parametrize("content", [None, "{", "[]"])
 def test_a_config_that_cannot_be_read_is_an_error(command: Command, content: str | None) -> None:
     command.config.write_text(content) if content else command.config.unlink()
-    assert command.run("--apply")[0] == 2
+    code, output = command.run("--apply")
+    assert (code, command.calls("python")) == (2, [])
+    assert "command.json" in " ".join(output["reasons"])
 
 
 def test_which_folder_wins(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
