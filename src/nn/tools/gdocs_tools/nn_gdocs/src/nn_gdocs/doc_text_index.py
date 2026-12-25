@@ -813,8 +813,8 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
-    # The header is the block above a horizontal rule near the top, and the header lines: the first of the first few
-    # paragraphs that starts with "Parent:", "Index:" or "Owner:" and carries a #tag, with the field lines directly below it.
+    # The header is the block above a horizontal rule near the top, and the header lines: a "Parent:", "Index:" or
+    # "Owner:" line among the first few paragraphs, with the field lines directly below it, if any of them carries a #tag.
     # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
     block, *_ = _build_char_index_map_with_links(_extract_header_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
@@ -822,32 +822,33 @@ def _tab_header_text(doc_tab: dict[str, Any]) -> str:
 
 
 def _header_lines_text(body: list[dict[str, Any]]) -> str:
-    """Return the accepted text of the first "Parent:"/"Index:"/"Owner:" line carrying a #tag and of the field lines directly below it, or "".
+    """Return the accepted text of the header lines, or "" when there are none.
 
-    Only the first few paragraphs with accepted text are searched for that first line, so pending insertions above it can't hide it.
+    They start with a "Parent:", "Index:" or "Owner:" line, go on through the field lines directly below it, and hold a #tag on
+    any of them. Only the first few paragraphs with accepted text are searched for the start, so pending insertions above it
+    can't hide it. A horizontal rule or any other text ends them.
     """
     lines: list[str] = []
     non_empty = 0
     for el in body:
-        if lines and ("paragraph" not in el or any("horizontalRule" in pe for pe in el["paragraph"].get("elements", []))):
+        text = None
+        if "paragraph" in el and not any("horizontalRule" in pe for pe in el["paragraph"].get("elements", [])):
+            text = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)[0].strip()
+            if not text:
+                continue
+            non_empty += 1
+            if lines and _FIELD_LINE_RE.match(text):
+                lines.append(text)
+                continue
+        if _HEADER_TAG_RE.search("\n".join(lines)):
             break
-        if "paragraph" not in el:
-            continue
-        text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
-        text = text.strip()
-        if not text:
-            continue
-        if lines:
-            if not _FIELD_LINE_RE.match(text):
-                break
-            lines.append(text)
-            continue
-        non_empty += 1
+        lines = []
         if non_empty > _MAX_HEADER_PARAGRAPHS:
             break
-        if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
+        if text and _HEADER_LINE_START_RE.match(text):
             lines.append(text)
-    return "\n".join(lines)
+    header = "\n".join(lines)
+    return header if _HEADER_TAG_RE.search(header) else ""
 
 
 def _has_rule_near_top(body_content: list[dict[str, Any]]) -> bool:
