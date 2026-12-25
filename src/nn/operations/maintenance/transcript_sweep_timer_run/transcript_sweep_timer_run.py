@@ -4,7 +4,7 @@ Each hourly run sweeps the last 190 minutes, so the next two runs still see a fl
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
-judges the window with Fable (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
+judges it (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
 whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
 failed stays unseen, so the next run retries.
 """

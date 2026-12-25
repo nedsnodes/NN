@@ -28,13 +28,15 @@ command, doc_id, *options = sys.argv[3:]
 doc = json.loads((here / "docs.json").read_text())[doc_id]
 if command in doc.get("fails", []):
     sys.exit("no access")
-if command == "read":
+if command == "read" and not options:
     print(json.dumps({{"title": "T", "text": "", "links": [], "suggestions": doc.get("suggestions", [])}}))
 elif options == ["--pending-suggestions", "apply"]:
     mode = doc.get("export_mode", "docs_suggestions_applied")
     print(json.dumps({{"export_mode": mode, "markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
-else:
+elif options == ["--pending-suggestions", "exclude"]:
     print(json.dumps({{"export_mode": "docs_accepted", "markdown": doc.get("accepted", doc["markdown"])}}))
+else:
+    sys.exit("a call that the contract does not name")
 """
 
 
@@ -172,16 +174,23 @@ def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
     "change",
     [
         {"account": None},
+        {"account": 5},
         {"doc_export_map": None},
         {"doc_export_map": {}},
         {"doc_export_map": [A]},
         {"doc_export_map": {A: 5}},
         {"doc_export_map": {A: "docs/a.md"}},
         {"redirect_map": [B]},
+        {"redirect_map": {B: 5}},
         {"drive_only_ids": "one"},
+        {"drive_only_ids": [5]},
         {"retired_files": "one"},
+        {"retired_files": [5]},
+        {"retired_files": ["src/nn/a.md"]},
         {"accepted_only_files": "one"},
+        {"accepted_only_files": [5]},
         {"never_overwrite_files": "one"},
+        {"never_overwrite_files": [5]},
         {"forbidden_substrings": "one"},
         {"forbidden_substrings": [""]},
     ],
@@ -381,13 +390,13 @@ def test_every_way_to_link_an_exported_doc_becomes_relative(markdown: str) -> No
     out = rewrite(markdown.replace("URL", f"{DOC_URL}{A}/edit"))
     before, after = markdown.split("URL")
     assert out.startswith(before) and out.endswith(after)
-    assert os.path.normpath("src/nn/x/" + out[len(before) : -len(after)]) == "src/nn/x/near.md"
+    assert os.path.normpath(os.path.join("src/nn/x", out[len(before) : -len(after)])) == "src/nn/x/near.md"
 
 
 @pytest.mark.parametrize(
     "address", [f"{DOC_URL}{PRIVATE}/edit", f"https://www.google.com/url?q={DOC_URL}{PRIVATE}/edit", f"https://drive.google.com/file/d/{PRIVATE}/view"]
 )
-@pytest.mark.parametrize("markdown", [WAYS_TO_LINK[way] for way in ("a link", "in a table", "in code marks", "code marks in the text")])
+@pytest.mark.parametrize("markdown", WAYS_TO_LINK.values(), ids=WAYS_TO_LINK.keys())
 def test_every_way_to_link_a_private_doc_becomes_its_text(markdown: str, address: str) -> None:
     out = rewrite(markdown.replace("URL", address), drive_only_ids=frozenset({PRIVATE}))
     assert PRIVATE not in out
@@ -410,7 +419,7 @@ def test_a_bare_address_becomes_the_path_only_for_an_exported_or_redirected_doc(
     for doc_id in (A, "DOC_OLD_12345678901"):
         out = rewrite(f"See {DOC_URL}{doc_id}/edit now.\n")
         path = out.removeprefix("See ").removesuffix(" now.\n")
-        assert os.path.normpath("src/nn/x/" + path) == "src/nn/x/near.md"
+        assert os.path.normpath(os.path.join("src/nn/x", path)) == "src/nn/x/near.md"
     bare = f"See {DOC_URL}{PRIVATE}/edit now.\n"
     assert rewrite(bare) == bare
 
@@ -653,3 +662,18 @@ def test_the_gate_counts_the_files_and_links_it_checked(setup: Setup) -> None:
     setup.manifest("src/nn/a.md", "src/nn/sub/b.md")
     gate = setup.run("--verify-gate")[1]["gate"]
     assert (gate["ok"], gate["files_checked"], gate["relative_links_checked"], gate["errors"]) == (True, 3, 1, [])
+
+
+def test_export_counts_docs_and_suggestions(setup: Setup) -> None:
+    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", AGENTS: "src/nn/c.md"})
+    no_ids = {"markdown": "# C\n"}
+    setup.docs({A: {"markdown": "# A\n", "ids": ["suggest.1", "suggest.2"]}, B: {"markdown": "# B\n", "ids": ["suggest.3"]}, AGENTS: no_ids})
+    export = setup.run("--export")[1]["export"]
+    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 2, 3)
+
+
+def test_the_gate_counts_the_suggestions_it_compared_with_drive(setup: Setup) -> None:
+    pending = [{"type": "insertion", "text": f"text {number}", "ids": [f"suggest.{number}"]} for number in range(3)]
+    setup.docs({A: {"markdown": "# A\n", "suggestions": pending[:2]}, B: {"markdown": "# B\n", "suggestions": pending[2:]}})
+    assert setup.run("--export")[1]["gate"]["drive_suggestions_checked"] == 3
+    assert setup.run("--verify-gate")[1]["gate"]["drive_suggestions_checked"] == 0

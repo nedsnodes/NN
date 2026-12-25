@@ -1,6 +1,6 @@
 ---
 name: git-and-github
-description: Start a task's branch and open its pull request in NN. Use before your first edit of any file in the NN repo, when you are ready to push or open a pull request, when Git or a hook refuses something, and before you use a subagent's branch or stack one pull request on another.
+description: Start a task's branch and open its pull request in NN. Use before your first edit of any file in the NN repo, when you are ready to push or open a pull request, when Git or a hook refuses something, as soon as you notice a secret or private data in a commit, and before you use a subagent's branch or stack one pull request on another.
 ---
 
 # Branch, Push and Open a Pull Request in NN
@@ -9,18 +9,22 @@ Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/
 
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
-   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, message its agent instead. To stack on another pull request's branch, start from that branch: `git fetch origin && git switch --no-track --create AGENT/TASK origin/BRANCH`.
+   It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, stop and message the agent its branch is named for (the call-agent skill says how). To stack on another pull request's branch, run `start TASK --dry-run` instead, with a new TASK name if you have already run `start`. It makes the same checks and lists the same pull requests but makes no branch. If it isn't blocked, run `git switch --no-track --create AGENT/TASK origin/BRANCH && uv sync`.
 2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`, and the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
-   Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
+   It pushes the branch and opens the pull request. Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
 4. **Review.** Get it reviewed as the merge skill says. Fix findings in new commits, then `git push` and get the new commit reviewed.
 5. **Merge** with the merge skill.
 
 Once a commit is pushed, never amend, rebase or force-push it: reviewers compare against the commit they read. Merge origin/main into your branch only when it conflicts or needs something from main, because every push voids the approval.
 
+**If a secret or private data is in a commit you haven't pushed,** amend or rebase it out of every commit before you push. **If it was pushed,** by you or anyone else, act at once. The repo is public, and GitHub keeps every pushed commit, so a force-push or deleting the branch wouldn't take it back.
+1. Message nn-leader and identity_and_security_manager: what kind of secret it is, the commit and the file. Never repeat the secret itself, there or anywhere else. Treat it as stolen: nn-leader asks the user to revoke it and make a new one. If it can't be revoked, such as a home address, say so: only the user can ask GitHub Support to delete the commit.
+2. Keep it out of main. If it is in a file, push a new commit that removes it: the merge squashes the branch, so only the final files reach main. If it is in a commit message, don't merge the branch, because the squash commit copies every message: close its pull request, and commit the changes again, with new messages, on a new branch from origin/main. A cherry-pick would copy the old message. On another agent's branch, ask that agent to do this. If it is already in a file on main, remove it through a pull request.
+
 **If something is refused,** do what the message says. Don't get around it with --no-verify, a script or another agent. If the refusal is wrong, tell git_and_github_manager.
 
-**Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` shows who you are. If NN_GITHUB_APP is set, you act as your own GitHub App and that call fails; `gh api installation/repositories --jq .total_count` prints a number if your sign-in works.
+**Post on GitHub only as your own account,** never as the user. `gh api user --jq .login` must print your model family's account: nn-claude, nn-codex or nn-agy. If it prints nedlern, that is the user: post nothing, and tell nn-leader. If NN_GITHUB_APP is set, you act as your own GitHub App and that call fails; `gh api installation/repositories --jq .total_count` prints a number if your sign-in works.
 
-For subagents' branches, stacked pull requests and workflow files, read git_and_github_rules, section 1 (src/nn/design_to_main/git_and_github/git_and_github_rules.md).
+For subagents' branches, stacked pull requests and GitHub Actions workflow files, read git_and_github_rules, section 1 (src/nn/design_to_main/git_and_github/git_and_github_rules.md).
