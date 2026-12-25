@@ -385,6 +385,14 @@ def test_export_leaves_pending_suggestions_out_unless_asked(google, run_command,
     assert "Text." in (folder / "old.md").read_text()
 
 
+def test_export_to_a_file_leaves_pending_suggestions_out(google, run_command, tmp_path) -> None:
+    google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
+    page = tmp_path / "page.md"
+    page.write_text("An older export.")
+    assert run_command("export", google.doc_id, "-o", str(page)).state == "ok"
+    assert "Old gone." in page.read_text() and "new" not in page.read_text() and "older" not in page.read_text()
+
+
 def test_export_can_apply_the_pending_suggestions(google, run_command, doc) -> None:
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
     assert "Old gone." in run_command("export", google.doc_id).out["markdown"]

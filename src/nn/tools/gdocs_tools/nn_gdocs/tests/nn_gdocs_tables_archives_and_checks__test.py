@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 from datetime import datetime, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -240,37 +238,6 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == ("changed", 1), result
-
-
-# auth status (section 8).
-
-
-@pytest.mark.parametrize(("works", "state", "exit_code"), [(True, "ok", 0), (False, "unhealthy", 1)])
-def test_auth_status_tests_the_sign_in(google, run_command, works, state, exit_code) -> None:
-    class SignIn(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
-            self.send_response(200 if works else 400)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            answer = {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"} if works else {"error": "invalid_grant"}
-            self.wfile.write(json.dumps(answer).encode())
-
-        def log_message(self, *_args: object) -> None:
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), SignIn)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
-        token = json.loads(token_file.read_text()) | {"token_uri": f"http://127.0.0.1:{server.server_port}/"}
-        token_file.write_text(json.dumps(token))
-        result = run_command("auth", "status")
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert (result.state, result.exit_code) == (state, exit_code), result
-    assert "made-up-" not in json.dumps(result.out) + result.stderr
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:

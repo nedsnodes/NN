@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import shutil
+import socket
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 ACCOUNT = "claude"
 AGENT = "Agent"  # the display name that the fake HOME's human-edits-watch.json lists as an agent account
-DOC_ID = "DocForTests_abcdefghijklmnopqrstuvwxyz"
+DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
@@ -630,6 +631,16 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 
     for name in MODULES_WITH_A_CLIENT:
         monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+
+    look_up = socket.getaddrinfo
+
+    def look_up_this_machine_only(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in ("127.0.0.1", "localhost"):
+            fake.unexpected.append(f"a connection to {host}")
+            raise OSError("tests may not use the network")
+        return look_up(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up_this_machine_only)
 
     already_imported = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "nn_gdocs"}
     sys.modules.update(modules)
