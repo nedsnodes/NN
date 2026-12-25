@@ -37,7 +37,7 @@ ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
 REPOSITORIES = ("NN", "nn-gdocs")
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
-TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]{20,}")
+TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
 GH_TIMEOUT_S = 60
 SSH_TIMEOUT_S = 300  # the other machine's uv may have to install packages first
 
@@ -81,6 +81,8 @@ def call_github(token: str, method: str, path: str, body: dict[str, str] | None,
         ) from None
     if status == 429 or status >= 500:
         raise TokenStoreError(f"GitHub is busy or down (HTTP {status}). Nothing was changed. Run this again in a few minutes.")
+    if status == 401:
+        raise TokenRefusedError("GitHub doesn't accept this token (HTTP 401). Copy it again; if that fails too, make a new one.")
     try:
         parsed = json.loads(answer)
     except ValueError:
@@ -93,13 +95,15 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
     if not TOKEN_PATTERN.fullmatch(token):
         raise TokenRefusedError("what was pasted isn't a fine-grained GitHub token, which is one word that starts with github_pat_. Copy it again.")
     status, headers, answer = call_github(token, "GET", "/user", None, open_url)
-    if status == 401:
-        raise TokenRefusedError("GitHub doesn't accept this token (HTTP 401). Copy it again; if that fails too, make a new one.")
-    if status != 200:
-        raise TokenStoreError(f"GitHub answered HTTP {status} when asked whose token this is. Nothing was changed. Run this again once, then tell nn-leader.")
-    login = str(answer.get("login")).replace(token, "[token]")
+    login = answer.get("login")
+    if status != 200 or not isinstance(login, str):
+        raise TokenStoreError(
+            f"GitHub answered HTTP {status} and named no account when asked whose token this is. Nothing was changed. Run this again once, then tell nn-leader."
+        )
     if login != account:
-        raise TokenRefusedError(f"this token belongs to {login}, not {account}. Delete it on GitHub, sign in there as {account}, and make a new one.")
+        raise TokenRefusedError(
+            f"this token belongs to {login.replace(token, '[token]')}, not {account}. Delete it on GitHub, sign in there as {account}, and make a new one."
+        )
     for repository in REPOSITORIES:
         path = f"/repos/{GITHUB_ORGANIZATION}/{repository}"
         # Neither request can create anything: no commit has this ID, and no branch has this name. GitHub checks the
@@ -162,8 +166,8 @@ def read_gh_login(account: str, run: Runner, environment: Mapping[str, str]) -> 
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def read_gh_hosts(environment: Mapping[str, str]) -> tuple[str | None, bool]:
-    """gh's active account on github.com, and whether gh keeps tokens in its own file rather than in the system's keychain."""
+def read_gh_hosts(account: str, environment: Mapping[str, str]) -> tuple[str | None, bool]:
+    """gh's active account on github.com, and whether gh keeps account's token in its own file rather than in the system's keychain."""
     folder = Path(environment["GH_CONFIG_DIR"]) if environment.get("GH_CONFIG_DIR") else Path.home() / ".config" / "gh"
     try:
         text = (folder / "hosts.yml").read_text(encoding="utf-8")
@@ -173,12 +177,13 @@ def read_gh_hosts(environment: Mapping[str, str]) -> tuple[str | None, bool]:
         raise TokenStoreError(f"gh's file {folder / 'hosts.yml'} can't be read ({type(error).__name__})") from None
     section = re.search(r"^github\.com:\n((?:[ \t]+.*\n?)*)", text, re.MULTILINE)
     active = re.search(r"^    user: *(\S+)$", section[1], re.MULTILINE) if section else None
-    return active[1] if active else None, bool(section and "oauth_token:" in section[1])
+    in_file = bool(section and re.search(rf"^        {account}:\n            oauth_token:", section[1], re.MULTILINE))
+    return active[1] if active else None, in_file
 
 
 def replace_gh_login(account: str, token: str, run: Runner, environment: Mapping[str, str]) -> None:
     """Save token as account's login in gh, in the same kind of place, and leave the active account as it was."""
-    active, in_file = read_gh_hosts(environment)
+    active, in_file = read_gh_hosts(account, environment)
     login = ["auth", "login", "--hostname", "github.com", "--with-token", *(["--insecure-storage"] if in_file else [])]
     done = run_gh(login, run, environment, token)
     if done.returncode != 0:
@@ -194,7 +199,8 @@ def list_other_token_files(token_folder: Path, account: str, old_token: str | No
     if old_token in (None, "", token):
         return []
     own = (token_folder / f"{account}.token").resolve()
-    return [path.name for path in sorted(token_folder.glob("*.token*")) if path.is_file() and path.resolve() != own and read_token_file(path) == old_token]
+    others = [path for path in sorted(token_folder.glob("*.token*")) if path.is_file() and path.resolve() != own]
+    return [path.name for path in others if old_token.encode() in path.read_bytes()]
 
 
 def store_token(
@@ -303,7 +309,7 @@ def run_github_account_token_store_cli(
     environment = os.environ if environment is None else environment
     result: dict[str, Any] = {"output_state": "error", "account": args.account, "reasons": [], "warnings": []}
     if args.dry_run:
-        result["dry_run"] = True
+        result.update(dry_run=True, planned_actions=[])
     try:
         if args.check:
             found = list_other_token_users(args.account, token_folder, process_folder, run, environment)
