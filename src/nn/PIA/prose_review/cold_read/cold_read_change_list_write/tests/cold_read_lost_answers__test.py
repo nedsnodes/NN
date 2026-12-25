@@ -90,7 +90,7 @@ def test_a_reader_whose_only_entry_is_malformed_failed(tool, entry):
     code, result, err = tool.run_file(answers={"fast-clarify": [entry]})
     assert_error(code, result, err)
     (row,) = result["readers"]
-    assert row["output_state"] != "answered" and row["findings"] is None
+    assert row["output_state"] == "invalid_findings" and row["findings"] is None
     assert tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 
@@ -106,10 +106,20 @@ def test_a_malformed_entry_leaves_the_other_readers_findings(tool, entry):
     code, result, err = tool.run_file("--reader", "fast-clarify", "--reader", "defect-hunt", answers={"fast-clarify": [entry], "defect-hunt": [GOOD]})
     assert_error(code, result, err)
     rows = {row["reader"]: row for row in result["readers"]}
-    assert rows["fast-clarify"]["findings"] is None and rows["fast-clarify"]["output_state"] != "answered"
+    assert rows["fast-clarify"]["findings"] is None and rows["fast-clarify"]["output_state"] == "invalid_findings"
     assert (rows["defect-hunt"]["output_state"], rows["defect-hunt"]["findings"]) == ("answered", 1)
     assert tool.changes() == [{"op": "comment", "find": "Kappa lambda", "text": "Cold read (defect-hunt): a good finding"}]
     assert result["unplaced"] == []
+
+
+def test_the_reasons_name_the_failed_reader_and_say_to_run_again_with_another_change_list_file(tool):
+    reasons = " ".join(tool.run_file(answers={"fast-clarify": ["not an object"]})[1]["reasons"])
+    assert "fast-clarify" in reasons and "again" in reasons and "--change-list-file" in reasons
+
+
+@pytest.mark.parametrize("text", ["Word\n", "# Word\n", "| Word | |\n| --- | --- |\n", "7\n", "是\n"])
+def test_a_google_doc_with_one_word_is_read(tool, text):
+    assert tool.run("--doc", "DOC9", "--reader", "defect-hunt", doc_text=text)[0] == 0 and len(tool.briefs) == 1
 
 
 def test_the_reply_of_a_reader_with_a_malformed_entry_is_in_its_report(tool):
@@ -130,8 +140,8 @@ def test_a_snapshot_is_saved_only_when_the_answer_is_well_formed(tool, findings,
 @pytest.mark.parametrize("has_snapshots", [False, True])
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("earlier", [None, "an earlier list"])
-@pytest.mark.parametrize("text", ["", "\n", " \n\t\n "])
-def test_a_google_doc_with_no_text_is_an_error_before_any_reader_runs(tool, text, earlier, dry_run, has_snapshots):
+@pytest.mark.parametrize("text", ["", " \n\t\n ", "| | |\n| --- | --- |\n| | |\n", "#\n", "## \n\n"])
+def test_a_google_doc_with_no_words_is_an_error_before_any_reader_runs(tool, text, earlier, dry_run, has_snapshots):
     if earlier:
         tool.out.parent.mkdir()
         tool.out.write_text(earlier, encoding="utf-8")
@@ -146,11 +156,11 @@ def test_a_google_doc_with_no_text_is_an_error_before_any_reader_runs(tool, text
 
 
 @pytest.mark.parametrize("findings", [NO_LIST, None, "none", {}], ids=["missing", "null", "text", "an object"])
-def test_a_reader_whose_answer_has_no_list_of_findings_is_not_called_answered(tool, findings):
+def test_a_reader_whose_answer_has_no_list_of_findings_has_invalid_findings(tool, findings):
     code, result, err = tool.run_file(answers={"fast-clarify": findings})
     assert_error(code, result, err)
     (row,) = result["readers"]
-    assert row["findings"] is None and row["output_state"] != "answered"
+    assert row["findings"] is None and row["output_state"] == "invalid_findings"
 
 
 @pytest.mark.parametrize(("findings", "code", "state"), [([], 0, "clean"), ([GOOD], 1, "findings_listed")])
