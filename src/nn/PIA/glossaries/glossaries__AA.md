@@ -1,4 +1,4 @@
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:49Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:49Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 

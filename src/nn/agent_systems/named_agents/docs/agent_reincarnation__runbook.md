@@ -1,4 +1,4 @@
-Parent: agent\_systems\_\_AA (Drive only) · Exports To: src/nn/agent\_systems/named\_agents/docs/agent\_reincarnation\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: 2026-12-24T00:18Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/named\_agents/docs/agent\_reincarnation\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: 2026-12-24T00:18Z · #last\_full\_review: pending
 
 Related: [named\_agent\_lifecycle\_\_HLD](./named_agent_lifecycle__HLD.md) · [agents\_roster](../agents_roster.md) · [tools\_\_list](../../../tools/tools__list.md)
 

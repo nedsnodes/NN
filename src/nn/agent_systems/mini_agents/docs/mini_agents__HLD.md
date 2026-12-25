@@ -1,6 +1,6 @@
-Parent: agent\_systems\_\_AA (Drive only) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: 2026-12-23T03:53Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:58Z · #last\_fast\_review: 2026-12-23T03:53Z · #last\_full\_review: pending
 
-Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · public\_name\_vetting\_\_HLD (Drive only) · [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [project\_and\_agent\_state\_\_HLD](../../agent_memory/docs/project_and_agent_state__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
+Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [project\_and\_agent\_state\_\_HLD](../../agent_memory/docs/project_and_agent_state__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
 
 ---
 

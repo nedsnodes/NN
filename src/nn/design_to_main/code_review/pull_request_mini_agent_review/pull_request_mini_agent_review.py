@@ -260,16 +260,20 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
     return problems
 
 
+def remove_email_addresses(text: str) -> str:
+    """text without email addresses: a reviewer's context can hold the signed-in account's address, and reviews are public."""
+    return EMAIL_PATTERN.sub("(email removed)", text)
+
+
 def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
-    email address removed: claude puts the signed-in account's address in the reviewer's context, and the review is public."""
+    email address removed."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
 
     def clean(text: str) -> str:
         for path in scrub:
             text = text.replace(path + "/", "").replace(path, ".")
-        text = EMAIL_PATTERN.sub("(email removed)", text)
-        return " ".join(text.split())
+        return " ".join(remove_email_addresses(text).split())
 
     verdict = "Approve" if answer["output_state"] == "approve" else "Request changes"
     lines = [f"**Mini-agent first review: {verdict}.** {clean(answer['summary'])}", ""]
@@ -487,7 +491,8 @@ def review_pull_request_with_mini_agent(
         raise PullRequestMiniAgentReviewError(
             f"PR {number}'s head {head_sha[:7]} is not in {repo_dir} after fetching; it was force-pushed while this ran, so run this again"
         ) from exc
-    diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", f"{base}...{head_sha}"]).stdout
+    # Read as bytes, since a file in the PR may not be UTF-8.
+    diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", f"{base}...{head_sha}"], binary=True).stdout.decode("utf-8", "replace")
     diff_stat = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--stat=150", f"{base}...{head_sha}"]).stdout
     if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
         result.output_state = "too_large"

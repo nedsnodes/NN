@@ -1,7 +1,8 @@
-# Install on ned-box: copy this file and nn-scratchpad-entries-archive.timer to ~/.config/systemd/user/, then
+# Install on ned-box: copy this file, nn-scratchpad-entries-archive.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-scratchpad-entries-archive.timer
 [Unit]
 Description=NN scratchpad archive: move entries older than a day to the NN Scratchpad Archive docs (NN Agent Messaging__hld §7)
+OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot

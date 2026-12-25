@@ -15,7 +15,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 - Where possible, agents use their name as their display and messaging name. Claude agents use their name as their **remote control name**.
 - Currently we have four types of named agents, indicated by a suffix: one -leader, \<name\>-manager, \<name\>-expert and \<name\>-tester. managers interact with users, and are responsible for writing and maintaining the code, prose and data in their areas of responsibility, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their system, to answer other agents’ questions about them. Testers own each system’s test system.
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
-- Each named agent also has a checkpoint doc in the NN Drive folder, titled NN NAME\_\_checkpoint (for example NN agent-ops-manager\_\_checkpoint): its saved state, which it rewrites to save a checkpoint and reads first on every start. named\_agent\_create makes it.
+- Each named agent also has a handoff doc in the NN Drive folder (its name ends in \_\_handoff): its saved state, which it updates with small edits before it parks or hands off, and reads first on every start. named\_agent\_create makes it.
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a -N suffix. (e.g., code-review-manager-2).
 - As NN expands we will add more systems each with their own named agents.
 - The obsolete NedsNodes used a database and code to manage agents. NN will need this too. Agents will need to able create named agents, exit them when they are not needed (to free up memory), resume them when they are needed again.
@@ -60,3 +60,13 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `git_and_github_manager` | How we use Git and GitHub: branches, worktrees, commits and pull requests (git\_and\_github\_\_AA). | yes |
 | `meta_tools_manager` | Tools that blend code and prompts: how to design them and which to build (meta\_tools\_\_AA). | yes |
 | `efficiency_tester` | Checks that the efficiency system does what efficiency\_\_contract promises. Never reads its code or design. | yes |
+| `identity_and_security_tester` | Checks that the identity\_and\_security system does what identity\_and\_security\_\_contract promises. Never reads its code or design. | yes |
+| `agent_systems_tester` | Checks that the agent\_systems system does what agent\_systems\_\_contract promises. Never reads its code or design. | yes |
+| `code_review_tester` | Checks that the code\_review system does what code\_review\_\_contract promises. Never reads its code or design. | yes |
+| `git_and_github_tester` | Checks that the git\_and\_github system does what git\_and\_github\_\_contract promises. Never reads its code or design. | yes |
+| `maintenance_tester` | Checks that the maintenance system does what maintenance\_\_contract promises. Never reads its code or design. | yes |
+| `prose_info_tester` | Checks that the prose\_info system does what prose\_info\_\_contract promises. Never reads its code or design. | yes |
+| `prose_review_tester` | Checks that the prose\_review system does what prose\_review\_\_contract promises. Never reads its code or design. | yes |
+| `test_systems_tester` | Checks that the test\_systems system does what test\_systems\_\_contract promises. Never reads its code or design. | yes |
+| `tools_tester` | Checks that the tools system does what tools\_\_contract promises. Never reads its code or design. | yes |
+| `design_to_main_tester` | Checks that merging (design\_to\_main/merge) does what design\_to\_main\_\_contract promises. Never reads its code or design. | yes |

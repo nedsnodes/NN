@@ -47,6 +47,15 @@ def line(job="batch", timestamp=NOW, cost_usd="1"):
     return json.dumps({"job": job, "timestamp": timestamp, "cost_usd": cost_usd}) + "\n"
 
 
+def quoted_text_after(words, text):
+    _, found, rest = text.partition(words)
+    rest = rest.lstrip()
+    assert found and rest[0] in "\"'"
+    lexer = shlex.shlex(rest, posix=True)
+    lexer.commenters = ""
+    return lexer.get_token()
+
+
 # S1, S4, S6: the cases, the output and the ledger
 
 
@@ -71,12 +80,8 @@ def test_run_over_the_cap_is_refused_and_not_recorded(command, ledger):
     assert out["reasons"] and all(isinstance(reason, str) for reason in out["reasons"])
     reason = " ".join(out["reasons"])
     assert "Skip this run and message agent_systems_manager" in reason
-    before_command, send, rest = reason.partition(f"{SEND_COMMAND} --from YOUR-NAME --to agent_systems_manager ")
-    assert send and rest[0] in "\"'"
-    lexer = shlex.shlex(rest, posix=True)
-    lexer.commenters = ""
-    message = lexer.get_token()
-    assert message in before_command or message in rest[len(message) + 2 :]
+    message = quoted_text_after("message agent_systems_manager:", reason)
+    assert quoted_text_after(f"{SEND_COMMAND} --from YOUR-NAME --to agent_systems_manager ", reason) == message
     assert "batch" in message
     assert {83, 57} <= {Decimal(number) for number in re.findall(r"\d+(?:\.\d+)?", message)}
     assert len(err.splitlines()) == 1
@@ -188,6 +193,21 @@ def test_amount_may_have_more_digits_than_a_sum_keeps(reserve, ledger):
     assert Decimal(reserve("batch", "1")["total_usd"]) == 2
 
 
+@pytest.mark.parametrize(
+    "recorded, total",
+    [("1.0000000000000000000000000005", "2"), ("1.0000000000000000000000000015", "2.000000000000000000000000002")],
+    ids=["half goes down to even", "half goes up to even"],
+)
+def test_rounded_total_is_compared_with_the_cap(reserve, ledger, recorded, total):
+    # Each exact sum has 29 digits and ends in 5.
+    ledger.write_text(line(cost_usd=recorded))
+    below = Decimal(total) - Decimal("0.000000000000000000000000001")
+    result = reserve("batch", "1", cap=below)
+    assert (result["output_state"], Decimal(result["total_usd"])) == ("over_cap", Decimal(total))
+    result = reserve("batch", "1", cap=total)
+    assert (result["output_state"], Decimal(result["total_usd"])) == ("recorded", Decimal(total))
+
+
 # S5: calls at the same moment
 
 
@@ -249,6 +269,11 @@ def test_invalid_line_stops_every_job_and_is_located(command, reserve, ledger, b
     with pytest.raises(ValueError):
         reserve("unrelated", "1")
     assert ledger.read_bytes() == before
+
+
+def test_unknown_field_in_a_ledger_line_is_ignored(reserve, ledger):
+    ledger.write_text(json.dumps(json.loads(line(cost_usd="4")) | {"extra": [1]}) + "\n")
+    assert Decimal(reserve("batch", "2")["total_usd"]) == 6
 
 
 # S9: the real command and its default ledger

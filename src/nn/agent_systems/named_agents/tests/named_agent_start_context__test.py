@@ -91,8 +91,7 @@ def build(folder, run, **options):
         opening=OPENING,
         provenance=PROVENANCE,
         run=run,
-        now=lambda: datetime.fromisoformat("2026-12-09T17:30:00+00:00"),
-        **options,
+        **{"now": lambda: datetime.fromisoformat("2026-12-09T17:30:00+00:00"), **options},
     )
 
 
@@ -119,6 +118,23 @@ def test_preloads_identities_handoff_doc_and_new_entries_for_the_agent_only(fold
     assert "Second entry for trial." in prompt
     for absent in ("Old entry", "The cursor entry", "My own entry", "A park alert", "A daemon alert", "Not for trial", "Intro text"):
         assert absent not in prompt
+
+
+@pytest.mark.parametrize("is_resume", [False, True])
+@pytest.mark.parametrize(
+    ("utc", "pacific"),
+    [
+        ("2026-07-09T17:30:00", "2026-07-09 10:30 PDT"),
+        ("2026-12-09T17:30:00", "2026-12-09 09:30 PST"),
+        ("2026-03-08T09:59:00", "2026-03-08 01:59 PST"),  # the last minute before the clocks change
+        ("2026-03-08T10:00:00", "2026-03-08 03:00 PDT"),
+        ("2026-11-01T08:59:00", "2026-11-01 01:59 PDT"),
+        ("2026-11-01T09:00:00", "2026-11-01 01:00 PST"),
+    ],
+)
+def test_the_prompts_time_is_pacific_time_with_the_zone_that_applies(folder, is_resume, utc, pacific):
+    prompt = build(folder, FakeRun(), is_resume=is_resume, now=lambda: datetime.fromisoformat(f"{utc}+00:00"))
+    assert pacific in prompt
 
 
 def test_no_new_entries_says_none(folder):
