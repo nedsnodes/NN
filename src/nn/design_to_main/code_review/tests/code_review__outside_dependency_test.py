@@ -12,7 +12,6 @@ import secrets
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -36,7 +35,6 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
 LIMIT_S = 30
 SIGN_IN = Path.home() / ".gemini/antigravity-cli/antigravity-oauth-token"  # agy's real one: no test may write to it or show what it holds
 PROGRAM = "echo a made-up agy\n"
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="bwrap runs only on Linux")
 
 
 @dataclass

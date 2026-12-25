@@ -71,6 +71,7 @@ class Setting:
         self.token_file = tmp_path / "github-token"
         self.token_file.write_text(f"{TOKEN}\n")
         self.token_argv = ["--token-file", str(self.token_file)] if token else []
+        self.built: list[tuple] = []  # what each gh of the runs was made from: a token, or nothing
         self.builder = "build_token_gh" if token and tool is AGY else "build_gh"  # the argument that makes the gh of this run
 
     def github(self, **more) -> FakeGitHub:
@@ -87,10 +88,11 @@ class Setting:
             return review_pull_request(repo, number, **{**asked, **fakes})
 
         def build(*token):
-            assert token == ((TOKEN,) if self.token_argv else ())
+            self.built.append(token)
             return github
 
         def refuse(*args):
+            self.built.append(("the wrong gh", *args))
             raise AssertionError("this run may not use this gh")
 
         if self.tool is CODEX:
@@ -100,7 +102,7 @@ class Setting:
     def run(self, github=None, reviewers=None, *argv: str, number: int = NUMBER) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
         code, result = run_command(cli, [str(number), *self.token_argv, *argv], self.capsys, **fakes)
-        assert set(result) >= FIELDS
+        assert set(result) >= FIELDS and set(self.built) <= {(TOKEN,) if self.token_argv else ()}
         return code, result
 
     def standing(self, state: str = "APPROVED", *, login=None, user_type="User", body=None, at="2026-12-11T10:00:00Z", **marker) -> dict:
@@ -409,7 +411,7 @@ def test_a_token_file_without_exactly_one_token_is_an_error_before_anything_is_r
         token_setting.token_file.write_bytes(content)
     github, reviewers = token_setting.github(), token_setting.reviewers()
     code, result = token_setting.run(github, reviewers)
-    assert (code, result["changed"], github.calls, reviewers.calls) == (2, False, [], [])
+    assert (code, result["changed"], token_setting.built, github.calls, reviewers.calls) == (2, False, [], [], [])
 
 
 class FakeGhProgram:
