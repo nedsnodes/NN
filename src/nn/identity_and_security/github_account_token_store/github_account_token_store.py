@@ -252,11 +252,11 @@ def store_token_on_other_machine(destination: str, account: str, dry_run: bool, 
         raise TokenStoreError(f"ssh to {destination} didn't finish ({type(error).__name__})") from None
     try:
         answer = json.loads(done.stdout.replace(token, "[token]"))
-        state, reasons = answer["output_state"], answer["reasons"]
+        state, reasons = answer["output_state"], " ".join(map(str, answer["reasons"]))
     except (ValueError, KeyError, TypeError):
         raise TokenStoreError(f"{destination} gave no result (exit {done.returncode}): {done.stderr.replace(token, '[token]').strip()[-300:]}") from None
     if done.returncode != 0 or state != "stored":
-        raise TokenStoreError(f"{destination} answered {state}: {' '.join(map(str, reasons))}")
+        raise TokenStoreError(f"{destination} answered {state}: {reasons}")
     return answer
 
 
