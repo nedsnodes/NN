@@ -1,4 +1,4 @@
-Parent: tools\_\_AA (Drive only) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [agent\_instructions\_\_AA](../agent_systems/agent_instructions/agent_instructions__AA.md)
 

@@ -175,7 +175,8 @@ def test_bad_line_is_located_after_the_records_before_it(tmp_path, bad):
     assert "runs.jsonl" in message and "3" in message.split("runs.jsonl", 1)[1]
 
 
-def test_missing_file_raises_only_while_iterating(tmp_path):
-    records = read_run_records(tmp_path / "gone.jsonl")
+@pytest.mark.parametrize("name", ["gone.jsonl", "."], ids=["missing", "a directory"])
+def test_file_that_cannot_be_read_raises_only_while_iterating(tmp_path, name):
+    records = read_run_records(tmp_path / name)
     with pytest.raises(OSError):
         next(iter(records))

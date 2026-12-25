@@ -181,3 +181,157 @@ def test_a_missing_program_or_bad_json_exits_2(paths, capsys):
     assert "FileNotFoundError" in _main(paths, missing, capsys)[1]["reasons"][0]
     garbled = lambda command, **_options: subprocess.CompletedProcess(command, 0, "oops", "")
     assert "printed no JSON" in _main(paths, garbled, capsys)[1]["reasons"][0]
+
+
+# --- promises of the contract that the tests above leave out ---
+
+
+def _entry(day: str, sender: str, to: str, zone: str = " PST") -> str:
+    return f"[2026-12-{day}{zone} — {sender} → {to}]"
+
+
+def _pad(world: FakeNnGdocs, *headers: str) -> None:
+    world.docs["pad-1"] = "Intro\n" + "".join(f"{header}\ntext\n" for header in headers)
+
+
+def test_entries_from_the_agent_itself_a_park_or_the_resume_daemon_do_not_stay(paths, capsys):
+    skipped = [_entry("09 09:00", sender, "alpha") for sender in ("alpha", "beta-park", "named-agent-resume-daemon")]
+    waiting = _entry("10 09:00", "beta", "alpha")
+    world = FakeNnGdocs(alpha=None, beta=None)
+    _pad(world, *skipped, waiting)
+    assert _main(paths, world, capsys)[1]["held"] == {"alpha": waiting}
+
+
+def test_a_name_that_only_starts_like_an_agents_is_someone_else(paths, capsys):
+    mine = _entry("11 09:00", "beta", "gamma, alpha")
+    world = FakeNnGdocs(alpha=None, beta=None)
+    _pad(world, _entry("09 09:00", "beta", "alpha-2"), _entry("10 09:00", "beta", "my-alpha"), mine)
+    assert _main(paths, world, capsys)[1]["held"] == {"alpha": mine}
+
+
+@pytest.mark.parametrize(
+    ("entry_day", "expected_index"),
+    [("12 09:00", 1), ("09 10:00", 0)],  # the Mac rule finds an entry; or it finds none, and the handoff rule holds
+)
+def test_a_name_in_both_lists_follows_the_mac_rule_when_it_finds_an_entry(paths, capsys, entry_day, expected_index):
+    paths.config.write_text(json.dumps({**CONFIG, "mac_agents": ["alpha"]}), encoding="utf-8")
+    headers = [_entry("08 09:00", "beta", "alpha"), _entry(entry_day, "alpha", "alpha")]
+    world = FakeNnGdocs(alpha=None, beta=None)
+    _pad(world, *headers)
+    assert _main(paths, world, capsys)[1]["held"] == {"alpha": headers[expected_index]}
+
+
+@pytest.mark.parametrize(
+    ("header", "held"),
+    [  # NOW is 2026-12-13 11:00 UTC, so 3 days ago is 2026-12-10 11:00 UTC, or 03:00 PST
+        (_entry("10 03:01", "beta", "agy"), True),
+        (_entry("10 02:59", "beta", "agy"), False),
+        (_entry("10 11:01", "beta", "agy", " UTC"), True),
+        (_entry("10 10:59", "beta", "agy", " GMT"), False),
+        (_entry("10 04:01", "beta", "agy", " PDT"), True),
+        (_entry("10 03:59", "beta", "agy", " PDT"), False),
+        (_entry("10 03:01", "beta", "agy", ""), True),
+        (_entry("10 03:01", "beta", "agy", " CET"), True),  # any other zone reads as PST
+    ],
+)
+def test_a_mac_agents_entry_stays_for_3_days_in_the_entrys_own_time_zone(paths, capsys, header, held):
+    paths.config.write_text(json.dumps({**CONFIG, "mac_agents": ["agy"]}), encoding="utf-8")
+    world = FakeNnGdocs()
+    _pad(world, header)
+    assert _main(paths, world, capsys)[1]["held"] == ({"agy": header} if held else {})
+
+
+@pytest.mark.parametrize("reason", ["held", "pending_suggestion", "open_comment"])
+@pytest.mark.parametrize(("day", "stuck"), [("10 02:59", True), ("10 03:01", False)])
+def test_an_entry_is_stuck_from_3_days_on(paths, capsys, reason, day, stuck):
+    header = _entry(day, "beta", "alpha")
+    world = FakeNnGdocs(alpha=None, stopped_at={"header": header, "reason": reason})
+    _pad(world, header)
+    code, out, _ = _main(paths, world, capsys, "--post-problems")
+    assert (code, out["output_state"]) == (0, "ok")
+    assert [header in warning for warning in out["warnings"]] == ([True] if stuck else [])
+    assert (world.call("send") is not None) is stuck  # also without --apply
+
+
+def test_a_stuck_entry_is_sent_in_every_run_but_only_with_post_problems(paths, capsys):
+    world = FakeNnGdocs(alpha=None, beta=None, stopped_at={"header": ONE, "reason": "held"})
+    assert _main(paths, world, capsys, "--apply")[1]["warnings"] and world.call("send") is None
+    for _ in range(2):
+        _main(paths, world, capsys, "--apply", "--post-problems")
+    assert [call[0] for call in world.calls].count("send") == 2
+
+
+def test_a_failed_message_about_a_stuck_entry_keeps_the_normal_output(paths, capsys):
+    world = FakeNnGdocs(alpha=None, beta=None, stopped_at={"header": ONE, "reason": "held"}, fail="send")
+    code, out, _ = _main(paths, world, capsys, "--apply", "--post-problems")
+    assert (code, out["output_state"], out["moved"]) == (2, "error", 1)
+    assert out["reasons"] and ONE in out["warnings"][0] and out["held"] == {"alpha": ONE, "beta": ONE}
+
+
+@pytest.mark.parametrize("change", ["two docs", "unreadable doc", "no scratchpad text"])
+def test_nothing_moves_when_a_doc_is_doubled_or_unreadable(paths, capsys, change):
+    world = FakeNnGdocs()
+    if change == "two docs":
+        world.files.append({"id": "b", "name": "NN beta__handoff"})
+    run = world
+    if change != "two docs":
+        doc = "b" if change == "unreadable doc" else "pad-1"
+
+        def run(command, **options):
+            if command[3:5] == ["read", doc]:
+                return subprocess.CompletedProcess(command, 0, "{}", "") if doc == "pad-1" else subprocess.CompletedProcess(command, 2, "", "gone")
+            return world(command, **options)
+
+    code, out, err = _main(paths, run, capsys, "--apply")
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"]
+    assert world.call("archive-entries") is None
+    assert err.startswith("scratchpad_entries_archive") and "Traceback" not in err
+
+
+@pytest.mark.parametrize("key", ["folder_id", "scratchpad_id", "scratchpad_archive_folder_id", "agents"])
+@pytest.mark.parametrize("value", [None, "", 3, []], ids=repr)
+def test_each_required_config_value_is_checked_and_named(paths, capsys, key, value):
+    config = {**CONFIG, key: value}
+    if value is None:
+        del config[key]
+    paths.config.write_text(json.dumps(config), encoding="utf-8")
+    world = FakeNnGdocs()
+    code, out, _ = _main(paths, world, capsys, "--apply")
+    assert (code, world.calls) == (2, []) and key in out["reasons"][0].replace(str(paths.config), "")
+
+
+def test_a_missing_config_exits_2(paths, capsys):
+    paths.config.unlink()
+    code, out, _ = _main(paths, FakeNnGdocs(), capsys, "--apply")
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"]
+
+
+def test_account_and_age_are_passed_on_and_every_field_comes_back_unchanged(paths, capsys):
+    world, commands = FakeNnGdocs(), []
+    printed = {"output_state": "ok", "moved": 7, "stopped_at": None, "a_new_field": {"x": [1]}}
+
+    def run(command, **options):
+        commands.append(command)
+        done = world(command, **options)
+        return subprocess.CompletedProcess(command, 0, json.dumps(printed), "") if command[3] == "archive-entries" else done
+
+    code, out, _ = _main(paths, run, capsys, "--docs-account", "agy", "--min-age-hours", "-5")
+    assert code == 0 and out == {**printed, "held": {}, "warnings": []}
+    assert all(command[1:3] == ["--account", "agy"] for command in commands)
+    archive = commands[-1]
+    assert float(archive[archive.index("--min-age-hours") + 1]) == -5
+
+
+def test_a_run_writes_no_local_file(paths, capsys, tmp_path):
+    world = FakeNnGdocs(alpha=None, stopped_at={"header": ONE, "reason": "held"})
+    before = sorted(tmp_path.rglob("*"))
+    _main(paths, world, capsys, "--apply", "--post-problems")
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize(("argv", "code"), [(["--min-age-hours", "soon"], 2), (["--min-age", "3"], 2), (["--nope"], 2), (["--help"], 0)])
+def test_usage_errors_and_help(capsys, argv, code):
+    with pytest.raises(SystemExit) as exit_info:
+        run_scratchpad_entries_archive_cli(argv)
+    captured = capsys.readouterr()
+    assert exit_info.value.code == code and (captured.out == "") is (code == 2)

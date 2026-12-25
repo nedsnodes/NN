@@ -1,4 +1,4 @@
-Parent: PIA\_prose\_information\_architecture\_\_AA (Drive only) · #suggest #stable
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · #suggest #stable
 
 Owner: directory\_structure\_manager · Status: #raw · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-05T01:05Z
 

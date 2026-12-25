@@ -10,6 +10,7 @@ from nn.design_to_main.code_review.pull_request_review import pull_request_revie
 from nn.PIA.prose_info.documentation_expert import documentation_expert_shared as expert
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.PIA.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write as cold_read
+from nn.tools.browser_use import browser_use_runbook_hook
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
@@ -36,6 +37,7 @@ REAL_PROMPT_FILES = {
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
     pull_request_review.CODEX_CHECK_ROLE_PROMPT_FILE: {},
+    browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
 }
 
 
