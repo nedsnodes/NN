@@ -1,322 +1,477 @@
-"""Runs the installed hooks through real git, in scratch repos laid out like ~/NN and ~/NN-worktrees."""
+"""Sections 1 and 2 of git_and_github__contract, with the real git in scratch repos laid out like ~/NN and ~/NN-worktrees."""
 
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.git_and_github.git_hooks_install import git_hook_check
-from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import CHECK_PATH_IN_REPO, HOOK_NAMES, run_git_hooks_install_cli
+from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
 
-AGENT = "tools_manager"
+ME, OTHER = "tools_manager", "pia_manager"
+SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+MODULE = "nn.design_to_main.git_and_github.git_hooks_install"
+FOLDER = Path(__file__).parents[1]
+CHECK = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
+HOOKS = ("pre-commit", "pre-merge-commit", "pre-push")
+OURS = "Written by nn.design_to_main.git_and_github.git_hooks_install"
+FOREIGN = "#!/bin/sh\nexit 0\n"
+
+
+@pytest.fixture(autouse=True)
+def clean_environment(monkeypatch, tmp_path):
+    """No Git settings, session name or home folder of the machine that runs the tests."""
+    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE"))]:
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_EDITOR", "true")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.invalid")
 
 
 class Machine:
-    """A home folder with NN on main, its bare origin, and one agent's worktree on a branch."""
+    """A home folder with a shared checkout on main, its bare origin, and one agent's worktree on a branch."""
 
-    def __init__(self, home: Path):
-        self.home, self.nn, self.origin = home, home / "NN", home / "origin.git"
-        self.worktree = home / "NN-worktrees" / AGENT
-        self.git(home, "init", "-q", "--bare", str(self.origin))
-        self.git(home, "init", "-q", str(self.nn))
+    def __init__(self, home: Path, shared: str = "NN"):
+        self.home, self.nn, self.origin = home, home / shared, home / "origin.git"
+        self.hooks = self.nn / ".git/hooks"
+        self.git(home, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git(home, "init", "-q", "-b", "main", str(self.nn))
         self.git(self.nn, "remote", "add", "origin", str(self.origin))
-        check = self.nn / CHECK_PATH_IN_REPO
-        check.parent.mkdir(parents=True)
-        shutil.copy(git_hook_check.__file__, check)
+        (self.nn / CHECK).parent.mkdir(parents=True)
+        shutil.copy(FOLDER / "git_hook_check.py", self.nn / CHECK)
         (self.nn / "f").write_text("0\n")
         self.git(self.nn, "add", ".")
         self.git(self.nn, "commit", "-qm", "first")
         self.git(self.nn, "push", "-q", "origin", "main")
-        self.git(self.nn, "worktree", "add", "-q", "-b", f"{AGENT}/task", str(self.worktree))
+        shutil.rmtree(self.hooks, ignore_errors=True)
+        self.worktree = self.add_worktree(f"NN-worktrees/{ME}", f"{ME}/task")
 
-    def git(self, cwd: Path, *arguments: str, agent: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
-        environment = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "CLAUDE"))}
-        environment |= {"HOME": str(self.home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_EDITOR": "true"}
-        for role in ("AUTHOR", "COMMITTER"):
-            environment |= {f"GIT_{role}_NAME": "t", f"GIT_{role}_EMAIL": "t@example.invalid"}
-        if agent:
-            environment[git_hook_check.AGENT_NAME_VARIABLE] = agent
-        done = subprocess.run(["git", "-c", "init.defaultBranch=main", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, check=False)
+    def git(self, cwd: Path, *arguments: str, agent: str | None = None, check: bool = True, **environment: str) -> subprocess.CompletedProcess:
+        environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
+        done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, check=False)
         assert done.returncode == 0 or not check, done.stderr
         return done
 
-    def commit(self, cwd: Path, text: str, *options: str, agent: str | None = AGENT, check: bool = True) -> subprocess.CompletedProcess:
+    def add_worktree(self, path: str, branch: str | None, start: str = "main") -> Path:
+        self.git(self.nn, "worktree", "add", "-q", *(["-b", branch] if branch else ["--detach"]), str(self.home / path), start)
+        return self.home / path
+
+    def commit(self, cwd: Path, text: str = "x", *options: str, agent: str | None = ME, check: bool = True, **environment: str) -> subprocess.CompletedProcess:
         (cwd / "f").write_text(text + "\n")
-        return self.git(cwd, "commit", "-qam", text, *options, agent=agent, check=check)
+        return self.git(cwd, "commit", "-qam", text, *options, agent=agent, check=check, **environment)
 
-    def push(self, *arguments: str, agent: str | None = AGENT, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess:
-        return self.git(cwd or self.worktree, "push", *arguments, agent=agent, check=check)
+    def push(self, *arguments: str, agent: str | None = ME, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        return self.git(cwd or self.worktree, "push", "origin", *arguments, agent=agent, check=check)
 
-    def remote_head(self, branch: str = f"{AGENT}/task") -> str:
-        return self.git(self.origin, "rev-parse", branch).stdout.strip()
+    def remote(self, ref: str = f"{ME}/task") -> str:
+        return self.git(self.origin, "rev-parse", "--verify", "-q", ref, check=False).stdout.strip()
+
+    def remote_has(self, commit: str, branch: str = f"{ME}/task") -> bool:
+        return self.git(self.origin, "merge-base", "--is-ancestor", commit, branch, check=False).returncode == 0
+
+    def head(self, cwd: Path) -> str:
+        return self.git(cwd, "rev-parse", "HEAD").stdout.strip()
 
 
 @pytest.fixture
-def machine(tmp_path: Path, capsys) -> Machine:
-    machine = Machine(tmp_path)
-    assert run_git_hooks_install_cli(["--repo", str(machine.nn)]) == 0
+def bare_machine(tmp_path) -> Machine:
+    """No hooks yet."""
+    return Machine(tmp_path)
+
+
+@pytest.fixture
+def machine(bare_machine) -> Machine:
+    install_git_hooks(bare_machine.nn, dry_run=False)
+    return bare_machine
+
+
+def install(capsys, *arguments: str) -> tuple[int, dict]:
     capsys.readouterr()
-    return machine
+    code = run_git_hooks_install_cli([str(argument) for argument in arguments])
+    printed = capsys.readouterr()
+    result = json.loads(printed.out)
+    assert isinstance(result["reasons"], list) and "Traceback" not in printed.err
+    if code:
+        assert result["reasons"] and printed.err
+    return code, result
 
 
-def refused(done: subprocess.CompletedProcess, *lines: str) -> None:
-    assert done.returncode != 0
-    assert "refused by NN's" in done.stderr
-    for line in lines:
-        assert line in done.stderr
-
-
-def run_advice(machine: Machine, stderr: str) -> None:
-    """Run the refusal's own indented git commands, as an agent would."""
-    commands = [line.strip() for line in stderr.splitlines() if line.startswith("  git ")]
-    assert commands
-    for command in commands:
-        done = subprocess.run(
-            ["bash", "-c", command],
-            cwd=machine.worktree,
-            env={**os.environ, "HOME": str(machine.home), "GIT_EDITOR": "true", git_hook_check.AGENT_NAME_VARIABLE: AGENT}
-            | {f"GIT_{role}_{key}": "t@example.invalid" for role in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert done.returncode == 0, (command, done.stderr)
-
-
-# Commits
-
-
-def test_commit_in_the_shared_checkout_is_refused(machine):
-    done = machine.commit(machine.nn, "x", check=False)  # commit -a, whose staging git discards when the hook refuses
-    refused(done, "stays on main", f"on a branch named {AGENT}/TASK")
-    move, clear = (line.partition(": ")[2] for line in done.stderr.splitlines()[-2:])
-    subprocess.run(["bash", "-c", f"set -o pipefail; {move} && {clear.replace('FILES', 'f')}"], check=True)
-    assert (machine.worktree / "f").read_text() == "x\n"
-    assert (machine.nn / "f").read_text() == "0\n"
-
-
-def test_merge_commit_in_the_shared_checkout_is_refused(machine):
-    machine.commit(machine.worktree, "x")
-    refused(machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{AGENT}/task", check=False), f"git -C {machine.nn} merge --abort")
-    machine.git(machine.nn, "merge", "--abort")
-
-
-def test_fast_forward_of_the_shared_checkout_goes_through(machine):
-    machine.commit(machine.worktree, "x")
-    machine.git(machine.nn, "merge", "--ff-only", f"{AGENT}/task")
-
-
-@pytest.mark.parametrize("agent", [AGENT, "tools-manager", None])
-def test_commit_on_own_branch_goes_through(machine, agent):
-    machine.commit(machine.worktree, "x", agent=agent)
-
-
-@pytest.mark.parametrize("agent", [AGENT, None])
-@pytest.mark.parametrize("task", ["tables-wrap", "297-fix"])
-def test_commit_in_own_side_worktree_with_the_old_spelling_goes_through(machine, agent, task):
-    side = machine.home / "NN-worktrees" / f"tools-manager-{task}"
-    machine.git(machine.nn, "worktree", "add", "-q", "-b", f"tools-manager/{task}", str(side))
-    machine.commit(side, "x", agent=agent)
-
-
-def test_commit_on_another_agents_branch_is_refused(machine):
-    machine.git(machine.worktree, "switch", "-qc", "pia_manager/task")
-    refused(machine.commit(machine.worktree, "x", check=False), f"belongs to pia_manager, but you are {AGENT}", "SendMessage")
-
-
-def test_commit_in_another_agents_worktree_is_refused_even_on_ones_own_branch(machine):
-    machine.git(machine.worktree, "switch", "-qc", "pia_manager/task")
-    done = machine.commit(machine.worktree, "x", agent="pia_manager", check=False)
-    refused(done, "another agent's worktree, and you are pia_manager", "NN-worktrees/pia_manager")
-
-
-def test_a_numbered_agents_worktree_is_another_agents(machine):
-    helper = machine.home / "NN-worktrees" / f"{AGENT}_2"
-    machine.git(machine.nn, "worktree", "add", "-q", "-b", f"{AGENT}/x", str(helper))
-    refused(machine.commit(helper, "x", check=False), "another agent's worktree")
-    machine.git(helper, "branch", "--move", f"{AGENT}/x", f"{AGENT}_2/x")
-    machine.commit(helper, "x", agent=f"{AGENT}_2")
-
-
-def test_without_an_agent_name_the_folder_says_whose_branch_it_must_be(machine):
-    machine.git(machine.worktree, "switch", "-qc", "pia_manager/task")
-    refused(machine.commit(machine.worktree, "x", agent=None, check=False), "belongs to pia_manager", "another agent's worktree")
-
-
-def test_commit_on_a_detached_head_is_refused_and_its_advice_works(machine):
-    machine.git(machine.worktree, "switch", "-q", "--detach")
-    refused(machine.commit(machine.worktree, "x", check=False), f"git switch --create {AGENT}/TASK")
-    machine.git(machine.worktree, "switch", "--create", f"{AGENT}/other")
-    machine.commit(machine.worktree, "x")
-
-
-def test_commit_on_a_detached_head_in_a_scratch_worktree_goes_through(machine):
-    scratch = machine.home / "scratch"
-    machine.git(machine.nn, "worktree", "add", "-q", "--detach", str(scratch))
-    machine.commit(scratch, "x")
-
-
-def test_commit_on_a_branch_without_an_agent_is_refused_and_its_advice_works(machine):
-    machine.git(machine.worktree, "switch", "-qc", "fix")
-    refused(machine.commit(machine.worktree, "x", check=False), f"git branch --move fix {AGENT}/TASK")
-    machine.git(machine.worktree, "branch", "--move", "fix", f"{AGENT}/fix")
-    machine.commit(machine.worktree, "x")
-
-
-def test_rebasing_unpushed_commits_over_a_conflict_goes_through(machine):
-    machine.commit(machine.worktree, "mine")
-    machine.git(machine.worktree, "switch", "-qc", f"{AGENT}/base", "main")
-    machine.commit(machine.worktree, "base")
-    machine.git(machine.worktree, "switch", "-q", f"{AGENT}/task")
-    assert machine.git(machine.worktree, "rebase", f"{AGENT}/base", agent=AGENT, check=False).returncode != 0
-    (machine.worktree / "f").write_text("both\n")
-    machine.git(machine.worktree, "add", "f")
-    machine.git(machine.worktree, "rebase", "--continue", agent=AGENT)
-
-
-# Pushes
-
-
-def test_new_branch_new_commits_and_deletion_go_through(machine):
-    machine.commit(machine.worktree, "x")
-    machine.push("origin", f"{AGENT}/task")
-    machine.commit(machine.worktree, "y")
-    machine.push("origin", f"{AGENT}/task")
-    machine.push("origin", "--delete", f"{AGENT}/task", agent="pia_manager")
-
-
-@pytest.mark.parametrize("refspec", [f"{AGENT}/task", "HEAD", f"HEAD:{AGENT}/task"])
-@pytest.mark.parametrize("how", ["--force", "-f", "--force-with-lease"])
-def test_push_after_an_amend_is_refused_and_its_advice_keeps_the_files(machine, how, refspec):
-    machine.commit(machine.worktree, "x")
-    machine.push("origin", f"{AGENT}/task")
-    pushed = machine.remote_head()
-    machine.commit(machine.worktree, "y", "--amend")
-    done = machine.push(how, "origin", refspec, check=False)
-    refused(done, "drop commits already pushed", "never rewritten")
-    assert machine.remote_head() == pushed
-    run_advice(machine, done.stderr)
-    assert machine.git(machine.origin, "show", f"{AGENT}/task:f").stdout == "y\n"
-    machine.git(machine.origin, "merge-base", "--is-ancestor", pushed, f"{AGENT}/task")
-
-
-def test_git_itself_rejects_a_plain_push_after_an_amend(machine):
-    machine.commit(machine.worktree, "x")
-    machine.push("origin", f"{AGENT}/task")
-    machine.commit(machine.worktree, "y", "--amend")
-    done = machine.push("origin", f"{AGENT}/task", check=False)
-    assert done.returncode != 0 and "[rejected]" in done.stderr
-
-
-def test_forced_refspec_is_refused(machine):
-    machine.commit(machine.worktree, "x")
-    machine.push("origin", f"{AGENT}/task")
-    machine.commit(machine.worktree, "y", "--amend")
-    refused(machine.push("origin", f"+{AGENT}/task", check=False), "drop commits already pushed")
-
-
-def test_push_after_a_rebase_is_refused_and_its_advice_leaves_only_own_changes_in_the_pr(machine):
-    (machine.worktree / "mine").write_text("mine\n")
-    machine.git(machine.worktree, "add", "mine")
-    machine.git(machine.worktree, "commit", "-qm", "mine", agent=AGENT)
-    machine.push("origin", f"{AGENT}/task")
-    machine.git(machine.worktree, "switch", "-qc", f"{AGENT}/for-main", "main")
-    machine.commit(machine.worktree, "main moved")
-    machine.push("origin", "HEAD:main")
-    machine.git(machine.worktree, "switch", "-q", f"{AGENT}/task")
-    machine.git(machine.worktree, "rebase", "-q", "origin/main", agent=AGENT)
-    done = machine.push("--force", "origin", f"{AGENT}/task", check=False)
-    refused(done, "drop commits already pushed")
-    run_advice(machine, done.stderr)
-    assert machine.git(machine.origin, "diff", "--name-only", f"main...{AGENT}/task").stdout.split() == ["mine"]
-
-
-def test_push_over_commits_never_fetched_is_refused_and_its_advice_keeps_them(machine):
-    machine.commit(machine.worktree, "x")
-    machine.push("origin", f"{AGENT}/task")
-    other = machine.home / "other"
-    machine.git(machine.home, "clone", "-q", "--branch", f"{AGENT}/task", str(machine.origin), str(other))
-    (other / "theirs").write_text("theirs\n")
-    machine.git(other, "add", "theirs")
-    machine.git(other, "commit", "-qm", "theirs")
-    machine.git(other, "push", "-q")
-    theirs = machine.remote_head()
-    machine.commit(machine.worktree, "y z")
-    no_branch = machine.push("origin", f"{AGENT}/task^{{/y z}}:refs/heads/{AGENT}/task", check=False)
-    refused(no_branch, "what you are pushing doesn't have", f"git switch --create {AGENT}/TASK", f"git push origin {AGENT}/TASK:{AGENT}/task")
-    done = machine.push("--force", "origin", f"{AGENT}/task", check=False)
-    refused(done, f"has commits, up to {theirs[:10]}, that {AGENT}/task doesn't have", f"on {AGENT}/task")
-    run_advice(machine, done.stderr)
-    machine.git(machine.origin, "merge-base", "--is-ancestor", theirs, f"{AGENT}/task")
-
-
-def test_push_to_another_agents_branch_is_refused(machine):
-    machine.commit(machine.worktree, "x")
-    refused(machine.push("origin", f"{AGENT}/task", agent="pia_manager", check=False), f"belongs to {AGENT}", "refs/heads/pia_manager/TASK")
-
-
-# When the check can't run
-
-
-def test_a_crashing_check_lets_git_go_on_and_says_so(machine, monkeypatch, capsys):
-    def crash(*_):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(git_hook_check, "commit_refusal", crash)
-    monkeypatch.setattr("sys.argv", ["git_hook_check.py", "pre-commit"])
-    assert git_hook_check.main() == 0
-    assert "nothing was checked" in capsys.readouterr().err
-
-
-def test_a_check_that_cannot_start_lets_git_go_on(machine):
-    (machine.nn / CHECK_PATH_IN_REPO).write_text("not python (\n")
-    done = machine.commit(machine.worktree, "x")
-    assert "SyntaxError" in done.stderr
-    machine.push("origin", f"{AGENT}/task")
-
-
-def test_a_missing_check_lets_git_go_on(machine):
-    (machine.nn / CHECK_PATH_IN_REPO).unlink()
-    machine.commit(machine.nn, "x")
+def snapshot(folder: Path) -> dict[str, tuple[int, bytes]]:
+    return {str(path.relative_to(folder)): (path.stat().st_mode, path.read_bytes()) for path in folder.rglob("*") if path.is_file()}
 
 
 # The installer
 
 
-def test_install_twice_changes_nothing(machine, capsys):
-    assert run_git_hooks_install_cli(["--repo", str(machine.nn)]) == 0
-    assert json.loads(capsys.readouterr().out)["changed"] is False
+def test_missing_hooks_are_installed_and_nothing_else_changes(bare_machine, capsys):
+    before = snapshot(bare_machine.home)
+    code, result = install(capsys, "--repo", bare_machine.nn)
+    assert (code, result["output_state"], result["changed"], result["dry_run"]) == (0, "installed", True, False)
+    assert sorted(result["written"]) == sorted(str(bare_machine.hooks / hook) for hook in HOOKS)
+    after = snapshot(bare_machine.home)
+    assert {path for path in after if after[path] != before.get(path)} == {f"NN/.git/hooks/{hook}" for hook in HOOKS}
+    assert before.keys() <= after.keys()
+    for hook in HOOKS:
+        assert os.access(bare_machine.hooks / hook, os.X_OK) and OURS in (bare_machine.hooks / hook).read_text()
 
 
-def test_dry_run_writes_nothing(tmp_path, capsys):
-    machine = Machine(tmp_path)
-    assert run_git_hooks_install_cli(["--repo", str(machine.worktree), "--dry-run"]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["changed"] and result["dry_run"] and len(result["written"]) == len(HOOK_NAMES)
-    assert not any((machine.nn / ".git/hooks" / hook).exists() for hook in HOOK_NAMES)
+def test_right_hooks_are_left_alone(machine, capsys):
+    before = snapshot(machine.home)
+    code, result = install(capsys, "--repo", machine.nn)
+    assert (code, result["output_state"], result["changed"], result["written"]) == (0, "installed", False, [])
+    assert snapshot(machine.home) == before
 
 
-def test_another_programs_hook_is_kept(tmp_path, capsys):
-    machine = Machine(tmp_path)
-    hook = machine.nn / ".git/hooks/pre-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 0\n")
-    assert run_git_hooks_install_cli(["--repo", str(machine.nn)]) == 1
-    assert str(hook) in json.loads(capsys.readouterr().out)["reasons"][0]
-    assert hook.read_text() == "#!/bin/sh\nexit 0\n"
-    assert not (machine.nn / ".git/hooks/pre-push").exists()
+@pytest.mark.parametrize("hook", HOOKS)
+@pytest.mark.parametrize("fault", ["missing", "out of date", "not executable"])
+def test_a_hook_that_is_not_right_is_put_right(machine, capsys, hook, fault):
+    path = machine.hooks / hook
+    right = (path.stat().st_mode, path.read_bytes())
+    if fault == "missing":
+        path.unlink()
+    elif fault == "out of date":
+        path.write_text(f"#!/bin/sh\n# {OURS}\nexit 0\n")
+    else:
+        path.chmod(0o644)
+    code, result = install(capsys, "--repo", machine.nn)
+    assert (code, result["output_state"], result["changed"], result["written"]) == (0, "installed", True, [str(path)])
+    assert (path.stat().st_mode, path.read_bytes()) == right
 
 
-def test_a_hooks_path_setting_blocks_the_install(tmp_path, capsys):
-    machine = Machine(tmp_path)
-    machine.git(machine.nn, "config", "core.hooksPath", "elsewhere")
-    assert run_git_hooks_install_cli(["--repo", str(machine.nn)]) == 1
-    assert "core.hooksPath" in json.loads(capsys.readouterr().out)["reasons"][0]
+@pytest.mark.parametrize("hook", HOOKS)
+@pytest.mark.parametrize("others", ["missing", "right"])
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_another_programs_hook_blocks_the_install_and_nothing_is_written(bare_machine, capsys, hook, others, options):
+    if others == "right":
+        install_git_hooks(bare_machine.nn, dry_run=False)
+    bare_machine.hooks.mkdir(exist_ok=True)
+    (bare_machine.hooks / hook).write_text(FOREIGN)
+    before = snapshot(bare_machine.home)
+    code, result = install(capsys, "--repo", bare_machine.nn, *options)
+    assert (code, result["output_state"], result["changed"], result["written"]) == (1, "blocked", False, [])
+    assert snapshot(bare_machine.home) == before
 
 
-def test_not_a_repo_is_an_error(tmp_path, capsys):
-    assert run_git_hooks_install_cli(["--repo", str(tmp_path)]) == 2
-    assert json.loads(capsys.readouterr().out)["output_state"] == "error"
+@pytest.mark.parametrize("scope", ["--local", "--global"])
+@pytest.mark.parametrize("value", ["elsewhere", ".git/hooks"])
+def test_a_hooks_path_setting_blocks_the_install(bare_machine, capsys, scope, value):
+    bare_machine.git(bare_machine.nn, "config", scope, "core.hooksPath", value)
+    code, result = install(capsys, "--repo", bare_machine.nn)
+    assert (code, result["output_state"], result["changed"]) == (1, "blocked", False)
+    assert not bare_machine.hooks.exists()
+
+
+def test_a_dry_run_gives_the_result_but_writes_nothing(bare_machine, capsys):
+    before = snapshot(bare_machine.home)
+    code, result = install(capsys, "--repo", bare_machine.nn, "--dry-run")
+    assert (code, result["output_state"], result["changed"], result["dry_run"]) == (0, "installed", True, True)
+    assert sorted(result["written"]) == sorted(str(bare_machine.hooks / hook) for hook in HOOKS)
+    assert snapshot(bare_machine.home) == before and not bare_machine.hooks.exists()
+
+
+def test_a_worktree_may_be_given_instead_of_the_main_checkout(bare_machine, capsys):
+    assert install(capsys, "--repo", bare_machine.worktree)[0] == 0
+    assert all((bare_machine.hooks / hook).exists() for hook in HOOKS)
+
+
+def test_the_install_does_not_need_the_check_file(bare_machine, capsys):
+    (bare_machine.nn / CHECK).unlink()
+    assert install(capsys, "--repo", bare_machine.nn)[0] == 0
+
+
+def test_not_a_git_checkout_is_an_error(tmp_path, capsys):
+    code, result = install(capsys, "--repo", tmp_path)
+    assert (code, result["output_state"], result["changed"]) == (2, "error", False)
+
+
+def test_a_hook_that_cannot_be_written_is_an_error(bare_machine, capsys):
+    bare_machine.hooks.write_text("a file where the hooks folder should be")
+    code, result = install(capsys, "--repo", bare_machine.nn)
+    assert (code, result["output_state"]) == (2, "error")
+
+
+def test_without_git_it_is_an_error(bare_machine, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    code, result = install(capsys, "--repo", bare_machine.nn)
+    assert (code, result["output_state"]) == (2, "error")
+
+
+def test_the_function_returns_the_output_object(bare_machine, capsys):
+    assert install_git_hooks(bare_machine.nn, dry_run=True) == install(capsys, "--repo", bare_machine.nn, "--dry-run")[1]
+
+
+@pytest.mark.parametrize(("arguments", "code"), [(["--unknown"], 2), (["--repo"], 2), (["extra"], 2), (["--help"], 0)])
+def test_a_bad_argument_and_help_print_no_json(capsys, arguments, code):
+    with pytest.raises(SystemExit) as stopped:
+        run_git_hooks_install_cli(arguments)
+    printed = capsys.readouterr()
+    assert stopped.value.code == code
+    if code:
+        assert "usage" in printed.err and printed.out == ""
+
+
+def test_the_command_installs_into_the_home_folders_nn_by_default(bare_machine):
+    done = subprocess.run([sys.executable, "-m", MODULE], cwd=bare_machine.home, capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and json.loads(done.stdout)["output_state"] == "installed"
+    assert all((bare_machine.hooks / hook).exists() for hook in HOOKS)
+
+
+def test_running_the_file_itself_says_how_to_run_it():
+    done = subprocess.run([sys.executable, str(FOLDER / "git_hooks_install.py")], capture_output=True, text=True, check=False)
+    assert done.returncode == 2 and MODULE in done.stdout + done.stderr
+
+
+# Commits
+
+
+def refused(done: subprocess.CompletedProcess, hook: str) -> bool:
+    lines = [line for line in done.stderr.splitlines() if line.startswith("git_hook_check: refused by NN's ")]
+    assert bool(lines) == (done.returncode != 0), done.stderr
+    assert all(line.startswith(f"git_hook_check: refused by NN's {hook} hook:") for line in lines)
+    return bool(lines)
+
+
+# Whether a commit is refused with the session name ME, and with none.
+@pytest.mark.parametrize(
+    ("path", "branch", "with_name", "without_name"),
+    [
+        (f"NN-worktrees/{ME}-x", f"{ME}/a", False, False),
+        (f"NN-worktrees/{ME}-x", f"{ME}/a/b", False, False),
+        (f"NN-worktrees/{ME}-x", "tools-manager/a", False, False),
+        ("NN-worktrees/tools-manager-x", f"{ME}/a", False, False),
+        (f"NN-worktrees/{ME}-86-hook", f"{ME}/a", False, False),
+        (f"NN-worktrees/{ME}-x", f"{OTHER}/a", True, True),
+        (f"NN-worktrees/{ME}-x", f"{ME}_2/a", True, True),
+        (f"NN-worktrees/{ME}-x", "fix", True, True),
+        (f"NN-worktrees/{ME}-x", None, True, True),
+        (f"NN-worktrees/{OTHER}", f"{ME}/a", True, True),
+        (f"NN-worktrees/{OTHER}", f"{OTHER}/a", True, False),
+        (f"NN-worktrees/{OTHER}", "fix", True, True),
+        (f"NN-worktrees/{OTHER}", None, True, True),
+        (f"NN-worktrees/{ME}_2", f"{ME}/a", True, True),
+        (f"NN-worktrees/{ME}_2", f"{ME}_2/a", True, False),
+        ("scratch", f"{ME}/a", False, False),
+        ("scratch", "tools-manager/a", False, False),
+        ("scratch", f"{OTHER}/a", True, False),
+        ("scratch", "fix", True, False),
+        ("scratch", None, False, False),
+    ],
+)
+def test_who_may_commit_where(machine, path, branch, with_name, without_name):
+    worktree = machine.add_worktree(path, branch)
+    for text, agent, expected in (("one", ME, with_name), ("two", None, without_name), ("three", "", without_name)):
+        before = machine.head(worktree)
+        assert refused(machine.commit(worktree, text, agent=agent, check=False), "pre-commit") is expected, agent
+        assert (machine.head(worktree) == before) is expected
+        assert (worktree / "f").read_text() == text + "\n"
+
+
+def test_a_numbered_agent_may_not_commit_in_the_worktree_of_the_agent_without_the_number(machine):
+    assert refused(machine.commit(machine.worktree, agent=f"{ME}_2", check=False), "pre-commit")
+
+
+@pytest.mark.parametrize("agent", [ME, "nn-leader", None])
+def test_nobody_commits_in_the_shared_checkout(machine, agent):
+    before = machine.head(machine.nn)
+    assert refused(machine.commit(machine.nn, agent=agent, check=False), "pre-commit")
+    machine.git(machine.nn, "restore", "--staged", "--worktree", "f")
+    machine.git(machine.nn, "switch", "-q", "--detach")
+    assert refused(machine.commit(machine.nn, agent=agent, check=False), "pre-commit")
+    assert machine.head(machine.nn) == before
+
+
+def test_the_shared_checkout_is_the_main_checkout_of_whatever_repo_the_hooks_are_in(tmp_path):
+    machine = Machine(tmp_path, shared="another-repo")
+    install_git_hooks(machine.nn, dry_run=False)
+    assert refused(machine.commit(machine.nn, check=False), "pre-commit")
+    machine.commit(machine.worktree)
+
+
+@pytest.mark.parametrize("agent", [ME, None])
+def test_a_merge_commit_follows_the_same_rules_and_a_fast_forward_goes_through(machine, agent):
+    machine.commit(machine.worktree)
+    before = machine.head(machine.nn)
+    assert refused(machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{ME}/task", agent=agent, check=False), "pre-merge-commit")
+    assert machine.head(machine.nn) == before
+    machine.git(machine.nn, "merge", "--abort")
+    machine.git(machine.nn, "merge", "--ff-only", f"{ME}/task", agent=agent)
+    assert machine.head(machine.nn) == machine.head(machine.worktree)
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "HEAD~1")
+    machine.git(machine.worktree, "merge", "-q", "--no-ff", "--no-edit", f"{ME}/task", agent=agent)
+
+
+@pytest.mark.parametrize("where", ["own worktree", "shared checkout"])
+@pytest.mark.parametrize("agent", [ME, None])
+def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where, agent):
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/base")
+    machine.commit(machine.worktree, "base")
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/mine", "main")
+    machine.commit(machine.worktree, "mine")
+    place = machine.worktree
+    if where == "shared checkout":
+        machine.git(machine.worktree, "switch", "-q", "--detach")
+        machine.git(machine.nn, "switch", "-q", f"{ME}/mine")
+        place = machine.nn
+    assert machine.git(place, "rebase", f"{ME}/base", agent=agent, check=False).returncode != 0
+    (place / "f").write_text("both\n")
+    machine.git(place, "commit", "-qam", "both", agent=agent)
+    machine.git(place, "rebase", "--continue", agent=agent)
+    assert machine.git(place, "show", f"{ME}/mine:f").stdout == "both\n"
+
+
+# Pushes
+
+
+def test_ordinary_pushes_go_through(machine):
+    machine.commit(machine.worktree)
+    machine.push(f"{ME}/task")
+    machine.commit(machine.worktree, "y")
+    machine.push(f"{ME}/task")
+    machine.push(f"HEAD:refs/heads/tools-manager/{'x'}")
+    machine.push("HEAD:refs/heads/no-agent")
+    machine.push("HEAD:main")
+    head = machine.head(machine.worktree)
+    assert {machine.remote(branch) for branch in (f"{ME}/task", "tools-manager/x", "no-agent", "main")} == {head}
+
+
+def test_deleting_any_branch_and_moving_tags_go_through(machine):
+    machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
+    machine.push("--delete", f"{OTHER}/x")
+    assert not machine.remote(f"{OTHER}/x")
+    machine.git(machine.worktree, "tag", "t")
+    machine.push("t")
+    machine.commit(machine.worktree)
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "main")
+    machine.commit(machine.worktree, "y")
+    machine.git(machine.worktree, "tag", "-f", "t")
+    machine.push("--force", "t")
+    assert machine.remote("t") == machine.head(machine.worktree)
+    machine.push("--delete", "t")
+
+
+def test_only_a_session_with_no_name_may_push_to_another_agents_branch(machine):
+    for text in ("made", "updated"):
+        machine.commit(machine.worktree, text)
+        before = machine.remote(f"{OTHER}/x")
+        assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False), "pre-push")
+        assert refused(machine.push(f"HEAD:refs/heads/{ME}_2/x", check=False), "pre-push")
+        assert machine.remote(f"{OTHER}/x") == before
+        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
+    machine.commit(machine.worktree, "rewritten", "--amend")
+    assert refused(machine.push("--force", f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False), "pre-push")
+
+
+def run_advice(machine: Machine, done: subprocess.CompletedProcess) -> None:
+    """Run the git commands of a refusal, as an agent would, then a plain push."""
+    commands = [line.strip() for line in done.stderr.splitlines() if line.startswith((" ", "\t")) and line.strip().startswith("git ")]
+    assert commands, done.stderr
+    for command in commands:
+        ran = subprocess.run(["bash", "-c", command], cwd=machine.worktree, env={**os.environ, SESSION_NAME: ME}, capture_output=True, text=True, check=False)
+        assert ran.returncode == 0, (command, ran.stderr)
+    machine.push(f"{ME}/task")
+    assert machine.remote() == machine.head(machine.worktree)
+
+
+@pytest.mark.parametrize("push", [["--force", f"{ME}/task"], ["-f", "HEAD"], ["--force-with-lease", f"{ME}/task"], [f"+HEAD:{ME}/task"]])
+@pytest.mark.parametrize("rewrite", ["amend", "reset", "rebase"])
+def test_a_push_that_drops_ones_own_commits_is_refused_and_its_advice_works(machine, push, rewrite):
+    machine.commit(machine.worktree, "x")
+    machine.commit(machine.worktree, "y")
+    machine.push(f"{ME}/task")
+    pushed = machine.remote()
+    if rewrite == "amend":
+        machine.commit(machine.worktree, "z", "--amend")
+    elif rewrite == "reset":
+        machine.git(machine.worktree, "reset", "-q", "--hard", "HEAD~1")
+        machine.commit(machine.worktree, "z")
+    else:
+        machine.git(machine.worktree, "switch", "-qc", f"{ME}/base", "main")
+        (machine.worktree / "main-moved").write_text("x\n")
+        machine.git(machine.worktree, "add", ".")
+        machine.git(machine.worktree, "commit", "-qm", "main moved", agent=ME)
+        machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
+        machine.git(machine.worktree, "rebase", "-q", f"{ME}/base", agent=ME)
+    files = machine.git(machine.worktree, "rev-parse", "HEAD^{tree}").stdout
+    done = machine.push(*push, check=False)
+    assert refused(done, "pre-push") and machine.remote() == pushed
+    run_advice(machine, done)
+    assert machine.remote_has(pushed)
+    assert machine.git(machine.origin, "rev-parse", f"{ME}/task^{{tree}}").stdout == files
+
+
+@pytest.mark.parametrize("fetched", [True, False])
+def test_a_push_that_drops_someone_elses_commits_is_refused_and_its_advice_brings_them_in(machine, fetched):
+    machine.commit(machine.worktree, "x")
+    machine.push(f"{ME}/task")
+    clone = machine.home / "clone"
+    machine.git(machine.home, "clone", "-q", "--branch", f"{ME}/task", str(machine.origin), str(clone))
+    (clone / "theirs").write_text("theirs\n")
+    machine.git(clone, "add", ".")
+    machine.git(clone, "commit", "-qm", "theirs")
+    machine.git(clone, "push", "-q")
+    theirs = machine.remote()
+    machine.commit(machine.worktree, "y")
+    if fetched:
+        machine.git(machine.worktree, "fetch", "-q", "origin")
+    done = machine.push("--force", f"{ME}/task", check=False)
+    assert refused(done, "pre-push") and machine.remote() == theirs
+    run_advice(machine, done)
+    assert machine.remote_has(theirs)
+    assert (machine.worktree / "theirs").exists() and (machine.worktree / "f").read_text() == "y\n"
+
+
+def test_nobody_drops_commits_from_main_or_from_a_branch_of_no_agent(machine):
+    machine.commit(machine.worktree)
+    for branch in ("main", "no-agent"):
+        machine.push(f"HEAD:refs/heads/{branch}")
+    pushed = machine.head(machine.worktree)
+    machine.commit(machine.worktree, "y", "--amend")
+    for branch in ("main", "no-agent"):
+        for agent in (ME, None):
+            assert refused(machine.push("--force", f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
+        assert machine.remote(branch) == pushed
+
+
+def test_one_refused_branch_stops_the_whole_push(machine):
+    machine.commit(machine.worktree)
+    machine.push(f"{ME}/task")
+    pushed = machine.remote()
+    machine.commit(machine.worktree, "y", "--amend")
+    assert refused(machine.push("--force", f"{ME}/task", f"HEAD:refs/heads/{ME}/fine", check=False), "pre-push")
+    assert machine.remote() == pushed and not machine.remote(f"{ME}/fine")
+
+
+# The check that the hooks run
+
+
+def test_the_hooks_run_the_shared_checkouts_check_not_the_branchs_own(machine):
+    (machine.worktree / CHECK).write_text("raise SystemExit(0)\n")
+    machine.git(machine.worktree, "switch", "-qc", "fix")
+    assert refused(machine.commit(machine.worktree, check=False), "pre-commit")
+    (machine.nn / CHECK).write_text("raise SystemExit(0)\n")
+    machine.commit(machine.worktree, "y")
+
+
+@pytest.mark.parametrize("fault", ["missing check", "check that can't start", "no python3"])
+def test_when_the_check_cannot_run_git_goes_on(machine, tmp_path, monkeypatch, fault):
+    if fault == "missing check":
+        (machine.nn / CHECK).unlink()
+    elif fault == "check that can't start":
+        (machine.nn / CHECK).write_text("not python (\n")
+    else:
+        programs = tmp_path / "programs"
+        programs.mkdir()
+        for folder in ("/bin", "/usr/bin"):
+            for program in Path(folder).iterdir():
+                if not program.name.startswith("python") and not (programs / program.name).exists():
+                    (programs / program.name).symlink_to(program)
+        monkeypatch.setenv("PATH", str(programs))
+    machine.commit(machine.nn)
+    machine.git(machine.nn, "push", "-q", "origin", "main")

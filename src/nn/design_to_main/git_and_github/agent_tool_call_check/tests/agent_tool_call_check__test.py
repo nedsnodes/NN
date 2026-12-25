@@ -592,9 +592,10 @@ def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_ca
 
 
 @pytest.mark.parametrize("agent", [ME, None])
-def test_each_refusal_adds_one_line_to_the_log(run_command, home, agent):
-    answer = run_command(bash(home, "rm ~/NN/f # secret-word"), agent=agent)
-    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+def test_each_refusal_adds_one_line_to_the_log(run_command, home, shfmt, agent):
+    call = bash(home, "rm ~/NN/f # secret-word")
+    assert run_command(call, agent=agent)
+    reason = check_call(call, home, {SESSION_NAME: agent} if agent else {}, shfmt)
     [line] = log_lines(home)
     assert_utc(line["at"])
     assert (line["event"], line["agent"], line["cwd"]) == ("refused", agent, str(home / MINE))
