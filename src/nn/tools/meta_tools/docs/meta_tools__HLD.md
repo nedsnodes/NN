@@ -1,4 +1,4 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T23:34Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:48Z · #last\_fast\_review: 2026-12-25T06:49Z · #last\_full\_review: pending
 
 Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
@@ -6,7 +6,7 @@ Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/gl
 
 Why (user, 2026-12-08): "The more focused the agent is, the smaller its context. Not only is it faster and cheaper, but it also does a better job because it seems like the extraneous factors or the interruptions is what kind of messes up judgment and makes mistakes more likely ... by moving things from prompts to stronger tools and simpler prompts or no prompts at all, it's just a improvement of everything: speed, efficiency, safety, testability, context size. It's a huge win."
 
-Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that decides. Out of scope: how to write a tool (tool\_and\_meta\_tool\_writing\_\_AA) and how experiments run (benchmark\_systems\_\_AA). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [meta\_tool\_plans\_\_HLD](./meta_tool_plans__HLD.md).
+Scope: what a meta-tool is, what it saves, what the one generic runner must do, which meta-tools to build, whether to adopt or build, and the pilot that measures and tunes the first one. Out of scope: how to write a tool (tool\_and\_meta\_tool\_writing\_\_AA) and how experiments run (benchmark\_systems\_\_AA). How an agent comes to use a meta-tool at the moment of need (plans, triggers, the pilot) is in the child doc [meta\_tool\_plans\_\_HLD](./meta_tool_plans__HLD.md).
 
 ## 1. What a Meta-Tool Is
 
@@ -27,13 +27,13 @@ CPC steps. CPC (code-prompt-code) is one kind of meta-tool step. It blends deter
 
 ## 2. The Numbers
 
-Three independent log-mining passes (claude, agy and codex, 2026-12-08) read the old fleet's transcripts (45,838 files, 32 days, about $1,282/day) and NN's own (61 files, 5 days, about $46/day). On one basis they agree.
+Three independent log-mining passes (claude, agy and codex, 2026-12-08) read the old fleet's transcripts (45,838 files, 32 days, about $1,282/day) and NN's own (61 files, 5 days, about $46/day). §4 compares the chains they found. The last row's dollars cover only claude's ten largest chains, so they come to less than the 5 to 7.5% share.
 
 | **Basis** | **Savings from stable chains** |
 | --- | --- |
 | Share of spend | 5 to 7.5% |
 | At NN's volume (about $46/day) | about $2 to $4/day |
-| At the old fleet's volume (about $1,282/day) | about $46 to $58/day (claude's top ten) |
+| At the old fleet's volume (about $1,282/day) | about $46 to $58/day for claude's top ten chains alone (3.6 to 4.5%); 5 to 7.5% would be $64 to $96/day |
 
 Savings scale with spend. If NN's daily spend grows, the dollar figure grows with it; the share does not.
 
@@ -73,10 +73,10 @@ So the one runner needs:
 3. Guards that branch on a step's status or output.
 4. A for-each loop and a bounded until loop.
 5. Parallel steps (fan-out, then wait for all).
-6. One retry policy, capped (for example 2 tries), for transient errors only.
+6. One retry policy, capped (for example 2 tries), for transient errors only. Never retry a write whose outcome is unknown, such as a send, push or edit that timed out: it may have landed. Return a problem that says so, and the calling agent checks the target first.
 7. An error classifier: not found, exit code, denied, timeout, conflict, other.
 8. Small judgment steps on a small model. The median judgment input is about 220 tokens, so each costs about $0.0005.
-9. One return shape: ok with the answer, or problem with its kind, the failing step and its last output. Never report an empty or null value as success.
+9. One return shape: ok with the answer, or problem with its kind, the failing step and its last output. Never report an empty or null value as success; a search that found nothing says so in its answer.
 10. A trace of every step on disk, so the calling agent can drill in without re-running.
 
 Meta-tools built on the runner live on disk as data, not as separate MCP tools. One runner adds one tool schema to every agent. Twenty bespoke tools would add their schemas to every turn of every agent.
@@ -137,7 +137,7 @@ Result:
 | Skills | Instructions plus scripts | The agent still steps through turn by turn |
 | Own runner plus meta-tools | Repeated, mostly mechanical chains with small judgment | The lines of the runner and its meta-tools to maintain |
 
-Adopt Code Mode where it works, and build only what it cannot do: saved, tested meta-tools that headless and mini-agent callers can run. The pilot measures both.
+Adopt Code Mode where it works, and build only what it cannot do: saved, tested meta-tools that headless and mini-agent callers can run. The pilot (§7) compares change-list-apply with Code Mode.
 
 ## 7. The gdocs Meta-Tool: change-list-apply
 
@@ -145,14 +145,14 @@ The first meta-tool is the gdocs change-list applier, built in nn-gdocs as the c
 
 Its A/B is the queued "Meta tool vs. single calls" row in benchmark\_systems\_\_AA §4.
 
-The change list is a JSON list. Each change is one of: {"op": "replace", "find": T, "text": NEW, "occurrence": N} (NEW "" deletes; occurrence is optional); {"op": "insert\_after", "find": T, "text": NEW}; {"op": "append", "text": NEW}; {"op": "comment", "find": T, "text": COMMENT}; {"op": "reply", "comment\_id" or "suggestion\_id": ID, "text": REPLY, "resolve": true}; {"op": "table\_row\_insert", "find": TEXT\_IN\_A\_ROW, "cells": \[CELL, ...\], "occurrence": N} (a new row below that row); {"op": "table\_cell\_set", "row\_key": FIRST\_CELL, "column": HEADER, "text": NEW, "expect": OLD} (one cell, by row and column; with expect, it writes only if the cell still holds OLD). A change may name its own "doc". Changes are grouped into one write per doc. For each doc, in one call:
+The change list is a JSON list. Each change is one of: {"op": "replace", "find": T, "text": NEW, "occurrence": N} (NEW "" deletes; occurrence is optional); {"op": "insert\_after", "find": T, "text": NEW, "occurrence": N}; {"op": "append", "text": NEW}; {"op": "comment", "find": T, "text": COMMENT, "occurrence": N}; {"op": "reply", "comment\_id" or "suggestion\_id": ID, "text": REPLY, "resolve": true}; {"op": "table\_row\_insert", "find": TEXT\_IN\_A\_ROW, "cells": \[CELL, ...\], "occurrence": N} (a new row below that row); {"op": "table\_cell\_set", "row\_key": FIRST\_CELL, "column": HEADER, "text": NEW, "expect": OLD} (one cell, by row and column; with expect, it writes only if the cell still holds OLD). A change may name its own "doc" (ID or URL); one that doesn't uses the call's doc, and if the call names none, the whole list is an error. Changes are grouped into one write per doc, or two when a #suggest doc gets both suggestions and direct header edits. For each doc, in one call:
 
 1. It runs as the CLI's --account or the MCP server's account, like every nn-gdocs call.
-2. It reads the doc once, with its revision, and takes the write mode from the header block before the first horizontal rule: Suggested Edits if it carries #suggest, else direct edits. Pending suggestions are ignored when looking for the tag. Mode is per doc, not per change.
+2. It reads the doc once, with its revision, and takes the write mode from the header block before the first horizontal rule: Suggested Edits if it carries #suggest, else direct edits. In a doc with no rule, the header is the first line near the top that starts with Parent:, Index: or Owner: and carries a #tag. With no such line, or no #suggest in it, the default #edit applies and the edits are direct. Pending suggestions are ignored when looking for the tag. On a #suggest doc, a change wholly inside one header line is still a direct edit, unless it touches the #edit or #suggest tag.
 3. It locates every change against that one read. It refuses and lists each change it can't place safely, rather than guessing: an anchor that is missing; one that occurs several times when no occurrence is given (it shows up to 3 matches); one that touches a pending suggestion; or one that overlaps another change in the batch. Add a mini-agent to pick among matches only if the A/B shows ambiguity refusals are common.
-4. It sends every other change in one documents.batchUpdate pinned to the read's revision, highest index first. Comments and replies go in the same batch. In edit mode the #last-edit stamp goes in too. If another writer got in first, it re-reads and re-plans once.
-5. It re-reads the doc and compares it with the text the plan predicts. That confirms every text change, and each change's edited paragraph comes back in the result, so the calling agent needs no read to check it.
-6. It returns output\_state applied, partly\_applied or refused, with each change's status and reason. Exit code 0 means all applied, 1 means some were refused, 2 means an error.
+4. It sends every other change in one documents.batchUpdate pinned to the read's revision, highest index first. Comments and replies go in the same batch. In edit mode the #last\_edit stamp goes in too. If another writer got in first, it re-reads and re-plans once; if that write conflicts too, nothing from that write lands and it reports a conflict. If Google gives no clear answer (a timeout or server error), it doesn't retry: it reports an error saying the write may have landed, and the caller reads the doc before sending anything again.
+5. It re-reads the doc and compares it with the text the plan predicts. Each confirmed text change comes back with its edited paragraph, so the calling agent needs no read to check it. If the re-read fails or doesn't match at a change, that change is marked unverified: the write went through, so read the doc there before retrying. Comments and replies are not re-checked.
+6. It returns output\_state applied, partly\_applied, refused, conflict or error, with each change's status and reason. A list that spans docs returns one result per doc, and one doc's failure doesn't stop the others; changed is null where a write may or may not have landed. Exit code 0 means all applied, 2 means an error, and 1 means anything else, such as a refused or unverified change or a conflict. Resend only the changes that did not land.
 
 Arms, all on disposable copies of real docs:
 
@@ -166,6 +166,14 @@ Measure, with the A/B harness (src/nn/operations/efficiency/ab\_benchmark\_run.p
 
 Promotion bar: at least 25% lower cost than arm A with no loss of accuracy (the same bar as §4.1), and a measured cost-benefit ratio of at least 3.
 
+When a live tool misses the bar: the bar decides whether to build or promote something. Withdrawing a tool that is already in daily use takes a stronger reason. This holds for every live tool, change-list-apply included:
+
+- It costs no more than what it replaced (here, single calls) and is as accurate: keep it. An A/B can miss a benefit: change-list-apply pins each write to one known version of the doc, which protects the user's edits.
+- It costs more or is less accurate: fix the cause and rerun the A/B once. If it still loses, tell tools\_manager and nn-leader, who decide whether to withdraw it or limit it to the cases where it wins (here, large change lists). Don't keep rerunning it.
+- It ever damages a doc or other work: don't wait for an A/B. Tell tools\_manager straight away.
+
+Run the A/B on a version that has the known fixes (for change-list-apply, PR 334 and tools\_manager's next fix after it), so that it doesn't measure faults already fixed.
+
 ### 7.1 Pilot Cost-Benefit
 
 In the agent\_tasks\_\_HLD format, averaged over the project's 1,000 days, at projected volume (user, 2026-12-08: "we've got thousands of PRs coming up in the next 1,000 days. Probably maybe even 20,000 PRs. And so many edits. It seems like we're constantly hammering GDocs, so we really want to make that efficient."). agy projects $650 to $800/day of NN spend, about 14 to 17 times today's $46/day.
@@ -174,7 +182,7 @@ Benefit: about $12 to $34/day (60% capture of a $20 to $56/day ceiling: 3 to 7% 
 
 So build it (nn-leader, 2026-12-08, on the user's ruling). The dollar figures leave out two benefits that also count: the calling agent's context grows less, because a batch returns one compact result in place of N reads and N write results, and fewer hand-made steps mean fewer chances for a misplaced or stacked edit. Measured on the Mac's NN transcripts (75 files, 2,948 tool turns): 60% of tool calls and 57% of turns touch Docs, and collapsing each Docs-only run into one call would save 1,121 turns (38%), at about 250K cached tokens per Docs turn. The old NedsNodes fleet (2026-11-08 to 12-02, $1,343/day of tool-turn spend) is the volume check. There, turns made only of Read, Edit and Write calls on .md files cost about $147/day. Collapsing each run of them into one call would have saved 10,901 turns, about $37/day or 2.7% of tool-turn spend. The commonest run was read then write. About half of those writes went to review answer files rather than docs. The user's ×2 to 3 for Google Docs puts this at 5 to 7% of spend, inside the 3 to 7% band above. Line upkeep stays fixed as volume grows, but redo after failures grows with it, so the failure rate decides the ratio. Two design rules follow:
 
-- Keep failures that force a manual redo under about 5%.
+- Keep failures that force a manual redo under about 5%, and nearer 2%: at 5% the ratio is 2.3 to 5.6, which can still miss the bar of 3.
 - Make each failure cheap to redo: apply the changes that can land, and return each one that can't, with its kind and the text found near its anchor, so the calling agent fixes it in one turn without re-reading the doc.
 
 The A/B (about $10 once, about $0.01/day) no longer decides whether to build. It measures the share of the saving the tool captures and its failure rate, and tunes the tool. If arm C (Code Mode) matches arm B, use Code Mode for interactive agents and keep change-list-apply for headless and mini-agent callers. Refusals happen before anything is written, so a refused change costs the calling agent one more turn, not a manual redo.

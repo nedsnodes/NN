@@ -32,7 +32,7 @@ Two working docs have their own rules. On the NN AGY-Claude Scratchpad (Drive on
 ## 2. Clean Clickable Links Only (Never Raw URLs)
 
 - Every link to an NN doc or web page shows a readable name to click, normally the page's title (for example, [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)). Never show a bare URL, or a URL in parentheses after the title.
-- Exception: a command, such as git clone https://github.com/nedsnodes/NN.git, keeps its raw URL so that readers can copy it. You can link to a Drive-only doc (one with no Exports To in its header) from any doc: the export to Git turns that link into plain text.
+- Exception: a command, such as git clone https://github.com/nedsnodes/NN.git, keeps its raw URL so that readers can copy it. You can link to a Drive-only doc (one with no Exports To in its header) from any doc: the export to Git turns that link into plain text. In the master of a skill or prompt, use no hyperlinks at all: plain\_text\_masters\_export refuses a master that has one.
 - Native inline link support ([nn-gdocs](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)): gdocs\_edit\_replace, gdocs\_suggest\_replace, gdocs\_edit\_insert, gdocs\_suggest\_insert, and gdocs\_edit\_append all natively parse inline \`\[Page Title\](url)\` Markdown links into clickable Google Docs hyperlinks in both EDIT and SUGGEST modes. Use gdocs\_edit\_link to turn an existing plain-text page title into a clickable link without changing its wording. (Inside comments/replies, including a reference URL when pointing to a target doc is fine.)
 
 ## 3. Page Header & Layout Standards
@@ -59,7 +59,7 @@ Two working docs have their own rules. On the NN AGY-Claude Scratchpad (Drive on
 - Suggested: your suggestion is waiting for the user to accept it.
 - Question: the user needs to decide.
 - Deferred: give the reason, and link the agent\_tasks\_\_list (Drive only) row or GitHub issue that tracks the work. Create it before you reply.
-- Leave the user's threads open: nn-gdocs refuses to resolve them. Only the user does, or comment\_thread\_sweep, which the user approved. It resolves a thread 48 hours after your Done reply, or 48 hours after the user accepts the suggestions your Suggested reply names, unless the user has written there since.
+- Leave the user's threads open: nn-gdocs refuses to resolve them. Only the user does, or comment\_thread\_sweep, which the user approved. It resolves a thread when your last reply starts with Done or Suggested, the user hasn't written there since, and every suggestion that you have named there since the user's last message is accepted. It waits until 48 hours after your last reply or the last of those acceptances, whichever is later.
 
 ## 5. Cold-Read Before Asking the User to Review
 
