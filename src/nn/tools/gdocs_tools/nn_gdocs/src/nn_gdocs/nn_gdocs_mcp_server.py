@@ -423,7 +423,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -447,7 +447,7 @@ def gdocs_replace_all(
     """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_change_list_apply."""
     reason = (
         "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
-        "the first horizontal line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
+        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
     )
     return {"output_state": "refused", "reasons": [reason]}
 
