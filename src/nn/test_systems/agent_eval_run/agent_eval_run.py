@@ -1,7 +1,7 @@
 """Run a prompt's agent_evals: put each case to the prompt's real model several times and report how often it was right.
 
 Usage, from the root of an NN worktree:
-    uv run python -m nn.test_systems.agent_eval_run CASES_FILE [--case NAME]... [--runs N] [--max-usd USD] [--rule-out] [--dry-run]
+    uv run python -m nn.test_systems.agent_eval_run CASES_FILE [--case NAME]... [--runs N] [--max_usd USD] [--rule_out] [--dry-run]
 
 It covers prompts that run as one mini-agent job (mini_agent_start). CASES_FILE is NAME__agent_eval.json, beside the prompt:
     {"setup": "PATH__mini_agent_setup.json", "brief_files": ["PROMPT.md"],
@@ -317,7 +317,7 @@ def build_agent_eval_run_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             f"Put each case to the prompt's real model several times. A case passes if at least {AGENT_EVAL_PASS_PERCENT}% of its runs are right. "
-            "Exit 0 if every case passed (or, with --rule-out, if every run got a verdict), 1 if one failed, 2 if there is no verdict. "
+            "Exit 0 if every case passed (or, with --rule_out, if every run got a verdict), 1 if one failed, 2 if there is no verdict. "
             "This finds a broken prompt; it doesn't measure how good one is: a prompt that is right 70% of the time still passes about half the time."
         ),
     )
@@ -325,10 +325,14 @@ def build_agent_eval_run_parser() -> argparse.ArgumentParser:
     parser.add_argument("--case", action="append", metavar="NAME", help="run only this case; repeat for more (default: every case)")
     parser.add_argument("--runs", type=_positive_int, default=5, metavar="N", help="runs of each case (default: %(default)s)")
     parser.add_argument(
-        "--max-usd", type=_positive_usd, default=Decimal(2), metavar="USD", help="start no run that could take this command past it (default: %(default)s)"
+        "--max_usd",
+        type=_positive_usd,
+        default=Decimal(2),
+        metavar="USD",
+        help="start no run that could take this command past it, judging by the dearest run so far; the first run always starts (default: %(default)s)",
     )
     parser.add_argument(
-        "--rule-out", action="store_true", help="run the cases that have a rule_out, with that text removed; report rates, pass or fail nothing"
+        "--rule_out", action="store_true", help="run the cases that have a rule_out, with that text removed; report rates, pass or fail nothing"
     )
     parser.add_argument("--dry-run", action="store_true", help="check the cases and list what would run; call no model, write nothing")
     return parser
@@ -342,14 +346,14 @@ def _select_cases(evaluation: AgentEval, names: list[str] | None, *, rule_out: b
     if rule_out:
         without = [case.name for case in chosen if not case.rule_out]
         if names and without:
-            raise AgentEvalError(f"--rule-out: these cases have no rule_out: {without}")
+            raise AgentEvalError(f"--rule_out: these cases have no rule_out: {without}")
         chosen = [case for case in chosen if case.rule_out]
         if not chosen:
-            raise AgentEvalError("--rule-out: no case in the file has a rule_out")
+            raise AgentEvalError("--rule_out: no case in the file has a rule_out")
     return chosen
 
 
-def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner, clock: Callable[[], float]) -> None:
+def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner, clock: Callable[[], float] | None) -> None:
     evaluation = read_agent_eval(args.cases_file, root)
     cases = _select_cases(evaluation, args.case, rule_out=args.rule_out)
     every_case = {case.name: make_ready_case(evaluation, case, root, rule_out=args.rule_out) for case in evaluation.cases}  # a wrong case stops any run
@@ -358,14 +362,15 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
     output["model"] = evaluation.setup.model
     if args.dry_run:
         output["output_state"] = "planned"
+        output["changed"] = True  # a real run would reserve money and record its result
         output["planned_actions"] = [f"run case {case.name!r} {args.runs} times on {evaluation.setup.model}" for case in cases]
         output["planned_actions"] += [f"reserve ${args.max_usd} of the ${AGENT_EVAL_DAILY_CAP_USD} a day for all evals", f"append a line to {results_file}"]
         return
-    reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder, now=clock())
+    reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder, now=clock() if clock else None)
     if reserved["output_state"] != "recorded":
         raise AgentEvalError(
             f"no model was called: with this command's ${args.max_usd}, evals would have reserved ${reserved['total_usd']} in 24 hours, "
-            f"over their ${AGENT_EVAL_DAILY_CAP_USD} cap; give a lower --max-usd, or run it tomorrow"
+            f"over their ${AGENT_EVAL_DAILY_CAP_USD} cap; give a lower --max_usd, or run it tomorrow"
         )
     output["changed"] = True
     paths.results_folder.mkdir(parents=True, exist_ok=True)
@@ -391,7 +396,7 @@ def main(
     paths: AgentEvalPaths | None = None,
     root: Path | None = None,
     run: Runner = subprocess.run,
-    clock: Callable[[], float] = time.time,
+    clock: Callable[[], float] | None = None,
 ) -> int:
     args = build_agent_eval_run_parser().parse_args(arguments)
     output: dict = {
