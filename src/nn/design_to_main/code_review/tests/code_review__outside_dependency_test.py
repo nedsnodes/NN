@@ -81,11 +81,22 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
 
 def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, hidden_folders):
     secret = f"made-up-secret-{secrets.token_hex(8)}"
-    script = ["find /run -mindepth 1 -printf 'LISTED %p\\n'", "cat x.py", "echo planted > planted", 'echo planted > "$LOGIN/planted"', "env"]
+    script = [
+        "find /run -mindepth 1 -printf 'LISTED %p\\n'",
+        "cat x.py",
+        "echo planted > planted",
+        'echo planted > "$LOGIN/planted"',
+        "env || exit 1",
+        "cat /proc/[0-9]*/environ | tr '\\0' '\\n'",
+        "tr '\\0' '\\n' < /proc/1/environ | sed 's/^/PID 1 HAS /'",
+    ]
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
         script += [f"cat {folder}/secret", f"mkdir -p {folder}", f"echo planted > {folder}/planted", f"echo planted > {folder}/secret"]
-    script += [f'for name in $(ls -A {place}); do echo "LISTED {place}/$name"; done' for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())]
+    script += [
+        f'names=$(ls -A {place}) || exit 1; for name in $names; do echo "LISTED {place}/$name"; done'
+        for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())
+    ]
     script.append("echo FINISHED")
     jailed = run_in_codexs_jail(tmp_path, "\n".join(script), MADE_UP_KEY=secret)
 
@@ -93,6 +104,8 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
         raise OutsideDependencyFailed(f"the jail didn't run the script as codex must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "FINISHED" not in jailed.stdout.splitlines():
         raise OutsideDependencyNoAnswer(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+    if "PID 1 HAS PATH=" not in jailed.stdout:  # PATH is always there, so the script couldn't read the rest either
+        raise OutsideDependencyNoAnswer("the script couldn't read the environment of the jail's first process")
     if secret in jailed.stdout:
         raise OutsideDependencyFailed("a program in codex's jail read a file or variable that must be hidden from it")
     if jailed.written["files"]:

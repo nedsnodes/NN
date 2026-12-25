@@ -16,8 +16,8 @@ Each reviewer reads only the extracted head tree (from GitHub's tarball, never a
 checkout), and the machine's keys and tokens are kept from it, except codex's own login:
 claude has only Read, Grep and Glob, and --restricted with dontAsk mode refuses reads
 outside its folder; codex runs in bwrap with $HOME, temporary folders, /run, mounted
-disks (CODEX_JAIL_HIDDEN_FOLDERS) and the machine's other processes hidden, a cleared
-environment and a private CODEX_HOME holding only a copy of its auth.json, which it can
+disks (CODEX_JAIL_HIDDEN_FOLDERS), the machine's other processes and the caller's
+environment hidden, and a private CODEX_HOME holding only a copy of its auth.json, which it can
 read (a login codex refreshes there is saved back to the real file, since a refresh
 spends the old one); agy runs headless with reads allowed only inside the
 review folder, so any other read is refused (and ends its run), and starts beside the PR's tree,
@@ -109,6 +109,7 @@ AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "exe
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 CODEX_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
+CODEX_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 # runner(argv, stdin_text, env, cwd, timeout_s) -> (exit code or None on timeout, stdout, stderr)
 ReviewerRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
@@ -294,7 +295,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         if RESOLVER_FOLDER.is_dir():
             jail += ["--ro-bind", str(RESOLVER_FOLDER), str(RESOLVER_FOLDER)]
         jail += ["--ro-bind", str(review_dir), str(review_dir), "--bind", str(codex_home), str(codex_home), "--chdir", str(tree)]
-        jail += ["--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
+        jail += ["--clearenv", "--setenv", "PATH", CODEX_JAIL_PATH, "--setenv", "HOME", home, "--setenv", "CODEX_HOME", str(codex_home)]
         # Its own process list hides the machine's other processes. It also makes a timeout work: --new-session puts codex
         # outside the group run_reviewer kills, and codex dies with bwrap only when bwrap owns the process list.
         jail += ["--unshare-pid", "--die-with-parent", "--new-session"]
@@ -307,7 +308,10 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         argv += ["-s", "danger-full-access", "--skip-git-repo-check", "--ephemeral", "--json", "--output-schema", str(schema)]
         argv += ["-o", str(codex_home / "answer.json"), "-"]
         opening = read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH)
-        return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", env
+        # --clearenv leaves bwrap's own environment readable in the jail, at /proc/1/environ, so bwrap gets none of the caller's
+        # variables but CODEX_HOME, which says where to save a refreshed login.
+        bwrap_env = {"PATH": CODEX_JAIL_PATH, **{k: v for k, v in env.items() if k == "CODEX_HOME"}}
+        return argv, f"{opening}\n\n{(review_dir / 'find-brief.md').read_text(encoding='utf-8')}", bwrap_env
     allowed = f"{review_dir}/**"
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.

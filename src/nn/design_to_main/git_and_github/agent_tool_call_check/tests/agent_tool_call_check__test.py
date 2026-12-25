@@ -900,8 +900,8 @@ def test_each_refusal_adds_one_line_to_the_log(run_command, home, shfmt, agent):
     assert len(log_lines(home)) == 2
 
 
-@pytest.mark.parametrize("failure", ["not JSON", "unparsable command", "no shfmt", "failing shfmt", "slow shfmt"])
-def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_command, home, shfmt, failure):
+@pytest.mark.parametrize("failure", ["not JSON", "unparsable command", "no shfmt", "failing shfmt"])
+def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_command, home, failure):
     write = bash(home, "rm ~/NN/f # secret-word")
     if failure == "not JSON":
         answer = run_command("not json secret-word")
@@ -910,12 +910,20 @@ def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_
     elif failure == "no shfmt":
         answer = run_command(write, None)
     else:
-        answer = run_command(write, stand_in(home, "exit 1" if failure == "failing shfmt" else f"/bin/sleep 8; exec {shfmt}"))
+        answer = run_command(write, stand_in(home, "exit 1"))
     assert answer is None
     [line] = log_lines(home)
     assert_utc(line["at"])
     assert line["event"] == "failed" and line["error"]
     assert "secret-word" not in json.dumps(line)
+
+
+def test_shfmt_that_takes_longer_than_the_time_limit_is_a_failure(home, shfmt):
+    slow = stand_in(home, f'/bin/sleep 0.3; exec {shfmt} "$@"')
+    call = {"tool_name": "Bash", "cwd": str(home / MINE), "tool_input": {"command": "rm ~/NN/f"}}
+    assert check_call(call, home, {SESSION_NAME: ME}, slow)
+    with pytest.raises(Exception):  # noqa: B017 - the contract doesn't say which
+        check_call(call, home, {SESSION_NAME: ME}, slow, shfmt_time_limit_s=0.05)
 
 
 def test_shfmt_is_also_found_in_the_local_bin_folder(run_command, home, shfmt):

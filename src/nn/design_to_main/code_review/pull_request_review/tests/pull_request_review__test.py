@@ -529,6 +529,22 @@ def test_no_reviewer_gets_a_github_token(setting):
         assert not set(GITHUB_TOKEN_NAMES) & set(call.env) and "a-github-token" not in [*call.env.values(), *call.argv]
 
 
+@pytest.mark.parametrize("has_codex_home", [True, False])
+def test_codexs_runs_get_only_path_and_codex_home_from_the_caller(setting, monkeypatch, has_codex_home):
+    if not has_codex_home:
+        login = Path(setting.environ["HOME"]) / ".codex/auth.json"
+        login.parent.mkdir(parents=True)
+        login.write_text('{"tokens": "first"}')
+        del setting.environ["CODEX_HOME"]
+        monkeypatch.setenv("HOME", setting.environ["HOME"])
+    setting.environ["MADE_UP_KEY"] = "a-made-up-key"
+    reviewers = FakeReviewers(gpt=answer("approve", finding()))
+    assert setting.run(None, reviewers, "--families", "gpt")[0] == 0 and len(reviewers.calls) == 2
+    for call in reviewers.calls:
+        assert set(call.env) == ({"PATH", "CODEX_HOME"} if has_codex_home else {"PATH"})
+        assert not any("a-made-up-key" in arg for arg in call.argv)
+
+
 def values_after(argv: list[str], option: str, count: int = 1) -> list:
     """The value or values after each use of option."""
     found = [argv[i + 1 : i + 1 + count] for i, arg in enumerate(argv) if arg == option]
