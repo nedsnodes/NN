@@ -1,4 +1,4 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_plans\_\_HLD.md · Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:49Z · #last\_full\_review: pending
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_plans\_\_HLD.md · Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:08Z · #last\_fast\_review: 2026-12-25T06:49Z · #last\_full\_review: pending
 
 ---
 
@@ -108,7 +108,7 @@ After the preload, sessions still set Status (97%), arm the watcher (96%) and po
 
 Benefit: about $2.1 to $10.7/day (60% capture of 1.4 removed turns at $0.045, at 56 to 280 starts a day) · Cost: about $0.2 to $0.7/day (about 10 lines at $0.005 per line per day; a failed write redone in one turn, 5% of starts) · Ratio: about 10 to 15.
 
-By guard\_worth\_adding\_rule (the failure has happened or is predictable, and its harm outweighs the guard's complexity; tool\_and\_meta\_tool\_writing\_\_AA):
+By the 2-condition guard rule (the failure has happened or is predictable, and its harm outweighs the guard's complexity; tool\_and\_meta\_tool\_writing\_\_AA §6):
 
 - Decline (#not\_worth\_checking): a check that all three steps ran. Each write returns its own error in the same turn. A missed error costs one $0.045 turn: at 1% of 56 to 280 starts a day, $25 to $126 over 1,000 days, against $100 for 20 lines, so it pays only at the top of that range.
 - Guard, if code posts the hello: never before the identity check passes. Posting from the wrong account needs the user's approval, so code must never do it by accident; the guard is 2 lines.
