@@ -35,6 +35,7 @@ HEADERS = {
     "after_a_title_and_empty_lines": ([("text", "Title\n\n\nParent: x · Status: #raw · #suggest\n")], True),
     "fifth_line_with_text": ([("text", "One\nTwo\n\nThree\nFour\n" + SUGGEST_HEADER)], True),
     "sixth_line_with_text": ([("text", "One\nTwo\nThree\nFour\nFive\n" + SUGGEST_HEADER)], False),
+    "a_later_header_line": ([("text", "Parent: x · #raw\nOwner: y\nStatus: #live · #suggest\n")], True),
     "above_a_horizontal_line": ([("text", "Notes · #suggest\n"), ("line", "")], True),
     "with_a_horizontal_line_below": ([("text", SUGGEST_HEADER), ("line", "")], True),
     "edit_tag": ([("text", EDIT_HEADER)], False),
@@ -257,6 +258,20 @@ def test_a_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, writt
     out = _apply(run_mcp_tool, google, TEXT_CHANGE, mode=mode)
     assert (out["output_state"], out["write_mode"]) == ("applied", written), out
     assert ("beta" in doc.view(accepted=False)) == (mode == "suggest") and doc.view() == before.replace("beta", "NEW")
+
+
+def test_an_append_that_tries_again_follows_a_tag_that_changed_meanwhile(google, run_command) -> None:
+    doc = google.add(google.text(EDIT_HEADER), google.text(BODY))
+
+    def the_user_changes_the_tag() -> None:
+        if google.writes_received == 1:
+            doc.someone_deletes("edit")
+            doc.someone_inserts("\n", "suggest")
+
+    google.before_write = the_user_changes_the_tag
+    result = run_command("edit-append", google.doc_id, "--text", "NEW")
+    assert result.state in ("ok", "conflict"), result
+    assert doc.view(accepted=False) == SUGGEST_HEADER + BODY
 
 
 # The #last_edit time.
