@@ -630,8 +630,8 @@ def gdocs_format_tables(
     printable page width. Tables with the same header row
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
-    pin the revision before applying. On a #suggest doc a change is refused unless ``mode="edit"``, which is
-    only for one the user approved there; a dry run still previews it.
+    pin the revision before applying. On a #suggest doc a change, or its dry run, is refused unless ``mode="edit"``,
+    which is only for one the user approved there.
     """
     with _client() as client:
         return client.format_tables(

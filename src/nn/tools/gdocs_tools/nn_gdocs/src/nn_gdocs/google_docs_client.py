@@ -3047,7 +3047,7 @@ class GoogleDocsClient:
         header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
         Skips writing when Pageless mode and all column widths already match. A change to a #suggest doc is refused
-        (``SuggestTagRefusedError``) unless write_mode is EDIT, for one the user approved; a dry run still previews it.
+        (``SuggestTagRefusedError``) unless write_mode is EDIT, for one the user approved; so is its dry run.
         """
         if max_width_pt is not None:
             _validate_positive_pt("max_width_pt", max_width_pt)
@@ -3099,8 +3099,9 @@ class GoogleDocsClient:
                 main_range=None,
             )
 
-        if not dry_run and requests:
+        if requests:
             _refuse_direct_on_suggest(raw, write_mode, f"change the layout of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
+        if not dry_run and requests:
             if not isinstance(revision_id, str) or not revision_id.strip():
                 raise ValueError(f"Refusing format_tables on {doc_id}: document response missing revisionId.")
             write_control: dict[str, Any] = {"requiredRevisionId": revision_id}

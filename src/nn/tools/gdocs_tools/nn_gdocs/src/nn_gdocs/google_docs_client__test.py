@@ -3734,12 +3734,13 @@ def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(mon
     assert len(sent) == 1
 
 
-def test_format_tables_on_a_suggest_doc_previews_but_writes_only_what_the_user_approved() -> None:
+def test_format_tables_is_refused_on_a_suggest_doc_unless_the_user_approved_it() -> None:
     sent: list[dict[str, Any]] = []
     client = _tag_client(_build_header_doc("Owner: alice · #suggest\n", with_table=True, pageless=False), sent)
-    assert client.format_tables("DOC12345678901234567", dry_run=True)["changed"] is True
-    with pytest.raises(SuggestTagRefusedError, match="change the layout"):
-        client.format_tables("DOC12345678901234567")
+    for dry_run in (True, False):
+        with pytest.raises(SuggestTagRefusedError, match="change the layout"):
+            client.format_tables("DOC12345678901234567", dry_run=dry_run)
+    assert client.format_tables("DOC12345678901234567", write_mode="EDIT", dry_run=True)["changed"] is True
     assert sent == []
     assert client.format_tables("DOC12345678901234567", write_mode="EDIT")["changed"] is True
     assert len(sent) == 1
@@ -3762,3 +3763,15 @@ def test_a_tab_without_its_own_tag_follows_the_first_tabs(first: str, second: st
 
     raw = {"tabs": [tab("t.1", f"Owner: x · {first}\n"), tab("t.2", second or "Just text.\n")]}
     assert resolve_write_mode(raw, "auto", "t.2", True)[0] == mode
+
+
+def test_a_header_edit_in_an_untagged_tab_of_a_suggest_doc_is_direct() -> None:
+    sent: list[dict[str, Any]] = []
+    first, second = _build_header_doc("Owner: alice · #suggest\n"), _build_header_doc("Owner: bob · Status: #live\n")
+    tabs = [
+        {"tabProperties": {"tabId": tid, "title": tid}, "documentTab": doc["tabs"][0]["documentTab"] if "tabs" in doc else {"body": doc["body"]}}
+        for tid, doc in (("t.1", first), ("t.2", second))
+    ]
+    client = _tag_client({**first, "tabs": tabs}, sent)
+    assert client.replace_text("DOC12345678901234567", find="bob", replace="carol", write_mode="AUTO", tab_id="t.2").write_mode == "EDIT"
+    assert client.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="AUTO", tab_id="t.2").write_mode == "SUGGEST"

@@ -951,7 +951,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. A dry run always previews. edit: always direct; only for an edit the user approved on a #suggest doc.",
+        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
     )
     ft.add_argument(
         "--max-width",
