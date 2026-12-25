@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -28,7 +30,7 @@ class LeaderMac:
         self.capsys = capsys
         self.worktree = home / "NN-worktrees" / "nn-leader"
         self.sessions = home / ".claude" / "sessions"
-        self.transcripts = home / ".claude" / "projects" / str(self.worktree).replace("/", "-")
+        self.transcripts = home / ".claude" / "projects" / re.sub("[^A-Za-z0-9]", "-", str(self.worktree))
         self.answers = home / ".local" / "state" / "nn-agents" / "nn-leader-open.jsonl"
         for folder in (self.worktree, home / "NN", self.sessions):
             folder.mkdir(parents=True)
@@ -70,6 +72,7 @@ class LeaderMac:
         if start is not None:
             kind, code = "start", 0
             if not isinstance(self.failures.get("start"), FileNotFoundError):  # then nothing ran
+                assert options["timeout"] == 75
                 self.starts.append((arguments[start + 1 :], str(options.get("cwd"))))
         elif arguments[:4] == ["/bin/ps", "-o", "command=", "-p"] and len(arguments) == 5 and arguments[4].isdigit():
             kind, stdout = "ps", self.commands.get(int(arguments[4]), "")
@@ -91,13 +94,14 @@ class LeaderMac:
 
     def job(self) -> tuple[int, dict]:
         """The exit code and the answer, once the answer, its line in the file and the exit code are found to agree."""
-        before = self.answers.read_text(encoding="utf-8") if self.answers.exists() else ""
+        before = self.answers.read_bytes() if self.answers.exists() else b""
         starts, began = len(self.starts), self.time
         self.capsys.readouterr()
         code = run_nn_leader_open_job(home=self.home, run=self.run, now=self.now, sleep=self.sleep)
         assert self.not_understood == [], "the fakes don't know this call, so the test shows nothing about the job"
         (line,) = self.capsys.readouterr().out.splitlines()
-        assert self.answers.read_text(encoding="utf-8") == f"{before}{line}\n"
+        between = b"\n" if before and not before.endswith(b"\n") else b""  # a line that was cut off gets its end
+        assert self.answers.read_bytes() == before + between + f"{line}\n".encode()
         answer = json.loads(line)
         assert answer.keys() >= {"output_state", "bridge_session_id", "reasons", "start_tried", "time"}
         assert (code == 0) == (answer["output_state"] in ("opened", "already_open"))
@@ -114,7 +118,7 @@ class LeaderMac:
 
 @pytest.fixture
 def leader_mac(tmp_path: Path, capsys: pytest.CaptureFixture) -> LeaderMac:
-    return LeaderMac(tmp_path / "home", capsys)
+    return LeaderMac(tmp_path / "home_1.2 é", capsys)  # characters that become - in the name of the transcripts' folder
 
 
 def assert_already_open(leader_mac: LeaderMac, session: str = "") -> None:
@@ -294,7 +298,17 @@ def test_it_goes_on_from_the_newest_transcript(leader_mac: LeaderMac) -> None:
 def test_it_waits_for_the_session_id_that_comes_after_the_record(leader_mac: LeaderMac) -> None:
     def start() -> None:
         leader_mac.after(10, lambda: leader_mac.add_session(STARTED))
-        leader_mac.after(35, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
+        leader_mac.after(32, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
+
+    leader_mac.on_start = start
+    assert_opened(leader_mac)
+
+
+@pytest.mark.parametrize("text", ["", '{"pid": 9001, "cw', "{}"], ids=["empty", "half", "no cwd"])
+def test_a_record_that_is_still_being_written_does_not_end_the_wait(leader_mac: LeaderMac, text: str) -> None:
+    def start() -> None:
+        leader_mac.after(1, lambda: leader_mac.add_session(STARTED, text=text))
+        leader_mac.after(15, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
 
     leader_mac.on_start = start
     assert_opened(leader_mac)
@@ -308,14 +322,14 @@ def test_a_new_session_without_an_id_is_opened(leader_mac: LeaderMac) -> None:
 @pytest.mark.parametrize("record", ["none", "too late", "another agent's"])
 def test_a_start_without_a_record_in_time_is_not_opened(leader_mac: LeaderMac, record: str) -> None:
     if record == "too late":
-        leader_mac.on_start = lambda: leader_mac.after(70, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
+        leader_mac.on_start = lambda: leader_mac.after(55, lambda: leader_mac.add_session(STARTED, bridgeSessionId=SESSION))
     elif record == "another agent's":
         leader_mac.on_start = lambda: leader_mac.after(3, lambda: leader_mac.add_session(STARTED, cwd="/somewhere/else", bridgeSessionId=SESSION))
     else:
         leader_mac.on_start = lambda: None
     code, answer = leader_mac.job()
     assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
-    assert timedelta(seconds=40) <= leader_mac.time - NOON <= timedelta(seconds=60)
+    assert timedelta(seconds=35) <= leader_mac.time - NOON <= timedelta(seconds=50)
 
 
 START_FAILURES = [1, FileNotFoundError("uv"), subprocess.TimeoutExpired(["uv"], 60)]
@@ -354,6 +368,60 @@ def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, f
     leader_mac.time = NOON + timedelta(minutes=63)
     code, answer = leader_mac.job()
     assert (code, answer["output_state"], len(leader_mac.starts)) == (0, "opened", 4)
+
+
+DAMAGED = {
+    "not JSON": b"not JSON\n",
+    "not text": b"\xff\xfe\n",
+    "a list": b"[]\n",
+    "an empty line": b"\n",
+    "no time": b'{"output_state": "not_opened", "start_tried": true}\n',
+    "a bad time": b'{"output_state": "not_opened", "start_tried": true, "time": "yesterday"}\n',
+    "a time that is a number": b'{"output_state": "not_opened", "start_tried": true, "time": 7}\n',
+    "a line that was cut off": b'{"output_state": "not_op',
+}
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_damaged_lines_do_not_stop_a_start(leader_mac: LeaderMac, damage: str) -> None:
+    leader_mac.answers.parent.mkdir(parents=True)
+    leader_mac.answers.write_bytes(DAMAGED[damage] * (1 if damage == "a line that was cut off" else 4))
+    assert_opened(leader_mac)
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_damaged_lines_do_not_hide_the_tries_beside_them(leader_mac: LeaderMac, damage: str) -> None:
+    leader_mac.failures["start"] = 1
+    for _ in range(3):
+        leader_mac.job()
+    with leader_mac.answers.open("ab") as answers:
+        answers.write(DAMAGED[damage])
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], len(leader_mac.starts)) == (1, "not_opened", 3)
+
+
+@pytest.mark.parametrize("why", ["may only be written", "no permission", "a folder is in its place"])
+def test_a_file_of_answers_that_cannot_be_read_starts_nothing(leader_mac: LeaderMac, why: str) -> None:
+    if why == "a folder is in its place":
+        leader_mac.answers.mkdir(parents=True)
+    else:
+        leader_mac.answers.parent.mkdir(parents=True)
+        leader_mac.answers.write_text("")
+        leader_mac.answers.chmod(0o200 if why == "may only be written" else 0o000)
+    code = run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
+    assert (code, leader_mac.starts) == (2, [])
+    assert json.loads(leader_mac.capsys.readouterr().out)["output_state"] == "not_opened"
+
+
+def test_the_limit_holds_when_tries_cannot_be_noted(leader_mac: LeaderMac) -> None:
+    leader_mac.failures["start"] = 1
+    leader_mac.answers.parent.mkdir(parents=True)
+    leader_mac.answers.write_text("")
+    leader_mac.answers.chmod(0o400)
+    for _ in range(5):
+        with contextlib.suppress(OSError):  # how it ends is another test's question
+            run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
+    assert len(leader_mac.starts) <= 3
 
 
 def test_finding_it_open_is_not_a_try(leader_mac: LeaderMac) -> None:
