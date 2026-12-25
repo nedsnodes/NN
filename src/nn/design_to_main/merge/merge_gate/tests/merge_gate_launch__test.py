@@ -531,7 +531,7 @@ def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, c
 
 
 def assert_checkout_deleted(runner):
-    added = [next(part for part in cmd if "/runs/" in part) for cmd, _ in runner.calls if "worktree" in cmd and "add" in cmd]
+    added = [cmd[cmd.index("origin/main") - 1] for cmd, _ in runner.calls if "worktree" in cmd and "add" in cmd]
     removed = [cmd[-1] for cmd, _ in runner.calls if "worktree" in cmd and "remove" in cmd]
     assert len(added) == 1 and removed == added
 

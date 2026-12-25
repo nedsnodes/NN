@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -336,7 +337,8 @@ def run_own(origin, tmp_path, commands, sync=(("", "true"),), limit_s=200, machi
 
 @needs_timeout
 def test_a_failure_names_the_base_the_command_its_exit_code_the_failed_tests_and_the_end_of_its_output(origin, tmp_path):
-    script = "echo the-start; seq 2000; echo FAILED src/a__test.py::test_b - boom; echo ERROR src/c__test.py; echo the-end; exit 3"
+    # The names come before the long part, so they must be read from the whole output, not only from its end.
+    script = "echo the-start; echo FAILED src/a__test.py::test_b - boom; echo ERROR src/c__test.py; seq 2000; echo the-end; exit 3"
     result = run_own(origin, tmp_path, [["", PYTEST], ["", script]])
     assert (result.output_state, result.base_sha, len(result.reasons)) == ("failed", origin.main, 1)
     assert "main" in result.reasons[0] and origin.main[:7] in result.reasons[0]
@@ -389,18 +391,20 @@ def test_the_sync_commands_all_end_before_the_others_start_and_all_share_files_a
 @needs_timeout
 def test_a_failed_sync_command_means_that_no_test_ran(origin, tmp_path):
     marker = tmp_path / "the-test-ran"
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {marker}"]], sync=[["", "true"], ["", "echo no network; exit 42"]])
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", "true"], ["", "echo no network; exit 42"]])
     assert result.output_state == "not_run" and not marker.exists()
     said = without_command(result, "echo no network; exit 42")
     assert "no network" in said and "42" in said
     # Running the merge again can't repair dependencies that only clash when combined.
     assert re.search(r"\bmerge\b.*\binto the PR's branch\b.*\bfix\b", said, re.IGNORECASE)
+    # A failed download is the exception, and the reader must be told so.
+    assert "download" in said.lower()
 
 
 @needs_timeout
 def test_a_sync_command_that_runs_out_of_time_does_not_blame_the_dependencies(origin, tmp_path):
     marker, sync = tmp_path / "the-test-ran", "echo still downloading; exec sleep 60"
-    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {marker}"]], sync=[["", sync]], limit_s=20)
+    result = run_own(origin, tmp_path, [["", PYTEST], ["", f"touch {shlex.quote(str(marker))}"]], sync=[["", sync]], limit_s=20)
     assert result.output_state == "not_run" and not marker.exists()
     said = without_command(result, sync)
     assert "into the PR's branch" not in said and "exited" not in said
