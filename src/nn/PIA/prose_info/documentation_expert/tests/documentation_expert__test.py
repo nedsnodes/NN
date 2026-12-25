@@ -81,6 +81,7 @@ class World:
         self.environments: list[dict[str, str]] = []
         self.spawned: list[list[str]] = []
         self.build_tokens = 200_000
+        self.more_usage: dict[str, int] = {}  # tokens of the other kinds, for the calls that follow
         self.compact: str | None = None  # "build" or "copy"
         self.fails: str | None = None  # "build", "copy", or a program's name, which is then missing
         self.slow = False
@@ -149,6 +150,8 @@ class World:
             lines = (self.transcripts / f"{command[command.index('--resume') + 1]}.jsonl").read_text().splitlines()
             usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": self.build_tokens, "cache_creation_input_tokens": 0}
         model = command[command.index("--model") + 1] if "--model" in command else "claude-opus-5-6"
+        usage |= self.more_usage
+        lines.append(json.dumps({"type": "assistant", "message": {"id": f"synthetic-{session}", "model": "<synthetic>", "usage": {}}}))
         lines.append(json.dumps({"type": "assistant", "message": {"id": f"message-{session}", "model": model, "usage": usage}}))
         if self.compact == kind:
             lines.append(COMPACTED)
@@ -387,7 +390,7 @@ def test_when_the_copy_of_a_diff_is_compacted_the_same_refresh_rebuilds(expert: 
     assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "rebuild", commit)
     assert "compacted" in output["why"] and "--resume" not in expert.commands[-1]
     expert.compact = None
-    assert expert.ask("q")[1]["stale_files"] == []
+    assert expert.ask("q")[1]["stale_files"] == [] and expert.resumed() == "session-3"
 
 
 def test_a_build_over_the_limit_warns_and_is_not_repeated(world: World) -> None:
@@ -405,6 +408,7 @@ def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -
     code, output = expert.refresh()
     assert (code, output["action"], output["changed_files"], expert.commands) == (0, "diff", [], [])
     assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
+    assert expert.refresh()[1]["output_state"] == "current"
 
 
 def test_claude_never_compacts_by_itself(expert: World) -> None:
@@ -716,6 +720,9 @@ def test_a_question_costs_only_itself_and_leaves_no_transcript(expert: World) ->
         expert.build_tokens = tokens
         costs.append(expert.ask("q")[1]["cost_usd"])
     assert 0 < costs[0] and costs[1] == pytest.approx(2 * costs[0], rel=0.01)
+    for kind in ("input_tokens", "output_tokens"):
+        expert.more_usage = {kind: 100_000}
+        assert expert.ask("q")[1]["cost_usd"] > costs[1]
     assert [path.stem for path in expert.transcripts.iterdir()] == ["session-1"]
     kept = expert.ask("--keep-transcript", "q")[1]["fork_session_id"]
     assert (expert.transcripts / f"{kept}.jsonl").exists()
