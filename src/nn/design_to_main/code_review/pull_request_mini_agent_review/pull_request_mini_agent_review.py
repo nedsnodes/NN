@@ -115,8 +115,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
 PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
-# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The setup's standing docs
-# (AGENTS.md and the runbooks it lists) are deliberately not gate files: the pack always comes from origin/main, so a PR
+# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. Of the setup's standing
+# docs, AGENTS.md is a gate file and the runbooks deliberately aren't: the pack always comes from origin/main, so a PR
 # can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
 PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX = "<!-- pull_request_mini_agent_review sha="
