@@ -28,13 +28,15 @@ command, doc_id, *options = sys.argv[3:]
 doc = json.loads((here / "docs.json").read_text())[doc_id]
 if command in doc.get("fails", []):
     sys.exit("no access")
-if command == "read":
+if command == "read" and not options:
     print(json.dumps({{"title": "T", "text": "", "links": [], "suggestions": doc.get("suggestions", [])}}))
 elif options == ["--pending-suggestions", "apply"]:
     mode = doc.get("export_mode", "docs_suggestions_applied")
     print(json.dumps({{"export_mode": mode, "markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
-else:
+elif options == ["--pending-suggestions", "exclude"]:
     print(json.dumps({{"export_mode": "docs_accepted", "markdown": doc.get("accepted", doc["markdown"])}}))
+else:
+    sys.exit("a call that the contract does not name")
 """
 
 
@@ -388,7 +390,7 @@ def test_every_way_to_link_an_exported_doc_becomes_relative(markdown: str) -> No
     out = rewrite(markdown.replace("URL", f"{DOC_URL}{A}/edit"))
     before, after = markdown.split("URL")
     assert out.startswith(before) and out.endswith(after)
-    assert os.path.normpath("src/nn/x/" + out[len(before) : -len(after)]) == "src/nn/x/near.md"
+    assert os.path.normpath(os.path.join("src/nn/x", out[len(before) : -len(after)])) == "src/nn/x/near.md"
 
 
 @pytest.mark.parametrize(
@@ -417,7 +419,7 @@ def test_a_bare_address_becomes_the_path_only_for_an_exported_or_redirected_doc(
     for doc_id in (A, "DOC_OLD_12345678901"):
         out = rewrite(f"See {DOC_URL}{doc_id}/edit now.\n")
         path = out.removeprefix("See ").removesuffix(" now.\n")
-        assert os.path.normpath("src/nn/x/" + path) == "src/nn/x/near.md"
+        assert os.path.normpath(os.path.join("src/nn/x", path)) == "src/nn/x/near.md"
     bare = f"See {DOC_URL}{PRIVATE}/edit now.\n"
     assert rewrite(bare) == bare
 
