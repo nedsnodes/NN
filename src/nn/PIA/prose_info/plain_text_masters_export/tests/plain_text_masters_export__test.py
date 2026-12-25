@@ -26,6 +26,7 @@ TITLES = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
 GATE_FILES = [path for path in FILES if path.startswith(tuple(GATE_FILE_PREFIXES))]
 OTHER_FILES = [path for path in FILES if path not in GATE_FILES]
 ONE, TWO = OTHER_FILES[0], OTHER_FILES[-1]
+IDS = {path: f"ID_{number}" for number, path in enumerate(FILES)}  # like real IDs, these say nothing about the doc
 OLD = "# Old text\n"
 
 
@@ -46,7 +47,7 @@ class Setup:
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text(OLD)
         self.docs = {path: doc(OLD.rstrip("\n")) for path in FILES}  # nn-gdocs drops a doc's last newline
-        self.folder = [{"id": f"id of {path}", "name": TITLES[path], "folder": "x"} for path in FILES]
+        self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x"} for path in FILES]
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
 
@@ -55,7 +56,7 @@ class Setup:
         command, argument = self.calls[-1][3:5]
         if command in self.instead:
             return self.instead[command](argv)
-        output = {"files": self.folder} if command == "list-folder" else self.docs[argument.removeprefix("id of ")]
+        output = {"files": self.folder} if command == "list-folder" else self.docs[next((path for path in FILES if IDS[path] == argument), argument)]
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(output), stderr="")
 
     def snapshot(self) -> dict[str, bytes]:
@@ -153,10 +154,11 @@ def test_the_file_is_the_text_below_the_line_byte_for_byte(setup: Setup, body: s
     assert setup.run("--check")[0] == 0
 
 
-def test_a_newline_is_added_only_if_the_text_does_not_end_in_one(setup: Setup) -> None:
-    setup.docs[ONE] = doc("no newline")
+@pytest.mark.parametrize("body", ["no newline", "\n\n    indented\n\n---\n# caf\u00e9\n- last"])
+def test_a_newline_is_added_to_text_that_does_not_end_in_one(setup: Setup, body: str) -> None:
+    setup.docs[ONE] = doc(body)
     assert setup.run()[0] == 0
-    assert (setup.repo / ONE).read_bytes() == b"no newline\n"
+    assert (setup.repo / ONE).read_bytes() == f"{body}\n".encode()
     assert setup.run("--check")[0] == 0
 
 
@@ -180,8 +182,8 @@ def missing_doc(setup: Setup, path: str) -> None:
 
 
 def second_doc_with_the_title(setup: Setup, path: str) -> None:
-    setup.docs["a second doc"] = doc("another text\n")
-    setup.folder.append({"id": "id of a second doc", "name": TITLES[path], "folder": "elsewhere"})
+    setup.docs["ID_SECOND"] = doc("another text\n")
+    setup.folder.append({"id": "ID_SECOND", "name": TITLES[path], "folder": "elsewhere"})
 
 
 def no_line(setup: Setup, path: str) -> None:
@@ -253,6 +255,9 @@ def test_a_failed_nn_gdocs_call_is_an_error(setup: Setup, command: str, failure:
     reason = setup.error_with_nothing_written()
     assert f"nn-gdocs {command}" in reason
     assert failure is not exit_1 or STDERR_END.strip() in reason
+    if command == "read":
+        (path,) = [path for path in FILES if IDS[path] == setup.calls[-1][4]]
+        assert path in reason or TITLES[path] in reason
 
 
 @pytest.mark.parametrize("config", [None, b"{", b"[]", b"{}", b'{"folder_id": "caf\xe9"}'])
@@ -309,7 +314,7 @@ def test_a_digest_changes_when_and_only_when_the_text_does(setup: Setup) -> None
     assert first[TWO] != second[TWO]
 
 
-@pytest.mark.parametrize("paths, required", [([ONE], False), ([GATE_FILES[0]], True), ([ONE, GATE_FILES[-1]], True)])
+@pytest.mark.parametrize("paths, required", [([ONE], False), ([GATE_FILES[0]], True), ([ONE, GATE_FILES[-1]], True), (FILES, True)])
 def test_gate_approval_is_required_and_explained_only_when_a_gate_file_differs(setup: Setup, paths: list[str], required: bool) -> None:
     for path in paths:
         setup.docs[path] = doc("new\n")
@@ -330,7 +335,7 @@ def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments:
     setup.run(*arguments)
     program = str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs")
     assert setup.calls[0] == [program, "--account", account, "list-folder", "FOLDER"]
-    assert sorted(setup.calls[1:]) == [[program, "--account", account, "read", f"id of {path}"] for path in FILES]
+    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path]] for path in FILES)
 
 
 FAKE_NN_GDOCS = """#!{python}
