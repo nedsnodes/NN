@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -326,6 +327,63 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where, agent
     assert machine.git(place, "show", f"{ME}/mine:f").stdout == "both\n"
 
 
+# What a refused commit says to do
+
+
+def run_step(machine: Machine, done: subprocess.CompletedProcess, pattern: str, cwd: Path, **words: str) -> None:
+    """Run the one command of a refusal that matches pattern, with its words to fill in replaced."""
+    [command] = re.findall(pattern, done.stderr)
+    for word, value in words.items():
+        command = command.replace(word, value)
+    subprocess.run(["bash", "-c", f"set -o pipefail; {command}"], cwd=cwd, env={**os.environ, SESSION_NAME: ME}, check=True, capture_output=True)
+
+
+def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_worktree(machine):
+    (machine.nn / "gone").write_text("x\n")
+    machine.git(machine.nn, "add", "gone")
+    machine.git(machine.nn, "commit", "-qm", "gone", "--no-verify")
+    machine.git(machine.worktree, "merge", "-q", "--ff-only", "main")
+    (machine.nn / "gone").unlink()
+    (machine.nn / "f").write_text("changed\n")
+    (machine.nn / "new").write_text("new\n")
+    (machine.nn / "binary").write_bytes(bytes(range(256)))
+    machine.git(machine.nn, "add", "-A")
+    done = machine.git(machine.nn, "commit", "-qm", "x", agent=ME, check=False)
+    assert refused(done, "pre-commit") and f"{ME}/TASK" in done.stderr
+    changes = machine.git(machine.nn, "diff", "--cached", "--binary", "HEAD").stdout
+    run_step(machine, done, r"git .*diff HEAD --binary \| .*", machine.nn)
+    assert machine.git(machine.worktree, "diff", "--cached", "--binary", "HEAD").stdout == changes
+    run_step(machine, done, r"git .*restore --staged --worktree FILES", machine.nn, FILES="f new gone binary")
+    assert not machine.git(machine.nn, "status", "--porcelain").stdout
+
+
+def test_the_refusal_of_a_merge_in_the_shared_checkout_ends_the_merge(machine):
+    machine.commit(machine.worktree)
+    before = machine.head(machine.nn)
+    done = machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{ME}/task", agent=ME, check=False)
+    run_step(machine, done, r"git .*merge --abort", machine.nn)
+    assert machine.git(machine.nn, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode != 0
+    assert machine.head(machine.nn) == before and not machine.git(machine.nn, "status", "--porcelain").stdout
+
+
+@pytest.mark.parametrize(("branch", "step"), [(None, r"git switch --create \S+"), ("fix", r"git switch --create \S+"), ("fix", r"git branch --move fix \S+")])
+def test_the_refusal_off_an_agents_branch_makes_one_and_keeps_the_changes(machine, branch, step):
+    worktree = machine.add_worktree(f"NN-worktrees/{ME}-x", branch)
+    done = machine.commit(worktree, "kept", check=False)
+    run_step(machine, done, step, worktree, TASK="made")
+    assert machine.git(worktree, "branch", "--show-current").stdout.strip() == f"{ME}/made" and (worktree / "f").read_text() == "kept\n"
+    machine.git(worktree, "commit", "-qam", "again", agent=ME)
+    assert "git switch --create AGENT/TASK" in machine.commit(machine.add_worktree(f"NN-worktrees/{ME}-y", None), agent=None, check=False).stderr
+
+
+def test_the_refusal_of_anothers_branch_or_worktree_names_its_owner_and_ones_own_place(machine):
+    side = machine.add_worktree(f"NN-worktrees/{ME}-x", f"{OTHER}/a")
+    theirs = machine.add_worktree(f"NN-worktrees/{OTHER}", f"{OTHER}/b")
+    for worktree, owner in ((side, OTHER), (theirs, str(theirs))):
+        said = machine.commit(worktree, check=False).stderr
+        assert all(text in said for text in (owner, "SendMessage", "own worktree", f"{ME}/TASK")), said
+
+
 # Pushes
 
 
@@ -366,6 +424,14 @@ def test_only_a_session_with_no_name_may_push_to_another_agents_branch(machine):
         machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
     machine.commit(machine.worktree, "rewritten", "--amend")
     assert refused(machine.push("--force", f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False), "pre-push")
+
+
+def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(machine):
+    machine.commit(machine.worktree)
+    done = machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False)
+    assert OTHER in done.stderr
+    run_step(machine, done, r"git push origin \S+", machine.worktree, TASK="mine")
+    assert machine.remote(f"{ME}/mine") == machine.head(machine.worktree) and not machine.remote(f"{OTHER}/x")
 
 
 def run_advice(machine: Machine, done: subprocess.CompletedProcess) -> None:

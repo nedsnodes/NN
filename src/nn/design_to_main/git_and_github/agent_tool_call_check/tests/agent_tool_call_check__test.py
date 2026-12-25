@@ -671,6 +671,91 @@ def test_harmless_commands_started_through_sudo_go_through(refusal, command):
     assert refusal(command) is None
 
 
+# The next steps that a refusal names
+
+
+@pytest.fixture
+def checkouts(home) -> Path:
+    """NN and ME's worktree as real checkouts of a bare repo, whose main has moved on since they fetched it."""
+    shutil.rmtree(home / "NN")
+    shutil.rmtree(home / MINE)
+    git(home, "init", "-q", "--bare", "-b", "main", "origin.git")
+    for name in ("NN", "others"):
+        git(home, "clone", "-q", "origin.git", name)
+        if name == "NN":
+            (home / "NN/f").write_text("x\n")
+            git(home / "NN", "add", "f")
+            git(home / "NN", "commit", "-qm", "first")
+            git(home / "NN", "push", "-q", "origin", "HEAD:main")
+    git(home / "NN", "worktree", "add", "-q", "--detach", str(home / MINE))
+    git(home / "others", "commit", "-q", "--allow-empty", "-m", "newer")
+    git(home / "others", "push", "-q", "origin", "HEAD:main")
+    return home
+
+
+def git(cwd: Path, *arguments: str) -> str:
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    settings = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    return subprocess.run(["git", *settings, *arguments], cwd=cwd, env=environment, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def run_step(refusal, home: Path, message: str, pattern: str, **words: str) -> None:
+    """Run the one command of a refusal that matches pattern, in ME's worktree. The check itself must let it through."""
+    [command] = re.findall(pattern, message)
+    for word, value in words.items():
+        command = command.replace(word, value)
+    assert refusal(command) is None
+    subprocess.run(["bash", "-c", command], cwd=home / MINE, env={**os.environ, "HOME": str(home)}, check=True, capture_output=True)
+
+
+def test_the_refusal_to_change_a_shared_file_names_the_agents_copy_and_undoes_a_stray_change(refusal, checkouts):
+    message = refusal("touch ~/NN/f")
+    assert str(checkouts / MINE / "f") in message and f"{ME}/TASK" in message
+    (checkouts / "NN/f").write_text("stray\n")
+    (checkouts / "NN/new").write_text("stray\n")
+    run_step(refusal, checkouts, message, r"git -C \S+ restore FILE", FILE="f")
+    run_step(refusal, checkouts, message, r"git -C \S+ clean -f FILE", FILE="new")
+    assert (checkouts / "NN/f").read_text() == "x\n" and not (checkouts / "NN/new").exists()
+
+
+@pytest.mark.parametrize("command", ["git -C ~/NN commit -m x", "git -C ~/NN switch x", "git branch -m main x"])
+def test_the_refusal_of_git_in_the_shared_checkout_starts_a_branch_from_the_newest_main(refusal, checkouts, command):
+    message = refusal(command)
+    run_step(refusal, checkouts, message, r"git fetch origin && git switch --no-track --create \S+ origin/main", TASK="new")
+    assert git(checkouts / MINE, "branch", "--show-current") == f"{ME}/new"
+    assert git(checkouts / MINE, "rev-parse", "HEAD") == git(checkouts / "origin.git", "rev-parse", "main")
+    assert not git(checkouts / MINE, "for-each-ref", "--format=%(upstream)", f"refs/heads/{ME}/new")
+    if "-C" in command:
+        assert f"cd {checkouts / MINE}" in message
+        run_step(refusal, checkouts, message, r"git -C \S+ pull --ff-only")
+        assert git(checkouts / "NN", "rev-parse", "HEAD") == git(checkouts / "origin.git", "rev-parse", "main")
+
+
+@pytest.mark.parametrize(
+    ("command", "steps"),
+    [
+        (f"touch ~/{THEIRS}/f", [OTHER, "call-agent", MINE]),
+        (f"git -C ~/{THEIRS} commit", [OTHER, "call-agent", MINE, "log", "diff", "show"]),
+        (f"git worktree remove --force ~/{THEIRS}-side", ["call-agent", "git worktree remove without --force"]),
+        (f"git worktree move ~/{THEIRS}-side /tmp/x", ["call-agent", "git worktree remove without --force"]),
+        (f"git worktree remove ~/{THEIRS}", ["ask nn-leader"]),
+        (f"git worktree move ~/{THEIRS} /tmp/x", ["ask nn-leader"]),
+        ("rm -r ~/NN-worktrees", [MINE]),
+        ("git commit --no-verify -m x", ["--no-verify", "-n", "core.hooksPath", "git_and_github_manager"]),
+        ("git config --global core.hooksPath /x", ["core.hooksPath", "git_and_github_manager"]),
+    ],
+)
+def test_every_other_refusal_names_its_next_step(refusal, command, steps):
+    message = refusal(command)
+    assert all(step in message for step in steps), message
+
+
+def test_a_refusal_says_agent_when_it_is_not_known_who_is_calling(refusal):
+    assert "AGENT/TASK" in refusal("git -C ~/NN commit -m x", cwd="elsewhere", agent=None)
+    assert "AGENT/TASK" in refusal("touch ~/NN/f", cwd="elsewhere", agent=None)
+
+
 # Each program's tools
 
 

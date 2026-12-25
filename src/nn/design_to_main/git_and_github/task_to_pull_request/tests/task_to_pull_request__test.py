@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -471,6 +472,93 @@ def test_open_again_after_a_failed_create_opens_one_pull_request_without_a_secon
     code, result = started.open()
     assert (code, result["output_state"], result["changed"], result["pushed"], result["url"]) == (0, "opened", True, False, URL)
     assert len(started.called(CREATE)) == 1
+
+
+# The next step that a blocked result names
+
+
+def next_step(outcome: tuple[int, dict], *texts: str) -> str:
+    code, result = outcome
+    said = " ".join(result["reasons"])
+    assert (code, result["output_state"]) == (1, "blocked") and all(text in said for text in texts), said
+    return said
+
+
+def run_step(machine: Machine, said: str, start: str, **words: str) -> None:
+    """Run the one git command that begins with start, with its words to fill in replaced."""
+    [command] = re.findall(re.escape(start) + r"[\w/-]+", said)
+    for word, value in words.items():
+        command = command.replace(word, value)
+    subprocess.run(command.split(), cwd=machine.worktree, capture_output=True, check=False)  # a merge may stop at a conflict
+
+
+def test_the_next_step_in_the_wrong_checkout_is_the_agents_own_worktree(machine):
+    next_step(machine.tool("start", "fix", cwd=machine.nn), f"cd {machine.worktree}")
+    assert machine.tool("start", "fix")[0] == 0
+
+
+@pytest.mark.parametrize("where", ["here", "on GitHub"])
+def test_the_next_step_for_a_branch_that_exists_switches_to_it(started, where):
+    task = "fix" if where == "here" else "there"
+    started.git(started.others, "push", "-q", "origin", f"main:refs/heads/{ME}/there")
+    started.git(started.worktree, "switch", "-q", "--detach")
+    run_step(started, next_step(started.tool("start", task), "another"), "git switch ")
+    code, result = started.tool("start", task)
+    assert (code, result["changed"], started.branch()) == (0, False, f"{ME}/{task}")
+
+
+def test_the_next_step_for_uncommitted_files_is_to_commit_them(started):
+    started.git(started.worktree, "switch", "-qc", f"{ME}/other")
+    (started.worktree / "f").write_text("edited\n")
+    next_step(started.tool("start", "next"), "Commit")
+    next_step(started.open(), "Commit", "out of the worktree")
+    started.git(started.worktree, "commit", "-qam", "edited")
+    assert started.open()[0] == 0 and started.tool("start", "next")[0] == 0
+
+
+def test_the_next_step_for_loose_commits_keeps_them_on_a_branch(started):
+    started.git(started.worktree, "switch", "-q", "--detach")
+    commit = started.commit(started.worktree, "loose", "loose")
+    run_step(started, next_step(started.tool("start", "next")), "git switch --create ", TASK="next")
+    assert started.git(started.worktree, "rev-parse", f"{ME}/next") == commit and started.tool("start", "next")[0] == 0
+
+
+@pytest.mark.parametrize("branch", [None, "fix", "pia_manager/x"])
+def test_the_next_step_off_the_agents_branches_makes_one_with_the_commits(started, branch):
+    started.git(started.worktree, "switch", "-q", *(["-c", branch] if branch else ["--detach"]))
+    commit = started.commit(started.worktree, "more", "more")
+    run_step(started, next_step(started.open()), "git switch --create ", TASK="next")
+    code, result = started.open()
+    assert (code, result["branch"], result["head"]) == (0, f"{ME}/next", commit)
+
+
+def test_the_next_step_for_a_conflict_merges_the_base(started):
+    started.push_to_main("mine", "theirs")
+    run_step(started, next_step(started.open(), "rebase"), "git merge ")
+    started.commit(started.worktree, "mine", "both")
+    assert started.open()[0] == 0
+
+
+def test_the_next_step_after_an_amend_merges_githubs_copy(started):
+    started.open()
+    pushed = started.github()[f"{ME}/fix"]
+    started.git(started.worktree, "commit", "-q", "--amend", "-m", "again")
+    run_step(started, next_step(started.open(), "force-push"), "git merge ")
+    assert started.open()[0] == 0
+    started.git(started.origin, "merge-base", "--is-ancestor", pushed, f"{ME}/fix")
+
+
+def test_the_other_next_steps_of_open(started):
+    next_step(started.open("--base", "missing"), "--base")
+    started.login = "someone-else"
+    next_step(started.open(), "GH_TOKEN", "nn-claude")
+    started.login = "nn-claude"
+    started.fail(CREATE)
+    said = " ".join(started.open()[1]["reasons"])
+    assert "pushed" in said and "again" in said
+    started.push_to_main("other", "other")
+    started.push_to_main("mine", "mine")
+    next_step(started.open(), "start")
 
 
 # Failures of git, gh and uv
