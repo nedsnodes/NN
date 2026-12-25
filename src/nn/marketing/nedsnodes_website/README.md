@@ -12,5 +12,7 @@ npm ci
 npm run dev
 ```
 
+After you change `layout.css` or the export, restart `npm run dev`: it builds the overview only when it starts.
+
 Run `npm run build` to generate both pages in `dist/`. Use `npm run preview` to view
 the production build locally.

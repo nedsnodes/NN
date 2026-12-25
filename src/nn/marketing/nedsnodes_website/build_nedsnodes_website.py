@@ -42,12 +42,12 @@ def public_href(attribute):
         parsed = urlsplit(href)
         if parsed.hostname == "www.google.com" and parsed.path == "/url":
             href = parse_qs(parsed.query)["q"][0]
-    # Google Docs made this link by itself, and it doesn't open.
-    if urlsplit(href).hostname == "x.py":
-        raise ValueError("Remove the link on blah.py in the Google Doc, then save a new export")
     return f'href="{escape(href, quote=True)}"'
 
 
+# Google Docs turns the example name blah.py into a link by itself, and it doesn't open.
+if any(visible_text(label) == "blah.py" for label in re.findall(r"<a\b[^>]*>(.*?)</a>", body, re.DOTALL)):
+    raise ValueError("Remove the link on blah.py in the Google Doc, then save a new export")
 body = re.sub(r'href="([^"]+)"', public_href, body).strip()
 # Prefer installed copies of the fonts named by the document.
 css = re.sub(r"@import\s+url\([^)]*\);", "", stylesheet[1])
