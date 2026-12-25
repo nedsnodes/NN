@@ -194,8 +194,8 @@ class ShellCheck:
         return self.checkouts.file_refusal(path) if path else None
 
     def call_refusal(self, words: list, state: dict) -> str | None:
-        while words and words[0] in WRAPPERS:
-            wrapper, words = words[0], words[1:]
+        while words and os.path.basename(words[0] or "") in WRAPPERS:
+            wrapper, words = os.path.basename(words[0]), words[1:]
             while words and words[0] and (words[0].startswith("-") or (wrapper in ("env", "sudo") and "=" in words[0])):
                 words = words[2:] if self.value_follows(words[0], WRAPPERS[wrapper]) else words[1:]
             if wrapper == "timeout":
@@ -253,14 +253,6 @@ class ShellCheck:
                 folders.append(option[1] or option[2] or after)
         return folders
 
-    @staticmethod
-    def git_dir_checkout(git_dir: Path) -> Path | None:
-        """The checkout whose branch and index are in git_dir."""
-        if git_dir.parent.name == "worktrees" and git_dir.parent.parent.name == ".git":  # an added worktree's; its gitdir file says where that is
-            pointer = git_dir / "gitdir"
-            return Path(pointer.read_text(encoding="utf-8").strip()).parent if pointer.is_file() else None
-        return git_dir.parent if git_dir.name == ".git" else git_dir
-
     def git_refusal(self, arguments: list, state: dict) -> str | None:
         folder, settings, places = state["cwd"], [], {}
         while arguments and arguments[0] and arguments[0].startswith("-"):
@@ -282,7 +274,7 @@ class ShellCheck:
         # git takes both options from the folder that -C names, wherever they stand
         git_dir = self.resolve(places["--git-dir"], folder) if "--git-dir" in places else None
         work_tree = self.resolve(places["--work-tree"], folder) if "--work-tree" in places else folder
-        checkouts = [work_tree, self.git_dir_checkout(git_dir) if git_dir else folder]
+        checkouts = [work_tree, git_dir.parent if git_dir else folder]  # git_dir is CHECKOUT/.git
         refusals = (self.git_checkout_refusal(verb, rest, settings, checkout) for checkout in dict.fromkeys(checkouts) if checkout)
         return next((refusal for refusal in refusals if refusal), None)
 
@@ -336,12 +328,13 @@ class ShellCheck:
                 f"this git branch would rename main, and git would then take {self.checkouts.shared}, the shared checkout, off main, whichever worktree you run it in.\n"
                 f"To start a branch, in your own worktree, {self.checkouts.worktrees / self.checkouts.me}: git fetch origin && git switch --no-track --create {self.checkouts.me}/TASK origin/main"
             )
+        sets_head = verb == "symbolic-ref" and "HEAD" in named[:-1]
         if is_shared:
             leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or {"--detach", "-d"} & set(rest))) or (
                 verb == "pull" and len(named) > 1 and named[1:] != ["main"]
             )
             leaves_main = leaves_main or (verb == "stash" and rest[:1] == ["branch"])
-            leaves_main = leaves_main or (verb == "symbolic-ref" and "HEAD" in named[:-1] and named[-1] != "refs/heads/main")
+            leaves_main = leaves_main or (sets_head and named[-1] != "refs/heads/main")
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
             if not leaves_main and (
                 verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or {"--abort", "--quit"} & set(rest) or (verb == "merge" and "--ff-only" in rest)
@@ -355,7 +348,7 @@ class ShellCheck:
                 f"To bring the shared checkout up to date: git -C {self.checkouts.shared} pull --ff-only"
             )
         owner = self.checkouts.other_agents_folder(folder / "x")
-        if owner and verb in GIT_CHANGES_WORKTREE and rest[:1] not in (["list"], ["show"]):
+        if owner and (verb in GIT_CHANGES_WORKTREE or is_rename or sets_head) and rest[:1] not in (["list"], ["show"]):
             return (
                 f"this git {verb} would change another agent's worktree ({owner}); you are {self.checkouts.me}.\n"
                 f"Ask its owner to do it (the call-agent skill says how), or work in your own worktree, {self.checkouts.worktrees / self.checkouts.me}.\n"
