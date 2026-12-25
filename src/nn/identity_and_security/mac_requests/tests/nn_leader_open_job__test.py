@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_start import build_named_agent_start_parser
 from nn.identity_and_security.mac_requests.nn_leader_open_job import run_nn_leader_open_job
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac
 
@@ -292,6 +293,19 @@ def test_it_goes_on_from_the_newest_transcript(leader_mac: LeaderMac) -> None:
     assert folder == str(leader_mac.home / "NN")
 
 
+@pytest.mark.parametrize("has_transcript", [True, False])
+def test_named_agent_start_accepts_the_command(leader_mac: LeaderMac, has_transcript: bool) -> None:
+    transcript = leader_mac.transcripts / "a.jsonl"
+    if has_transcript:
+        leader_mac.transcripts.mkdir(parents=True)
+        transcript.write_text("{}\n")
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    parsed = build_named_agent_start_parser().parse_args(arguments)
+    assert (parsed.name, parsed.account) == ("nn-leader", "nn-claude")
+    assert (str(parsed.previous_transcript), parsed.fresh) == ((str(transcript), False) if has_transcript else ("None", True))
+
+
 # Waiting for the new session
 
 
@@ -330,6 +344,18 @@ def test_a_start_without_a_record_in_time_is_not_opened(leader_mac: LeaderMac, r
     code, answer = leader_mac.job()
     assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
     assert timedelta(seconds=35) <= leader_mac.time - NOON <= timedelta(seconds=50)
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError("tmux"), subprocess.TimeoutExpired(["tmux"], 5)], ids=["missing", "timeout"])
+def test_a_start_after_which_tmux_cannot_answer_counts_as_a_try(leader_mac: LeaderMac, failure: Exception) -> None:
+    leader_mac.on_start = lambda: leader_mac.failures.update(tmux=failure)
+    for tries in (1, 2, 3):
+        leader_mac.failures.clear()
+        code, answer = leader_mac.job()
+        assert (code, answer["output_state"], answer["start_tried"], len(leader_mac.starts)) == (2, "not_opened", True, tries)
+    leader_mac.failures.clear()
+    assert leader_mac.job()[0] == 1
+    assert len(leader_mac.starts) == 3
 
 
 START_FAILURES = [1, FileNotFoundError("uv"), subprocess.TimeoutExpired(["uv"], 60)]
