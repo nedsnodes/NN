@@ -388,3 +388,108 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
         shown = run_mcp_tool(tool, **arguments)["raised"]
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
     assert google.writes_received == 0
+
+
+# A new paragraph, someone else's change to the paragraph above it, and how the doc must then end.
+CHANGES_ABOVE_A_NEW_PARAGRAPH = {
+    "append_and_words_added": (
+        {"op": "append", "text": "\nNEW"},
+        lambda doc: doc.someone_inserts("Last", "The very "),
+        "\nThe very Last words.\nNEW\n",
+    ),
+    "append_and_the_lines_end_deleted": (
+        {"op": "append", "text": "\nNEW"},
+        lambda doc: doc.someone_deletes("ast words."),
+        "\nL\nNEW\n",
+    ),
+    "insert_and_words_added": (
+        {"op": "insert_after", "find": "here.", "text": "\nNEW"},
+        lambda doc: doc.someone_inserts("beta", "better "),
+        "\nA better beta here.\nNEW\nLast words.\n",
+    ),
+    "insert_and_the_found_words_deleted": (
+        {"op": "insert_after", "find": "here.", "text": "\nNEW"},
+        lambda doc: doc.someone_deletes("here."),
+        "\nA beta \nNEW\nLast words.\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(("change", "someone_changes", "end"), CHANGES_ABOVE_A_NEW_PARAGRAPH.values(), ids=CHANGES_ABOVE_A_NEW_PARAGRAPH)
+def test_a_new_paragraph_is_applied_when_the_one_above_it_changes(google, run_mcp_tool, change, someone_changes, end, header) -> None:
+    doc = google.add(google.text(header + BODY))
+    google.after_write = lambda: someone_changes(doc)
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert doc.view().endswith(end), doc.view()
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("move", MOVES.values(), ids=MOVES)
+def test_text_that_ends_a_paragraph_is_applied_when_it_moves_and_the_one_below_changes(google, run_mcp_tool, move, header) -> None:
+    doc = google.add(google.text(header + BODY))
+
+    def someone_changes_both() -> None:
+        doc.someone_inserts("beta", "better ")
+        move(doc)
+
+    google.after_write = someone_changes_both
+    change = {"op": "insert_after", "find": "A ", "text": "NEW\n"}
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert doc.view().endswith("\nA NEW\nbetter beta here.\nLast words.\n"), doc.view()
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+
+
+NEW_PARAGRAPHS = [
+    ({"op": "append", "text": "\nNEW"}, "Last"),
+    ({"op": "insert_after", "find": "here.", "text": "\nNEW"}, "beta"),
+    ({"op": "insert_after", "find": "A ", "text": "NEW\n"}, "beta"),
+]
+
+
+@pytest.mark.parametrize("what", ["gone", "emptied", "changed"])
+@pytest.mark.parametrize("neighbor_changes", [False, True], ids=["alone", "with_the_neighbor"])
+@pytest.mark.parametrize(("change", "neighbor"), NEW_PARAGRAPHS, ids=["append", "insert_after", "ends_with_a_line_break"])
+def test_a_new_paragraph_that_is_gone_or_changed_is_unverified(google, run_mcp_tool, change, neighbor, neighbor_changes, what) -> None:
+    doc = google.add(google.text(HEADER + BODY))
+
+    def someone_changes_the_new_paragraph() -> None:
+        if what == "changed":
+            doc.someone_inserts("EW", "ot n")
+        else:
+            doc.someone_deletes(change["text"] if what == "gone" else "NEW")
+        if neighbor_changes:
+            doc.someone_inserts(neighbor, "very ")
+
+    google.after_write = someone_changes_the_new_paragraph
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert "NEW" not in doc.view()
+    assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
+
+
+COMMANDS_THAT_READ_FIRST = [command for command in WRITING_COMMANDS if command.name not in ("reply", "delete-suggestion")]
+
+
+@pytest.mark.parametrize("command", [_write("read", []), *COMMANDS_THAT_READ_FIRST], ids=lambda c: c.name)
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_read_that_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, command, failure) -> None:
+    google.read_failure = failure
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **command.tool_arguments)
+    assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_a_change_list_whose_read_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, tmp_path, failure) -> None:
+    google.read_failure = failure
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps(CHANGES))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
+    assert google.writes_received == 0
