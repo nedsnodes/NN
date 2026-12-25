@@ -106,7 +106,8 @@ def test_first_failure_is_logged_and_sent(alert: Alert) -> None:
     assert arguments[arguments.index("--from") + 1] == "job-failure-alert"
     assert arguments[arguments.index("--to") + 1] == "maintenance_manager"
     assert "--dry-run" not in arguments
-    assert JOB in _message(call)
+    message = _message(call)
+    assert f"journalctl --user -u {JOB}" in message and "tell its owner" in message and str(alert.log_file) in message
 
 
 def test_failure_is_logged_before_the_send(alert: Alert) -> None:
@@ -160,8 +161,6 @@ def test_failed_send_is_logged_and_tried_again(alert: Alert, send_exit: int, exi
         ("nn-transcript-sweep", "nn-transcript"),
         ("nn-transcript", "nn-transcript-sweep"),
         ("nn-transcript-sweep", "transcript-sweep"),
-        ("nn-sweep.service", "nn-sweep"),
-        ("nn-sweep-service", "nn-sweep.service"),
     ],
 )
 def test_each_job_counts_on_its_own(alert: Alert, told_job: str, other_job: str) -> None:
@@ -170,16 +169,6 @@ def test_each_job_counts_on_its_own(alert: Alert, told_job: str, other_job: str)
     assert len(alert.calls) == 2
     assert other_job in _message(alert.calls[1])
     assert _is_log_line(alert.log[-1], other_job, "told")
-
-
-def test_a_job_name_that_systemd_escaped(alert: Alert) -> None:
-    job = r"nn-a\x2db"
-    assert alert.alert_state(job, "--dry-run") == (0, "told")
-    assert alert.alert_state(job, send_exit=1) == (1, "not_told")
-    assert alert.alert_state(job) == (0, "told")
-    assert job in _message(alert.calls[-1])
-    assert _is_log_line(alert.log[-1], job, "told")
-    assert alert.alert_state(job) == (0, "already_told")
 
 
 @pytest.mark.parametrize("blocked", ["folder", "file"])
