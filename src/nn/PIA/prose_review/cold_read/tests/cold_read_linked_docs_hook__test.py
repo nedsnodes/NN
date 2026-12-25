@@ -6,7 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -249,6 +249,11 @@ def test_an_agent_is_stopped_once_for_each_version_in_all_its_sessions(home):
     assert len([line for line in home.blocks() if line["event"] == "block"]) == 2
 
 
+def test_without_blocks_jsonl_there_were_no_earlier_stops_and_that_is_no_error(home):
+    assert not home.logs.exists()
+    assert home.stop(link("DOC1")) and len(home.blocks()) == 1 and home.errors() == ""
+
+
 def test_a_version_that_stopped_one_agent_still_stops_another(home):
     assert home.stop(link("DOC1"))
     assert home.stop(link("DOC1"), session="s2", project="NN-worktrees/other_manager")
@@ -417,6 +422,12 @@ def test_a_block_and_its_ending_are_logged(home):
     [
         ("It isn't ready to read yet.", "not_ready"),
         ("The page is not finished.", "not_ready"),
+        ("It is not yet ready.", "not_ready"),
+        ("It isn't quite finished.", "not_ready"),
+        ("It wasn't ready.", "not_ready"),
+        ("It is ready, but not sent.", "other"),
+        ("It is not really ready.", "other"),
+        ("I'm not sure that it is finished.", "other"),
         ("It is linked only for reference.", "reference_only"),
         ("One isn't ready. The other is for reference.", "mixed"),
         ("It is ready, and I updated it.", "other"),
@@ -436,6 +447,15 @@ def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
     home.save_snapshot("DOC1", read_at=datetime.now(UTC).isoformat())
     home.stop("I read one. The other isn't ready.", active=True)
     assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_ready"}
+
+
+@pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_ready")])
+def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, seconds, logged):
+    home.stop(link("DOC1"))
+    blocked_at = datetime.fromisoformat(home.blocks()[0]["at"])
+    home.save_snapshot("DOC1", session="s0", read_at=(blocked_at + timedelta(seconds=seconds)).isoformat())
+    home.stop("It isn't ready.", active=True)
+    assert home.blocks()[1]["docs"] == {"DOC1": logged}
 
 
 def test_only_the_stopped_session_logs_an_ending(home):
@@ -469,8 +489,9 @@ def test_as_claude_code_runs_it_with_only_the_standard_library(home):
     assert done.returncode == 0 and "DOC1" in json.loads(done.stdout)["reason"]
 
 
-def test_the_shared_settings_run_this_file_as_a_stop_hook():
+def test_the_shared_settings_run_this_file_as_a_stop_hook_with_120_seconds():
     """Claude Code reports no error if the file isn't there, so a move would switch the hook off unseen."""
     settings = json.loads((REPO_ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
-    commands = [run["command"].replace("$CLAUDE_PROJECT_DIR", str(REPO_ROOT)) for group in settings["hooks"]["Stop"] for run in group["hooks"]]
-    assert str(Path(hook.__file__).resolve()) in [word for command in commands for word in shlex.split(command)]
+    runs = [run for group in settings["hooks"]["Stop"] for run in group["hooks"]]
+    this_file = str(Path(hook.__file__).resolve())
+    assert [run.get("timeout") for run in runs if this_file in shlex.split(run["command"].replace("$CLAUDE_PROJECT_DIR", str(REPO_ROOT)))] == [120]

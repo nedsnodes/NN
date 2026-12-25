@@ -179,7 +179,7 @@ def test_the_title_of_a_file(tool, name, argv, title):
 @pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "agy"], "agy")])
 def test_the_calls_to_nn_gdocs(tool, argv, account):
     tool.snapshots.mkdir()
-    url = "https://docs.google.com/document/d/DOC9/edit"
+    url = "https://docs.google.com/document/d/DOC9/edit?tab=t.second"
     assert tool.run("--doc", url, *argv)[0] == 0
     start = ["/fake/nn-gdocs", "--account", account]
     assert [[str(word) for word in command] for command in tool.commands] == [[*start, "read", url], [*start, "check_cold_read", "DOC9", "--with_text"]]
@@ -487,6 +487,42 @@ def test_the_header_of_a_file(tool, text, inside, outside):
     assert all(part in header for part in inside) and not any(part in header for part in outside)
 
 
+PROSE = "This page says what to do.\n"
+HEAD = "Owner: x · Status: #raw\n"
+
+
+@pytest.mark.parametrize("source", ["file", "doc"])
+@pytest.mark.parametrize(("lines", "is_header"), [(12, True), (13, False)])
+def test_up_to_12_lines_above_the_first_rule_are_the_header_and_blank_lines_do_not_count(tool, source, lines, is_header):
+    """With more lines, only the header-like ones at the top are the header."""
+    above = HEAD + "\n" + "".join(f"Plain sentence number {n}.\n\n" for n in range(2, lines + 1))
+    text = f"{above}---\n{TEXT}"
+    if source == "doc":
+        tool.read |= {"text": text, "header_before_first_hr": above}
+    header = (tool.doc() if source == "doc" else tool.file(text=text))[1]["header"]
+    assert "Owner: x" in header and "Alpha beta" not in header
+    assert (f"Plain sentence number {lines}." in header) == ("Plain sentence number 2." in header) == is_header
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (f"---\n{HEAD}\n{TEXT}", True),
+        (f"{PROSE * 4}{HEAD}\n{TEXT}", True),
+        (f"{PROSE * 5}{HEAD}\n{TEXT}", False),
+    ],
+    ids=["nothing above the rule", "on line 5", "on line 6"],
+)
+def test_without_lines_above_a_rule_the_header_is_looked_for_in_the_first_5_lines(tool, text, found):
+    header = tool.file(text=text)[1]["header"]
+    assert (header is not None and "Owner: x" in header and "This page" not in header) if found else header is None
+
+
+def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
+    header = tool.file(text=f"{HEAD}{PROSE}Owner: second · Status: #live\n\n{TEXT}")[1]["header"]
+    assert "Owner: x" in header and "second" not in header
+
+
 def test_a_first_paragraph_is_not_a_header(tool):
     assert tool.file(text="This page says what to do.\nIt is short.\n\nMore text.\n")[1]["header"] is None
 
@@ -601,11 +637,24 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     }
 
 
-def test_no_snapshot_of_an_exempt_doc(tool):
+@pytest.mark.parametrize("state", ["never", "changed", "current", "unknown"])
+def test_a_snapshot_is_saved_whatever_check_cold_read_says_but_exempt(tool, state):
     tool.snapshots.mkdir()
+    tool.check["output_state"] = state
+    code, result = tool.doc()
+    assert code == 0 and Path(result["snapshot_file"]) == tool.snapshot and tool.snapshot.exists()
+
+
+@pytest.mark.parametrize("earlier", [None, "an earlier one"])
+def test_no_snapshot_of_an_exempt_doc(tool, earlier):
+    tool.snapshots.mkdir()
+    if earlier:
+        tool.snapshot.write_text(earlier, encoding="utf-8")
+    before = {path.name: path.read_text(encoding="utf-8") for path in tool.snapshots.iterdir()}
     tool.check["output_state"] = "exempt"
     code, result = tool.doc()
-    assert code == 0 and result.get("snapshot_file") is None and list(tool.snapshots.iterdir()) == []
+    assert code == 0 and result.get("snapshot_file") is None
+    assert {path.name: path.read_text(encoding="utf-8") for path in tool.snapshots.iterdir()} == before
 
 
 def test_a_failed_reader_leaves_the_earlier_snapshot(tool):
