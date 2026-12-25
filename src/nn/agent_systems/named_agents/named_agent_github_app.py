@@ -7,7 +7,7 @@ the session's environment then carries everything that mints a token on use (git
 file until ten minutes before it expires):
 
   - the gh shim, first on PATH, runs the real gh with a fresh GH_TOKEN. A caller that sets GH_TOKEN itself (the
-    merge and review tools, the canary) gets the real gh untouched, and so does any process without
+    merge and review tools, the outside_dependency_tests) gets the real gh untouched, and so does any process without
     NN_GITHUB_APP=ROLE (a fork, which drops it);
   - git config from the environment (GIT_CONFIG_COUNT) replaces every github.com credential helper with
     named_agent_git_credential, in every repository the agent touches, not just its home worktree;

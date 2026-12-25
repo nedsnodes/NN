@@ -124,11 +124,18 @@ def test_a_result_that_cant_be_recorded_is_a_warning_not_a_crash(paths, capsys) 
     assert code == 0 and out["output_state"] == "pass" and "couldn't record" in out["warnings"][0]
 
 
-@pytest.mark.parametrize(("cases", "exit_code", "code", "planned"), [((PASS,), 0, 0, 1), ((FAIL,), 1, 1, 2)])
-def test_dry_run_reports_the_verdict_and_records_nothing(paths, capsys, cases, exit_code, code, planned) -> None:
+def test_dry_run_runs_and_writes_nothing(paths, capsys) -> None:
+    fake = FakePytestAndGdocs()
+    code, out = _run(paths, fake, capsys, "--dry-run")
+    assert code == 0 and out["output_state"] == "planned" and out["changed"] is False and len(out["planned_actions"]) == 3
+    assert not fake.pytest_calls and not fake.posts and not paths.results_folder.exists()
+
+
+@pytest.mark.parametrize(("cases", "exit_code", "state"), [((PASS,), 0, "pass"), ((FAIL,), 1, "fail")])
+def test_no_record_reports_the_verdict_and_records_nothing(paths, capsys, cases, exit_code, state) -> None:
     fake = FakePytestAndGdocs(exit_code=exit_code, cases=cases)
-    result, out = _run(paths, fake, capsys, "--dry-run")
-    assert result == code and out["dry_run"] is True and len(out["planned_actions"]) == planned and fake.pytest_calls
+    code, out = _run(paths, fake, capsys, "--no-record")
+    assert code == exit_code and out["output_state"] == state and fake.pytest_calls
     assert not fake.posts and not paths.results_folder.exists()
 
 
