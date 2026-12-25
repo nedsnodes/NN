@@ -135,7 +135,7 @@ def refresh(paths, run, *arguments):
     return documentation_expert_refresh.main(["--no-fetch", *arguments], paths=paths, run=run, environment={})
 
 
-def ask(paths, run, *arguments, spawned=None, asker=None, day=8):
+def ask(paths, run, *arguments, spawned=None, asker=None):
     spawned = spawned if spawned is not None else []
     run.tmux_session = asker
     agents_config = paths.home.parent / "nn-agents.json"
@@ -146,7 +146,7 @@ def ask(paths, run, *arguments, spawned=None, asker=None, day=8):
         run=run,
         environment={"TMUX_PANE": "%1"} if asker else {},
         spawn=lambda command, log: spawned.append(command),
-        now=lambda: datetime(2026, 12, day, tzinfo=UTC),
+        now=lambda: datetime(2026, 12, 8, tzinfo=UTC),
         agents_config=agents_config,
     )
 
@@ -522,15 +522,6 @@ def test_asker_that_is_no_named_agent_is_told_that_no_message_comes(paths, unsur
     assert "You will get no message" in last_json(capsys)["reasons"][1] and "Nobody waits for the answer" in spawned[0][-1]
 
 
-def test_same_question_is_passed_on_again_only_after_a_week(paths, unsure, capsys):
-    spawned = []
-    for day, count in ((8, 1), (9, 1), (16, 2)):
-        ask(paths, unsure, "Same  question?" if day == 9 else "Same question?", spawned=spawned, day=day)
-        output = last_json(capsys)
-        assert len(spawned) == count and output["passed_on"] is (day != 9)
-        assert ("already passed on to prose_info_manager at 2026-12-08" in output["reasons"][1]) is (day == 9)
-
-
 def test_managers_own_question_and_a_test_question_are_not_passed_on(paths, unsure, capsys):
     spawned = []
     ask(paths, unsure, "q", spawned=spawned, asker="prose_info_manager")
@@ -545,10 +536,11 @@ def test_answered_question_is_not_passed_on(paths, unsure, capsys):
     assert last_json(capsys)["passed_on"] is False
 
 
-def test_failed_pass_on_keeps_what_the_expert_found(paths, unsure, capsys):
+@pytest.mark.parametrize("error", [OSError("no more processes"), ValueError("embedded null byte")])
+def test_failed_pass_on_keeps_what_the_expert_found(paths, unsure, capsys, error):
     class Broken(list):
         def append(self, _):
-            raise OSError("no more processes")
+            raise error
 
     assert ask(paths, unsure, "q", spawned=Broken()) == 1
     output = last_json(capsys)

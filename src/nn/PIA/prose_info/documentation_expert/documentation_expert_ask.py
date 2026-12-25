@@ -11,8 +11,8 @@ checks every citation against the expert's copy of the corpus, notes the docs ch
 refresh in the background when there are any.
 
 A question the docs don't answer, or on which they conflict, is passed on to prose_info_manager in the background, with
-what the expert found. It answers a named agent by message and has the docs fixed, so the asker carries on meanwhile. A
-question already passed on in the last week isn't passed on again, nor is prose_info_manager's own.
+what the expert found. It answers a named agent by message and has the docs fixed, so the asker carries on meanwhile.
+prose_info_manager's own questions aren't passed on.
 
 Output is one JSON object on stdout, with answer, citations (each marked verified or not), corpus_commit, stale_files,
 passed_on, cost_usd and warnings. output_state is "answered" (exit 0), "not_in_docs" (exit 1: the docs don't say),
@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -66,8 +66,6 @@ OUTPUT_STATE_BY_KIND = {"answered": "answered", "not-in-docs": "not_in_docs", "d
 SEARCH_YOURSELF = (
     "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/docs ~/NN/src/nn) and carry on; a failed ask never blocks your work."
 )
-
-PASS_ON_AGAIN_AFTER = timedelta(days=7)
 
 Spawner = Callable[[list[str], Path], None]
 
@@ -129,28 +127,11 @@ def find_asker(environment: Mapping[str, str], run: Runner, agents_config: Path)
     return name if done.returncode == 0 and is_named_agent(name, agents_config) else None
 
 
-def find_earlier_pass_on(paths: DocumentationExpertPaths, question: str, now: datetime) -> str | None:
-    """When this same question was last passed on, if that was less than a week ago."""
-    if not paths.asks_log.exists():
-        return None
-    for line in reversed(paths.asks_log.read_text(encoding="utf-8").splitlines()):
-        try:
-            ask = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if ask.get("passed_on") and " ".join(ask["question"].split()) == " ".join(question.split()):
-            return ask["time"] if now - datetime.fromisoformat(ask["time"]) < PASS_ON_AGAIN_AFTER else None
-    return None
-
-
-def pass_on_question(paths: DocumentationExpertPaths, question: str, output: dict, asker: str | None, spawn: Spawner, now: datetime) -> str:
+def pass_on_question(paths: DocumentationExpertPaths, question: str, output: dict, asker: str | None, spawn: Spawner) -> str:
     """Send the expert's manager a question the docs don't settle; returns what to tell the asker."""
     manager = DOCUMENTATION_EXPERT_CONFIG.manager
     if asker == manager:
         return "Settle it and put the answer in the docs."
-    earlier = find_earlier_pass_on(paths, question, now)
-    if earlier:
-        return f"This question was already passed on to {manager} at {earlier}. If you still need the answer, message {manager}."
     found = "the docs don't answer it" if output["output_state"] == "not_in_docs" else "the docs conflict"
     places = "; ".join(f"{citation.get('doc')} ({citation.get('section')})" for citation in output["citations"]) or "none"
     reply = f"1. Send {asker} the answer with SendMessage." if asker else "1. Nobody waits for the answer: the asker isn't a named agent."
@@ -164,12 +145,12 @@ Places it cited: {places}
 If the question is where something belongs and you can't tell, ask pia_manager."""
     try:
         spawn([*build_send_named_agent_message_command(DOCUMENTATION_EXPERT_ASK_TOOL_NAME, manager), text], paths.pass_on_log)
-    except OSError as error:  # the expert's answer still stands
+    except (OSError, ValueError) as error:  # ValueError: a NUL character in the text; the expert's answer still stands
         return f"Couldn't pass it on to {manager} ({error}). If you still need the answer, message {manager}."
     output["passed_on"] = True
     if asker:
         return f"Passed on to {manager}, who will message you the answer; carry on meanwhile. If you hear nothing and still need it, message {manager}."
-    return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer now, find it in the code."
+    return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer, find it in the code or message {manager}."
 
 
 def ensure_warm_session(paths: DocumentationExpertPaths, state: dict | None, run: Runner, environment: Mapping[str, str], output: dict) -> dict:
@@ -227,7 +208,7 @@ def ask_documentation_expert(
         raise DocumentationExpertError(
             f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again. " + SEARCH_YOURSELF
         )
-    output.update(corpus_commit=state["corpus_commit"], model=state["model"])
+    output.update(corpus_commit=state["corpus_commit"], model=state["model"], context_tokens=state.get("context_tokens"))
     fork_output: dict = {"warnings": [], "reasons": []}
     try:
         fork_state = fork_agent_session(
@@ -282,7 +263,7 @@ def ask_documentation_expert(
     elif output_state == "not_in_docs":
         output["reasons"].append("the docs don't answer this.")
     if output_state != "answered" and pass_on:
-        output["reasons"].append(pass_on_question(paths, question, output, find_asker(environment, run, agents_config), spawn, now()))
+        output["reasons"].append(pass_on_question(paths, question, output, find_asker(environment, run, agents_config), spawn))
     latest = find_latest_corpus_commit(paths, DOCUMENTATION_EXPERT_CONFIG, run)
     stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, state["corpus_commit"], latest, run)
     output["stale_files"] = [path for _, path in stale]
@@ -399,6 +380,7 @@ def _log_ask(paths: DocumentationExpertPaths, output: dict, now: Callable[[], da
                 "cost_usd": output.get("cost_usd"),
                 "seconds": round(seconds, 1),
                 "corpus_commit": output.get("corpus_commit"),
+                "context_tokens": output.get("context_tokens"),  # how full the expert was, to compare with any wrong answers
                 "unverified_citations": sum(1 for citation in output.get("citations", []) if not citation.get("verified")),
             },
         )
