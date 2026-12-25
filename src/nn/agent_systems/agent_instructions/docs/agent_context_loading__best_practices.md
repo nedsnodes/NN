@@ -1,19 +1,19 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/wcrc\_and\_gbir\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-25T09:13Z · #last\_edit: 2026-12-25T09:12Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
-agent\_instructions\_\_AA §2 says where each instruction belongs; this doc adds when and how it reaches the agent. Its §3 sets the order of strength, and this doc keeps it: structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose. The 2-condition guard rule (NN\_glossary) decides whether a channel is worth adding at all: the failure has happened or is predictable, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is #not\_worth\_checking.
+agent\_instructions\_\_AA §2 says where each instruction belongs; this doc adds when and how it reaches the agent. Its §3 sets the order of strength, and this doc keeps it: structure or a default beats a block, a block beats a reminder, and any of those beats a line of prose. The guard\_worth\_adding\_rule (tool\_and\_meta\_tool\_writing\_\_AA) decides whether a channel is worth adding at all: the failure has happened or is predictable, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is #not\_worth\_checking.
 
 Two facts shape every choice below:
 
 - The nn-gdocs CLI bypasses every MCP-layer channel. Most Google Docs writes go through that CLI in Bash, which the ned-box and Mac CLAUDE.md cheat sheets teach. On that route, hooks matched on mcp\_\_nn-gdocs\_\_\* never fire and tool descriptions never load. A rule that code can check and that must hold on both routes belongs in the shared client code both routes call.
-- A harness fact from docs or source is a hypothesis until an agent on that harness checks it live. Example: Antigravity's docs imply server instructions reach the model; agy found they are only saved to a file, and that Antigravity Desktop runs one MCP server process for all its conversations, so once per process is not once per session.
+- A harness fact from docs or source is a hypothesis until an agent on that harness checks it live. Example: Antigravity's docs imply server instructions reach the model; agy (NN's agent on Antigravity) found they are only saved to a file, and that Antigravity Desktop runs one MCP server process for all its conversations, so once per process is not once per session.
 
 ## 2. The Channels
 
-Grades: L = live-checked by an NN agent on that harness, 2026-12-10; S = read in source (Codex at openai/codex ffbac58b7); D = docs only. Cost is extra prompt tokens and how often they're paid; for hooks and sweeps it is a process run, plus the tokens of any context they add. Gemini CLI is left out: no NN agent runs on it.
+Grades: L = live-checked by an NN agent on that harness, 2026-12-10; S = read in source (Codex at openai/codex ffbac58b7); D = docs only. Before you rely on an S or D cell, check it live. Cost is extra prompt tokens and how often they're paid; for hooks and sweeps it is a process run, plus the tokens of any context they add. Gemini CLI is left out: no NN agent runs on it.
 
 | **Channel** | **When it fires** | **Can it block?** | **Claude Code** | **Codex** | **Antigravity** | **Cost** |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Notes:
 
 | **Kind of rule** | **Default channel** | **Why** |
 | --- | --- | --- |
-| Must never happen (hard stops, merge gate) | Structure: GitHub rulesets, scoped access tokens, a refusal in shared code | Prose can be missed, and a hook covers one harness only. |
+| Must never happen without approval (what needs the user's approval, the merge gate) | Structure: GitHub rulesets, scoped access tokens, a refusal in shared code | Prose can be missed, and a hook covers one harness only. |
 | Depends on the target's state (a doc's #suggest tag) | Read the state in shared code and pick the right behaviour by default | Structure beats a block, and both routes call it. |
 | A tool that's wrong for every NN job (a connector that competes with NN's own) | Deny the tool or connector | The tool disappears; no tokens, no reminder. |
 | Needed only near one tool | Tool description, plus a refusal message that teaches, in shared code if the tool also has a CLI | Paid only when the tool is loaded or the rule fires. |
@@ -53,19 +53,19 @@ mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file 
 
 ## 5. Worked Example: Google Docs
 
-Today change-list-apply reads the doc's tag and picks edit or suggest. The single-change tools (gdocs\_edit\_\*, gdocs\_suggest\_\*, and edit-replace and edit-insert in the CLI) take the mode from the tool's name and don't read the tag, so the server instructions have to tell agents to check it.
+Every nn-gdocs command that changes text reads the doc's #edit or #suggest tag and follows it, through the CLI and through MCP. tools\_\_contract, section 3, has the exact rules. The table shows which layer does what.
 
 | **Layer** | **Proposal** | **Owner** |
 | --- | --- | --- |
-| Shared client code | Single-change writes read the tag and pick the mode, as change-list-apply does. A direct edit on a #suggest doc becomes a suggestion, and the result says so; a suggestion on an #edit doc stays a suggestion; a doc with no tag counts as #edit. An explicit --mode edit override would exist only for direct edits the user has approved on #suggest docs, such as an approved bulk formatting sweep across #suggest docs, and the run says so on the scratchpad. The new code must honour the exceptions in gdocs\_tools\_\_runbook §1: direct appends to the agent scratchpads, direct status updates on user\_tasks\_\_list, and suggestions only on the manifesto (What is NedsNodes (NN)). No direct edit on a #suggest doc has been seen yet; the failure is predicted, and the fix is cheap because the tag code exists. | tools-manager |
-| Server instructions | Keep them short: account check, tag rule, change lists, reply-on-threads. The master is NN nn-gdocs MCP\_\_instructions; link it, don't copy it. | tools-manager |
-| Tool descriptions | Each single-change tool says it reads the tag once the client change lands; until then, it says it doesn't. | tools-manager |
+| Shared client code | Live. A direct edit on a #suggest doc becomes a suggestion, or is refused if it can't be one, and the result says so. A doc with no tag counts as #edit. --mode edit is only for direct edits that the user has approved on a #suggest doc. | tools\_manager |
+| Server instructions | Keep them short: account check, tag rule, change lists, reply-on-threads. The master is NN nn-gdocs MCP\_\_instructions; link it, don't copy it. | tools\_manager |
+| Tool descriptions | Live. Each tool that changes text says that it follows the tag. | tools\_manager |
 | Hooks | None. The CLI route makes an mcp\_\_nn-gdocs\_\_\* hook a partial guard, and the client change covers both routes. | none |
-| Connector deny | On 2026-12-10 a tools-manager session on ned-box listed claude.ai Claude Docs tools, whose server instructions say to make docs there (L). Deny them in NN's project settings (\~/NN/.claude/settings.json, permissions.deny: mcp\_\_claude\_ai\_Claude\_Docs), so NN sessions lose them and the user's other sessions keep them; disableClaudeAiConnectors would drop every claude.ai connector for every session. On the Mac, deny the claude.ai Google Drive connector the same way, unless an NN agent there needs it. | agent-ops-manager |
+| Connector deny | Live. NN's project settings (\~/NN/.claude/settings.json, permissions.deny) deny the claude.ai Claude Docs and Google Drive connectors, so NN sessions lose them and the user's other sessions keep them. disableClaudeAiConnectors would drop every claude.ai connector for every session. | agent\_systems\_manager |
 
 ## 6. Worked Example: Cuts from AGENTS.md
 
-Each row moves a paragraph or row of main's AGENTS.md (2026-12-10) out of the always-on file, which keeps AGENTS.md lean (agent\_instructions\_\_AA §4). AGENTS.md reaches Claude Code, Codex and Antigravity, so cut a line only once its new channel is live on all three, or the rule can't arise on the ones without it.
+Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go, or that it stays. This keeps AGENTS.md lean (agent\_instructions\_\_AA §4). AGENTS.md reaches Claude Code, Codex and Antigravity, so cut a line only once its new channel is live on all three, except on one where the rule can't arise.
 
 | **AGENTS.md rule** | **Move it to** | **Owner** |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ NN nn-gdocs MCP\_\_instructions (a Drive-only master) is sent by the nn-gdocs se
 
 WCRC and IBIR in Full
 
-This is the full explanation from the old NN\_glossary, moved here on 2026-12-22. The glossary keeps a short definition.
+This is the full explanation of the two methods. NN\_glossary has a short definition.
 
 WCRC: A method to reliably deliver instructions or rules to agents. We watch what is happening. If it’s not what we want, the system detects the change, removes it, and runs the correct command. E.G. If you want names to follow a name rule, watch for file changes (using inotifywait, fswatch, or check the file's SHA), check that those changes follow the project’s rules and recommendations, revert if the action did not follow the rules, and correct using the right prompt, tool or meta-tool, or mini-agent. WCRC  = Watch, Check, Revert, Correct. WCRC can enforce big rulebooks for big projects. WCRC is safe and secure because NN, like most software development projects, is isolated from the outside world (especially public files, messages, bills, accounts, secrets), until the changes pass a final review. Unfortunately, since AIs have been trained to not do anything that an evaluator might flag as insecure, they fight using WCRC, even when IBIR can’t handle the job. WCRC can be paired to IBIR to ensure edge cases do not slip through un-corrected.
 
