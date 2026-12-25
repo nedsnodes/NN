@@ -54,6 +54,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     parse_mini_agent_answer,
     read_mini_agent_setup,
 )
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
@@ -65,7 +66,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     build_find_brief_template,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_COMMAND = "uv run --project ~/NN python -m nn.design_to_main.code_review.pull_request_review"

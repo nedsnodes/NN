@@ -77,13 +77,13 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
     GitHubTokenMintError,
     build_github_token_environment,
     mint_github_token,
 )
-from nn.prompt_file__shared import PromptFileError, read_prompt_file
 
 PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
 # Main's code (--project ~/NN) with the working folder off the import path (-P), from the author's own worktree.
