@@ -317,9 +317,10 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
     if done.returncode not in (0, 1):
         raise MergeGateError(f"agy login --status ended with exit {done.returncode}")
     # When signed in, agy names the account's email address, which nobody needs here.
-    lines = (done.stderr or done.stdout or "").strip().splitlines() if done.returncode else []
+    said = (done.stderr or "").strip() or (done.stdout or "").strip() or "agy login --status exited 1 and printed nothing"
+    reasons = [said.splitlines()[-1]] if done.returncode else []
     state = "not_verified" if done.returncode else "signed_in"
-    json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": lines[-1:]}, sys.stdout, indent=2)
+    json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": reasons}, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return done.returncode
 
