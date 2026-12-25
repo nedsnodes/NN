@@ -449,8 +449,16 @@ def _is_bookkeeping(record: dict[str, Any]) -> bool:
     return "timestamp" not in record and record.get("type") not in ("assistant", "user")
 
 
+def _has_readable_message(record: dict[str, Any]) -> bool:
+    """Whether a user or assistant record has a message whose content is text or a list. Other types need no message."""
+    if record.get("type") not in ("assistant", "user"):
+        return True
+    message = record.get("message")
+    return isinstance(message, dict) and isinstance(message.get("content"), str | list)
+
+
 def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
-    """The transcript's counts and flags since a time. skipped_lines counts the whole file's unreadable lines, since they have no time."""
+    """The transcript's counts and flags since a time. skipped_lines counts the whole file's unreadable lines, so it is the same in every run."""
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
     calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = {}
@@ -466,17 +474,19 @@ def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[Transcrip
             if when is None:
                 summary.skipped_lines += not _is_bookkeeping(record)
                 continue
+            if not _has_readable_message(record):
+                summary.skipped_lines += 1
+                continue
             if when < since:
                 continue
             clock = when.strftime("%H:%MZ")
             kind = record.get("type")
             if kind == "system" and record.get("subtype") == "compact_boundary":
                 summary.compactions += 1
-            message = record.get("message") if isinstance(record.get("message"), dict) else {}
             if kind == "assistant":
-                _read_assistant(record, message, clock, summary, flags, calls, requests)
-            elif kind == "user" and isinstance(message.get("content"), list):
-                _read_tool_results(record, message["content"], clock, summary, flags, calls)
+                _read_assistant(record, record["message"], clock, summary, flags, calls, requests)
+            elif kind == "user" and isinstance(record["message"]["content"], list):
+                _read_tool_results(record, record["message"]["content"], clock, summary, flags, calls)
     _count_requests(requests, summary, flags)
     return summary, flags
 
