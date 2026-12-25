@@ -132,6 +132,7 @@ def test_failed_send_is_logged_and_tried_again(alert: Alert, send_exit: int) -> 
         ("nn-transcript", "nn-transcript-sweep"),
         ("nn-transcript-sweep", "transcript-sweep"),
         ("nn-sweep.service", "nn-sweep"),
+        ("nn-sweep-service", "nn-sweep.service"),
     ],
 )
 def test_each_job_counts_on_its_own(alert: Alert, told_job: str, other_job: str) -> None:
