@@ -71,22 +71,22 @@ def ssh_command(request: str, destination: str, ssh_program: str = "ssh") -> lis
     ]
 
 
-def connection_failure_reasons(stderr: str, destination: str, agent: str) -> list[str]:
+def connection_failure_reasons(stderr: str, destination: str, not_done: str) -> list[str]:
     if "Permission denied" in stderr:
         return [
-            f"The Mac refused the key {MAC_SIDE_ACTION_KEY}, so {agent} was not woken.",
+            f"The Mac refused the key {MAC_SIDE_ACTION_KEY}, so {not_done}.",
             "Tell nn-leader: the Mac's ~/.ssh/authorized_keys line for this key is missing or changed.",
         ]
     if "Host key verification failed" in stderr:
         return [
-            f"ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {agent} was not woken.",
+            f"ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {not_done}.",
             "Tell nn-leader: read the Mac's host key fingerprint on the Mac itself (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub).",
             f"Add it to ned-box's ~/.ssh/known_hosts only if it matches the one ssh shows for {destination}.",
             "A host key that changed may mean another machine answers at that name.",
         ]
     return [
-        f"Couldn't reach the Mac at {destination}, so {agent} was not woken: {stderr.strip() or 'ssh exited 255'}.",
-        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran this by hand, run it again later.",
+        f"Couldn't reach the Mac at {destination}, so {not_done}: {stderr.strip() or 'ssh exited 255'}.",
+        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it again later.",
     ]
 
 
@@ -107,13 +107,27 @@ def read_mac_ssh_destination(config_path: Path) -> str:
 
 
 def wake_mac_agent(agent: str) -> dict[str, object]:
-    """Send one wake; return the JSON result, whose output_state is woken, refused or not_woken."""
+    """Send one wake; return the JSON result, whose output_state is woken, refused, not_woken or error."""
     request = f"{forced_command.WAKE_VERB} {agent}"
     result: dict[str, object] = {"output_state": "not_woken", "agent": agent, "request": request, "reasons": []}
     try:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
         return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
+    return send_checked_request(
+        result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
+    )
+
+
+def send_checked_request(
+    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False
+) -> dict[str, object]:
+    """Send result["request"], which the forced command's own check has passed, to the Mac.
+
+    Return RESULT with its reasons, and output_state done_state (only when the Mac printed ACK), refused or error;
+    any other failure keeps the output_state RESULT came with. A dry run stops before ssh and returns done_state.
+    """
+    request = str(result["request"])
     try:
         destination = read_mac_ssh_destination(AGENTS_CONFIG_PATH)
     except MacSshDestinationMissing as missing:
@@ -121,26 +135,30 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
     if not MAC_SIDE_ACTION_KEY.is_file():
         # Without its -i file, ssh falls back to the default keys, which could log in outside the forced command.
         return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing; tell nn-leader."]}
+    if dry_run:
+        return {**result, "output_state": done_state, "changed": True, "planned_actions": [f"send {request!r} to the Mac"]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
-        done = subprocess.run(ssh_command(request, destination, ssh_program), check=False, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS)
+        done = subprocess.run(
+            ssh_command(request, destination, ssh_program), check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS
+        )
     except subprocess.TimeoutExpired:
         return {
             **result,
-            "reasons": [f"ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {agent} may not have been woken."],
+            "reasons": [f"ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {maybe_not_done}."],
         }
     except OSError as error:
-        return {**result, "reasons": [f"Couldn't run {ssh_program}, so {agent} was not woken: {error}."]}
+        return {**result, "reasons": [f"Couldn't run {ssh_program}, so {not_done}: {error}."]}
     if done.returncode == SSH_EXIT_CONNECTION_FAILED:
-        return {**result, "reasons": connection_failure_reasons(done.stderr, destination, agent)}
+        return {**result, "reasons": connection_failure_reasons(done.stderr, destination, not_done)}
     mac_said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
     if done.returncode == 0:
-        if f"{forced_command.WAKE_ACK} {agent}" in done.stdout.splitlines():
-            return {**result, "output_state": "woken", "reasons": mac_said}
+        if ack in done.stdout.splitlines():
+            return {**result, "output_state": done_state, "reasons": mac_said}
         return {
             **result,
             "reasons": [
-                f"The Mac exited 0 but did not acknowledge waking {agent}, so it may not have been woken.",
+                f"The Mac exited 0 but did not answer with {ack!r}, so {maybe_not_done}.",
                 "Tell nn-leader: the Mac's authorized_keys line for this key may not run NN's forced command.",
                 *mac_said,
             ],
