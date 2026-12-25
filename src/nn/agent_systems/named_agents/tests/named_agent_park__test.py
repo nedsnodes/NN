@@ -775,3 +775,653 @@ def test_only_a_park_waits_for_quiet_and_the_config_can_change_how_long(paths, c
     assert code == 0 and helper[4] == session and helper[helper.index("--quiet-wait-s") + 1] == wait
     replaced, started = [call for call in world.calls if call[:2] in (["tmux", "kill-session"], ["tmux", "new-session"])]
     assert replaced[-1] == "=trial-quiet-park" and started == helper
+
+
+# --- The promises in section 3 of agent_systems__contract, through the functions that it names.
+
+NAME, ACCOUNT = "trial", "test-account"
+SCRATCHPAD_ID, HANDOFF_ID, FOLDER_ID = "SCRATCHPAD", "HANDOFF", "FOLDER"
+LATE = "[2026-12-08 15:54 PST — agy → other, trial]"
+OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+QUIET, PARK = f"{NAME}-quiet-park", f"{NAME}-park"
+
+
+@pytest.fixture
+def ready(box):
+    """trial is in the turn that runs named_agent_park, and is ready for it."""
+    box.start_session(status="busy", sessionId=OLD_ID)
+    box.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": None}))
+    box.transcript = box.write_transcript(OLD_ID)
+    return box
+
+
+@pytest.fixture
+def park(ready, capsys):
+    """Runs the command and returns its exit code and its JSON object."""
+
+    def run_main(*options, name=NAME):
+        code = main([name, ACCOUNT, *options], paths=ready.park_paths, run=ready.run, python="PY")
+        output = json.loads(capsys.readouterr().out)
+        assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons"} <= output.keys()
+        assert (output["name"], output["hand_off"], output["dry_run"]) == (name, "--hand-off" in options, "--dry-run" in options)
+        return code, output
+
+    return run_main
+
+
+def set_status(box, status):
+    box.docs[HANDOFF_ID] = box.docs[HANDOFF_ID].replace("Status: parked", f"Status: {status}")
+
+
+def fail(match, returncode=1, stdout="", error=None):
+    def respond(command):
+        if not match(command):
+            return None
+        if error:
+            raise error
+        return subprocess.CompletedProcess(command, returncode, stdout, "it failed")
+
+    return respond
+
+
+def helpers(box):
+    return [command[command.index("-s") + 1] for command in box.started()]
+
+
+def state(box):
+    """What a park may not change, leaving out what git fetched."""
+    files = {path: content for path, content in box.files_and_contents().items() if "/.git/" not in path and "origin.git" not in path}
+    return files, box.git("rev-parse", "HEAD"), box.git("status", "--porcelain", "--branch"), box.git("branch", "--list"), dict(box.docs)
+
+
+# --- the results
+
+
+@pytest.mark.parametrize(
+    ("options", "status", "setting", "output_state", "helper"),
+    [
+        ([], "parked", {}, "parking", QUIET),
+        ([], "parked", {"park_quiet_wait_s": 30}, "parking", QUIET),
+        ([], "parked", {"park_quiet_wait_s": 0}, "parking", PARK),
+        (["--hand-off"], "active", {}, "handing_off", PARK),
+    ],
+)
+def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, status, setting, output_state, helper):
+    set_status(ready, status)
+    ready.write_config(**setting)
+    before = state(ready)
+    code, output = park(*options)
+    assert (code, output["output_state"], output["changed"]) == (0, output_state, True) and output["next"]
+    assert helpers(ready) == [helper] and NAME in ready.tmux
+    assert state(ready) == before
+
+
+@pytest.mark.parametrize(("options", "status", "output_state"), [([], "parked", "parking"), (["--hand-off"], "active", "handing_off")])
+def test_a_dry_run_changes_nothing_and_leaves_an_earlier_helper(ready, park, options, status, output_state):
+    set_status(ready, status)
+    ready.tmux.add(QUIET)
+    before = state(ready)
+    code, output = park(*options, "--dry-run")
+    assert (code, output["output_state"], output["changed"]) == (0, output_state, True)
+    assert ready.started() == [] and ready.tmux == {NAME, QUIET} and state(ready) == before
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [], [NAME], [NAME, ACCOUNT, "extra"], [NAME, ACCOUNT, "--unknown"], ["_trial", ACCOUNT], ["tri.al", ACCOUNT], ["", ACCOUNT], [NAME, "../account"],
+        ["trial-park", ACCOUNT], ["trial-PARK", ACCOUNT], ["trial-quiet-park", ACCOUNT],
+    ],
+)  # fmt: skip
+def test_a_bad_argument_exits_2_with_usage_on_stderr_only(ready, capsys, arguments):
+    with pytest.raises(SystemExit) as exit_info:
+        main(arguments, paths=ready.park_paths, run=ready.run)
+    printed = capsys.readouterr()
+    assert exit_info.value.code == 2 and printed.out == "" and "usage" in printed.err
+    assert ready.commands == []
+
+
+def test_help_exits_0(ready):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--help"], paths=ready.park_paths, run=ready.run)
+    assert exit_info.value.code == 0
+
+
+# --- ready to park
+
+
+def push(box, *refs):
+    box.git("push", "-q", "origin", *refs)
+
+
+def merge_and_delete_a_pull_request(box):
+    box.git("switch", "-q", "-c", "trial/task")
+    box.commit("task")
+    push(box, "trial/task", "trial/task:refs/pull/7/head")
+    push(box, "--delete", "trial/task")
+    box.git("fetch", "-q", "--prune", "origin")
+
+
+def commit_on_a_branch(box, branch):
+    box.git("switch", "-q", "-c", branch)
+    box.commit("work")
+    box.git("switch", "-q", "--detach", "origin/main")
+
+
+NOT_READY = {
+    "NAME isn't running": lambda box: box.end_session(),
+    "a helper is closing NAME": lambda box: box.tmux.add(PARK),
+    "no instructions": lambda box: box.instructions.unlink(),
+    "blank instructions": lambda box: box.instructions.write_text("\n"),
+    "no token": lambda box: box.token.unlink(),
+    "blank token": lambda box: box.token.write_text(" "),
+    "an edited file": lambda box: (box.worktree / "first").write_text("edited"),
+    "an untracked file": lambda box: (box.worktree / "new").write_text("new"),
+    "an unpushed commit at HEAD": lambda box: box.commit("work"),
+    "an unpushed commit on NAME's branch": lambda box: commit_on_a_branch(box, "trial/task"),
+    "a commit made after the pull request": lambda box: (merge_and_delete_a_pull_request(box), box.commit("later")),
+    "no cursor": lambda box: box.docs.update({HANDOFF_ID: box.docs[HANDOFF_ID].replace(CURSOR, "")}),
+    "no Status": lambda box: box.docs.update({HANDOFF_ID: box.docs[HANDOFF_ID].replace("Status", "State")}),
+    "a cursor below the first body line": lambda box: box.docs.update({HANDOFF_ID: box.docs[HANDOFF_ID].replace(" · Last scratchpad", "\nLast scratchpad")}),
+}
+ONLY_FOR_A_PARK = {
+    "a cursor that isn't there": lambda box: box.docs.update(
+        {SCRATCHPAD_ID: "[2026-12-08 15:00 PST — agy → other] a\n[2026-12-08 16:00 PST — agy → other] b\n"}
+    ),
+    "a scratchpad with no entries": lambda box: box.docs.update({SCRATCHPAD_ID: "Intro\n"}),
+    "a new entry": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n{LATE} b\n"}),
+    "a new entry after an archived cursor": lambda box: box.docs.update({SCRATCHPAD_ID: f"{LATE} b\n"}),
+}
+
+
+@pytest.mark.parametrize("change", (NOT_READY | ONLY_FOR_A_PARK).values(), ids=NOT_READY | ONLY_FOR_A_PARK)
+def test_an_agent_that_is_not_ready_is_not_parked(ready, park, change):
+    change(ready)
+    before = state(ready)
+    code, output = park()
+    assert (code, output["output_state"], output["changed"], len(output["reasons"])) == (1, "not_ready_to_park", False, 1)
+    assert ready.started() == [] and state(ready) == before
+
+
+@pytest.mark.parametrize("change", NOT_READY.values(), ids=NOT_READY)
+def test_an_agent_that_is_not_ready_is_not_handed_off(ready, park, change):
+    set_status(ready, "active")
+    change(ready)
+    code, output = park("--hand-off")
+    assert (code, output["output_state"], len(output["reasons"])) == (1, "not_ready_to_park", 1) and ready.started() == []
+
+
+@pytest.mark.parametrize("change", ONLY_FOR_A_PARK.values(), ids=ONLY_FOR_A_PARK)
+def test_a_hand_off_does_not_need_the_scratchpad_to_be_handled(ready, park, change):
+    set_status(ready, "active")
+    change(ready)
+    assert park("--hand-off")[0] == 0
+
+
+@pytest.mark.parametrize(("options", "status"), [([], "active"), (["--hand-off"], "parked")])
+def test_the_handoff_docs_status_must_fit(ready, park, options, status):
+    set_status(ready, status)
+    assert park(*options)[0] == 1
+
+
+def test_every_failed_check_is_listed_together(ready, park):
+    set_status(ready, "active")
+    ready.token.unlink()
+    (ready.worktree / "new").write_text("new")
+    ready.docs[SCRATCHPAD_ID] = f"{CURSOR} a\n{LATE} b\n"
+    code, output = park()
+    assert code == 1 and len(output["reasons"]) == 4
+
+
+READY = {
+    "a pushed branch": lambda box: (box.git("switch", "-q", "-c", "trial/task"), box.commit("work"), push(box, "trial/task")),
+    "a merged pull request whose branch is gone": merge_and_delete_a_pull_request,
+    "another agent's unpushed branch": lambda box: commit_on_a_branch(box, "other/task"),
+    "an unpushed branch of a longer name": lambda box: commit_on_a_branch(box, "trial2/task"),
+    "a new entry for someone else": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n[2026-12-08 15:51 PST — agy → other] b\n"}),
+    "new entries from itself, helpers and the daemon": lambda box: box.docs.update(
+        {SCRATCHPAD_ID: f"{CURSOR} a\n" + "".join(f"[2026-12-08 15:5{n} PST — {sender} → trial] b\n" for n, sender in enumerate(["Trial", "other-park", "named-agent-resume-daemon"], 1))}
+    ),
+    "an archived cursor": lambda box: box.docs.update({SCRATCHPAD_ID: "[2026-12-08 15:51 PST — agy → other] b\n"}),
+    "a repeated cursor header": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n[2026-12-08 15:50 PST — other → trial] b\n{CURSOR} c\n"}),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("change", READY.values(), ids=READY)
+def test_an_agent_is_ready_with(ready, park, change):
+    change(ready)
+    code, output = park()
+    assert (code, output["output_state"]) == (0, "parking")
+
+
+def test_nn_leader_can_hand_off_but_not_park(box, capsys):
+    box.start_session("nn-leader")
+    box.git("worktree", "add", "-q", "--detach", str(box.park_paths.worktrees_folder / "nn-leader"), folder=box.repository)
+    (box.park_paths.instructions_folder / "nn-leader__instructions.md").write_text("Lead.")
+    box.files.append({"id": "LEADER", "name": "NN nn-leader__handoff"})
+    box.docs["LEADER"] = box.docs[HANDOFF_ID]
+    assert main(["nn-leader", ACCOUNT], paths=box.park_paths, run=box.run) == 1
+    assert len(json.loads(capsys.readouterr().out)["reasons"]) == 1
+    box.docs["LEADER"] = box.docs["LEADER"].replace("parked", "active")
+    assert main(["nn-leader", ACCOUNT, "--hand-off"], paths=box.park_paths, run=box.run) == 0
+
+
+# --- it can't check
+
+
+def is_program(name):
+    return lambda command: command[0].endswith(name)
+
+
+CANNOT_CHECK = {
+    "no config": lambda box: box.config.unlink(),
+    "config not JSON": lambda box: box.config.write_text("{"),
+    "config not an object": lambda box: box.config.write_text("[]"),
+    "config without folder_id": lambda box: box.write_config(folder_id=None),
+    "config without scratchpad_id": lambda box: box.write_config(scratchpad_id=None),
+    "no worktree": lambda box: box.git("worktree", "remove", "--force", str(box.worktree), folder=box.repository),
+    "no handoff doc": lambda box: box.files.pop(0),
+    "two handoff docs": lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__handoff"}),
+    **{f"no {name}": lambda box, name=name: box.answers.append(fail(is_program(name), error=FileNotFoundError(name))) for name in ("git", "tmux", "nn-gdocs")},
+    **{
+        f"{name} hangs": lambda box, name=name: box.answers.append(fail(is_program(name), error=subprocess.TimeoutExpired(name, 1)))
+        for name in ("git", "tmux", "nn-gdocs")
+    },
+    "nn-gdocs fails": lambda box: box.answers.append(fail(is_program("nn-gdocs"))),
+}
+
+
+@pytest.mark.parametrize("change", CANNOT_CHECK.values(), ids=CANNOT_CHECK)
+def test_a_park_that_cannot_check_is_an_error(ready, park, change):
+    change(ready)
+    code, output = park()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and output["reasons"]
+    assert ready.tmux == {NAME}
+
+
+def test_the_config_and_docs_account_can_be_chosen(ready, park):
+    other = ready.folder / "other.json"
+    other.write_text(ready.config.read_text())
+    ready.config.unlink()
+    assert park("--config", str(other), "--docs-account", "agy")[0] == 0
+    accounts = {command[2] for command in ready.commands if command[0].endswith("nn-gdocs")}
+    assert accounts == {"agy"}
+
+
+# --- park_quiet_wait_s, and a helper that can't start
+
+
+def write_quiet_wait(box, value):
+    """value is JSON text, because null and 600.0 matter."""
+    text = json.dumps({**json.loads(box.config.read_text()), "park_quiet_wait_s": "VALUE"})
+    box.config.write_text(text.replace('"VALUE"', value))
+
+
+@pytest.mark.parametrize(("value", "options"), [("-1", []), ("600.0", []), ("true", []), ("600.0", ["--dry-run"])])
+def test_a_quiet_wait_that_is_not_a_json_integer_of_0_or_more_is_an_error(ready, park, value, options):
+    write_quiet_wait(ready, value)
+    code, output = park(*options)
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and output["reasons"]
+    assert ready.started() == [] and ready.tmux == {NAME}
+
+
+def test_a_bad_quiet_wait_is_an_error_even_if_a_check_would_also_have_failed(ready, park):
+    write_quiet_wait(ready, "600.0")
+    (ready.worktree / "new").write_text("new")
+    ready.docs[HANDOFF_ID] = ready.docs[HANDOFF_ID].replace("parked", "active")
+    code, output = park()
+    assert (code, output["output_state"]) == (2, "error") and ready.started() == []
+
+
+def test_a_park_with_a_bad_quiet_wait_still_ends_a_helper_that_waits(ready, park):
+    write_quiet_wait(ready, "null")
+    ready.tmux.add(QUIET)
+    assert park()[0] == 2 and ready.tmux == {NAME}
+
+
+def test_a_hand_off_does_not_check_the_quiet_wait(ready, park):
+    write_quiet_wait(ready, "600.0")
+    ready.docs[HANDOFF_ID] = ready.docs[HANDOFF_ID].replace("parked", "active")
+    code, output = park("--hand-off")
+    assert (code, output["output_state"]) == (0, "handing_off") and ready.tmux == {NAME, PARK}
+
+
+@pytest.mark.parametrize(("value", "helper"), [("0", PARK), ("1", QUIET), ("600", QUIET), ("86400", QUIET)])
+def test_a_good_quiet_wait_parks(ready, park, value, helper):
+    write_quiet_wait(ready, value)
+    assert park()[0] == 0 and ready.tmux == {NAME, helper}
+
+
+@pytest.mark.parametrize("earlier_helper", [False, True])
+@pytest.mark.parametrize(
+    "failure",
+    [subprocess.CompletedProcess([], 1, "", "duplicate session"), FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 1)],
+    ids=["exits 1", "can't run", "hangs"],
+)
+def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing(ready, park, failure, earlier_helper):
+    if earlier_helper:
+        ready.tmux.add(QUIET)
+
+    def respond(command):
+        if command[:2] == ["tmux", "new-session"]:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+    ready.answers.append(respond)
+    code, output = park()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and output["reasons"]
+    assert ready.tmux == {NAME} and ready.record.exists()
+
+
+# --- parking again
+
+
+@pytest.mark.parametrize(("options", "status", "helper"), [([], "parked", QUIET), (["--hand-off"], "active", PARK)])
+def test_parking_again_replaces_a_helper_that_still_waits(ready, park, options, status, helper):
+    set_status(ready, status)
+    ready.tmux.add(QUIET)
+    assert park(*options)[0] == 0
+    assert ready.tmux == {NAME, helper} and helpers(ready) == [helper]
+
+
+@pytest.mark.parametrize(("change", "code"), [(lambda box: box.token.unlink(), 1), (lambda box: box.files.pop(0), 2)])
+def test_a_refused_second_park_ends_the_first_one_too(ready, park, change, code):
+    ready.tmux.add(QUIET)
+    change(ready)
+    result, output = park()
+    assert (result, output["changed"]) == (code, False) and ready.tmux == {NAME}
+
+
+# --- the helper
+
+
+@pytest.fixture
+def helper(ready):
+    """Runs the helper to its end. Returns its exit code and its log lines."""
+
+    def run_helper(*, hand_off=False, quiet_wait_s=0):
+        ready.tmux.add(QUIET if quiet_wait_s else PARK)
+        ready.renamed_at = ready.killed_at = None
+
+        def watch(command):
+            if command[:2] == ["tmux", "rename-session"]:
+                assert command[2:] == ["-t", f"={QUIET}", PARK]
+                ready.renamed_at = ready.now
+            if command[:2] == ["tmux", "kill-session"] and command[-1] == f"={NAME}" and ready.killed_at is None:
+                ready.killed_at = ready.now
+                assert not ready.record.exists()  # deleted before the session ends
+
+        ready.answers.append(watch)
+        lines = []
+        code = run_named_agent_park_helper(
+            NAME, ACCOUNT, hand_off=hand_off, cursor=CURSOR, docs_account="claude", paths=ready.park_paths, quiet_wait_s=quiet_wait_s, run=ready.run,
+            sleep=ready.sleep, log=lines.append,
+        )  # fmt: skip
+        return code, lines
+
+    return run_helper
+
+
+def busy(box, start, end, status="busy"):
+    box.at(start, lambda: box.change_session(status=status))
+    box.at(end, lambda: box.change_session(status="idle"))
+
+
+def assert_parked(box, result):
+    assert result[0] == 0 and NAME not in box.tmux and not box.record.exists() and box.alerts == []
+    assert "Status: parked" in box.docs[HANDOFF_ID]
+
+
+def assert_cancelled(box, result):
+    assert result[0] == 0 and box.killed_at is None and NAME in box.tmux and box.record.exists() and box.alerts == []
+    assert "Status: active" in box.docs[HANDOFF_ID] and "Status: parked" not in box.docs[HANDOFF_ID]
+
+
+@pytest.mark.parametrize("status", ["busy", "waiting"])
+@pytest.mark.parametrize(("ends", "earliest"), [(3, 20), (100, 100), (1_700, 1_700)])
+def test_without_a_quiet_wait_the_session_ends_when_its_turn_is_over_but_not_within_20_seconds(ready, helper, status, ends, earliest):
+    busy(ready, 0, ends, status)
+    ready.change_session(status=status)
+    assert_parked(ready, helper())
+    assert earliest <= ready.killed_at <= earliest + 25
+
+
+@pytest.mark.parametrize("quiet_wait_s", [0, 600])
+def test_a_turn_that_lasts_over_1800_seconds_leaves_the_agent_running_and_alerts(ready, helper, quiet_wait_s):
+    code, _ = helper(quiet_wait_s=quiet_wait_s)
+    assert code == 2 and 1_800 <= ready.now < 1_900
+    assert NAME in ready.tmux and ready.record.exists() and "Status: parked" in ready.docs[HANDOFF_ID]
+    assert [sender for sender, _ in ready.alerts] == [PARK]
+
+
+@pytest.mark.parametrize("quiet_wait_s", [30, 600])
+def test_a_park_waits_for_quiet_then_20_seconds_more(ready, helper, quiet_wait_s):
+    busy(ready, 0, 50)
+    assert_parked(ready, helper(quiet_wait_s=quiet_wait_s))
+    assert 50 + quiet_wait_s <= ready.renamed_at <= 50 + quiet_wait_s + 5
+    assert 20 <= ready.killed_at - ready.renamed_at <= 25
+
+
+@pytest.mark.parametrize("status", ["busy", "waiting"])
+@pytest.mark.parametrize(
+    ("start", "end"), [(8, 12), (8, 300), (30, 32), (64, 67)], ids=["soon and short", "soon and long", "in the middle", "in the last quiet second"]
+)
+def test_a_turn_during_the_quiet_wait_cancels_the_park(ready, helper, status, start, end):
+    busy(ready, 0, 5)
+    busy(ready, start, end, status)
+    assert_cancelled(ready, helper(quiet_wait_s=60))
+
+
+@pytest.mark.parametrize("after", [0.5, 10, 18.5], ids=["just after the rename", "in the middle", "in the last second"])
+def test_a_turn_after_the_rename_cancels_the_park_too(ready, helper, after):
+    def on_rename(command):
+        if command[:2] == ["tmux", "rename-session"]:
+            busy(ready, ready.now + after, ready.now + after + 3)
+
+    busy(ready, 0, 5)
+    ready.answers.append(on_rename)
+    assert_cancelled(ready, helper(quiet_wait_s=60))
+    assert ready.renamed_at is not None
+
+
+def test_a_cancelled_park_leaves_a_status_that_the_agent_changed_itself(ready, helper):
+    busy(ready, 0, 5)
+    busy(ready, 30, 40)
+    changed = ready.docs[HANDOFF_ID].replace("Status: parked", "Status: active") + "An old note said Status: parked.\n"
+    ready.at(20, lambda: ready.docs.update({HANDOFF_ID: changed}))
+    code, _ = helper(quiet_wait_s=60)
+    assert code == 0 and NAME in ready.tmux and ready.docs[HANDOFF_ID] == changed and ready.alerts == []
+
+
+def is_edit(command):
+    return "edit-replace" in command
+
+
+@pytest.mark.parametrize(("failures", "code"), [(1, 0), (2, 0), (3, 2)])
+def test_a_cancelled_park_tries_the_handoff_doc_three_times_before_it_alerts(ready, helper, failures, code):
+    tries = []
+
+    def fail_first(command):
+        if is_edit(command):
+            tries.append(command)
+            if len(tries) <= failures:
+                return subprocess.CompletedProcess(command, 2, "", "quota")
+
+    busy(ready, 0, 5)
+    busy(ready, 30, 40)
+    ready.answers.append(fail_first)
+    assert helper(quiet_wait_s=60)[0] == code
+    assert len(ready.alerts) == (failures == 3) and NAME in ready.tmux and ready.record.exists()
+    assert len(tries) == min(failures + 1, 3)
+
+
+def test_a_helper_that_cannot_be_renamed_leaves_the_agent_running_and_alerts(ready, helper):
+    busy(ready, 0, 5)
+    ready.answers.append(fail(lambda command: command[:2] == ["tmux", "rename-session"]))
+    assert helper(quiet_wait_s=60)[0] == 2
+    assert NAME in ready.tmux and ready.record.exists() and len(ready.alerts) == 1
+
+
+@pytest.mark.parametrize("quiet_wait_s", [0, 60])
+def test_a_session_that_ended_by_itself_is_no_failure(ready, helper, quiet_wait_s):
+    ready.at(5, ready.end_session)
+    assert_parked(ready, helper(quiet_wait_s=quiet_wait_s))
+
+
+@pytest.mark.parametrize("hand_off", [False, True])
+def test_a_session_that_will_not_end_is_alerted_after_60_seconds_and_nothing_more_is_done(ready, helper, hand_off):
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    ready.answers.insert(0, lambda command: subprocess.CompletedProcess(command, 0, "", "") if command == ["tmux", "kill-session", "-t", f"={NAME}"] else None)
+    started = ready.now
+    code, _ = helper(hand_off=hand_off)
+    assert code == 2 and NAME in ready.tmux and ready.started() == [] and len(ready.alerts) == 1
+    assert ready.now - started >= 20 + 60
+
+
+# --- after the session has ended
+
+
+def test_a_hand_off_starts_a_new_session_that_gets_the_old_transcript(ready, helper):
+    busy(ready, 0, 5)
+    set_status(ready, "active")
+    code, lines = helper(hand_off=True)
+    assert code == 0 and lines[-1].endswith("launcher exit 0") and ready.alerts == []
+    [command] = ready.started()
+    assert command[command.index("-s") + 1] == NAME and str(ready.transcript) in " ".join(command)
+    record = json.loads(ready.record.read_text())
+    assert record["session_id"] != OLD_ID and record["resumed_at"] is None
+    assert "Status: active" in ready.docs[HANDOFF_ID]
+
+
+@pytest.mark.parametrize("hand_off", [False, True])
+def test_a_restart_that_fails_leaves_the_agent_parked_and_alerts(ready, helper, hand_off):
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    ready.answers.append(fail(lambda command: command[:2] == ["tmux", "new-session"]))
+    assert helper(hand_off=hand_off)[0] == 2
+    assert NAME not in ready.tmux and [sender for sender, _ in ready.alerts] == [PARK]
+
+
+@pytest.mark.parametrize("arrives", [10, 70])
+def test_an_entry_that_arrives_before_the_agent_has_closed_starts_it_again_once(ready, helper, arrives):
+    busy(ready, 0, 5)
+    ready.at(arrives, lambda: ready.docs.update({SCRATCHPAD_ID: ready.docs[SCRATCHPAD_ID] + f"{LATE} b\n"}))
+    code, _ = helper(quiet_wait_s=60)
+    assert code == 0 and helpers(ready) == [NAME] and NAME in ready.tmux and ready.alerts == []
+
+
+@pytest.mark.parametrize(
+    "entry", [None, "[2026-12-08 15:54 PST — agy → other] b\n", "[2026-12-08 15:54 PST — other-park → trial] b\n", "[2026-12-08 15:54 PST — trial → trial] b\n"]
+)
+def test_without_an_entry_for_it_the_agent_stays_parked(ready, helper, entry):
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += entry or ""
+    assert_parked(ready, helper())
+    assert ready.started() == []
+
+
+def test_an_entry_that_the_last_turn_handled_does_not_start_the_agent(ready, helper):
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, LATE)}))
+    assert_parked(ready, helper())
+    assert ready.started() == []
+
+
+# --- a scratchpad that can't be read after a park
+
+
+FAILURES = {
+    "exits 1": subprocess.CompletedProcess([], 1, "", "quota"),
+    "prints no JSON": subprocess.CompletedProcess([], 0, "oops", ""),
+    "hangs": subprocess.TimeoutExpired("nn-gdocs", 1),
+}
+
+
+@pytest.fixture
+def close(ready):
+    """Runs the helper of a park, whose first reads of the scratchpad fail. Returns its exit code and the number of those reads."""
+
+    def run_helper(failure, failures):
+        reads = []
+
+        def respond(command):
+            if command[-2:] == ["read", SCRATCHPAD_ID]:
+                reads.append(command)
+                if len(reads) <= failures:
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+
+        busy(ready, 0, 5)
+        ready.tmux.add(PARK)
+        ready.answers.append(respond)
+        code = run_named_agent_park_helper(
+            NAME, ACCOUNT, hand_off=False, cursor=CURSOR, docs_account="claude", paths=ready.park_paths, run=ready.run, sleep=ready.sleep, log=lambda line: None
+        )
+        return code, len(reads)
+
+    return run_helper
+
+
+@pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES)
+@pytest.mark.parametrize("entry_waits", [False, True])
+def test_after_a_park_one_failed_read_of_the_scratchpad_is_tried_again(ready, close, failure, entry_waits):
+    if entry_waits:
+        ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    code, reads = close(failure, failures=1)
+    assert (code, reads, ready.alerts) == (0, 2, [])
+    assert (NAME in ready.tmux) is entry_waits and len(ready.started()) == entry_waits
+
+
+@pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES)
+def test_after_a_park_two_failed_reads_are_alerted_once(ready, close, failure):
+    code, reads = close(failure, failures=99)
+    assert (code, reads) == (2, 2) and [sender for sender, _ in ready.alerts] == [PARK]
+    assert NAME not in ready.tmux and ready.started() == []
+
+
+@pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES)
+@pytest.mark.parametrize("handled", [False, True], ids=["the entry waits", "the last turn handled the entry"])
+def test_after_a_park_one_failed_read_of_the_handoff_doc_is_tried_again(ready, helper, failure, handled):
+    failed = []
+
+    def fail_once(command):
+        if command[-2:] == ["read", HANDOFF_ID] and NAME not in ready.tmux and not failed:
+            failed.append(command)
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    if handled:
+        ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, LATE)}))
+    ready.answers.append(fail_once)
+    code, _ = helper()
+    assert failed and (code, ready.alerts) == (0, [])
+    assert helpers(ready) == ([] if handled else [NAME]) and (NAME in ready.tmux) is not handled
+
+
+# --- when the alert itself fails
+
+
+def is_alert(command):
+    return ALERT_MODULE in command
+
+
+@pytest.mark.parametrize(
+    "failure", [{}, {"error": FileNotFoundError("PY")}, {"error": subprocess.TimeoutExpired("PY", 1)}], ids=["exits 1", "can't run", "hangs"]
+)
+def test_an_alert_that_fails_becomes_a_scratchpad_entry(ready, helper, failure):
+    ready.answers.append(fail(is_alert, **failure))
+    assert helper()[0] == 2  # the turn never ends
+    assert [sender for sender, _ in ready.posts] == [PARK]
+
+
+def test_when_the_entry_fails_too_it_is_only_logged(ready, helper):
+    ready.answers.append(fail(lambda command: is_alert(command) or "entry-post" in command))
+    code, lines = helper()
+    assert code == 2 and lines and NAME in ready.tmux

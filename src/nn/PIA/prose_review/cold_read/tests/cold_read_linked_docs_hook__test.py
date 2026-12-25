@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_
 
 READ_AT = "2026-12-24T19:00:00+00:00"
 AGENT = "trial_manager"
+REPO_ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 
 
 def link(*docs):
@@ -465,3 +467,10 @@ def test_as_claude_code_runs_it_with_only_the_standard_library(home):
     env = {"HOME": str(home.path), "PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}
     done = subprocess.run([sys.executable, "-I", "-S", hook.__file__], check=False, input=given, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and "DOC1" in json.loads(done.stdout)["reason"]
+
+
+def test_the_shared_settings_run_this_file_as_a_stop_hook():
+    """Claude Code reports no error if the file isn't there, so a move would switch the hook off unseen."""
+    settings = json.loads((REPO_ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
+    commands = [run["command"].replace("$CLAUDE_PROJECT_DIR", str(REPO_ROOT)) for group in settings["hooks"]["Stop"] for run in group["hooks"]]
+    assert str(Path(hook.__file__).resolve()) in [word for command in commands for word in shlex.split(command)]

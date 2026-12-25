@@ -1,6 +1,6 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-23T21:47Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
 
-Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [project\_and\_agent\_state\_\_HLD](../../../agent_memory/docs/project_and_agent_state__HLD.md)
+Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md)
 
 ---
 
@@ -25,7 +25,7 @@ All of it exists for Codex today unless marked.
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: mac-codex (write access granted 2026-12-08; its token is pending).
 - A way to hear about work: nn-gdocs watch on the coordination doc. #aspirational: watch takes only one --from sender today; with three peers, each needs to hear from the other two (several --from values, or a --not-from SELF option), Ruled by the user, 2026-12-08: "There's no reason to wake an agent unless it's being messaged directly." So each entry's header names its recipients, and an agent's watcher wakes only on entries addressed to it.
-- An agent-state doc (project\_and\_agent\_state\_\_HLD §3), so it can be stopped and restored.
+- An agent-state doc (agent\_session\_continuity\_\_HLD §3), so it can be stopped and restored.
 - A session the user starts, or a headless session that a watcher wakes when an entry names it.
 
 ## 4. Testing It on Real History

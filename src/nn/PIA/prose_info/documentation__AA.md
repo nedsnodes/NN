@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:49Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:23Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -20,7 +20,7 @@ The other documents ideally do not need to duplicate this info as agents should 
 
 When the right document exists, agents place new or changed information in the correct, best file and section. If new info replaces old info, revise the section to eliminate the old info.
 
-When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves the comments of the user or another agent, or accepts or rejects their suggestions. It may resolve its own comments and withdraw its own suggestions. On a #suggest page, only the user accepts a suggestion.
+When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves the comments of the user or another agent, or accepts their suggestions, and it rejects another agent's suggestion only if that agent agrees. It may resolve its own comments and withdraw its own suggestions. On a #suggest page, only the user accepts a suggestion.
 
 Delete trashed or obsolete material instead of leaving it marked as old or trashed.
 

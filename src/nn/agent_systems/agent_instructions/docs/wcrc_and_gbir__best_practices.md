@@ -1,4 +1,4 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/wcrc\_and\_gbir\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:55Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/wcrc\_and\_gbir\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -49,7 +49,7 @@ Notes:
 
 ## 4. Mini-Agents Get Minimal Context
 
-mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. That is already minimal by structure: a mini-agent gets only the files its setup lists. AGENTS.md (493 words, about 660 tokens) is in the code\_review, cold\_read and public\_name\_vetting setups. In dollars it is small (under $0.003 a job on Sonnet 5.5 even uncached); the cost is attention on rules a read-only job can't break. glossary\_tiers\_\_HLD (Drive only) (owner prose\_info\_manager) proposes dropping AGENTS.md from these setups and giving each mini-agent only the glossary rows it needs, each change gated on an A/B test. This doc defers to it and proposes nothing more here.
+mini\_agent\_start runs claude -p --safe-mode --restricted --system-prompt-file PACK, so no CLAUDE.md, hooks or settings load. That is already minimal by structure: a mini-agent gets only the files its setup lists. AGENTS.md (493 words, about 660 tokens) is in the code\_review and cold\_read setups. In dollars it is small (under $0.003 a job on Sonnet 5.5 even uncached); the cost is attention on rules a read-only job can't break. glossary\_tiers\_\_HLD (Drive only) (owner prose\_info\_manager) proposes dropping AGENTS.md from these setups and giving each mini-agent only the glossary rows it needs, each change gated on an A/B test. This doc defers to it and proposes nothing more here.
 
 ## 5. Worked Example: Google Docs
 

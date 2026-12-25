@@ -4,6 +4,7 @@ It is built from section 1 of agent_systems__contract: real git on a temporary r
 A command that the contract doesn't list fails the test."""
 
 import json
+import os
 import socket
 import subprocess
 import tempfile
@@ -66,8 +67,12 @@ class Machine:
         self.files = [{"id": HANDOFF_ID, "name": f"NN {NAME}__handoff"}, {"id": "OTHER", "name": "NN other__handoff"}]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.commands: list[list[str]] = []
+        self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
+        self.posts: list[tuple[str, str]] = []  # the entry-posts that stand in for a failed alert
         self.answers = []  # functions that may answer a command, or raise, before the machine does
+        self.now = 0.0
+        self.events: list[tuple[float, object]] = []
         self.listeners: dict[str, socket.socket] = {}
 
     # --- setting things up
@@ -106,10 +111,12 @@ class Machine:
         self.git("push", "-q", "origin", "HEAD:main", folder=other)
         return commit
 
-    def write_transcript(self, session_id: str, text="{}\n") -> Path:
+    def write_transcript(self, session_id: str, *, written_at: float | None = None, text="{}\n") -> Path:
         transcript = self.folder / "projects" / "-worktrees-trial" / f"{session_id}.jsonl"
         transcript.parent.mkdir(exist_ok=True)
         transcript.write_text(text)
+        if written_at is not None:
+            os.utime(transcript, (written_at, written_at))
         return transcript
 
     def start_session(self, name: str = NAME, status: str = "idle", **fields) -> str:
@@ -118,12 +125,17 @@ class Machine:
         path = str(self.sockets / f"{name}.sock")
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(path)
-        listener.listen()
+        listener.listen(4096)
+        listener.setblocking(False)
         self.listeners[name] = listener
         record = {"name": name, "sessionId": f"session-of-{name}", "status": status, "messagingSocketPath": path, **fields}
         (self.sessions_folder / f"{name}.json").write_text(json.dumps(record))
         self.tmux.add(name)
         return path
+
+    def change_session(self, name: str = NAME, **fields) -> None:
+        file = self.sessions_folder / f"{name}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), **fields}))
 
     def end_session(self, name: str = NAME) -> None:
         self.tmux.discard(name)
@@ -131,6 +143,26 @@ class Machine:
             listener.close()
             (self.sockets / f"{name}.sock").unlink()
             (self.sessions_folder / f"{name}.json").unlink(missing_ok=True)
+
+    # --- time
+
+    def at(self, moment: float, event) -> None:
+        self.events.append((moment, event))
+
+    def sleep(self, seconds: float) -> None:
+        end = self.now + seconds
+        while due := [event for event in self.events if event[0] <= end]:
+            first = min(due, key=lambda event: event[0])
+            self.events.remove(first)
+            self.now = max(self.now, first[0])
+            first[1]()
+        self.now = end
+        for listener in self.listeners.values():  # so that no session's queue of connections fills up
+            try:
+                while True:
+                    listener.accept()[0].close()
+            except OSError:  # nobody is waiting, or a test closed the socket
+                pass
 
     # --- the programs
 
@@ -145,6 +177,7 @@ class Machine:
         if program == "git":
             return subprocess.run(command, check=False, **options)
         if program == "tmux":
+            self.tmux_environments.append(options.get("env"))
             return done(command, *self._tmux(command[1:]))
         if command[:3] == ["gh", "api", "user"]:
             assert options["env"]["GH_TOKEN"] == TOKEN
@@ -175,20 +208,45 @@ class Machine:
             existed = name in self.tmux
             self.end_session(name)
             return (0 if existed else 1), ""
+        if verb == "rename-session":
+            assert rest[0] == "-t" and rest[1].startswith("="), rest
+            old, new = rest[1][1:], rest[2]
+            if new in self.tmux:
+                return 1, "", "duplicate session"
+            self.tmux.discard(old)  # the helper itself runs in this session, so it isn't in self.tmux unless a test put it there
+            self.tmux.add(new)
+            return 0, ""
         raise AssertionError(f"the contract lists no such tmux command: {arguments}")
 
     def _nn_gdocs(self, account, arguments):
         verb = arguments[0]
+        if arguments == ["auth", "status"]:
+            return 0, json.dumps({"accounts": [{"account": account, "status": "ok"}]})
         if verb == "list-folder" and arguments[1] == FOLDER_ID:
             return 0, json.dumps({"files": self.files})
         if verb == "read":
             return 0, json.dumps({"text": self.docs[arguments[1]]})
+        if verb == "edit-replace":
+            document, old, new = arguments[1], arguments[arguments.index("--find") + 1], arguments[arguments.index("--replace") + 1]
+            if old not in self.docs[document]:
+                return 1, "", "not found"
+            self.docs[document] = self.docs[document].replace(old, new, 1)
+            return 0, "{}"
+        if verb == "entry-post":
+            assert arguments[1] == SCRATCHPAD_ID and arguments[arguments.index("--to") + 1] == "nn-leader"
+            self.posts.append((arguments[arguments.index("--from") + 1], arguments[-1]))
+            return 0, "{}"
         raise AssertionError(f"the contract lists no such nn-gdocs command: {arguments}")
 
     # --- looking back
 
     def started(self) -> list[list[str]]:
         return [command for command in self.commands if command[:2] == ["tmux", "new-session"]]
+
+    def files_and_contents(self) -> dict[str, bytes]:
+        """Everything on the machine that a tool could change, but not git's own bookkeeping of what it read."""
+        skip = {"index", "FETCH_HEAD", "ORIG_HEAD"}
+        return {str(path): path.read_bytes() for path in self.folder.rglob("*") if path.is_file() and path.name not in skip}
 
 
 def done(command, returncode, stdout="", stderr=""):

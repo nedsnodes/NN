@@ -160,7 +160,7 @@ def ensure_warm_session(
     model = state["model"] if state else None
     with hold_refresh_lock(paths) as held:
         if not held:
-            raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute. {config.search_yourself}")
+            raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute.")
         refresh_output: dict = {"warnings": [], "reasons": []}
         refresh_documentation_expert(
             paths,
@@ -199,16 +199,12 @@ def ask_documentation_expert(
 ) -> str:
     state = ensure_warm_session(paths, config, read_state(paths, config), run, environment, output)
     if state.get("compacted_at_build"):
-        raise DocumentationExpertError(f"{config.corpus_too_big} {config.search_yourself}")
+        raise DocumentationExpertError(config.corpus_too_big)
     source = paths.transcript(state["warm_session_id"])
     if source.is_file() and has_compact_boundary(source):
-        raise DocumentationExpertError(
-            f"Claude Code compacted the warm session, so it holds only a summary of {config.source}; run {config.refresh_command}. {config.search_yourself}"
-        )
+        raise DocumentationExpertError(f"Claude Code compacted the warm session, so it holds only a summary of {config.source}; run {config.refresh_command}.")
     if not source.is_file():
-        raise DocumentationExpertError(
-            f"the warm session's transcript {source} is missing; run {config.refresh_command} --rebuild, then ask again. {config.search_yourself}"
-        )
+        raise DocumentationExpertError(f"the warm session's transcript {source} is missing; run {config.refresh_command} --rebuild, then ask again.")
     output.update(corpus_commit=state["corpus_commit"], model=state["model"], context_tokens=state.get("context_tokens"))
     fork_output: dict = {"warnings": [], "reasons": []}
     try:
@@ -225,7 +221,7 @@ def ask_documentation_expert(
             environment=environment,
         )
     except AgentSessionForkError as error:  # a timeout, or claude missing; the next refresh deletes any transcript left behind
-        raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}). {config.search_yourself}") from error
+        raise DocumentationExpertError(f"the expert gave no answer within {timeout:g}s or could not start ({error}).") from error
     fork_transcript = paths.transcript(fork_output["fork_session_id"]) if fork_output.get("fork_session_id") else None
     output.update(fork_session_id=fork_output.get("fork_session_id"), duration_ms=fork_output.get("duration_ms"))
     fork_compacted = fork_transcript is not None and fork_transcript.is_file() and has_compact_boundary(fork_transcript)
@@ -237,16 +233,14 @@ def ask_documentation_expert(
             fork_transcript.unlink(missing_ok=True)
     if fork_compacted:  # its answer came from a summary of the docs, not the docs
         raise DocumentationExpertError(
-            f"Claude Code compacted this ask's fork, so its answer would come from a summary of {config.source}; tell prose_info_manager. {config.search_yourself}"
+            f"Claude Code compacted this ask's fork, so its answer would come from a summary of {config.source}; tell prose_info_manager."
         )
     if fork_state != "forked":
-        raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}). {config.search_yourself}")
+        raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}).")
     answer = fork_output.get("structured_output")
     problem = check_answer_shape(answer)
     if problem:
-        raise DocumentationExpertError(
-            f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell prose_info_manager. {config.search_yourself}"
-        )
+        raise DocumentationExpertError(f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell prose_info_manager.")
     citations = []
     for citation in answer.get("citations", []):
         problems = verify_citation(citation, paths.corpus)
@@ -343,7 +337,7 @@ def main(
     environment = {**environment, **EXPERT_ENVIRONMENT}
     config = SYSTEM_EXPERTS[args.expert]
     paths = paths or DocumentationExpertPaths(home=args.home or config.home)
-    output: dict = {"output_state": "error", "passed_on": False, "reasons": [], "warnings": []}
+    output: dict = {"output_state": "error", "passed_on": False, "refresh_started": False, "reasons": [], "warnings": []}
     started = time.monotonic()
     try:
         question = stdin() if args.question == "-" else args.question
@@ -368,7 +362,7 @@ def main(
             )
         except DocumentationExpertError as error:
             output["output_state"] = "error"
-            output["reasons"].append(str(error))
+            output["reasons"].append(f"{str(error).rstrip('.')}. {config.search_yourself}" if question.strip() else str(error))
         _log_ask(paths, output, now, time.monotonic() - started)
         return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

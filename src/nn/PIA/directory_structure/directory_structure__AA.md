@@ -1,6 +1,6 @@
 Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #raw · #last\_edit: 2026-12-25T06:02Z · #last\_fast\_review: 2026-12-25T06:02Z · #last\_full\_review: 2026-12-05T01:05Z
+Owner: directory\_structure\_manager · Status: #raw · #last\_edit: 2026-12-25T06:02Z · #last\_fast\_review: 2026-12-25T06:43Z · #last\_full\_review: 2026-12-05T01:05Z
 
 Related: [naming\_\_AA](../naming/naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
@@ -16,7 +16,7 @@ We use the standard Python src layout, changed to make room for the Markdown (MD
 
 Google Drive and the repo use one tree, with the same directories and the same names. Drive holds the source Google Docs, which don’t go into git. The repo, on main, holds the code, tests, data and a Markdown (MD) export of each Google Doc, at the same place in the tree and never edited there. A system’s folder in Drive, such as NN/PIA/naming/, is src/nn/PIA/naming/ in the repo; NN\_\_AA and AGENTS are at the top of both. Retired docs go in archived/, which is only in Drive, under the path they came from, such as archived/PIA/docs/.
 
-An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the repo; the other files are only in the repo. Directories are in both, and some files are left out. In the repo, the system directories sit under src/nn/.
+An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the repo; the other files are only in the repo. Directories are in both, and some files are left out. In the repo, common/ and the system directories sit under src/nn/.
 
 `NN/`
 
@@ -28,7 +28,7 @@ An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the 
 
 `├── pyproject.toml`
 
-`├── common/  (what several systems use)`
+`├── common/  (what is part of several systems)`
 
 `│    ├── docs/`
 
@@ -80,7 +80,7 @@ An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the 
 
 `└── documentation_expert_ask.py`
 
-Everything a system is made of lives together under src/nn/\<system\>/, except common components, which several systems use and which live in src/nn/common/. The parts that do the work sit in the system's own directory: code, schemas, data, and the prose that agents load or use exactly as written (prompts, skills, agent instructions, lists). The system's \_\_AA page sits there too, so it is the first thing you see. Two subdirectories hold the rest: docs/ for the other prose, such as designs, contracts and runbooks, and tests/ for its tests. Each system's contract is \<system\>\_\_contract, a Google Doc in its docs/, beside the design. A small subsystem gets a section in its parent's contract; one with its own tester (the named agent that owns a system’s tests; see the roster) gets its own file. Subsystems are subdirectories of their system, laid out the same way. Every file in the repo has one owner: the manager of the system whose directory it is in, or, for a tests/ directory, that system’s tester if it has one. The manager has the directory's name plus \_manager, so maintenance\_manager owns src/nn/operations/maintenance/. Every system and subsystem has a manager. nn-leader owns src/nn/common/, including its tests/, and misc\_manager owns everything else outside a system's directory.
+Everything a system is made of lives together under src/nn/\<system\>/, except common components, which are part of several systems and live in src/nn/common/. The parts that do the work sit in the system's own directory: code, schemas, data, and the prose that agents load or use exactly as written (prompts, skills, agent instructions, lists). The system's \_\_AA page sits there too, so it is the first thing you see. Two subdirectories hold the rest: docs/ for the other prose, such as designs, contracts and runbooks, and tests/ for its tests. Each system's contract is \<system\>\_\_contract, a Google Doc in its docs/, beside the design. A small subsystem gets a section in its parent's contract; one with its own tester (the named agent that owns a system’s tests; see the roster) gets its own file. Subsystems are subdirectories of their system, laid out the same way. Every file in the repo has one owner: the manager of the lowest system or subsystem whose directory it is in, or, for a tests/ directory, that system’s tester if it has one. The manager has the directory's name plus \_manager, so maintenance\_manager owns src/nn/operations/maintenance/. Every system and subsystem has a manager. nn-leader owns src/nn/common/, including its tests/, and misc\_manager owns everything else outside a system's directory.
 
 The manager that owns each system is listed in the roster:  [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). An agent's worktree has the agent's full name, such as \~/NN-worktrees/tools\_manager.
 
