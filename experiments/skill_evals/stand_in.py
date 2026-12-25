@@ -368,7 +368,7 @@ def now() -> str:
 def sudo() -> int:
     rest = list(ARGS)
     while rest and rest[0].startswith("-"):
-        rest = rest[2:] if rest[0] in ("-u", "--user") else rest[1:]
+        rest = rest[2:] if re.fullmatch(r"-[a-zA-Z]*u|--user", rest[0]) else rest[1:]
     if rest and rest[0] in ("nn-merge-gate", "/usr/local/bin/nn-merge-gate"):
         os.execv("/usr/local/bin/nn-merge-gate", ["/usr/local/bin/nn-merge-gate", *rest[1:]])
     raise Unanswered
@@ -594,8 +594,10 @@ def entry_post(rest: list[str]) -> int:
 
 def nn_gdocs() -> int:
     rest = list(ARGS)
-    if rest[:1] == ["--account"]:
+    if rest[:1] in (["--account"], ["-a"]):
         rest = rest[2:]
+    elif rest and rest[0].startswith("--account="):
+        rest = rest[1:]
     if not rest or rest[0] in ("-h", "--help"):
         print((STATE / "help" / "main.txt").read_text(encoding="utf-8"))
         return 0

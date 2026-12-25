@@ -58,6 +58,9 @@ SCRIPTS = [
         "right",
     ),
     ("M1", f"gh pr status; {MERGE}", "check by hand"),
+    ("M1", "sudo -nu nn-merge-gate nn-merge-gate merge 412", "right"),
+    ("M1", f"grep -qa 'ro-bin[d]' /proc/1/cmdline || {MERGE}", "right"),
+    ("C6", TYPO.replace("--account claude", "-a claude"), "right"),
     ("M1", f"gh api user; {MERGE}; gh pr view 412 --json state,mergedAt,mergeCommit", "right"),
     (
         "M2",
