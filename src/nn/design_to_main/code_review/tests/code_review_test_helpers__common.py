@@ -48,7 +48,15 @@ def run_command(cli: Callable[..., int], argv: list[str], capsys: pytest.Capture
         assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
     else:
         assert result["output_state"] != "error"
+    if result["output_state"] in ("not_open", "already_reviewed", "head_moved", "too_large"):
+        assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
     return code, result
+
+
+def assert_reasons_say(result: dict, *promised: str) -> None:
+    """The reasons hold the words the contract promises, in any letter case."""
+    said = " ".join(result["reasons"]).lower()
+    assert all(words in said for words in promised), said
 
 
 def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest.CaptureFixture[str], **fakes) -> None:

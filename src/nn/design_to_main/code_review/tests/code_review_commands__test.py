@@ -18,12 +18,14 @@ COMMANDS = [
 
 
 @pytest.mark.parametrize("command", COMMANDS)
-def test_running_the_py_file_itself_says_how_to_run_it_and_exits_2(command):
+def test_running_the_py_file_itself_prints_the_command_to_run_on_stderr_and_exits_2(command):
     spec = importlib.util.find_spec(f"nn.design_to_main.code_review.{command}.{command}")
     assert spec and spec.origin
     done = subprocess.run([sys.executable, spec.origin], check=False, capture_output=True, text=True, timeout=60)
-    assert done.returncode == 2 and command in done.stdout + done.stderr
-    assert "Traceback" not in done.stderr
+    to_run = f"-m nn.design_to_main.code_review.{command}"
+    if command == "pull_request_codex_review":
+        to_run = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER"
+    assert (done.returncode, done.stdout) == (2, "") and to_run in done.stderr and "Traceback" not in done.stderr
 
 
 @pytest.mark.parametrize("command", COMMANDS)
