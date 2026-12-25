@@ -33,9 +33,13 @@ def comments_with_text_gone(raw: dict[str, Any]) -> list[dict[str, Any]]:
     tab_texts = [_comparable("".join(_texts(tab, skip))) for tab in tabs for skip in left_out]
 
     def is_gone(comment: dict[str, Any]) -> bool:
-        # Google gives the quote as HTML, so it has one more level of entities than the doc's own text.
-        anchor_id, quote = comment.get("anchorId"), _comparable(html.unescape(str(comment.get("plainTextQuote") or "")))
-        return bool(anchor_id and quote) and anchor_id not in attached and not any(quote in text for text in tab_texts)
+        # Google gives the quote as HTML, with entities such as &amp;, but the doc's own text as it is. Both forms of the quote
+        # are looked for, since a doc can also hold a typed &amp;.
+        given = str(comment.get("plainTextQuote") or "")
+        quotes = [_comparable(given), _comparable(html.unescape(given))]
+        if not comment.get("anchorId") or not all(quotes) or comment["anchorId"] in attached:
+            return False
+        return not any(quote in text for quote in quotes for text in tab_texts)
 
     return [{**comment, "text_gone": is_gone(comment)} for comment in comments]
 
@@ -52,7 +56,7 @@ def _texts(node: Any, skip: str | None) -> Iterator[str]:
     if isinstance(node, list):
         for item in node:
             yield from _texts(item, skip)
-    elif isinstance(node, dict):
+    elif isinstance(node, dict) and not (skip and node.get(skip)):
         for key, value in node.items():
             if skip and isinstance(value, dict) and value.get(skip):
                 continue
@@ -70,8 +74,8 @@ def _texts(node: Any, skip: str | None) -> Iterator[str]:
 
 
 def _comparable(text: str) -> str:
-    """Decode HTML entities; drop whitespace, and the control and private-use characters Google puts in for things that aren't text."""
-    return "".join(ch for ch in html.unescape(text) if not ch.isspace() and unicodedata.category(ch)[0] != "C")
+    """Drop whitespace, and the control and private-use characters Google puts in for things that aren't text."""
+    return "".join(ch for ch in text if not ch.isspace() and unicodedata.category(ch)[0] != "C")
 
 
 if __name__ == "__main__":
