@@ -59,7 +59,7 @@ HOOK_TIMEOUT_S = SSH_TIMEOUT_S + 10  # as in .claude/settings.json
 CHECK_EVERY_S = 0.5
 NN_LEADER = "nn-leader"
 MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"  # in nn-agents.json; OPEN_NN_LEADER_MODULE reads it too
-# Run as a program, because this file is stdlib only. It ends by itself within 120 s.
+# Run as a program, because this file is stdlib only. It has its own, shorter time limit.
 OPEN_NN_LEADER_MODULE = "nn.identity_and_security.mac_requests.open_nn_leader_on_mac"
 OPEN_NN_LEADER_TIMEOUT_S = 150
 REQUEST_SUFFIX = ".request.json"
