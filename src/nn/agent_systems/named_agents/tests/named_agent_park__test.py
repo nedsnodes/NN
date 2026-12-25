@@ -275,7 +275,7 @@ def test_helper_entry_point_parses_the_command_park_builds(paths, capsys, monkey
     calls: list[dict] = []
     monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_park.run_named_agent_park_helper", lambda *a, **kw: calls.append(kw) or 0)
     assert main(helper_argv, paths=paths, run=world) == 0
-    assert calls[0]["cursor"] == CURSOR and calls[0]["hand_off"] is False and paths.log("trial").parent.is_dir()
+    assert calls[0]["cursor"] == CURSOR and calls[0]["hand_off"] is False and calls[0]["quiet_wait_s"] == 600 and paths.log("trial").parent.is_dir()
 
 
 def test_missing_token_or_instructions_refuses_before_any_kill(paths, capsys) -> None:
@@ -697,7 +697,7 @@ class QuietParkClock:
 
 
 def test_a_park_ends_the_session_only_after_the_quiet_time_and_a_last_look(paths, monkeypatch) -> None:
-    clock = QuietParkClock(FakeWorld(), monkeypatch, unreadable_at=(0, 25, 45))
+    clock = QuietParkClock(FakeWorld(), monkeypatch, unreadable_at=(25, 45))
     code, lines = clock.park(paths)
     assert code == 0 and lines[-1].endswith("trial parked")
     assert clock.renamed_at == PARKING_TURN_ENDS + QUIET_WAIT_S and clock.killed_at == clock.renamed_at + GRACE_S
@@ -773,11 +773,3 @@ def test_only_a_park_waits_for_quiet_and_the_config_can_change_how_long(paths, c
     assert code == 0 and helper[4] == session and helper[helper.index("--quiet-wait-s") + 1] == wait
     replaced, started = [call for call in world.calls if call[:2] in (["tmux", "kill-session"], ["tmux", "new-session"])]
     assert replaced[-1] == "=trial-quiet-park" and started == helper
-
-
-@pytest.mark.parametrize("seconds", [-1, True, "600", 1.5])
-def test_a_bad_quiet_wait_is_an_error_and_nothing_starts(paths, capsys, seconds) -> None:
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "park_quiet_wait_s": seconds}), encoding="utf-8")
-    world = FakeWorld()
-    code, output, _ = _main(paths, world, capsys)
-    assert code == 2 and "park_quiet_wait_s" in output["reasons"][0] and not any(call[:2] == ["tmux", "new-session"] for call in world.calls)

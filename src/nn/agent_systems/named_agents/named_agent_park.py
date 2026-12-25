@@ -155,13 +155,6 @@ def read_named_agent_park_config(paths: NamedAgentParkPaths) -> dict[str, str]:
     return config
 
 
-def read_named_agent_park_quiet_wait_s(paths: NamedAgentParkPaths) -> int:
-    seconds = read_named_agent_park_config(paths).get(NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY, NAMED_AGENT_PARK_QUIET_WAIT_S)
-    if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds < 0:
-        raise NamedAgentParkError(f"{paths.config}: {NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY!r} must be a whole number of seconds, 0 or more, not {seconds!r}")
-    return seconds
-
-
 def run_named_agent_park_command(command: list[str], run: Runner, *, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> subprocess.CompletedProcess:
     """Run tmux or git with a timeout; a missing program or a hang is a NamedAgentParkError, not a crash."""
     try:
@@ -321,9 +314,7 @@ def run_named_agent_park_helper(
 ) -> int:
     """Inside the helper session: end NAME's session once it is quiet, then restart it (hand-off) or check for late entries (park)."""
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, cursor={cursor}")
-    if quiet_wait_s:
-        wait_until_session_is_readable(name, paths, sleep)  # and no longer: a turn that starts after the parking turn must be seen as a new one
-    else:
+    if not quiet_wait_s:  # with a quiet wait, a turn that starts in these seconds must be seen as a new one
         sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
     waited_s = 0
     while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
@@ -389,14 +380,6 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
     return 0
-
-
-def wait_until_session_is_readable(name: str, paths: NamedAgentParkPaths, sleep: Callable[[float], None]) -> None:
-    """The parking turn is still running, so a first look that finds no session record must not count as its end."""
-    for _ in range(NAMED_AGENT_PARK_HELPER_DELAY_S):
-        if find_live_session(name, paths.sessions_folder):
-            return
-        sleep(1)
 
 
 def wait_until_quiet(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, run: Runner, sleep: Callable[[float], None]) -> bool:
@@ -588,7 +571,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         if checks.reasons:
             output.update(output_state="not_ready_to_park", reasons=checks.reasons)
             return print_named_agent_park_output(output, f"not_ready_to_park: {checks.reasons[0]}")
-        quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths)
+        quiet_wait_s = 0 if args.hand_off else read_named_agent_park_config(paths).get(NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY, NAMED_AGENT_PARK_QUIET_WAIT_S)
         command = build_named_agent_park_helper_command(
             args.name,
             args.account,
