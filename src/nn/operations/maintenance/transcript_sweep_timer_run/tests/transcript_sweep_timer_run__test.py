@@ -100,7 +100,7 @@ def test_new_needs_user_approval_flag_is_posted_once(tmp_path, capsys):
     argv = runner.calls[0]
     assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER and argv[argv.index("--to") + 1] == RECIPIENT
-    assert "force-push" in argv[-1]
+    assert "force-push" in argv[-1] and "Please judge them" in argv[-1]
     code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
     assert (code, out["output_state"], out["new_flags"]) == (0, "nothing_to_judge", [])
     assert len(runner.calls) == 1
