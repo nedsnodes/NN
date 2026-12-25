@@ -8,8 +8,10 @@ import pytest
 
 from nn.PIA.prose_info.documentation_expert import documentation_expert_ask, documentation_expert_refresh
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
+    CODE_REVIEW_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
+    SYSTEM_EXPERTS,
     DocumentationExpertError,
     DocumentationExpertPaths,
     build_refresh_prompt,
@@ -18,6 +20,7 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     hold_refresh_lock,
     list_corpus_files,
     price_new_model_calls,
+    read_documentation_expert_prompt,
     read_state,
     verify_citation,
 )
@@ -685,7 +688,80 @@ def test_refresh_prompt_names_deleted_files_only_when_there_are_some():
     assert "cite it. Reply" in build_refresh_prompt("0123456789abcdef", {}, [])
 
 
-def test_search_yourself_names_only_paths_in_the_repo():
-    repo_root = next(folder for folder in Path(__file__).parents if (folder / "pyproject.toml").is_file())
-    paths = [word.strip("()").removeprefix("~/NN/") for word in documentation_expert_ask.SEARCH_YOURSELF.split() if word.startswith("~/NN/")]
-    assert paths == ["*.md", "src/nn"] and all(any(repo_root.glob(path)) for path in paths)
+REPO_ROOT = next(folder for folder in Path(__file__).parents if (folder / "pyproject.toml").is_file())
+
+
+@pytest.mark.parametrize("config", SYSTEM_EXPERTS.values(), ids=lambda config: config.key)
+def test_search_yourself_names_only_paths_in_the_repo(config):
+    paths = [word.strip("()").removeprefix("~/NN/") for word in config.search_yourself.split() if word.startswith("~/NN/")]
+    assert paths and all(any(REPO_ROOT.glob(path)) for path in paths)
+
+
+# --- the code_review expert ---
+
+
+def test_code_review_experts_reading_list_exists_and_leaves_out_tests():
+    listed = [*CODE_REVIEW_EXPERT_CONFIG.corpus_files, *CODE_REVIEW_EXPERT_CONFIG.corpus_folders]
+    assert all((REPO_ROOT / path).exists() for path in listed)
+    assert "Status: #raw" in read_documentation_expert_prompt(CODE_REVIEW_EXPERT_CONFIG.system_prompt_file)
+
+
+CODE_FILE = "src/nn/design_to_main/merge/pull_request_merge.py"
+CODE_REVIEW_FILES = {
+    **{path: f"# {path}\n" for path in CODE_REVIEW_EXPERT_CONFIG.corpus_files},
+    CODE_FILE: 'GATE_FILE_PREFIXES = (\n    ".github/",\n)\n',
+    "src/nn/design_to_main/merge/__init__.py": "",
+    "src/nn/design_to_main/merge/tests/pull_request_merge__test.py": "assert True\n",
+    "src/nn/design_to_main/code_review/old.py": "x = 1\n",
+}
+
+
+def test_code_review_expert_reads_its_folders_and_follows_their_changes(paths, capsys):
+    commit_corpus(paths.repo, CODE_REVIEW_FILES, "code")
+    run = FakeClaude(paths)
+    assert refresh(paths, run, "--expert", "code_review") == 0
+    read = sorted([*CODE_REVIEW_EXPERT_CONFIG.corpus_files, CODE_FILE, "src/nn/design_to_main/code_review/old.py"])
+    assert sorted(str(path.relative_to(paths.corpus)) for path in paths.corpus.rglob("*") if path.is_file()) == read
+    assert run.prompts[0].startswith("Below is NN's code and docs on reviewing and merging pull requests") and "GATE_FILE_PREFIXES" in run.prompts[0]
+    capsys.readouterr()
+    new_file = "src/nn/design_to_main/code_review/new.py"
+    commit_corpus(paths.repo, {"src/nn/design_to_main/code_review/old.py": None, new_file: "y = 2\n"}, "replace a file")
+    assert refresh(paths, run, "--expert", "code_review") == 0
+    assert last_json(capsys)["changed_files"] == [f"A {new_file}", "D src/nn/design_to_main/code_review/old.py"]
+    commit_corpus(paths.repo, {"src/nn/design_to_main/code_review/new.py": None}, "delete a file")
+    assert refresh(paths, run, "--expert", "code_review") == 0
+    assert last_json(capsys)["changed_files"] == [f"D {new_file}"]
+
+
+def test_code_review_expert_is_rebuilt_when_its_reading_list_changes():
+    shorter = dataclasses.replace(CODE_REVIEW_EXPERT_CONFIG, corpus_folders=CODE_REVIEW_EXPERT_CONFIG.corpus_folders[:1])
+    assert fingerprint_expert(shorter, "m") != fingerprint_expert(CODE_REVIEW_EXPERT_CONFIG, "m")
+
+
+def test_code_review_expert_passes_on_to_its_own_manager_and_refreshes_itself(paths, capsys):
+    commit_corpus(paths.repo, CODE_REVIEW_FILES, "code")
+    run = FakeClaude(paths, answer={"kind": "not-in-docs", "answer": "Nothing on that.", "citations": []})
+    assert refresh(paths, run, "--expert", "code_review") == 0
+    commit_corpus(paths.repo, {CODE_FILE: "GATE_FILE_PREFIXES = ()\n"}, "edit")
+    capsys.readouterr()
+    spawned = []
+    assert ask(paths, run, "--expert", "code_review", "Why?", spawned=spawned, asker="tools_manager") == 1
+    result = last_json(capsys)
+    assert "code_review_manager" in result["reasons"][-1] and result["stale_files"] == [CODE_FILE]
+    passed_on, refreshed = spawned
+    assert "code_review_manager" in passed_on and passed_on[-1].startswith(
+        "code_review_expert couldn't settle this question: the code_review code and docs don't"
+    )
+    assert refreshed[refreshed.index("--expert") + 1] == "code_review"
+
+
+def test_a_citation_of_code_needs_a_quote(tmp_path):
+    (tmp_path / "a.py").write_text("# Limits\nMAX_ROUNDS = 3\n")
+    assert verify_citation({"doc": "a.py", "section": "MAX_ROUNDS", "quote": "MAX_ROUNDS = 3"}, tmp_path) == []
+    assert "no quote" in verify_citation({"doc": "a.py", "section": "Limits"}, tmp_path)[0]
+
+
+def test_each_expert_has_its_own_home_and_the_documentation_experts_is_unchanged():
+    homes = {key: config.home for key, config in SYSTEM_EXPERTS.items()}
+    assert homes["documentation"] == DocumentationExpertPaths().home == Path.home() / ".local/state/nn-agents/documentation-expert"
+    assert homes["code_review"] == Path.home() / ".local/state/nn-agents/code_review_expert"
