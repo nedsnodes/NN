@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import run_task_to_pull_request_cli
+from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 
 ME = "tools_manager"
 MODULE = "nn.design_to_main.git_and_github.task_to_pull_request"
@@ -37,14 +38,16 @@ class Machine:
         self.home, self.capsys = home, capsys
         self.nn, self.worktree, self.others, self.origin = home / "NN", home / "NN-worktrees" / ME, home / "others", home / "origin.git"
         self.login, self.open_prs, self.calls, self.failures, self.environment = "nn-claude", [], [], {}, {}
-        self.git(home, "init", "-q", "--bare", str(self.origin))
-        self.git(home, "clone", "-q", str(self.origin), str(self.nn))
-        self.commit(self.nn, "f", "0")
-        self.git(self.nn, "push", "-q", "-u", "origin", "main")
-        self.git(home, "clone", "-q", str(self.origin), str(self.others))
-        self.add_worktree(self.worktree)
         self.body = home / "body.md"
         self.body.write_text("why\n")
+
+    def build(self) -> None:
+        self.git(self.home, "init", "-q", "--template=", "--bare", str(self.origin))
+        self.git(self.home, "clone", "-q", "--template=", str(self.origin), str(self.nn))
+        self.commit(self.nn, "f", "0")
+        self.git(self.nn, "push", "-q", "-u", "origin", "main")
+        self.git(self.home, "clone", "-q", "--template=", str(self.origin), str(self.others))
+        self.add_worktree(self.worktree)
 
     def git(self, cwd: Path, *arguments: str) -> str:
         return subprocess.run(["git", *arguments], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
@@ -125,8 +128,17 @@ class Machine:
         return dict(line.split() for line in self.git(self.origin, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines())
 
 
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    """Where the first test that needs a machine builds the one that every test gets a copy of."""
+    return tmp_path_factory.mktemp("built")
+
+
 @pytest.fixture
-def machine(tmp_path, monkeypatch, capsys) -> Machine:
+def machine(tmp_path, built, monkeypatch, capsys) -> Machine:
+    if not any(built.iterdir()):
+        Machine(built, monkeypatch, capsys).build()
+    copy_scratch_repos(built, tmp_path)
     return Machine(tmp_path, monkeypatch, capsys)
 
 

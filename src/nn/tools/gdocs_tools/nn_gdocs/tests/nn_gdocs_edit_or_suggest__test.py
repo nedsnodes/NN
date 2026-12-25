@@ -58,6 +58,15 @@ HEADERS = {
         [("text", "Parent: x · #raw\nStatus: #raw\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
         True,
     ),
+    "a_pending_line_break_above_a_field_with_another_name": (
+        [
+            ("text", "Parent: x · "),
+            ("inserted", "\n"),
+            ("text", "#raw\nBuilds: z\nOwner: y · #suggest\nExports To: a\nRelated: b\n"),
+            ("line", ""),
+        ],
+        True,
+    ),
     "a_pending_line_break_in_the_tag": ([("text", "Parent: x · #raw\nOwner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_line_break_in_the_first_lines_tag": ([("text", "Owner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #raw\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),

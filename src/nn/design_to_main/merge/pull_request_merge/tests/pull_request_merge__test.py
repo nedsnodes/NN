@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1267,11 +1268,12 @@ def test_a_base_that_moves_between_the_test_and_the_merge_blocks(combined_tests)
 def set_lock_wait(monkeypatch, seconds):
     limit = node.PULL_REQUEST_MERGE_RESERVE_S + node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + seconds
     monkeypatch.setattr(node, "PULL_REQUEST_MERGE_LIMIT_S", limit)
+    # A waiting run then tries for the lock again after 0.02 seconds, not 1 (section 7.1 of the contract).
+    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: time.sleep(0.02)))
 
 
 @pytest.mark.parametrize("second_is_dry_run", [False, True])
 def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_path, second_is_dry_run):
-    set_lock_wait(monkeypatch, 1)
     other = "nedsnodes/nn-gdocs"
     second, tested = {}, []
 
@@ -1279,7 +1281,9 @@ def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_p
         tested.append((repo, number))
         if not second:
             second["same repo"] = None
-            second["same repo"] = merge_pull_request(REPO, 8, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
+            with monkeypatch.context() as short_wait:
+                set_lock_wait(short_wait, 0.2)
+                second["same repo"] = merge_pull_request(REPO, 8, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
             second["not ready"] = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(draft=True), [], []))
             second["other repo"] = merge_pull_request(other, 7, "merge-token", gh=other_gh)
         return CombinedTestResult("passed", MAIN, TREE)
@@ -1308,7 +1312,7 @@ def test_a_run_that_waited_for_the_lock_goes_on_when_it_is_free(monkeypatch):
         if not started.is_set():
             started.set()
             thread.start()
-            thread.join(0.5)
+            thread.join(0.2)
             assert thread.is_alive() and results == []
         return CombinedTestResult("passed", MAIN, TREE)
 

@@ -523,16 +523,18 @@ def test_an_approval_sends_no_entry(world):
     assert "scratchpad_entry" not in world.run()[1] and world.entries == []
 
 
-@pytest.mark.parametrize("why", ["the author runs it", "--no-scratchpad-entry"])
+@pytest.mark.parametrize("why", ["the author runs it", "--no-scratchpad-entry", "--no-scratchpad-entry, on no branch"])
 def test_an_entry_that_is_not_wanted_is_skipped(world, why):
     world.claude = SERIOUS
+    if why.endswith("on no branch"):
+        git(world.clone, "switch", "--quiet", "--detach")
     if why == "the author runs it":
         git(world.clone, "switch", "--quiet", "--create", world.github.branch)
     else:
         world.config.unlink()  # without an entry, the config isn't needed
     code, result = world.run(entry=why == "the author runs it")
     assert (code, result["scratchpad_entry"][:7], world.entries, len(world.github.posts)) == (1, "skipped", [], 1)
-    if why == "--no-scratchpad-entry":
+    if why != "the author runs it":
         assert world.github.branch.split("/")[0] in result["scratchpad_entry"]  # the owner, whom the caller must tell
 
 
@@ -724,6 +726,16 @@ def test_a_replay_whose_first_run_fails_holds_that_runs_record_without_an_answer
     world.claude = [failure, answer()]
     code, result = world.run("--replay-head", world.head)
     assert code == 2 and len(world.reviews) == 1 and not result["replay"].get("answer") and world.logged() == []
+
+
+@pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary=" "), answer("approve", finding("huge"))], ids=str)
+@pytest.mark.parametrize("which", [1, 2])
+def test_a_replay_whose_reviewer_gives_no_usable_answer_is_an_error(world, failure, which):
+    world.claude = [failure, answer()] if which == 1 else [answer(), failure]
+    code, result = world.run("--replay-head", world.head)
+    assert (code, result["output_state"], result["changed"], len(world.reviews)) == (2, "error", False, which) and result["reasons"]
+    if which == 2 and isinstance(failure, dict):
+        assert result["replay"]["answer"] == failure  # it stays visible to whoever measures the reviewer
 
 
 @pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
