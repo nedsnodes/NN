@@ -607,7 +607,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             python=python,
         )
         state = "handing_off" if args.hand_off else "parking"
-        output.update(output_state=state, changed=True, helper_command=command, log=str(paths.log(args.name)), cursor=checks.cursor)
+        output.update(output_state=state, changed=args.dry_run, helper_command=command, log=str(paths.log(args.name)), cursor=checks.cursor)
         if args.dry_run:
             output["planned_actions"] = [
                 f"start a helper tmux session, which ends session {args.name} "
@@ -618,6 +618,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         started = run_named_agent_park_command(command, run)
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {command[4]}: {started.stderr.strip()}")
+        output["changed"] = True
         output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
