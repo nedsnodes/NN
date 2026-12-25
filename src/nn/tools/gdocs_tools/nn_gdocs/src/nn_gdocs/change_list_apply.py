@@ -543,7 +543,7 @@ def _apply_in_one_mode(
             if attempt == 2:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
-                    "Run the same changes again; if it conflicts again, another agent is editing this doc, so wait for it to finish."
+                    "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
                 ) from None
 
     written = not dry_run and bool(plan.requests)

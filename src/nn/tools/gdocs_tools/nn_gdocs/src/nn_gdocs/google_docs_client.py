@@ -2545,7 +2545,7 @@ class GoogleDocsClient:
                 raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
         return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
-    def _verify_sole_editor(self, doc_id: str, *, action: str = "replace_all") -> None:
+    def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
 
         Note: Google Drive merges revisions for Google Docs, so recent edits by another
@@ -2593,7 +2593,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(
                 f"Refusing {action} on {doc_id}: document was edited by other account(s) "
                 f"({', '.join(other_editors)}) rather than solely by {caller_email}."
-                + (" Use Suggested Edits or targeted edits instead." if action == "replace_all" else "")
+                + (" Use Suggested Edits or targeted edits instead." if action == "body overwrite" else "")
             )
 
     def _is_in_folder(self, parents: list[str], folder_id: str) -> bool:
@@ -2828,7 +2828,7 @@ class GoogleDocsClient:
         tables are not supported, and comments anchored in the old body become orphaned.
         """
         if not isinstance(expected_revision_id, str) or not expected_revision_id.strip():
-            raise ValueError("replace_all requires a non-empty expected_revision_id from a recent read.")
+            raise ValueError("Overwriting the body requires a non-empty expected_revision_id from a recent read.")
         expected_rev = expected_revision_id.strip()
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         self._verify_sole_editor(doc_id)
@@ -2836,7 +2836,7 @@ class GoogleDocsClient:
         current_rev = raw.get("revisionId")
         if current_rev is None:
             raise PermissionError(
-                f"Cannot run replace_all on {doc_id}: Google Docs API omitted revisionId, "
+                f"Cannot overwrite the body of {doc_id}: Google Docs API omitted revisionId, "
                 "which indicates commenter-only or read-only access without edit permission."
             )
         if current_rev != expected_rev:
