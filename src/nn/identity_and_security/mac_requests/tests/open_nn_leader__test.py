@@ -14,6 +14,7 @@ from itertools import pairwise
 
 import pytest
 
+from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import DESTINATION, DOC_ID, REFUSAL_START, Mac, NedBox, files_under, log_time
 
@@ -142,9 +143,9 @@ def run_raw(ned_box: NedBox, *arguments: str, time_limit: float | None = None, *
     )
 
 
-def run(ned_box: NedBox, **options) -> dict:
+def run(ned_box: NedBox, *arguments: str, **options) -> dict:
     """The JSON, once it, the exit code and stderr are found to agree."""
-    result = run_raw(ned_box, **options)
+    result = run_raw(ned_box, *arguments, **options)
     stderr = result.stderr.decode(errors="replace")
     assert result.stdout, stderr
     given = json.loads(result.stdout)
@@ -153,10 +154,12 @@ def run(ned_box: NedBox, **options) -> dict:
     assert isinstance(given["bridge_session_id"], str)
     assert all(isinstance(reason, str) for reason in given["reasons"])
     if state in ("opened", "already_open"):
-        assert given["reasons"] or given["bridge_session_id"]
+        assert given["reasons"] or given["bridge_session_id"] or given.get("dry_run")
     else:
         assert given["reasons"] and given["bridge_session_id"] == ""
         assert stderr.startswith(NAME) and "Traceback" not in stderr
+        advice = "retry user" if given.get("dry_run") else " ".join(given["reasons"])  # a dry run has no request to retry
+        assert "retr" in advice and "user" in advice  # nothing retries it, and when to tell the user
     return given
 
 
@@ -231,8 +234,8 @@ def test_a_bad_setup_is_an_error_and_sends_nothing(ned_box: NedBox, bad: str) ->
     assert ned_box.requests_sent() == []
 
 
-@pytest.mark.parametrize("arguments", [["nn-leader"], [""], ["--dry-run"], ["--fresh"], ["--help", "x"]], ids=repr)
-def test_any_argument_prints_the_usage_and_sends_nothing(ned_box: NedBox, arguments: list[str]) -> None:
+@pytest.mark.parametrize("arguments", [["nn-leader"], [""], ["--dry-run", "x"], ["--dry-run", "--dry-run"], ["--fresh"], ["--help", "x"]], ids=repr)
+def test_any_other_argument_prints_the_usage_and_sends_nothing(ned_box: NedBox, arguments: list[str]) -> None:
     result = run_raw(ned_box, *arguments)
     assert (result.returncode, result.stdout) == (2, b"")
     assert "usage" in result.stderr.decode().lower()
@@ -264,11 +267,31 @@ def test_ssh_gets_the_promised_arguments_and_no_input(ned_box: NedBox) -> None:
 
 
 def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox) -> None:
-    assert open_nn_leader_on_mac.TIMEOUT_SECONDS == 115.0
     ned_box.answer_with("exec sleep 30")
     started = time.monotonic()
     assert run(ned_box, time_limit=0.5)["output_state"] == "not_opened"
     assert time.monotonic() - started < 20
+
+
+def test_each_end_waits_longer_than_the_one_behind_it() -> None:
+    assert (open_nn_leader_on_mac.TIMEOUT_SECONDS, forced_command.OPEN_NN_LEADER_TIMEOUT_SECONDS) == (138.0, 125)
+
+
+def test_a_dry_run_checks_everything_but_ssh_and_sends_nothing(ned_box: NedBox) -> None:
+    for environment in ({}, {"NN_MAC_SSH_PROGRAM": str(ned_box.folder / "no-such-ssh")}):
+        result = run(ned_box, "--dry-run", **environment)
+        assert (result["output_state"], result["dry_run"], result["changed"], result["bridge_session_id"]) == ("opened", True, True, "")
+        (planned,) = result["planned_actions"]
+        assert REQUEST in planned
+    assert ned_box.requests_sent() == []
+
+
+@pytest.mark.parametrize("missing", ["config", "key"])
+def test_a_dry_run_that_could_not_be_sent_plans_nothing(ned_box: NedBox, missing: str) -> None:
+    getattr(ned_box, missing).unlink()
+    result = run(ned_box, "--dry-run")
+    assert (result["output_state"], result["dry_run"], result["changed"], result["planned_actions"]) == ("error", True, False, [])
+    assert ned_box.requests_sent() == []
 
 
 def test_a_missing_ssh_program_is_not_confirmed(ned_box: NedBox) -> None:
