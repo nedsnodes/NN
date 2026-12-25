@@ -166,7 +166,7 @@ def test_an_id_that_is_used_twice_is_an_error(find):
 @pytest.mark.parametrize(
     "cells",
     [
-        {"owner": ""}, {"state": "$agent_task_started"}, {"state": "$priced"}, {"state": ""},
+        {"owner": ""}, {"state": "$agent_task_started"}, {"state": "agent_task_priced"}, {"state": "$priced"}, {"state": ""},
         {"blocked_by": "missing"}, {"blocked_by": "the-task"}, {"blocked_by": "fine, missing"}, {"blocked_by": "fine; user"},
         {"benefit": "lots"}, {"benefit": ""}, {"cost": ""}, {"cost": "0"}, {"cost": "-1"}, {"cost": "roughly 1"}, {"benefit": "", "cost": ""},
         *({"benefit": "", "cost": "", "state": f"$agent_task_{state}"} for state in ("researched", "tested", "vetted", "done", "dropped")),
@@ -254,7 +254,7 @@ def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_liste
     assert sorted(answer.ids) == sorted(["mine", "mine-low", *(f"free-{state}" for state in states)])
 
 
-@pytest.mark.parametrize(("benefit", "cost", "is_listed"), [("5", "1", True), ("4.99", "1", False), ("4.996", "1", False)])
+@pytest.mark.parametrize(("benefit", "cost", "is_listed"), [("5", "1", True), ("0.35", "0.07", True), ("4.99", "1", False), ("4.996", "1", False)])
 def test_an_unclaimed_task_is_pickable_from_exactly_5_times_its_cost(find, benefit, cost, is_listed):
     assert find(header() + row("a", owner="unclaimed", benefit=benefit, cost=cost), "--pickable-by", "agy").code == (0 if is_listed else 1)
 
