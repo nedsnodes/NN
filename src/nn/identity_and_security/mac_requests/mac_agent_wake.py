@@ -140,7 +140,13 @@ def send_checked_request(
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
     try:
         done = subprocess.run(
-            ssh_command(request, destination, ssh_program), check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SSH_TIMEOUT_SECONDS
+            ssh_command(request, destination, ssh_program),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="backslashreplace",  # the Mac may already have acted, so an unreadable byte must not hide its answer
+            timeout=SSH_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         return {
