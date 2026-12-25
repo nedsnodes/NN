@@ -138,6 +138,9 @@ def test_start_is_blocked_when_it_would_lose_or_mix_work(started):
     assert started.tool("start", "next")[0] == 0
     blocked(started.tool("start", "fix"), f"git switch {ME}/fix")
     started.git(started.worktree, "switch", "-q", "--detach", f"{ME}/fix")
+    assert started.tool("start", "other")[0] == 0  # the commits stay on ME/fix
+    started.git(started.worktree, "switch", "-q", "--detach")
+    started.commit(started.worktree, "loose", "loose")
     blocked(started.tool("start", "third"), f"git switch --create {ME}/third")
 
 
@@ -188,7 +191,8 @@ def test_open_again_pushes_new_commits_to_the_same_pull_request(started):
     started.open()
     started.open_prs = [{"number": 7, "url": URL}]
     started.calls.clear()
-    assert started.open()[1]["changed"] is False
+    code, result = started.open("--draft")
+    assert (code, result["changed"], result["pushed"]) == (0, False, False) and "gh pr ready 7 --undo" in result["warnings"][1]
     started.commit(started.worktree, "mine", "more")
     result = started.open()[1]
     assert result["pushed"] and result["changed"] and result["url"] == URL and "already open" in result["warnings"][0]
@@ -241,6 +245,19 @@ def test_open_is_blocked_under_another_account(started):
 def test_open_is_blocked_with_nothing_to_merge(machine):
     machine.tool("start", "fix")
     blocked(machine.open(), "nothing to merge")
+
+
+def test_open_is_blocked_when_the_branch_is_already_squash_merged(started):
+    started.main_moves("other", "other")
+    started.main_moves("mine", "mine")
+    blocked(started.open(), "main already has everything")
+    assert not started.git(started.origin, "branch", "--list", f"{ME}/fix")
+
+
+def test_open_sets_the_upstream_of_a_branch_pushed_by_hand(started):
+    started.git(started.worktree, "push", "-q", "origin", "HEAD")
+    assert started.open()[1]["pushed"] is False
+    assert started.git(started.worktree, "rev-parse", "--abbrev-ref", "@{upstream}") == f"origin/{ME}/fix"
 
 
 def test_open_is_blocked_by_a_conflict_and_its_advice_works(started):

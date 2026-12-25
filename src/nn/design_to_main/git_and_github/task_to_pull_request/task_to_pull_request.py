@@ -63,7 +63,7 @@ class Task:
             raise Blocked(f"{self.worktree} is not an agent's worktree. Run this again from your own: cd {worktrees / (agent_name or 'AGENT')}")
         self.agent = agent_name or self.worktree.name
         before, name, suffix = (self.worktree.name.replace("-", "_") + "_").partition(self.agent.replace("-", "_") + "_")
-        if before or not name or re.match(r"\d+_", suffix):  # AGENT_2 is another agent
+        if before or not name or re.fullmatch(r"\d+_", suffix):  # AGENT_2 is another agent; AGENT-86-hook is AGENT's
             raise Blocked(f"{self.worktree} is another agent's worktree; you are {self.agent}. Run this again from your own: cd {worktrees / self.agent}")
         self.branch = self.try_run(self.worktree, "git", "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
 
@@ -114,8 +114,8 @@ class Task:
             raise Blocked(f"{branch} is already on GitHub. To go on with it: git switch {branch}. For a new task, choose another name.")
         if self.branch and self.git("status", "--porcelain"):
             raise Blocked(f"{self.branch} has uncommitted changes. Commit them there, then run this again.")
-        if not self.branch and not self.git_says_yes("merge-base", "--is-ancestor", "HEAD", "origin/main"):
-            raise Blocked(f"your detached HEAD has commits that main lacks, and this would leave them behind. To keep them: git switch --create {branch}")
+        if not self.branch and self.git("rev-list", "--count", "HEAD", "--not", "--branches", "--remotes") != "0":
+            raise Blocked(f"your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}")
 
     def shared_checkout_warnings(self) -> list[str]:
         if not self.shared.is_dir():
@@ -165,6 +165,8 @@ class Task:
             )
         if merge.returncode != 0:
             raise CommandFailed(f"git merge-tree failed: {merge.stderr.strip()}")
+        if merge.stdout.split()[0] == self.git("rev-parse", f"origin/{base}^{{tree}}"):  # already squash-merged
+            raise Blocked(f"{base} already has everything {self.branch} changes, so there is nothing to merge. For new work: start TASK.")
         remote = f"origin/{self.branch}"
         on_github = self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}")
         if on_github and not self.git_says_yes("merge-base", "--is-ancestor", remote, "HEAD"):
@@ -178,12 +180,13 @@ class Task:
             planned = [f"push {self.branch}"] if needs_push else []
             planned += [] if existing else [f"open a pull request from {self.branch} into {base}"]
             return {**result, "url": existing and existing["url"], "planned_actions": planned}
-        if needs_push:
-            self.git("push", "--quiet", "--set-upstream", "origin", f"HEAD:refs/heads/{self.branch}")
-            result["pushed"] = True
+        self.git("push", "--quiet", "--set-upstream", "origin", f"HEAD:refs/heads/{self.branch}")  # if GitHub has it all, this only sets the upstream
+        result["pushed"] = needs_push
         if existing:
             result["warnings"].append("the pull request was already open, so its title, description and base are unchanged; gh pr edit changes them")
             url = existing["url"]
+            if draft:
+                result["warnings"].append(f"--draft did nothing, for the same reason; to make it a draft: gh pr ready {existing['number']} --undo")
         else:
             command = ["gh", "pr", "create", "--head", self.branch, "--base", base, "--title", title, "--body-file", str(body_file.resolve())]
             try:
