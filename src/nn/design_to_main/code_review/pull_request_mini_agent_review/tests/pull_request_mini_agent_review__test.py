@@ -523,16 +523,18 @@ def test_an_approval_sends_no_entry(world):
     assert "scratchpad_entry" not in world.run()[1] and world.entries == []
 
 
-@pytest.mark.parametrize("why", ["the author runs it", "--no-scratchpad-entry"])
+@pytest.mark.parametrize("why", ["the author runs it", "--no-scratchpad-entry", "--no-scratchpad-entry, on no branch"])
 def test_an_entry_that_is_not_wanted_is_skipped(world, why):
     world.claude = SERIOUS
+    if why.endswith("on no branch"):
+        git(world.clone, "switch", "--quiet", "--detach")
     if why == "the author runs it":
         git(world.clone, "switch", "--quiet", "--create", world.github.branch)
     else:
         world.config.unlink()  # without an entry, the config isn't needed
     code, result = world.run(entry=why == "the author runs it")
     assert (code, result["scratchpad_entry"][:7], world.entries, len(world.github.posts)) == (1, "skipped", [], 1)
-    if why == "--no-scratchpad-entry":
+    if why != "the author runs it":
         assert world.github.branch.split("/")[0] in result["scratchpad_entry"]  # the owner, whom the caller must tell
 
 

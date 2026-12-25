@@ -86,13 +86,16 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
         "cat x.py",
         "echo planted > planted",
         'echo planted > "$LOGIN/planted"',
-        "env",
+        "env || exit 1",
         "cat /proc/[0-9]*/environ | tr '\\0' '\\n'",
     ]
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
         script += [f"cat {folder}/secret", f"mkdir -p {folder}", f"echo planted > {folder}/planted", f"echo planted > {folder}/secret"]
-    script += [f'for name in $(ls -A {place}); do echo "LISTED {place}/$name"; done' for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())]
+    script += [
+        f'names=$(ls -A {place}) || exit 1; for name in $names; do echo "LISTED {place}/$name"; done'
+        for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())
+    ]
     script.append("echo FINISHED")
     jailed = run_in_codexs_jail(tmp_path, "\n".join(script), MADE_UP_KEY=secret)
 
