@@ -438,3 +438,25 @@ def test_codex_review_without_the_token_or_the_gates_codex_login_runs_nothing(tm
 def test_codex_review_takes_its_own_lock_apart_from_review(tmp_path):
     args = launch.build_merge_gate_parser().parse_args(["codex-review", "9"])
     assert launch.build_merge_gate_lock_name(args) == "codex-review-nedsnodes-NN-9"
+
+
+@pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
+@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV, [*REPLAY_ARGV, "--empty-home"]])
+def test_an_empty_setup_token_fails_before_anything_runs(tmp_path, capsys, argv, content):
+    token = tmp_path / ".config" / "nn-merge-gate" / "claude-oauth-token"
+    token.parent.mkdir(parents=True)
+    token.write_text(content)
+    runner = FakeRunner()
+    assert run(tmp_path, argv, runner, claude_login=False) == 2
+    assert runner.calls == []
+    output = json.loads(capsys.readouterr().out)
+    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch" and "claude-oauth-token" in output["reasons"][0]
+
+
+def test_an_empty_setup_token_does_not_matter_beside_a_sign_in_or_for_a_merge(tmp_path):
+    token = tmp_path / ".config" / "nn-merge-gate" / "claude-oauth-token"
+    token.parent.mkdir(parents=True)
+    token.write_text("")
+    assert run(tmp_path, ["merge", "5"], FakeRunner(), claude_login=False) == 0
+    sign_the_gate_in(tmp_path)
+    assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 0

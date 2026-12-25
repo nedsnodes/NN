@@ -194,11 +194,14 @@ def build_merge_gate_environment(home: Path, claude_token: bool = False) -> dict
     token_file = home / MERGE_GATE_CLAUDE_TOKEN_FILE
     if claude_token and token_file.is_file():
         try:
-            environment["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text(encoding="utf-8").strip()
+            token = token_file.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeDecodeError) as exc:
             # A UnicodeDecodeError doesn't say which file it came from. Its reason is safe to print; its bytes are the token's.
             reason = exc.strerror if isinstance(exc, OSError) else "it isn't UTF-8 text"
             raise MergeGateError(f"couldn't read the gate's setup-token {token_file}: {reason}; tell nn-leader, since only the user can replace it") from None
+        if not token:
+            raise MergeGateError(f"the gate's setup-token {token_file} is empty; tell nn-leader, since only the user can replace it")
+        environment["CLAUDE_CODE_OAUTH_TOKEN"] = token
     return environment
 
 

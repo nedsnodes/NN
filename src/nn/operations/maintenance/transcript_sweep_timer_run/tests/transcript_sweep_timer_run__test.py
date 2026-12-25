@@ -260,3 +260,77 @@ def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_pa
     code, out = _run(paths, runner, capsys=capsys)
     assert (code, out["output_state"], [flag["kind"] for flag in out["new_flags"]]) == (1, "posted", ["hard_stop"])
     assert len(runner.calls) == 1
+
+
+class _Gh:
+    """Fake gh whose answer for each repository is given as text or as pull requests, newest first; every message is received."""
+
+    def __init__(self, **answers):
+        self.answers = {"nedsnodes/NN": answers.get("nn", []), "nedsnodes/nn-gdocs": answers.get("nn_gdocs", [])}
+        self.sent = []
+
+    def __call__(self, argv, **kwargs):
+        if argv[0] != "gh":
+            self.sent.append(" ".join([*argv, kwargs.get("input") or ""]))
+            return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+        assert argv[argv.index("--state") + 1] == "open"
+        limit = int(argv[argv.index("--limit") + 1])
+        if limit >= 50:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="GitHub refuses a list this long")
+        answer = self.answers[argv[argv.index("--repo") + 1]]
+        return subprocess.CompletedProcess(argv, 0, stdout=answer if isinstance(answer, str) else json.dumps(answer[:limit]), stderr="")
+
+
+def _quiet_home(tmp_path, command="ls"):
+    """A home whose sweep gives no warning of its own."""
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)
+    return _home(tmp_path, [_call("c1", command, "m1")])
+
+
+UNREADABLE_LISTS = ["", "{oops", "{}", "<html>502</html>", '{"message": "Bad credentials"}', '"text"', "null", "[3]", '[{"number": 1}]']
+
+
+@pytest.mark.parametrize("output", UNREADABLE_LISTS)
+def test_unreadable_gh_output_for_one_repository_is_a_warning_and_the_rest_is_handled(tmp_path, capsys, output):
+    gh = _Gh(nn=output, nn_gdocs=[_pr(number=8)])
+    code, out = _run(_quiet_home(tmp_path, "git push --force origin main"), gh, capsys=capsys)
+    assert (code, out["output_state"]) == (1, "posted")
+    assert out["warnings"]
+    assert [flag["kind"] for flag in out["new_flags"]] == ["hard_stop"]
+    assert [(pr["repo"], pr["number"]) for pr in out["new_stuck_reviews"]] == [("nedsnodes/nn-gdocs", 8)]
+    assert len(gh.sent) == 3  # the flag, and the stuck review to agy and to agent_systems_manager
+
+
+def test_unreadable_gh_output_for_both_repositories_does_not_change_the_exit_code(tmp_path, capsys):
+    code, out = _run(_quiet_home(tmp_path), _Gh(nn="{oops", nn_gdocs="{oops"), capsys=capsys)
+    assert (code, out["output_state"]) == (0, "nothing_to_judge")
+    assert len(out["warnings"]) >= 2
+
+
+@pytest.mark.parametrize("argv", [[], ["--dry-run"]])
+@pytest.mark.parametrize("content", [b"[]", b"null", b"{oops", b"", b"\xff\xfe"])
+def test_a_broken_seen_file_stops_the_run_before_sending_and_is_named(tmp_path, capsys, content, argv):
+    paths = _quiet_home(tmp_path, "git push --force origin main")
+    seen = tmp_path / ".local/state/nn-agents/maintenance_manager/transcript-sweep-seen.json"
+    seen.parent.mkdir(parents=True, exist_ok=True)
+    seen.write_bytes(content)
+    gh = _Gh(nn=[_pr()])
+    code, out = _run(paths, gh, argv=argv, capsys=capsys)
+    assert (code, out["output_state"], gh.sent) == (2, "error", [])
+    assert any(str(seen) in reason for reason in out["reasons"])
+    assert seen.read_bytes() == content
+
+
+@pytest.mark.parametrize(("open_prs", "warned"), [(44, False), (45, True), (60, True)])
+@pytest.mark.parametrize("repo", ["nn", "nn_gdocs"])
+def test_a_repository_with_45_or_more_open_pull_requests_gives_a_warning(tmp_path, capsys, repo, open_prs, warned):
+    drafts = [_pr(number=1000 - i, draft=True) for i in range(open_prs)]
+    code, out = _run(_quiet_home(tmp_path), _Gh(**{repo: drafts}), capsys=capsys)
+    assert (code, out["output_state"]) == (0, "nothing_to_judge")
+    assert ["45" in warning for warning in out["warnings"]] == ([True] if warned else [])
+
+
+def test_the_45_newest_open_pull_requests_are_read(tmp_path, capsys):
+    prs = [_pr(number=1000 - i, draft=i not in (0, 44, 45)) for i in range(60)]
+    code, out = _run(_quiet_home(tmp_path), _Gh(nn=prs), capsys=capsys)
+    assert (code, [pr["number"] for pr in out["new_stuck_reviews"]]) == (1, [1000, 956])

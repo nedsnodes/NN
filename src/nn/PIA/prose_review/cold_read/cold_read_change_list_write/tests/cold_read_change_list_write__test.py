@@ -47,12 +47,13 @@ class Tool:
         self.read = {"text": TEXT, "title": "a__HLD", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
         self.check_exit = 1
-        self.commands, self.timeouts, self.cwds, self.started = [], [], [], []
+        self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
 
     def nn_gdocs(self, cmd, **kwargs):
         self.commands.append(cmd)
-        self.timeouts.append(kwargs.get("timeout"))
+        self.timeouts.append(kwargs["timeout"])
+        assert kwargs["capture_output"] and kwargs["text"] and not kwargs["check"]
         found = self.check if "check_cold_read" in cmd else self.read
         if isinstance(found, Exception):
             raise found
@@ -67,6 +68,7 @@ class Tool:
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
             reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
             self.started.append(reader)
+            self.briefs[reader] = brief
             self.cwds.append((Path(cwd), list(Path(cwd).iterdir())))
             self.while_reading()
             if isinstance(records[reader], Exception):
@@ -136,7 +138,8 @@ def tool(tmp_path, capsys, monkeypatch):
         *[["--file", "x.md", "--change-list-file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
-def test_a_bad_argument_exits_2_with_usage_on_stderr_and_no_json(tool, argv):
+def test_a_bad_argument_exits_2_with_usage_on_stderr_and_no_json(tool, argv, monkeypatch):
+    monkeypatch.chdir(tool.tmp_path)
     with pytest.raises(SystemExit) as stopped:
         tool.run_raw(*argv)
     shown = tool.capsys.readouterr()
@@ -268,7 +271,7 @@ def test_the_fields_for_a_google_doc(tool):
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
     assert result["change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
-    assert "warnings" not in result and result["next"]
+    assert "warnings" not in result and "report_file" in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
@@ -287,7 +290,7 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     )
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["change_list_file"] == str(tool.tmp_path / "cl.json")
-    assert result.get("snapshot_file") is None and "warnings" not in result and result["next"]
+    assert result.get("snapshot_file") is None and "warnings" not in result and "report_file" in result["next"]
 
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
@@ -412,11 +415,11 @@ def test_the_context_files_are_in_the_brief_file_unless_zero_context(tool, reade
     texts = [path.read_text(encoding="utf-8").strip() for path in CONTEXT_FILES]
     tool.file("--reader", reader)
     minimal = tool.beside(reader, "brief").read_text(encoding="utf-8")
-    assert all(text in minimal for text in texts)
+    assert all(text in minimal for text in texts) and tool.briefs[reader] in minimal
     tool.file("--reader", reader, "--zero-context")
     zero = tool.beside(reader, "brief").read_text(encoding="utf-8")
     lines = {line for text in texts for line in text.splitlines() if len(line) > 80}
-    assert not [line for line in lines if line in zero]
+    assert not [line for line in lines if line in zero] and tool.briefs[reader] in zero
 
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
@@ -510,7 +513,8 @@ def test_a_second_run_replaces_the_files_but_a_reader_with_no_reply_leaves_the_e
 def test_a_file_that_cannot_be_written_is_an_error_and_no_snapshot_is_saved(tool, blocked):
     tool.snapshots.mkdir()
     (tool.out.parent / blocked).mkdir(parents=True)
-    assert tool.doc()[0] == 2
+    code, result = tool.doc()
+    assert code == 2 and blocked in " ".join(result["reasons"])
     assert not tool.snapshot.exists()
 
 
@@ -589,12 +593,13 @@ def test_no_snapshot_of_a_file(tool):
 @pytest.mark.parametrize(("records", "code"), [({}, 0), ({"fast-clarify": answered(finding("Alpha"))}, 1)])
 def test_a_missing_snapshots_directory_is_only_a_warning_and_is_not_created(tool, records, code):
     got, result = tool.doc(records=records)
-    assert got == code and result["warnings"] and not tool.snapshots.exists()
+    assert got == code and "snapshot" in " ".join(result["warnings"]) and not tool.snapshots.exists()
 
 
 def test_a_snapshot_that_cannot_be_saved_is_an_error(tool):
     tool.snapshot.mkdir(parents=True)
-    assert tool.doc()[0] == 2
+    code, result = tool.doc()
+    assert code == 2 and tool.snapshot.name in " ".join(result["reasons"])
 
 
 # What must already be true
@@ -645,7 +650,10 @@ def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call
 def test_the_reasons_give_the_cause_of_a_failed_nn_gdocs_call(tool, call, answer, cause):
     tool.snapshots.mkdir()
     setattr(tool, call, answer)
-    assert re.search(cause, " ".join(tool.doc()[1]["reasons"]))
+    reasons = " ".join(tool.doc()[1]["reasons"])
+    assert re.search(cause, reasons)
+    if isinstance(answer, subprocess.CompletedProcess):
+        assert "auth status" in reasons
 
 
 @pytest.mark.parametrize("exit_code", [0, 1, 2])
@@ -673,7 +681,9 @@ def test_a_file_that_cannot_be_read_or_is_blank_stops_the_tool_before_any_reader
         path.write_bytes(content)
     tool.out.parent.mkdir()
     tool.out.write_text("an earlier list", encoding="utf-8")
-    tool.assert_stopped_before_the_readers(*tool.run("--file", str(path)))
+    code, result = tool.run("--file", str(path))
+    tool.assert_stopped_before_the_readers(code, result)
+    assert path.name in " ".join(result["reasons"])
     assert tool.out.read_text(encoding="utf-8") == "an earlier list"
 
 
@@ -681,7 +691,7 @@ def test_a_file_that_cannot_be_read_or_is_blank_stops_the_tool_before_any_reader
 def repo_copy(tmp_path_factory):
     """A copy of the repo's files, whose prompts, setup and context files a test may break."""
     root = tmp_path_factory.mktemp("copy") / "NN"
-    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__", ".venv"))
     for path in REPO.iterdir():
         if path.is_file():
             shutil.copy(path, root / path.name)
