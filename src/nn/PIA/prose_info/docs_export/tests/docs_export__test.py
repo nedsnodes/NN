@@ -828,9 +828,8 @@ def test_unlisted_links_are_warned_about_without_changing_the_exit_code(setup: S
     setup.docs({A: {"markdown": link}, B: {"markdown": link}})
     code, output = setup.run("--export")
     assert code == 0
-    assert {doc_id: sorted(paths) for doc_id, paths in output["export"]["unlisted_drive_only_links"].items()} == dict.fromkeys(
-        (PRIVATE, AGENTS), ["src/nn/a.md", "src/nn/sub/b.md"]
-    )
+    links = {doc_id: sorted(paths) for doc_id, paths in output["export"]["unlisted_drive_only_links"].items()}
+    assert links == {doc_id: ["src/nn/a.md", "src/nn/sub/b.md"] for doc_id in (PRIVATE, AGENTS)}
     assert len(output["warnings"]) == 2 and all(any(doc_id in warning for warning in output["warnings"]) for doc_id in (PRIVATE, AGENTS))
 
     setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, drive_only_ids=[PRIVATE, AGENTS])
