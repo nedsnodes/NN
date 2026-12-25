@@ -28,7 +28,7 @@ DOC_TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda
 
 
 ABOUT = describe_cold_read_target(ColdReadTarget(text=DOC_TEXT, doc=None, title="t", revision_id=None), {})
-HEADER = "Parent: NN\\_\\_AA · Owner: x · Status: #aspirational · #last-edit: 2026-12-24 · #nonsuch"
+HEADER = "Parent: NN\\_\\_AA · Owner: x · Status: #aspirational · #last-edit: 2026-12-24 · #last_fast_review: 2026-12-24T15:36Z · #nonsuch"
 
 
 def _answered(findings):
@@ -342,7 +342,12 @@ def test_about_document_gives_the_title_subtype_header_and_tag_meanings_from_the
     about = _about(f"{HEADER}\n\n---\nBody with #live in it.\n", "information_architecture__AA")
     meanings = read_glossary_meanings()
     assert about.subtype == "__AA" and about.subtype_meaning == meanings["__aa"]
-    assert about.tag_meanings == {"#aspirational": meanings["#aspirational"], "#last-edit": meanings["#last_edit"], "#nonsuch": None}
+    assert about.tag_meanings == {
+        "#aspirational": meanings["#aspirational"],
+        "#last-edit": meanings["#last_edit"],
+        "#last_fast_review": meanings["#last_fast_review"],
+        "#nonsuch": None,
+    }
     shown = build_about_document(about)
     assert shown.startswith("===== ABOUT THE DOCUMENT =====\n") and shown.endswith("\n===== END ABOUT THE DOCUMENT =====")
     assert f"\nKind: __AA: {meanings['__aa']}\n" in shown
