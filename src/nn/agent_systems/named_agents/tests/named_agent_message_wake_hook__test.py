@@ -58,8 +58,8 @@ class Sender:
 
 
 @pytest.fixture
-def sender(box):
-    return Sender(box)
+def sender(box_without_git):
+    return Sender(box_without_git)
 
 
 def assert_denied(decision):
