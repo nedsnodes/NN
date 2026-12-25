@@ -397,7 +397,8 @@ def test_a_diff_that_is_not_utf8_is_reviewed(setting):
 def test_another_repo_is_the_one_reviewed(setting):
     github = setting.github()
     _, result = setting.run(github, None, "--repo", "someone/else")
-    assert result["repo"] == "someone/else" and all("someone/else" in " ".join(call) for call in github.calls)
+    about_a_repo = [call for call in github.calls if call[:2] != ["api", "user"]]
+    assert result["repo"] == "someone/else" and about_a_repo and all("someone/else" in " ".join(call) for call in about_a_repo)
 
 
 # The token file

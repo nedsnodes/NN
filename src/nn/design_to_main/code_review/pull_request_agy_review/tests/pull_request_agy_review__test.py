@@ -1,4 +1,5 @@
-"""What only agy's tool promises: without --token-file, it checks its own code and its sign-in first. The rest is in code_review/tests/pull_request_second_family_review__common__test.py."""
+"""What only agy's tool promises: it checks its sign-in first and, without --token-file, its own code. The rest is in
+code_review/tests/pull_request_second_family_review__common__test.py."""
 
 from __future__ import annotations
 
@@ -34,12 +35,28 @@ def run(capsys, github: FakeGitHub, check_source=lambda: None):
     )
 
 
-@pytest.mark.parametrize("login", ["nn-claude", "nn-agy-2", ""])
-def test_a_gh_signed_in_as_anyone_else_is_an_error_before_the_pr_is_read(capsys, login):
-    github = FakeGitHub(login=login)
-    code, result = run(capsys, github)
+def run_with_a_token(capsys, tmp_path, github: FakeGitHub, review):
+    """Run the tool with --token-file. The gh made from the token is github, and the other gh may not be made."""
+
+    def build_gh():
+        raise AssertionError("with --token-file, only the token's gh may be used")
+
+    (tmp_path / "token").write_text("github_pat_made_up")
+    argv = ["7", "--token-file", str(tmp_path / "token")]
+    return run_command(run_pull_request_agy_review_cli, argv, capsys, review=review, build_gh=build_gh, build_token_gh=lambda token: github)
+
+
+@pytest.mark.parametrize("token", [False, True], ids=["own sign-in", "token file"])
+@pytest.mark.parametrize("who", [{"login": "nn-codex"}, {"login": "nn-agy-2"}, {"login": ""}, {"login": "nn-agy", "refuse": "user"}], ids=str)
+def test_a_gh_that_does_not_answer_nn_agy_is_an_error_before_the_pr_is_read(tmp_path, capsys, who, token):
+    def review(*args, **kwargs):
+        raise AssertionError("nothing may be reviewed")
+
+    github = FakeGitHub(**who)
+    code, result = run_with_a_token(capsys, tmp_path, github, review) if token else run(capsys, github)
     assert (code, result["changed"]) == (2, False) and [call[:2] for call in github.calls] == [["api", "user"]]
-    assert_reasons_say(result, "nn-agy")
+    if "refuse" not in who:
+        assert_reasons_say(result, "nn-agy")
 
 
 def test_a_gh_signed_in_as_nn_agy_is_used():
@@ -56,21 +73,14 @@ def test_code_that_is_refused_is_an_error_before_the_pr_is_read(capsys):
     assert (code, result["changed"]) == (2, False) and not any("repos/" in arg for call in github.calls for arg in call)
 
 
-def test_with_a_token_file_neither_the_code_nor_the_sign_in_is_checked(tmp_path, capsys):
-    def refuse():
-        raise SecondFamilyReviewError("the code is not main's")
-
+def test_with_a_token_file_the_tokens_gh_posts_and_the_code_is_not_checked(tmp_path, capsys):
     def review(repo, number, **asked):
         outcome = ReviewerOutcome(family="gemini", model="gemini-4-neon-high", output_state="approve", summary="Fine.", findings=[])
         return PullRequestReviewResult("observed", repo, number, head_sha=HEAD, reviewers=[outcome])
 
-    (tmp_path / "token").write_text("github_pat_made_up")
-    signed_in, with_token = FakeGitHub(login="someone-else"), FakeGitHub(login="nn-agy")
-    fakes = {"build_gh": lambda: build_pull_request_agy_review_gh(gh=signed_in, check_source=refuse), "build_token_gh": lambda token: with_token}
-    argv = ["7", "--token-file", str(tmp_path / "token")]
-    code, _ = run_command(run_pull_request_agy_review_cli, argv, capsys, review=review, **fakes)
-    assert (code, len(with_token.posts), signed_in.calls) == (0, 1, [])
-    assert not any(call[:2] == ["api", "user"] for call in with_token.calls)
+    github = FakeGitHub(login="nn-agy")
+    code, _ = run_with_a_token(capsys, tmp_path, github, review)
+    assert (code, len(github.posts)) == (0, 1)
 
 
 def git_in(checkout):
