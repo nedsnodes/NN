@@ -1,13 +1,17 @@
 """src/nn/conftest.py keeps this very run away from the machine, and leaves outside_dependency_test runs alone."""
 
+import json
 import os
+import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
+import nn.conftest
 from nn.conftest import BLOCKED_PROGRAMS, KEPT_PREFIXES, KEPT_VARIABLES, is_outside_dependency_test_run
 
 HOME_AT_IMPORT = Path.home()
@@ -55,3 +59,73 @@ def test_loopback_still_works() -> None:
 )
 def test_only_a_run_of_nothing_but_outside_dependency_test_files_is_unprotected(args, outside_dependency_test) -> None:
     assert is_outside_dependency_test_run(args) is outside_dependency_test
+
+
+# --- Whole pytest runs, on a copy of conftest.py in a temporary src/nn/
+
+REPORT = """
+import json, os
+from pathlib import Path
+AT_IMPORT = str(Path.home())
+def test_report():
+    seen = {"home": str(Path.home()), "at_import": AT_IMPORT, "empty": not any(Path.home().iterdir()), "names": sorted(os.environ)}
+    Path(__file__).with_suffix(".json").write_text(json.dumps(seen))
+"""
+NORMAL, OUTSIDE = "a__test.py", "b__outside_dependency_test.py"
+
+
+def _pytest_run(tmp_path: Path, *arguments: str) -> dict[str, dict]:
+    """Run pytest on two reporting test files and return what each one saw."""
+    folder = tmp_path / "src" / "nn"
+    folder.mkdir(parents=True)
+    shutil.copy(nn.conftest.__file__, folder / "conftest.py")
+    (tmp_path / "pytest.ini").write_text("[pytest]\npython_files = *__test.py *__outside_dependency_test.py\n", encoding="utf-8")
+    for name in (NORMAL, OUTSIDE):
+        (folder / name).write_text(REPORT, encoding="utf-8")
+    home = tmp_path / "real_home"
+    home.mkdir()
+    environment = {**os.environ, "HOME": str(home), "SECRET_TOKEN": "x", "LC_TEST": "kept"}
+    command = [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", *arguments]
+    done = subprocess.run(command, cwd=folder, env=environment, check=False, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout[-500:]
+    return {name: json.loads((folder / name).with_suffix(".json").read_text()) for name in (NORMAL, OUTSIDE) if (folder / name).with_suffix(".json").exists()}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "ran"),
+    [([], {NORMAL, OUTSIDE}), ([NORMAL], {NORMAL}), ([NORMAL, OUTSIDE], {NORMAL, OUTSIDE}), ([OUTSIDE, "."], {NORMAL, OUTSIDE})],
+    ids=["no path", "a normal file", "both kinds", "an outside file and a folder"],
+)
+def test_a_run_with_any_other_path_is_protected(tmp_path, arguments, ran) -> None:
+    seen = _pytest_run(tmp_path, *arguments)
+    assert set(seen) == ran
+    for report in seen.values():
+        assert report["home"] == report["at_import"] != str(tmp_path / "real_home") and report["empty"]
+        assert "SECRET_TOKEN" not in report["names"] and "LC_TEST" in report["names"]
+        assert not Path(report["home"]).exists(), "the temporary home must be removed afterwards"
+
+
+@pytest.mark.parametrize("arguments", [[OUTSIDE], [f"{OUTSIDE}::test_report"], ["-k", "report", OUTSIDE]], ids=["a file", "a test in it", "with an option"])
+def test_a_run_of_outside_dependency_tests_only_is_not_protected(tmp_path, arguments) -> None:
+    seen = _pytest_run(tmp_path, *arguments)
+    assert seen[OUTSIDE]["home"] == str(tmp_path / "real_home") and "SECRET_TOKEN" in seen[OUTSIDE]["names"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["sh", "-c", "gh --version"], [sys.executable, "-c", "import subprocess, sys; sys.exit(subprocess.run(['gh']).returncode)"]],
+    ids=["a shell", "another Python program"],
+)
+def test_a_program_started_by_another_program_is_blocked_too(command) -> None:
+    done = subprocess.run(command, check=False, capture_output=True, text=True)
+    assert done.returncode == 97 and "blocked" in done.stderr
+
+
+def test_every_promised_program_is_blocked() -> None:
+    promised = ["agy", "claude", "codex", "curl", "gh", "nn-gdocs", "notify-send", "osascript", "ssh", "sudo", "systemctl", "tmux"]
+    assert [name for name in promised if subprocess.run([name], check=False, capture_output=True).returncode != 97] == []
+
+
+def test_git_works_with_a_local_folder(tmp_path) -> None:
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "origin")], check=True)
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin"), str(tmp_path / "clone")], check=True, capture_output=True)
