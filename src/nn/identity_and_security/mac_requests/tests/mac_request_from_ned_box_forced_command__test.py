@@ -7,6 +7,7 @@ import re
 import resource
 import subprocess
 import sys
+from collections.abc import Callable
 
 import pytest
 
@@ -160,31 +161,32 @@ def log_line(outcome: str, request: str = OPEN_REQUEST, **ago: float) -> str:
     return f"{log_time(**(ago or {'minutes': 10}))} {outcome} {request!r}\n"
 
 
-NINE = log_line("accepted") * 9
+def nine() -> str:
+    return log_line("accepted") * 9
 
 
 @pytest.mark.parametrize(
-    ("log", "opens"),
+    ("make_log", "opens"),  # a function, so that the times are those of the test and not of its collection
     [
-        pytest.param(NINE, True, id="9 opens"),
-        pytest.param(NINE + log_line("accepted"), False, id="10 opens"),
-        pytest.param(NINE + log_line("accepted") * 3, False, id="12 opens"),
-        pytest.param(NINE + log_line("accepted", minutes=59), False, id="the tenth 59 minutes ago"),
-        pytest.param(NINE + log_line("accepted", minutes=61), True, id="the tenth 61 minutes ago"),
-        pytest.param(log_line("accepted", minutes=61) * 20 + NINE, True, id="many old ones first"),
-        pytest.param((log_line("accepted") + log_line("open-failed")) * 10, False, id="10 that then failed"),
-        pytest.param((log_line("accepted") + log_line("opened")) * 9, True, id="9 that opened, each logged twice"),
-        pytest.param(NINE + log_line("refused") * 5, True, id="refused ones"),
-        pytest.param(NINE + log_line("accepted", "wake agy") * 5, True, id="wakes"),
-        pytest.param(NINE + "\nnot a log line\n", True, id="other lines"),
-        pytest.param(NINE + log_line("accepted").replace(" accepted ", "  accepted  "), True, id="two spaces"),
-        pytest.param(NINE + log_line("accepted").replace("'", ""), True, id="no quotes"),
-        pytest.param(NINE.encode() + b"\xff\xfe\n", True, id="bytes that aren't text"),
-        pytest.param(NINE + log_line("refused", f"x\n{log_line('accepted')}"), True, id="a refused request that holds an accepted line"),
+        pytest.param(lambda: nine(), True, id="9 opens"),
+        pytest.param(lambda: nine() + log_line("accepted"), False, id="10 opens"),
+        pytest.param(lambda: nine() + log_line("accepted") * 3, False, id="12 opens"),
+        pytest.param(lambda: nine() + log_line("accepted", minutes=59), False, id="the tenth 59 minutes ago"),
+        pytest.param(lambda: nine() + log_line("accepted", minutes=61), True, id="the tenth 61 minutes ago"),
+        pytest.param(lambda: log_line("accepted", minutes=61) * 20 + nine(), True, id="many old ones first"),
+        pytest.param(lambda: (log_line("accepted") + log_line("open-failed")) * 10, False, id="10 that then failed"),
+        pytest.param(lambda: (log_line("accepted") + log_line("opened")) * 9, True, id="9 that opened, each logged twice"),
+        pytest.param(lambda: nine() + log_line("refused") * 5, True, id="refused ones"),
+        pytest.param(lambda: nine() + log_line("accepted", "wake agy") * 5, True, id="wakes"),
+        pytest.param(lambda: nine() + "\nnot a log line\n", True, id="other lines"),
+        pytest.param(lambda: nine() + log_line("accepted").replace(" accepted ", "  accepted  "), True, id="two spaces"),
+        pytest.param(lambda: nine() + log_line("accepted").replace("'", ""), True, id="no quotes"),
+        pytest.param(lambda: nine().encode() + b"\xff\xfe\n", True, id="bytes that aren't text"),
+        pytest.param(lambda: nine() + log_line("refused", f"x\n{log_line('accepted')}"), True, id="a refused request that holds an accepted line"),
     ],
 )
-def test_an_open_is_refused_when_10_were_accepted_in_the_last_hour(mac: Mac, log: str | bytes, opens: bool) -> None:
-    mac.write_log(log)
+def test_an_open_is_refused_when_10_were_accepted_in_the_last_hour(mac: Mac, make_log: Callable[[], str | bytes], opens: bool) -> None:
+    mac.write_log(make_log())
     result = mac.run(OPEN_REQUEST)
     assert (result.returncode, len(mac.open_calls())) == ((0, 1) if opens else (2, 0)), result.stderr
     if not opens:
