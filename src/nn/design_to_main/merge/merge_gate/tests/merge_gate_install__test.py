@@ -2,372 +2,512 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from nn.design_to_main.merge.merge_gate import merge_gate_install as install
+from nn.design_to_main.merge.merge_gate.merge_gate_install import MergeGateInstaller, MergeGateInstallError, run_merge_gate_install_cli
 
-KEYS = install.MERGE_GATE_KEY_FILES
+GATE, TESTER = "nn-merge-gate", "nn-merge-test"
+KEYS = ["nn-merge.pem", "nn-merge.json", "nn-review1.pem", "nn-review1.json"]
+KEY_FOLDER = Path(".config/nedsnodes/github-apps")
+LOGS_IN_HOME = Path(".local/state/nn-agents/code-review")
+FAILURES = (MergeGateInstallError, OSError)
+OLD_RULE = "# the old rule\n"
 
 
-class FakeSystem:
-    """A runner that does what install, mkdir, chmod, mv, ln and git clone would do, inside tmp_path; visudo answers visudo_exit."""
+class FakeMachine:
+    """A machine inside one folder. It is the installer's runner, and does what its commands would do, but as this user.
 
-    def __init__(self, visudo_exit: int = 0) -> None:
-        self.calls: list[list[str]] = []
-        self.visudo_exit = visudo_exit
+    owners maps each path to the user who would own it. before_call, if set, gets each command first, and may raise or
+    return a result in its place."""
 
-    def __call__(self, cmd, **kwargs):
-        self.calls.append(cmd)
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.caller, self.gate, self.test = folder / "caller", folder / "gate", folder / "test"
+        self.launcher, self.sudoers = folder / "bin" / "nn-merge-gate", folder / "sudoers.d" / "nn-merge-gate"
+        self.root_keys, self.logs = folder / "root-keys", folder / "shared" / "code-review"
+        self.users: set[str] = set()
+        self.owners: dict[Path, str] = {}
+        self.calls: list[tuple[list[str], dict]] = []
+        self.locked: set[str] = set()
+        self.visudo_exit = 0
+        self.checked_rules: list[str] = []
+        self.before_call = None
+        for program in ("uv", "claude"):
+            path = self.caller / ".local" / "bin" / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"#!/bin/sh\necho {program}\n")
+            path.chmod(0o755)
+        (self.caller / KEY_FOLDER).mkdir(parents=True)
+        for name in KEYS:
+            (self.caller / KEY_FOLDER / name).write_text(f"secret {name}")
+        self.sudoers.parent.mkdir()
+        self.launcher.parent.mkdir()
+
+    def installer(self, dry_run: bool = False) -> MergeGateInstaller:
+        return MergeGateInstaller(
+            "agentuser",
+            dry_run,
+            self,
+            caller_home=self.caller,
+            gate_home=self.gate,
+            launcher_path=self.launcher,
+            sudoers_path=self.sudoers,
+            root_key_backup_folder=self.root_keys,
+            review_log_folder=self.logs,
+            test_home=self.test,
+            is_user_present=lambda user: user in self.users,
+        )
+
+    def key_copies(self) -> list[Path]:
+        return [self.gate / KEY_FOLDER, self.gate / ".local/share/nn-merge-gate/key-backup", self.root_keys]
+
+    def __call__(self, cmd, **options):
+        cmd = [str(part) for part in cmd]
+        self.calls.append((cmd, options))
+        if self.before_call and (result := self.before_call(cmd)) is not None:
+            return result
+        user = "root"
         if cmd[:2] == ["runuser", "-u"]:
-            cmd = cmd[4:]
-        if cmd[0] == "install" and "-d" in cmd:
-            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
-        elif cmd[0] == "install":
-            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
-            Path(cmd[-1]).write_bytes(Path(cmd[-2]).read_bytes())
-        elif cmd[0] == "mkdir":
-            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
-        elif cmd[0] == "chmod":
-            if cmd[1] != "-R":
-                Path(cmd[-1]).chmod(int(cmd[1], 8))
-        elif cmd[:2] == ["mv", "-T"]:  # GNU only, so not run for real: the tests run on the Mac too
-            try:
-                os.rename(cmd[2], cmd[3])
-            except OSError as exc:
-                return subprocess.CompletedProcess(cmd, 1, "", f"mv: {exc}\n")
-        elif cmd[:2] == ["ln", "-s"]:
-            Path(cmd[3]).symlink_to(cmd[2])
-        elif cmd[:2] == ["git", "clone"]:
-            (Path(cmd[-1]) / ".git").mkdir(parents=True)
-        elif cmd[0] == "visudo":
-            return subprocess.CompletedProcess(cmd, self.visudo_exit, "bad rule" if self.visudo_exit else "parsed OK", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+            user, cmd = cmd[2], cmd[cmd.index("--") + 1 :]
+        error = getattr(self, f"do_{cmd[0]}")(cmd[1:], user)
+        return subprocess.CompletedProcess(cmd, 1 if error else 0, "", error or "")
 
-    def kinds(self) -> list[str]:
-        return [c[4] if c[0] == "runuser" else c[0] for c in self.calls]
+    def do_useradd(self, args, _user):
+        name = next(user for user in (GATE, TESTER) if user in args)
+        self.users.add(name)
+        home = self.gate if name == GATE else self.test
+        home.mkdir(mode=0o755)
+        self.owners[home] = name
+
+    def do_passwd(self, args, _user):
+        if {"-l", "--lock"} & set(args):
+            self.locked.add(args[-1])
+
+    def do_visudo(self, args, _user):
+        self.checked_rules.append(Path(args[-1]).read_text())
+        return "bad rule" if self.visudo_exit else None
+
+    def do_git(self, args, user):
+        assert args[0] == "clone", args
+        (Path(args[-1]) / ".git").mkdir(parents=True)
+        self.owners[Path(args[-1])] = user
+
+    def do_mkdir(self, args, user):
+        for path in (Path(arg) for arg in args if arg.startswith("/")):
+            path.mkdir(parents=True, exist_ok=True)
+            self.owners.setdefault(path, user)
+
+    def do_chmod(self, args, _user):
+        mode, path = [arg for arg in args if arg != "-R"]
+        if re.fullmatch("[0-7]+", mode):
+            Path(path).chmod(int(mode, 8))
+        else:
+            subprocess.run(["chmod", *args], check=True)
+
+    def do_ln(self, args, user):
+        target, link = args[-2:]
+        Path(link).symlink_to(target)
+        self.owners[Path(link)] = user
+
+    def do_mv(self, args, _user):
+        source, target = Path(args[-2]), Path(args[-1])
+        try:
+            source.rename(target)
+        except OSError as error:
+            return f"mv: {error}"
+        self.owners[target] = self.owners.pop(source, "root")
+
+    def do_install(self, args, user):
+        values = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ("-m", "-o", "-g")}
+        target = Path(args[-1])
+        if "-d" in args:
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            if "-D" in args:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            content = Path(args[-2]).read_bytes()
+            target.unlink(missing_ok=True)
+            target.write_bytes(content)
+        target.chmod(int(values.get("-m", "755"), 8))
+        self.owners[target] = values.get("-o", user)
 
 
-def build_installer(tmp_path: Path, system: FakeSystem, dry_run: bool = False, user_present: bool = False) -> install.MergeGateInstaller:
-    caller_home = tmp_path / "caller"
-    (caller_home / ".local" / "bin").mkdir(parents=True)
-    for name in install.MERGE_GATE_BINARIES:
-        binary = caller_home / ".local" / "bin" / name
-        binary.write_text(f"#!/bin/sh\necho {name}\n")
-        binary.chmod(0o755)
-    keys = install.find_merge_gate_key_folder(caller_home)
-    keys.mkdir(parents=True)
-    for name in KEYS:
-        (keys / name).write_text(f"secret {name}")
-    (tmp_path / "gate").mkdir()
-    (tmp_path / "test").mkdir()
-    (tmp_path / "sudoers.d").mkdir()
-    return install.MergeGateInstaller(
-        "agentuser",
-        dry_run,
-        system,
-        caller_home=caller_home,
-        gate_home=tmp_path / "gate",
-        launcher_path=tmp_path / "bin" / "nn-merge-gate",
-        sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
-        root_key_backup_folder=tmp_path / "root-backup",
-        review_log_folder=tmp_path / "shared" / "code-review",
-        test_home=tmp_path / "test",
-        is_user_present=lambda _user: user_present,
-    )
+@pytest.fixture
+def machine(tmp_path):
+    return FakeMachine(tmp_path)
 
 
-def test_sudoers_rules_allow_only_the_launcher_as_the_gate_user_and_the_gate_as_the_test_user():
-    text = install.build_merge_gate_sudoers_text("agentuser")
-    rule = [line for line in text.splitlines() if not line.startswith("#")]
-    assert rule == ["agentuser ALL=(nn-merge-gate) NOPASSWD: /usr/local/bin/nn-merge-gate", "nn-merge-gate ALL=(nn-merge-test) NOPASSWD: ALL"]
-    assert "SETENV" not in text and "ALL=(ALL" not in text and "!env_reset" not in text
+def mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
 
 
-def test_install_does_every_step_then_a_rerun_changes_nothing(tmp_path):
-    system = FakeSystem()
-    installer = build_installer(tmp_path, system)
+def snapshot(folder: Path) -> dict:
+    """Every path below folder, with its mode and its content or link target."""
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        content = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        found[path.relative_to(folder).as_posix()] = (path.lstat().st_mode, content)
+    return found
+
+
+def assert_installed(machine):
+    assert machine.users == machine.locked == {GATE, TESTER}
+    assert mode(machine.gate) == mode(machine.test) == 0o700
+    for home, programs in ((machine.gate, ["claude", "uv"]), (machine.test, ["uv"])):
+        copies = sorted((home / ".local" / "bin").iterdir())
+        assert [copy.name for copy in copies] == programs
+        assert all(copy.read_bytes() == (machine.caller / ".local" / "bin" / copy.name).read_bytes() and os.access(copy, os.X_OK) for copy in copies)
+    assert (machine.gate / "NN" / ".git").is_dir() and (machine.gate / "nn-gdocs" / ".git").is_dir()
+    assert machine.launcher.read_bytes() == Path(install.__file__).with_name("merge_gate_launch.py").read_bytes()
+    assert mode(machine.launcher) == 0o755 and machine.owners[machine.launcher] == "root"
+    rules = [line for line in machine.sudoers.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    assert rules == [f"agentuser ALL=({GATE}) NOPASSWD: {machine.launcher}", f"{GATE} ALL=({TESTER}) NOPASSWD: ALL"]
+    assert mode(machine.sudoers) == 0o440 and list(machine.sudoers.parent.iterdir()) == [machine.sudoers]
+    assert (machine.gate / LOGS_IN_HOME).resolve() == machine.logs.resolve()
+    assert machine.owners[machine.logs] == GATE and mode(machine.logs) & 0o027 == 0o005
+
+
+def test_install_sets_everything_up_and_leaves_the_keys_alone(machine):
+    keys_before = snapshot(machine.caller)
+    installer = machine.installer()
     installer.install()
-    users = ["useradd", "passwd", "chmod", "mkdir", "install", "install", "useradd", "passwd", "chmod", "mkdir", "install"]
-    assert system.kinds() == [*users, "git", "git", "install", "visudo", "install", "mkdir", "ln"]
-    assert [path.name for path in (tmp_path / "test" / ".local" / "bin").iterdir()] == ["uv"]
-    assert (tmp_path / "sudoers.d" / "nn-merge-gate").read_text() == install.build_merge_gate_sudoers_text("agentuser", tmp_path / "bin" / "nn-merge-gate")
-    assert (tmp_path / "bin" / "nn-merge-gate").read_bytes() == installer.launcher_source.read_bytes()
-    assert list((tmp_path / "sudoers.d").iterdir()) == [tmp_path / "sudoers.d" / "nn-merge-gate"]
+    assert installer.done
+    assert_installed(machine)
+    assert machine.checked_rules == [machine.sudoers.read_text()]
+    assert snapshot(machine.caller) == keys_before and not any(folder.exists() for folder in machine.key_copies())
 
-    again = build_installer_again(tmp_path, FakeSystem())
+
+def test_a_second_install_has_no_steps_and_changes_nothing(machine):
+    machine.installer().install()
+    before = snapshot(machine.folder)
+    again = machine.installer()
     again.install()
-    assert again.done == [] and again.runner.calls == []
+    assert again.done == [] and snapshot(machine.folder) == before
 
 
-def test_review_logs_move_to_the_shared_folder_and_later_lines_land_there(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem())
-    link = install.find_merge_gate_review_log_link(tmp_path / "gate")
-    link.mkdir(parents=True)
-    (link / "reviews.jsonl").write_text("old\n")
-    installer.share_review_logs()
-    link.mkdir(parents=True, exist_ok=True)  # as the review tools do before each append
-    with (link / "reviews.jsonl").open("a") as log:
-        log.write("new\n")
-    assert (tmp_path / "shared" / "code-review" / "reviews.jsonl").read_text() == "old\nnew\n"
-    again = build_installer_again(tmp_path, FakeSystem())
-    again.share_review_logs()
+@pytest.mark.parametrize("changed", ["uv", "claude", "launcher"])
+def test_a_second_install_replaces_only_what_differs_from_its_source(machine, changed):
+    machine.installer().install()
+    if changed == "launcher":
+        machine.launcher.write_text("# an older launcher\n")
+    else:
+        (machine.caller / ".local" / "bin" / changed).write_text("#!/bin/sh\necho newer\n")
+    again = machine.installer()
+    again.install()
+    assert len(again.done) == (2 if changed == "uv" else 1)  # both users have a copy of uv
+    assert_installed(machine)
+
+
+@pytest.mark.parametrize("program", ["uv", "claude"])
+def test_a_program_the_caller_lacks_is_an_error(machine, program):
+    (machine.caller / ".local" / "bin" / program).unlink()
+    with pytest.raises(FAILURES):
+        machine.installer().install()
+
+
+@pytest.mark.parametrize("has_old_rule", [True, False])
+@pytest.mark.parametrize("cannot_run", [True, False])
+def test_a_sudoers_text_that_visudo_does_not_pass_is_not_installed(machine, has_old_rule, cannot_run):
+    if has_old_rule:
+        machine.sudoers.write_text(OLD_RULE)
+    machine.visudo_exit = 1
+
+    def time_out(cmd):
+        if cannot_run and cmd[0] == "visudo":
+            raise subprocess.TimeoutExpired(cmd, 60)
+
+    machine.before_call = time_out
+    with pytest.raises(FAILURES):
+        machine.installer().install()
+    assert [path.read_text() for path in machine.sudoers.parent.iterdir()] == ([OLD_RULE] if has_old_rule else [])
+
+
+def test_review_logs_already_in_the_gates_home_move_to_the_shared_folder(machine):
+    machine.installer().install()
+    (machine.gate / LOGS_IN_HOME).unlink()
+    machine.logs.rmdir()
+    (machine.gate / LOGS_IN_HOME).mkdir()
+    (machine.gate / LOGS_IN_HOME / "reviews.jsonl").write_text("old\n")
+    machine.installer().install()
+    assert (machine.logs / "reviews.jsonl").read_text() == "old\n"
+    assert_installed(machine)
+
+
+def test_review_logs_in_both_places_are_an_error_and_none_is_lost(machine):
+    machine.installer().install()
+    (machine.gate / LOGS_IN_HOME).unlink()
+    (machine.gate / LOGS_IN_HOME).mkdir()
+    for folder, text in ((machine.gate / LOGS_IN_HOME, "private"), (machine.logs, "shared")):
+        (folder / "reviews.jsonl").write_text(text)
+    with pytest.raises(FAILURES):
+        machine.installer().install()
+    assert (machine.gate / LOGS_IN_HOME / "reviews.jsonl").read_text() == "private"
+    assert (machine.logs / "reviews.jsonl").read_text() == "shared"
+
+
+@pytest.mark.parametrize("jobs", [["install"], ["install", "copy_keys"], ["install", "copy_keys", "remove_original_keys"]])
+def test_a_dry_run_lists_the_steps_of_a_real_run_and_changes_nothing(machine, jobs):
+    for job in jobs[:-1]:
+        getattr(machine.installer(), job)()
+    before = snapshot(machine.folder)
+    dry, real = machine.installer(dry_run=True), machine.installer()
+    getattr(dry, jobs[-1])()
+    assert dry.done and snapshot(machine.folder) == before
+    getattr(real, jobs[-1])()
+    assert dry.done == real.done
+
+
+def test_every_command_has_a_time_limit(machine):
+    machine.installer().install()
+    machine.installer().copy_keys()
+    assert {(cmd[0] == "visudo", options["timeout"]) for cmd, options in machine.calls} == {(True, 60), (False, 600)}
+
+
+@pytest.mark.parametrize("job", ["install", "copy_keys"])
+@pytest.mark.parametrize("failure", ["exit 1", "time-out", "cannot start"])
+def test_whichever_command_fails_the_run_stops_there_and_a_later_run_finishes(tmp_path, job, failure):
+    def build(name):
+        (tmp_path / name).mkdir()
+        machine = FakeMachine(tmp_path / name)
+        if job == "copy_keys":
+            machine.installer().install()
+            machine.calls.clear()
+        return machine
+
+    def relative(steps, machine):
+        return [step.replace(str(machine.folder), "") for step in steps]
+
+    whole = build("whole")
+    installer = whole.installer()
+    getattr(installer, job)()
+    all_steps = relative(installer.done, whole)
+    assert len(whole.calls) > 3
+    for failing in range(len(whole.calls)):
+        machine = build(f"fails-{failing}")
+
+        def fail(cmd, machine=machine, failing=failing):
+            if len(machine.calls) <= failing:
+                return None
+            assert len(machine.calls) == failing + 1 or cmd[0] == "rm", f"{cmd} ran after a command failed"
+            if failure == "time-out":
+                raise subprocess.TimeoutExpired(cmd, 600)
+            if failure == "cannot start":
+                raise FileNotFoundError(cmd[0])
+            return subprocess.CompletedProcess(cmd, 1, "", "it failed")
+
+        machine.before_call = fail
+        stopped = machine.installer()
+        with pytest.raises(FAILURES):
+            getattr(stopped, job)()
+        done = relative(stopped.done, machine)
+        assert done == all_steps[: len(done)] and len(done) < len(all_steps)
+        machine.before_call = None
+        getattr(machine.installer(), job)()
+        if job == "install":
+            assert_installed(machine)
+        else:
+            assert_keys_copied(machine)
+
+
+def assert_keys_copied(machine):
+    for folder in machine.key_copies():
+        owner = "root" if folder == machine.root_keys else GATE
+        assert mode(folder) == 0o700 and machine.owners[folder] == owner
+        assert sorted(path.name for path in folder.iterdir()) == sorted(KEYS)
+        for name in KEYS:
+            assert (folder / name).read_text() == f"secret {name}"
+            assert mode(folder / name) == 0o600 and machine.owners[folder / name] == owner
+    assert all((machine.caller / KEY_FOLDER / name).read_text() == f"secret {name}" for name in KEYS)
+
+
+@pytest.fixture
+def installed(machine):
+    machine.installer().install()
+    return machine
+
+
+@pytest.fixture
+def copied(installed):
+    installed.installer().copy_keys()
+    return installed
+
+
+def test_copy_keys_makes_three_private_copies_and_a_second_run_has_no_steps(installed):
+    installer = installed.installer()
+    installer.copy_keys()
+    assert installer.done and "secret" not in " ".join(installer.done)
+    assert_keys_copied(installed)
+    again = installed.installer()
+    again.copy_keys()
     assert again.done == []
 
 
-def test_review_logs_never_overwrite_logs_already_shared(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem())
-    link, shared = install.find_merge_gate_review_log_link(tmp_path / "gate"), tmp_path / "shared" / "code-review"
-    for folder, text in ((link, "private"), (shared, "shared")):
-        folder.mkdir(parents=True)
-        (folder / "reviews.jsonl").write_text(text)
-    with pytest.raises(install.MergeGateInstallError, match="couldn't move the review logs"):
-        installer.share_review_logs()
-    assert (link / "reviews.jsonl").read_text() == "private" and (shared / "reviews.jsonl").read_text() == "shared"
+def test_copy_keys_replaces_copies_of_an_older_key(copied):
+    for folder in copied.key_copies():
+        (folder / "nn-merge.pem").write_text("the older key")
+    copied.installer().copy_keys()
+    assert_keys_copied(copied)
 
 
-def build_installer_again(tmp_path: Path, system: FakeSystem) -> install.MergeGateInstaller:
-    return install.MergeGateInstaller(
-        "agentuser",
-        False,
-        system,
-        caller_home=tmp_path / "caller",
-        gate_home=tmp_path / "gate",
-        launcher_path=tmp_path / "bin" / "nn-merge-gate",
-        sudoers_path=tmp_path / "sudoers.d" / "nn-merge-gate",
-        root_key_backup_folder=tmp_path / "root-backup",
-        review_log_folder=tmp_path / "shared" / "code-review",
-        test_home=tmp_path / "test",
-        is_user_present=lambda _user: True,
-    )
-
-
-def test_rejected_sudoers_rule_installs_nothing_and_removes_the_staged_file(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem(visudo_exit=1))
-    with pytest.raises(install.MergeGateInstallError, match="visudo rejected the sudoers rule \\(bad rule\\); nothing was installed"):
-        installer.install_sudoers()
-    assert list((tmp_path / "sudoers.d").iterdir()) == []
-    assert installer.done == []
-
-
-def test_copy_keys_makes_three_private_copies_and_keeps_the_originals(tmp_path):
-    system = FakeSystem()
-    installer = build_installer(tmp_path, system)
-    installer.copy_keys()
-    copies = [install.find_merge_gate_key_folder(tmp_path / "gate"), install.find_merge_gate_key_backup_folder(tmp_path / "gate"), tmp_path / "root-backup"]
-    for folder in copies:
-        assert sorted(p.name for p in folder.iterdir()) == sorted(KEYS)
-    file_copies = [c for c in system.calls if c[0] == "install" and "-d" not in c]
-    assert len(file_copies) == 3 * len(KEYS) and all(c[c.index("-m") + 1] == "600" for c in file_copies)
-    assert {c[c.index("-o") + 1] for c in file_copies} == {"nn-merge-gate", "root"}
-    assert all((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
-    # The gate's folders are made by the gate user first, so their missing parents aren't root's.
-    gate_folders = [str(folder) for folder in copies[:2]]
-    made_as_gate = [c[-1] for c in system.calls if c[:5] == ["runuser", "-u", "nn-merge-gate", "--", "mkdir"]]
-    assert made_as_gate == gate_folders
-    root_made = [c[-1] for c in system.calls if c[0] == "install" and "-d" in c]
-    assert root_made == [*gate_folders, str(tmp_path / "root-backup")]
-    assert system.calls.index(next(c for c in system.calls if c[-1] == gate_folders[0])) < system.calls.index(
-        next(c for c in system.calls if c[0] == "install" and c[-1] == gate_folders[0])
-    )
-    rerun = build_installer_again(tmp_path, FakeSystem())
-    rerun.copy_keys()
-    assert rerun.done == []
-
-
-def test_copy_keys_refuses_when_a_key_is_missing(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem())
-    (install.find_merge_gate_key_folder(tmp_path / "caller") / "nn-merge.pem").unlink()
-    with pytest.raises(install.MergeGateInstallError, match="nn-merge.pem missing; nothing was copied"):
+@pytest.mark.parametrize("missing", KEYS)
+def test_copy_keys_copies_nothing_when_one_of_the_four_is_missing(installed, missing):
+    (installed.caller / KEY_FOLDER / missing).unlink()
+    before = snapshot(installed.folder)
+    installer = installed.installer()
+    with pytest.raises(FAILURES):
         installer.copy_keys()
-    assert installer.done == []
+    assert installer.done == [] and snapshot(installed.folder) == before
 
 
-def test_remove_original_keys_needs_every_copy_to_match(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem())
-    with pytest.raises(install.MergeGateInstallError, match="run --copy-keys first"):
-        installer.remove_original_keys()
-    installer.copy_keys()
-    (tmp_path / "root-backup" / "nn-merge.pem").write_text("different")
-    with pytest.raises(install.MergeGateInstallError, match="doesn't match"):
-        installer.remove_original_keys()
-    assert all((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
-    (tmp_path / "root-backup" / "nn-merge.pem").write_text("secret nn-merge.pem")
+@pytest.mark.parametrize("place", [0, 1, 2])
+def test_a_copy_that_comes_out_different_is_an_error_and_shows_no_key(installed, place):
+    target = str(installed.key_copies()[place] / "nn-review1.pem")
+
+    def corrupt(cmd):
+        if cmd[-1] == target:
+            Path(target).write_text("secret nn-review1.pe")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return None
+
+    installed.before_call = corrupt
+    with pytest.raises(FAILURES) as error:
+        installed.installer().copy_keys()
+    assert "secret" not in str(error.value)
+    assert all((installed.caller / KEY_FOLDER / name).exists() for name in KEYS)
+
+
+def test_remove_original_keys_deletes_them_and_can_be_repeated(copied):
+    installer = copied.installer()
     installer.remove_original_keys()
-    assert not any((install.find_merge_gate_key_folder(tmp_path / "caller") / name).exists() for name in KEYS)
+    assert installer.done and list((copied.caller / KEY_FOLDER).iterdir()) == []
+    assert all((folder / name).read_text() == f"secret {name}" for folder in copied.key_copies() for name in KEYS)
+    again = copied.installer()
+    again.remove_original_keys()
+    assert again.done == []
 
 
-def test_dry_run_lists_steps_and_runs_nothing(tmp_path):
-    system = FakeSystem()
-    installer = build_installer(tmp_path, system, dry_run=True)
-    installer.install()
-    installer.copy_keys()
-    assert system.calls == [] and len(installer.done) == 18 + 2 + 3 + 3 * len(KEYS)
-    assert not (tmp_path / "root-backup").exists() and list((tmp_path / "sudoers.d").iterdir()) == []
+def test_remove_original_keys_goes_on_after_a_run_that_was_stopped_halfway(copied):
+    (copied.caller / KEY_FOLDER / "nn-merge.pem").unlink()
+    copied.installer().remove_original_keys()
+    assert list((copied.caller / KEY_FOLDER).iterdir()) == []
 
 
-@pytest.mark.parametrize("argv", [[], ["--dry-run"], ["--copy-keys", "--dry-run"]])
-def test_cli_refuses_to_run_without_root(capsys, monkeypatch, argv):
-    monkeypatch.setattr(os, "geteuid", lambda: 1000)
-    assert install.run_merge_gate_install_cli(argv) == 2
-    out = json.loads(capsys.readouterr().out)
-    assert out["reasons"][0].endswith(" ".join(["merge_gate_install.py", *argv])) and out["changed"] is False
+def is_refused_with_all_originals_kept(machine):
+    installer = machine.installer()
+    with pytest.raises(FAILURES) as error:
+        installer.remove_original_keys()
+    assert installer.done == [] and "secret" not in str(error.value)
+    return all((machine.caller / KEY_FOLDER / name).read_text() == f"secret {name}" for name in KEYS)
 
 
-def test_cli_unexpected_error_prints_json_and_exits_2(capsys, monkeypatch):
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setenv("SUDO_USER", "agentuser")
-
-    def broken(*_args, **_kwargs):
-        raise ValueError("surprise")
-
-    monkeypatch.setattr(install, "MergeGateInstaller", broken)
-    assert install.run_merge_gate_install_cli([]) == 2
-    assert "unexpected ValueError: surprise" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
-def test_failing_step_stops_and_reports_it(tmp_path):
-    def runner(cmd, **kwargs):
-        if cmd[0] == "passwd":
-            return subprocess.CompletedProcess(cmd, 1, "", "passwd: user is busy\n")
-        return FakeSystem()(cmd, **kwargs)
-
-    installer = build_installer(tmp_path, FakeSystem())
-    installer.runner = runner
-    with pytest.raises(install.MergeGateInstallError, match="couldn't lock nn-merge-gate's password \\(exit 1: passwd: user is busy\\)"):
-        installer.install()
-    assert installer.done == ["create the user nn-merge-gate"]  # the step that failed is not reported as done
+@pytest.mark.parametrize("damage", ["missing", "one byte differs"])
+@pytest.mark.parametrize("name", KEYS)
+@pytest.mark.parametrize("place", [0, 1, 2])
+def test_remove_original_keys_deletes_nothing_unless_every_copy_matches(copied, place, name, damage):
+    copy = copied.key_copies()[place] / name
+    if damage == "missing":
+        copy.unlink()
+    else:
+        copy.write_text(f"Secret {name}")
+    assert is_refused_with_all_originals_kept(copied)
 
 
-@pytest.mark.parametrize("error", [OSError("no such file"), subprocess.TimeoutExpired("useradd", 600)])
-def test_step_that_cannot_run_is_an_error(tmp_path, error):
-    def runner(cmd, **kwargs):
-        raise error
+@pytest.mark.parametrize("other", ["nn-merge.pem.aside", "old-nn-review1.json"])
+def test_remove_original_keys_deletes_nothing_beside_another_file_named_like_a_key(copied, other):
+    (copied.caller / KEY_FOLDER / other).write_text("set aside")
+    assert is_refused_with_all_originals_kept(copied)
+    assert (copied.caller / KEY_FOLDER / other).read_text() == "set aside"
 
-    installer = build_installer(tmp_path, FakeSystem())
-    installer.runner = runner
-    with pytest.raises(install.MergeGateInstallError, match=f"couldn't create the user nn-merge-gate: {type(error).__name__}"):
-        installer.install()
-    assert installer.done == []
+
+def test_remove_original_keys_leaves_other_apps_keys(copied):
+    (copied.caller / KEY_FOLDER / "nn-tools.pem").write_text("another App's key")
+    copied.installer().remove_original_keys()
+    assert [path.name for path in (copied.caller / KEY_FOLDER).iterdir()] == ["nn-tools.pem"]
+
+
+def run_cli(capsys, argv):
+    def runner(cmd, **_options):
+        raise AssertionError(f"a test of the command tried to run {cmd}")
+
+    code = run_merge_gate_install_cli(argv, runner=runner)
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out), captured.err
+
+
+@pytest.mark.parametrize("argv", [[], ["--dry-run"], ["--copy-keys"], ["--remove-original-keys", "--dry-run"]])
+@pytest.mark.parametrize(("uid", "sudo_user"), [(1000, "agentuser"), (0, None), (0, "root")])
+def test_cli_refuses_a_caller_who_is_not_root_through_sudo(capsys, monkeypatch, argv, uid, sudo_user):
+    monkeypatch.setattr(os, "geteuid", lambda: uid)
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    if sudo_user:
+        monkeypatch.setenv("SUDO_USER", sudo_user)
+    code, output, _ = run_cli(capsys, argv)
+    assert code == 2 and output["output_state"] == "error" and output["reasons"]
+    assert output["changed"] is False and output["steps"] == [] and output["dry_run"] is ("--dry-run" in argv)
+
+
+@pytest.mark.parametrize("argv", [["--copy-keys", "--remove-original-keys"], ["--force"], ["agentuser"]])
+def test_cli_bad_argument_prints_no_json(capsys, argv):
+    with pytest.raises(SystemExit) as exit_info:
+        run_merge_gate_install_cli(argv)
+    assert exit_info.value.code == 2 and capsys.readouterr().out == ""
 
 
 class RecordingInstaller:
-    """Stands in for MergeGateInstaller in CLI tests: records which action ran; fail_in names one that raises."""
+    """Stands in for MergeGateInstaller, whose real paths the command would use. Records its job, or raises error in it."""
 
-    def __init__(self, fail_in: str | None = None) -> None:
-        self.fail_in = fail_in
-        self.ran: list[str] = []
+    def __init__(self, error: Exception | None = None, steps=("a step",)) -> None:
+        self.error, self.steps, self.ran = error, steps, []
 
-    def __call__(self, caller, dry_run, runner):
+    def __call__(self, caller, dry_run, *_args, **_kwargs):
         self.caller, self.dry_run, self.done = caller, dry_run, []
         return self
 
-    def act(self, name):
-        self.ran.append(name)
-        self.done.append(f"step of {name}")
-        if name == self.fail_in:
-            raise install.MergeGateInstallError(f"{name} failed partway")
+    def __getattr__(self, name):
+        if name not in ("install", "copy_keys", "remove_original_keys"):
+            raise AttributeError(name)
 
-    def install(self):
-        self.act("install")
+        def do_job():
+            self.ran.append(name)
+            self.done.extend(self.steps)
+            if self.error:
+                raise self.error
 
-    def copy_keys(self):
-        self.act("copy_keys")
-
-    def remove_original_keys(self):
-        self.act("remove_original_keys")
+        return do_job
 
 
-@pytest.mark.parametrize(
-    ("argv", "action", "state"),
-    [
-        ([], "install", "done"),
-        (["--copy-keys"], "copy_keys", "done"),
-        (["--remove-original-keys"], "remove_original_keys", "done"),
-        (["--copy-keys", "--dry-run"], "copy_keys", "planned"),
-    ],
-)
-def test_cli_runs_the_chosen_action(capsys, monkeypatch, argv, action, state):
+@pytest.fixture
+def as_root(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setenv("SUDO_USER", "agentuser")
-    fake = RecordingInstaller()
-    monkeypatch.setattr(install, "MergeGateInstaller", fake)
-    assert install.run_merge_gate_install_cli(argv) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert fake.ran == [action] and fake.caller == "agentuser" and fake.dry_run == ("--dry-run" in argv)
-    assert out["output_state"] == state and out["changed"] is True and out["steps"] == [f"step of {action}"]
+
+    def use(recorder):
+        monkeypatch.setattr(install, "MergeGateInstaller", recorder)
+        return recorder
+
+    return use
 
 
-def test_cli_reports_steps_done_before_a_failure(capsys, monkeypatch):
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setenv("SUDO_USER", "agentuser")
-    monkeypatch.setattr(install, "MergeGateInstaller", RecordingInstaller(fail_in="copy_keys"))
-    assert install.run_merge_gate_install_cli(["--copy-keys"]) == 2
-    captured = capsys.readouterr()
-    out = json.loads(captured.out)
-    assert out["output_state"] == "error" and out["changed"] is True and out["steps"] == ["step of copy_keys"]
-    assert captured.err.startswith("merge_gate_install: error: copy_keys failed partway")
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("steps", [["a step"], []])
+@pytest.mark.parametrize(("option", "job"), [([], "install"), (["--copy-keys"], "copy_keys"), (["--remove-original-keys"], "remove_original_keys")])
+def test_cli_does_only_the_job_asked_for_and_lists_its_steps(capsys, as_root, option, job, steps, dry_run):
+    recorder = as_root(RecordingInstaller(steps=steps))
+    code, output, _ = run_cli(capsys, [*option, *(["--dry-run"] if dry_run else [])])
+    assert recorder.ran == [job] and (recorder.caller, recorder.dry_run) == ("agentuser", dry_run)
+    assert code == 0
+    assert output == {"output_state": "planned" if dry_run else "done", "dry_run": dry_run, "changed": bool(steps), "steps": steps, "reasons": []}
 
 
-def test_cli_refuses_a_root_caller(capsys, monkeypatch):
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setenv("SUDO_USER", "root")
-    assert install.run_merge_gate_install_cli([]) == 2
-    assert "SUDO_USER" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
-def test_visudo_that_cannot_run_installs_nothing(tmp_path):
-    def runner(cmd, **kwargs):
-        raise subprocess.TimeoutExpired(cmd, 60)
-
-    installer = build_installer(tmp_path, FakeSystem())
-    installer.runner = runner
-    with pytest.raises(install.MergeGateInstallError, match="couldn't run visudo -cf: TimeoutExpired; nothing was installed"):
-        installer.install_sudoers()
-    assert list((tmp_path / "sudoers.d").iterdir()) == []
-
-
-def test_missing_binary_to_copy_is_an_error(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem(), user_present=True)
-    (tmp_path / "caller" / ".local" / "bin" / "claude").unlink()
-    with pytest.raises(install.MergeGateInstallError, match="agentuser has no claude in ~/.local/bin to copy"):
-        installer.install()
-
-
-def test_copy_that_does_not_match_stops_and_keeps_the_original(tmp_path):
-    def corrupting(cmd, **kwargs):
-        done = FakeSystem()(cmd, **kwargs)
-        if cmd[0] == "install" and "-d" not in cmd:
-            Path(cmd[-1]).write_text("corrupted")
-        return done
-
-    installer = build_installer(tmp_path, FakeSystem())
-    installer.runner = corrupting
-    with pytest.raises(install.MergeGateInstallError, match="doesn't match .* after copying; the original is untouched"):
-        installer.copy_keys()
-    assert (install.find_merge_gate_key_folder(tmp_path / "caller") / "nn-merge.pem").read_text() == "secret nn-merge.pem"
-
-
-def test_dry_run_remove_original_keys_lists_removals_and_keeps_the_originals(tmp_path):
-    build_installer(tmp_path, FakeSystem()).copy_keys()
-    dry = build_installer_again(tmp_path, FakeSystem())
-    dry.dry_run = True
-    dry.remove_original_keys()
-    originals = install.find_merge_gate_key_folder(tmp_path / "caller")
-    assert all((originals / name).exists() for name in KEYS)
-    assert dry.done == [f"remove {originals / name} (all three copies match)" for name in KEYS] and dry.runner.calls == []
-
-
-def test_remove_original_keys_refuses_while_set_aside_copies_remain(tmp_path):
-    installer = build_installer(tmp_path, FakeSystem())
-    installer.copy_keys()
-    originals = install.find_merge_gate_key_folder(tmp_path / "caller")
-    (originals / "nn-merge.pem").rename(originals / "nn-merge.pem.aside")
-    with pytest.raises(install.MergeGateInstallError, match="still holds nn-merge.pem.aside: give the set-aside keys their names back"):
-        installer.remove_original_keys()
-    assert (originals / "nn-merge.pem.aside").exists() and (originals / "nn-review1.pem").exists()
-    (originals / "nn-merge.pem.aside").rename(originals / "aside-nn-merge-key.pem")
-    with pytest.raises(install.MergeGateInstallError, match="still holds aside-nn-merge-key.pem"):
-        installer.remove_original_keys()
+@pytest.mark.parametrize("error", [MergeGateInstallError("it broke"), OSError("it broke"), ValueError("it broke")])
+def test_cli_keeps_the_steps_done_before_a_failure(capsys, as_root, error):
+    as_root(RecordingInstaller(error))
+    code, output, _ = run_cli(capsys, [])
+    assert code == 2 and output["output_state"] == "error" and "it broke" in output["reasons"][0]
+    assert output["steps"] == ["a step"] and output["changed"] is True
