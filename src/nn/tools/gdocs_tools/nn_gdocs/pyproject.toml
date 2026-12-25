@@ -32,6 +32,8 @@ exclude = ["*__test.py"]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
+# Delete a test's tmp_path once it passes, as NN's own pyproject.toml does.
+tmp_path_retention_policy = "failed"
 testpaths = ["src", "tests"]
 python_files = ["*__test.py"]
 

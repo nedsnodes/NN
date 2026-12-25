@@ -814,11 +814,12 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
-    # The header is the block above a horizontal rule near the top, and the header lines: a "Parent:", "Index:" or
-    # "Owner:" line among the first few paragraphs, with the field lines directly below it, if any of them carries a #tag.
+    # The header is the block above a horizontal rule near the top (without one, the first tagged header paragraph), and the
+    # header lines: a "Parent:", "Index:" or "Owner:" line among the first few paragraphs, with the field lines directly below
+    # it, if any of them carries a #tag.
     # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
-    block, *_ = _build_char_index_map_with_links(_extract_header_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
+    block, *_ = _build_char_index_map_with_links(header_block_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
     return f"{block}\n{_header_lines_text(body)}\n{_first_tagged_start_line(body)}"
 
 

@@ -1,767 +1,837 @@
-import dataclasses
+"""Tests of documentation_expert_ask and documentation_expert_refresh against sections 6 to 8 of prose_info__contract.
+
+git runs for real on a test repo. claude and tmux are fakes that act as section 8 says.
+"""
+
+from __future__ import annotations
+
 import json
+import os
+import re
 import subprocess
+import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from nn.PIA.prose_info.documentation_expert import documentation_expert_ask, documentation_expert_refresh
-from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
-    CODE_REVIEW_EXPERT_CONFIG,
-    DOCUMENTATION_EXPERT_CONFIG,
-    DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
-    SYSTEM_EXPERTS,
-    DocumentationExpertError,
-    DocumentationExpertPaths,
-    build_refresh_prompt,
-    fingerprint_expert,
-    has_compact_boundary,
-    hold_refresh_lock,
-    list_corpus_files,
-    price_new_model_calls,
-    read_documentation_expert_prompt,
-    read_state,
-    verify_citation,
-)
+from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import DocumentationExpertPaths
 
-MANIFEST = DOCUMENTATION_EXPERT_CONFIG.corpus_manifest
-RUNBOOK = "# NN Tool Writing\n\nOwner: tools_manager\n\n## 3. Output and Exit Codes\n\nNo tool uses a code above 2.\n"
-# At 2.5 bytes a token this alone reaches the line, so with any warm context it passes it.
-BIG_DOC = "word " * (DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS // 2)
-GLOSSARY = "# NN Glossary\n\n## Terms\n\nA \\_\\_hld is a design page.\n"
-
-
-def git(repo: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True).stdout
-
-
-def commit_corpus(repo: Path, files: dict[str, str | None], message: str) -> str:
-    """Commit files (None deletes one) and the manifest, which lists every .md file outside src/ except the root's."""
-    for path, text in files.items():
-        if text is None:
-            git(repo, "rm", "-q", path)
-            continue
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(text)
-        git(repo, "add", path)
-    if MANIFEST not in files:
-        docs = [path for path in git(repo, "ls-files", "*.md").splitlines() if "/" in path and not path.startswith("src/")]
-        (repo / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
-        (repo / MANIFEST).write_text(json.dumps({"files": {path: {} for path in docs}}))
-        git(repo, "add", MANIFEST)
-    git(repo, "commit", "-qm", message)
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    return git(repo, "rev-parse", "HEAD").strip()
-
-
-@pytest.fixture
-def paths(tmp_path):
-    repo = tmp_path / "NN"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "user.email", "test@example.com")
-    git(repo, "config", "user.name", "test")
-    commit_corpus(
-        repo,
-        {
-            "AGENTS.md": "# Working in NN\n",
-            "README.md": "# NN\n",
-            "docs/tool-writing__runbook.md": RUNBOOK,
-            "docs/glossary.md": GLOSSARY,
-            "src/code.py": "x = 1\n",
-            "src/unlisted.md": "# unlisted\n",
-        },
-        "first",
-    )
-    return DocumentationExpertPaths(home=tmp_path / "home", repo=repo, claude_projects=tmp_path / "projects")
-
-
-def assistant_line(message_id: str, model: str = "claude-sonnet-5-5", read: int = 0, write: int = 0, output: int = 10) -> str:
-    usage = {"input_tokens": 2, "output_tokens": output, "cache_read_input_tokens": read, "cache_creation_input_tokens": write}
-    return json.dumps({"type": "assistant", "message": {"id": message_id, "model": model, "usage": usage}})
-
-
-DEFAULT_ANSWER = {
-    "kind": "answered",
-    "answer": "Only 0, 1 and 2.",
-    "citations": [{"doc": "docs/tool-writing__runbook.md", "section": "3. Output and Exit Codes", "quote": "No tool uses a code above 2."}],
+MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
+RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\nand it says \u201cwhy\u201d.\n"
+FILES = {
+    "AGENTS.md": "# Agents\n",
+    "README.md": "# Readme\n",
+    "docs/rules.md": RULES,
+    "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
 }
+OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
+CODE = "src/nn/design_to_main"
+CODE_FILES = {
+    ".agents/skills/merge/SKILL.md": "# Merge skill\n",
+    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\n",
+    f"{CODE}/merge/docs/merge.md": "# Merging\n",
+    "src/nn/agent_systems/mini_agents/mini_agent_start/start.py": "START = 1\n",
+}
+CODE_LEFT_OUT = {
+    f"{CODE}/merge/__init__.py": "LEFT_OUT = 1\n",
+    f"{CODE}/merge/tests/merge__test.py": "LEFT_OUT = 2\n",
+    f"{CODE}/other/other.py": "LEFT_OUT = 3\n",
+}
+REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
+NN_FILES = [
+    str(path.relative_to(REPO)) for top in ("src/nn", ".agents") for path in (REPO / top).rglob("*") if path.is_file() and "__pycache__" not in path.parts
+]
+CLOCK = 1_800_000_000.0
+COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
-COMPACT_BOUNDARY_LINE = json.dumps({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}})
+def cite(doc: str = "docs/rules.md", section: str = "3. Exit Codes", **quote: str) -> dict[str, str]:
+    return {"doc": doc, "section": section, **quote}
 
 
-class FakeClaude:
-    """Runs git for real and stands in for claude: a warm build or a fork writes a transcript where Claude Code would."""
+def answer(kind: str = "answered", *citations: dict[str, str], **more: str) -> dict[str, Any]:
+    return {"kind": kind, "answer": "Only 0, 1 and 2.", "citations": list(citations), **more}
 
-    def __init__(self, paths, answer=DEFAULT_ANSWER, returncode=0, compact_forks=False, build_tokens=200_000):
-        self.paths, self.returncode, self.calls, self.prompts = paths, returncode, [], []
-        self.answer = answer
-        self.compact_forks, self.compact_builds, self.build_tokens = compact_forks, False, build_tokens
-        self.environments: list[dict] = []
-        self.count = 0
 
-    def __call__(self, command, **options):
+class World:
+    """A clone of NN, an expert's home, and claude's transcripts. run stands in for subprocess.run."""
+
+    def __init__(self, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.capsys, self.folder = capsys, folder
+        self.repo, self.home, self.projects = folder / "NN", folder / "expert.home", folder / "projects"
+        self.paths = DocumentationExpertPaths(home=self.home, repo=self.repo, claude_projects=self.projects)
+        self.origin = folder / "origin.git"
+        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin)], check=True)
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(self.repo)], check=True)
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "test")
+        self.git("remote", "add", "origin", str(self.origin))
+        self.files: dict[str, str] = {}
+        self.commit({**FILES, **OUTSIDE})
+        self.answer: Any = answer()
+        self.asker: str | None = None
+        self.agents = ["tools_manager", "prose_info_manager"]
+        self.sessions = 0
+        self.prompts: list[str] = []
+        self.commands: list[list[str]] = []
+        self.environments: list[dict[str, str]] = []
+        self.spawned: list[list[str]] = []
+        self.build_tokens = 200_000
+        self.compact: str | None = None  # "build" or "copy"
+        self.fails: str | None = None  # "build", "copy", or a program's name, which is then missing
+        self.slow = False
+        self.expert = "documentation"
+        self.during_build: Callable[[], None] | None = None
+
+    def git(self, *arguments: str, text: str = "") -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, input=text, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files: dict[str, str | None], stubs: bool = False) -> str:
+        """Commits files (None deletes one) and a manifest of every page in docs/, and puts it all on origin/main.
+
+        stubs adds an empty file for each other file of NN, because the contract doesn't name every file that code_review reads.
+        They are only in git, not on disk, because they are hundreds.
+        """
+        if stubs:
+            empty = self.git("hash-object", "-w", "--stdin")
+            paths = [path for path in NN_FILES if path not in self.files and path not in files and path != MANIFEST]
+            self.git("update-index", "--index-info", text="".join(f"100644 {empty}\t{path}\n" for path in paths))
+            self.git("update-index", "--skip-worktree", "--stdin", text="\n".join(paths))
+        for path, text in files.items():
+            if text is None:
+                (self.repo / path).unlink()
+                del self.files[path]
+            else:
+                (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / path).write_text(text, encoding="utf-8")
+                self.files[path] = text
+        listed = {path: {"applied_suggestion_ids": []} for path in sorted(self.files) if path.startswith("docs/")}
+        (self.repo / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / MANIFEST).write_text(json.dumps({"files": listed}))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.git("push", "-q", "origin", "main")
+        return self.git("rev-parse", "HEAD")
+
+    @property
+    def transcripts(self) -> Path:
+        return self.projects / re.sub(r"[^A-Za-z0-9]", "-", str(self.home))
+
+    def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        if command[0] == self.fails:
+            raise FileNotFoundError(command[0])
         if command[0] == "git":
             return subprocess.run(command, check=False, **options)
         if command[0] == "tmux":
-            if self.tmux_session == "gone":
-                raise FileNotFoundError("tmux")
-            return subprocess.CompletedProcess(command, 0, f"{self.tmux_session}\n", "")
+            assert self.asker
+            return subprocess.CompletedProcess(command, 0, f"{self.asker}\n", "")
         assert command[0] == "claude"
-        self.calls.append(command)
+        kind = "copy" if "--resume" in command else "build"
+        self.commands.append(command)
         self.environments.append(options.get("env") or {})
-        self.prompts.append(options.get("input"))
-        self.count += 1
-        session_id = f"session-{self.count}"
-        folder = self.paths.fork_paths().project_dir(Path(options["cwd"]))
-        folder.mkdir(parents=True, exist_ok=True)
-        lines = []
-        if "--resume" in command:
-            source = folder / f"{command[command.index('--resume') + 1]}.jsonl"
-            lines = source.read_text().splitlines()
-            if self.compact_forks:
-                lines.append(COMPACT_BOUNDARY_LINE)
-            lines.append(json.dumps({"type": "assistant", "message": {"id": f"synthetic-{self.count}", "model": "<synthetic>", "usage": {}}}))
-            lines.append(assistant_line(f"msg-{self.count}", read=200_000, output=100))
-        else:
-            lines.append(assistant_line(f"msg-{self.count}", write=self.build_tokens, output=5))
-            if self.compact_builds:
-                lines.append(COMPACT_BOUNDARY_LINE)
-        (folder / f"{session_id}.jsonl").write_text("\n".join(lines) + "\n")
-        result = {"session_id": session_id, "is_error": False, "result": "", "structured_output": self.answer, "duration_ms": 1234}
-        return subprocess.CompletedProcess(command, self.returncode, json.dumps(result), "claude said no" if self.returncode else "")
-
-
-def refresh(paths, run, *arguments):
-    return documentation_expert_refresh.main(["--no-fetch", *arguments], paths=paths, run=run, environment={})
-
-
-def ask(paths, run, *arguments, spawned=None, asker=None):
-    spawned = spawned if spawned is not None else []
-    run.tmux_session = asker
-    agents_config = paths.home.parent / "nn-agents.json"
-    agents_config.write_text(json.dumps({"agents": {"tools_manager": {}, "prose_info_manager": {}}}))
-    return documentation_expert_ask.main(
-        list(arguments),
-        paths=paths,
-        run=run,
-        environment={"TMUX_PANE": "%1"} if asker else {},
-        spawn=lambda command, log: spawned.append(command),
-        now=lambda: datetime(2026, 12, 8, tzinfo=UTC),
-        agents_config=agents_config,
-    )
-
-
-def last_json(capsys) -> dict:
-    return json.loads(capsys.readouterr().out)
-
-
-# --- shared ---
-
-
-def test_list_corpus_files_reads_the_manifest_at_the_commit(paths):
-    commit = commit_corpus(paths.repo, {"docs/sub/nested.md": "# nested\n"}, "nested")
-    names = ["AGENTS.md", "README.md", "docs/glossary.md", "docs/sub/nested.md", "docs/tool-writing__runbook.md"]
-    assert list_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, commit, subprocess.run) == names
-
-
-@pytest.mark.parametrize("manifest", ["{not json", "[]", "{}", '{"files": null}'])
-def test_refresh_reports_a_broken_manifest(paths, capsys, manifest):
-    commit_corpus(paths.repo, {MANIFEST: manifest}, "broken")
-    assert refresh(paths, FakeClaude(paths)) == 2
-    assert "isn't a docs export manifest" in last_json(capsys)["reasons"][0]
-
-
-def test_verify_citation(tmp_path):
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs/glossary.md").write_text(GLOSSARY)
-    assert verify_citation({"doc": "docs/glossary.md", "section": "anything", "quote": "A __hld is a design page."}, tmp_path) == []
-    assert verify_citation({"doc": "./docs/glossary.md", "section": "Terms"}, tmp_path) == []
-    assert "does not contain the quote" in verify_citation({"doc": "docs/glossary.md", "section": "Terms", "quote": "invented"}, tmp_path)[0]
-    assert "no heading matching" in verify_citation({"doc": "docs/glossary.md", "section": "Nowhere"}, tmp_path)[0]
-    assert "not in the corpus" in verify_citation({"doc": "docs/missing.md", "section": "x"}, tmp_path)[0]
-    assert "not in the corpus" in verify_citation({"doc": "../secret.md", "section": "x"}, tmp_path)[0]
-
-
-def test_price_new_model_calls_counts_only_the_forks_own_calls(tmp_path):
-    source = tmp_path / "source.jsonl"
-    source.write_text(assistant_line("a", write=1_000_000) + "\n")
-    fork = tmp_path / "fork.jsonl"
-    fork.write_text(source.read_text() + assistant_line("b", read=1_000_000, output=0) + "\n" + "not json\n")
-    assert price_new_model_calls(fork, source) == pytest.approx(0.1 + 2 / 1e6 * 2, abs=1e-4)
-    assert price_new_model_calls(fork, None) == pytest.approx(4.1, abs=1e-3)
-    assert price_new_model_calls(tmp_path / "missing.jsonl", None) is None
-    fork.write_text(assistant_line("c", model="claude-unknown") + "\n")
-    assert price_new_model_calls(fork, None) is None
-
-
-def test_fingerprint_changes_with_the_model():
-    assert fingerprint_expert(DOCUMENTATION_EXPERT_CONFIG, "claude-sonnet-5-5") != fingerprint_expert(DOCUMENTATION_EXPERT_CONFIG, "claude-opus-5-5")
-
-
-def test_read_state_rejects_a_corrupt_file(paths):
-    paths.home.mkdir(parents=True)
-    paths.state_file.write_text("{not json")
-    with pytest.raises(DocumentationExpertError, match="--rebuild"):
-        read_state(paths)
-    paths.state_file.write_text("{}")
-    with pytest.raises(DocumentationExpertError, match="lacks"):
-        read_state(paths)
-
-
-def test_shared_module_refuses_to_run_directly():
-    done = subprocess.run(
-        ["python", "-m", "nn.PIA.prose_info.documentation_expert.documentation_expert_shared"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 2 and "documentation_expert_ask" in done.stderr
-
-
-# --- refresh ---
-
-
-def test_refresh_builds_the_first_warm_session(paths, capsys):
-    run = FakeClaude(paths)
-    assert refresh(paths, run) == 0
-    output = last_json(capsys)
-    assert (output["output_state"], output["action"]) == ("refreshed", "rebuild")
-    state = read_state(paths)
-    assert state["warm_session_id"] == "session-1" and state["corpus_files"] == 4 and state["context_tokens"] == 200_002
-    assert sorted(str(p.relative_to(paths.corpus)) for p in paths.corpus.rglob("*.md")) == [
-        "AGENTS.md",
-        "README.md",
-        "docs/glossary.md",
-        "docs/tool-writing__runbook.md",
-    ]
-    prompt = run.prompts[0]
-    assert "===== FILE: docs/tool-writing__runbook.md =====" in prompt and "docs_export_manifest" not in prompt and "unlisted" not in prompt
-    assert run.calls[0][run.calls[0].index("--tools") + 1] == "" and "--json-schema" in run.calls[0]
-    assert output["cost_usd"] == pytest.approx(0.8001, abs=1e-3)
-
-
-def test_refresh_is_current_when_nothing_changed(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["output_state"] == "current" and len(run.calls) == 1
-
-
-def test_refresh_feeds_changed_and_deleted_files_to_a_fork(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    new_runbook = RUNBOOK.replace("above 2", "above 2, ever")
-    target = commit_corpus(paths.repo, {"docs/tool-writing__runbook.md": new_runbook, "docs/glossary.md": None}, "second")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    output = last_json(capsys)
-    assert output["action"] == "diff" and output["changed_files"] == ["D docs/glossary.md", "M docs/tool-writing__runbook.md"]
-    command, prompt = run.calls[-1], run.prompts[-1]
-    assert command[command.index("--resume") + 1] == "session-1" and "--fork-session" in command
-    assert "above 2, ever" in prompt and "never cite them again: docs/glossary.md" in prompt
-    state = read_state(paths)
-    assert state["warm_session_id"] == "session-2" and state["corpus_commit"] == target
-    assert not (paths.corpus / "docs/glossary.md").exists() and "ever" in (paths.corpus / "docs/tool-writing__runbook.md").read_text()
-    assert output["cost_usd"] == pytest.approx(0.021, abs=1e-3)
-
-
-def test_refresh_only_moves_the_commit_when_just_the_manifest_changed(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    first = read_state(paths)["corpus_commit"]
-    commit_corpus(paths.repo, {"src/code.py": "x = 2\n"}, "outside the corpus")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["output_state"] == "current" and read_state(paths)["corpus_commit"] == first
-    listed = json.loads((paths.repo / MANIFEST).read_text())
-    target = commit_corpus(paths.repo, {MANIFEST: json.dumps({**listed, "version": 2})}, "only the manifest")
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["changed_files"] == [] and read_state(paths)["corpus_commit"] == target and len(run.calls) == 1
-
-
-def test_refresh_follows_a_moved_doc(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    commit_corpus(paths.repo, {"docs/glossary.md": None, "system/docs/NN_glossary.md": GLOSSARY}, "move")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["changed_files"] == ["D docs/glossary.md", "A system/docs/NN_glossary.md"]
-    assert not (paths.corpus / "docs/glossary.md").exists() and (paths.corpus / "system/docs/NN_glossary.md").read_text() == GLOSSARY
-
-
-def test_refresh_rebuilds_when_the_model_changes(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    capsys.readouterr()
-    assert refresh(paths, run, "--model", "claude-sonnet-5-5") == 0
-    assert last_json(capsys)["action"] == "rebuild" and read_state(paths)["model"] == "claude-sonnet-5-5"
-
-
-def test_refresh_rebuilds_when_the_changed_files_would_pass_the_context_line(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    target = commit_corpus(paths.repo, {"docs/big.md": BIG_DOC}, "big")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    output = last_json(capsys)
-    assert output["action"] == "rebuild" and f"past {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}" in output["why"]
-    assert len(run.calls) == 2 and "--resume" not in run.calls[-1]
-    state = read_state(paths)
-    assert state["warm_session_id"] == "session-2" and state["corpus_commit"] == target and (paths.corpus / "docs/big.md").exists()
-
-
-def test_refresh_rebuilds_when_claude_code_compacts_the_diff_fork(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.compact_forks = True
-    target = commit_corpus(paths.repo, {"docs/tool-writing__runbook.md": RUNBOOK + "\nMore.\n"}, "second")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    output = last_json(capsys)
-    assert output["action"] == "rebuild" and "compacted the diff refresh's fork" in output["why"]
-    assert "--resume" in run.calls[1] and "--resume" not in run.calls[2]
-    state = read_state(paths)
-    assert state["warm_session_id"] == "session-3" and state["corpus_commit"] == target
-
-
-def test_refresh_rebuilds_a_compacted_warm_session_even_when_current(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    with paths.transcript("session-1").open("a") as transcript:
-        transcript.write(COMPACT_BOUNDARY_LINE + "\n")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    output = last_json(capsys)
-    assert output["action"] == "rebuild" and "compacted the warm session" in output["why"]
-    assert read_state(paths)["warm_session_id"] == "session-2"
-
-
-def test_refresh_dry_run_reports_a_size_triggered_rebuild(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    commit_corpus(paths.repo, {"docs/big.md": BIG_DOC}, "big")
-    capsys.readouterr()
-    assert refresh(paths, run, "--dry-run") == 0
-    output = last_json(capsys)
-    assert output["action"] == "rebuild" and output["planned_actions"][0].startswith("rebuild") and len(run.calls) == 1
-
-
-def test_a_fresh_build_over_the_line_warns_and_is_not_rebuilt_again(paths, capsys):
-    run = FakeClaude(paths, build_tokens=DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS + 20_000)
-    assert refresh(paths, run) == 0
-    assert f"past the {DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS}-token rebuild line" in last_json(capsys)["warnings"][0]
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["output_state"] == "current" and len(run.calls) == 1
-
-
-def test_a_compacted_fresh_build_fails_loudly_without_rebuilding_in_a_loop(paths, capsys):
-    run = FakeClaude(paths)
-    run.compact_builds = True
-    assert refresh(paths, run) == 2
-    assert "passes its auto-compact window" in last_json(capsys)["reasons"][0] and read_state(paths)["compacted_at_build"]
-    assert refresh(paths, run) == 2
-    assert "passes its auto-compact window" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
-    assert ask(paths, run, "Which exit codes?") == 2
-    reason = last_json(capsys)["reasons"][0]
-    assert "passes its auto-compact window" in reason and "search the docs yourself" in reason.lower() and len(run.calls) == 1
-
-
-def test_a_compacted_fresh_build_recovers_when_the_corpus_changes(paths, capsys):
-    run = FakeClaude(paths)
-    run.compact_builds = True
-    refresh(paths, run)
-    run.compact_builds = False
-    target = commit_corpus(paths.repo, {"docs/glossary.md": None}, "shrink the corpus")
-    capsys.readouterr()
-    assert refresh(paths, run) == 0
-    assert last_json(capsys)["action"] == "rebuild"
-    state = read_state(paths)
-    assert not state["compacted_at_build"] and state["corpus_commit"] == target
-
-
-def test_ask_refuses_a_compacted_warm_session(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    with paths.transcript("session-1").open("a") as transcript:
-        transcript.write(COMPACT_BOUNDARY_LINE + "\n")
-    capsys.readouterr()
-    assert ask(paths, run, "Which exit codes?") == 2
-    assert "compacted the warm session" in last_json(capsys)["reasons"][0] and len(run.calls) == 1
-
-
-def test_ask_refuses_an_answer_from_a_compacted_fork(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.compact_forks = True
-    capsys.readouterr()
-    assert ask(paths, run, "Which exit codes?") == 2
-    output = last_json(capsys)
-    assert "compacted this ask's fork" in output["reasons"][0] and "answer" not in output
-    assert not list(paths.fork_paths().project_dir(paths.home).glob("session-2.jsonl"))
-
-
-def test_every_expert_session_runs_with_auto_compaction_off(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    ask(paths, run, "Which exit codes?")
-    assert len(run.environments) == 2 and all(environment.get("DISABLE_AUTO_COMPACT") == "1" for environment in run.environments)
-
-
-def test_has_compact_boundary_skips_a_torn_line(tmp_path):
-    transcript = tmp_path / "t.jsonl"
-    transcript.write_text('{"subtype": "compact_boundary"\n' + assistant_line("m") + "\n")
-    assert not has_compact_boundary(transcript)
-    transcript.write_text(transcript.read_text() + COMPACT_BOUNDARY_LINE + "\n")
-    assert has_compact_boundary(transcript)
-
-
-def test_refresh_dry_run_writes_nothing(paths, capsys):
-    run = FakeClaude(paths)
-    assert refresh(paths, run, "--dry-run") == 0
-    output = last_json(capsys)
-    assert output["dry_run"] and output["changed"] and output["planned_actions"] and not run.calls and not paths.state_file.exists()
-
-
-def test_refresh_reports_busy_when_another_holds_the_lock(paths, capsys):
-    with hold_refresh_lock(paths) as held:
-        assert held
-        assert refresh(paths, FakeClaude(paths)) == 1
-    assert last_json(capsys)["output_state"] == "busy"
-
-
-def test_refresh_reports_a_failed_build(paths, capsys):
-    assert refresh(paths, FakeClaude(paths, returncode=1)) == 2
-    output = last_json(capsys)
-    assert output["output_state"] == "error" and "claude said no" in output["reasons"][0] and not paths.state_file.exists()
-
-
-def test_refresh_keeps_the_old_session_when_the_diff_fork_breaks_the_schema(paths, capsys):
-    refresh(paths, FakeClaude(paths))
-    commit_corpus(paths.repo, {"README.md": "# NN 2\n"}, "second")
-    capsys.readouterr()
-    assert refresh(paths, FakeClaude(paths, answer={})) == 2
-    output = last_json(capsys)
-    assert "--rebuild" in output["reasons"][0] and read_state(paths)["warm_session_id"] == "session-1"
-
-
-def test_refresh_reports_a_failed_fetch(paths, capsys):
-    assert documentation_expert_refresh.main([], paths=paths, run=FakeClaude(paths), environment={}) == 2
-    assert "fetch" in last_json(capsys)["reasons"][0]
-
-
-def test_refresh_deletes_transcripts_older_than_an_hour(paths):
-    folder = paths.fork_paths().project_dir(paths.home)
-    folder.mkdir(parents=True)
-    for name in ("old", "warm", "new"):
-        (folder / f"{name}.jsonl").write_text("")
-    import os
-
-    os.utime(folder / "old.jsonl", (0, 0))
-    os.utime(folder / "warm.jsonl", (0, 0))
-    assert documentation_expert_refresh.delete_old_transcripts(paths, "warm", now=10_000_000_000) == 2
-    assert sorted(p.stem for p in folder.glob("*.jsonl")) == ["warm"]
-
-
-# --- ask ---
-
-
-def test_ask_answers_with_verified_citations_and_cleans_up(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    capsys.readouterr()
-    assert ask(paths, run, "Which exit codes may a tool use?") == 0
-    output = last_json(capsys)
-    assert output["output_state"] == "answered" and output["citations"][0]["verified"] and output["stale_files"] == []
-    assert output["cost_usd"] == pytest.approx(0.021, abs=1e-3) and output["warnings"] == []
-    assert not paths.transcript("session-2").exists()
-    assert json.loads(paths.asks_log.read_text())["output_state"] == "answered"
-    command = run.calls[-1]
-    assert run.prompts[-1] == "Which exit codes may a tool use?" and command[command.index("--resume") + 1] == "session-1"
-
-
-def test_ask_flags_an_unverified_citation(paths, capsys):
-    answer = {"kind": "answered", "answer": "Yes.", "citations": [{"doc": "docs/glossary.md", "section": "Terms", "quote": "made up"}]}
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.answer = answer
-    capsys.readouterr()
-    assert ask(paths, run, "q") == 0
-    output = last_json(capsys)
-    assert output["citations"][0]["verified"] is False and "unverified citation" in output["warnings"][0]
-
-
-NOT_IN_DOCS = {"kind": "not-in-docs", "answer": "The docs don't say.", "citations": []}
+        self.prompts.append(options["input"])
+        if self.during_build and kind == "build":
+            during, self.during_build = self.during_build, None
+            during()
+        if self.slow and kind == "copy":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        if self.fails == kind:
+            return subprocess.CompletedProcess(command, 1, "", "claude is out of paper")
+        self.sessions += 1
+        session = f"session-{self.sessions}"
+        lines, usage = [], {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": self.build_tokens}
+        if kind == "copy":
+            assert "--fork-session" in command
+            lines = (self.transcripts / f"{command[command.index('--resume') + 1]}.jsonl").read_text().splitlines()
+            usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": self.build_tokens, "cache_creation_input_tokens": 0}
+        model = command[command.index("--model") + 1] if "--model" in command else "claude-opus-5-6"
+        lines.append(json.dumps({"type": "assistant", "message": {"id": f"message-{session}", "model": model, "usage": usage}}))
+        if self.compact == kind:
+            lines.append(COMPACTED)
+        self.transcripts.mkdir(parents=True, exist_ok=True)
+        (self.transcripts / f"{session}.jsonl").write_text("\n".join(lines) + "\n")
+        output = {"session_id": session, "is_error": False, "duration_ms": 1200, "structured_output": self.answer, "unknown": 1}
+        return subprocess.CompletedProcess(command, 0, json.dumps(output), "")
+
+    def output(self, code: int) -> tuple[int, dict[str, Any]]:
+        captured = self.capsys.readouterr()
+        output = json.loads(captured.out)
+        assert (code == 2) == (output["output_state"] == "error")
+        if code == 2:
+            assert output["reasons"] and captured.err.strip() and "Traceback" not in captured.err
+        return code, output
+
+    def refresh(self, *arguments: str) -> tuple[int, dict[str, Any]]:
+        code = documentation_expert_refresh.main(["--expert", self.expert, *arguments], paths=self.paths, run=self.run, environment={}, clock=lambda: CLOCK)
+        return self.output(code)
+
+    def ask(self, *arguments: str, stdin: str = "") -> tuple[int, dict[str, Any]]:
+        config = self.folder / "agents.json"
+        config.write_text(json.dumps({"agents": {name: {} for name in self.agents}}))
+        code = documentation_expert_ask.main(
+            ["--expert", self.expert, *arguments],
+            paths=self.paths,
+            run=self.run,
+            environment={"TMUX_PANE": "%1"} if self.asker else {},
+            spawn=self.spawn,
+            stdin=lambda: stdin,
+            now=lambda: datetime(2026, 12, 24, tzinfo=UTC),
+            agents_config=config,
+        )
+        return self.output(code)
+
+    def spawn(self, command: list[str], log: Path) -> None:
+        self.spawned.append([str(part) for part in command])
+
+    def everything_in_home(self) -> dict[str, bytes]:
+        """All but empty files: a lock is no session or record."""
+        files = [path for folder in (self.home, self.projects) for path in folder.rglob("*") if path.is_file()]
+        return {str(path): path.read_bytes() for path in files if path.stat().st_size}
+
+    def resumed(self) -> str:
+        return self.commands[-1][self.commands[-1].index("--resume") + 1]
 
 
 @pytest.fixture
-def unsure(paths, capsys):
-    """An expert whose docs don't answer the question."""
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.answer = NOT_IN_DOCS
-    capsys.readouterr()
-    return run
+def world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
+    return World(tmp_path, capsys)
 
 
-def test_question_not_in_docs_goes_to_the_manager_who_is_told_whom_to_answer(paths, unsure, capsys):
-    spawned = []
-    assert ask(paths, unsure, "Where do logs go?", spawned=spawned, asker="tools_manager") == 1
-    output = last_json(capsys)
-    assert output["output_state"] == "not_in_docs" and output["passed_on"] is True and "will message you" in output["reasons"][1]
-    [command] = spawned
-    assert command[-3:-1] == ["--to", "prose_info_manager"]
-    assert "Question from tools_manager: Where do logs go?" in command[-1] and "Send tools_manager the answer" in command[-1]
-    assert "The docs don't say." in command[-1]
+@pytest.fixture
+def expert(world: World) -> World:
+    """A world whose expert has read today's files. Nothing has been asked yet."""
+    assert world.refresh()[1]["output_state"] == "refreshed"
+    world.commands.clear()
+    world.prompts.clear()
+    return world
 
 
-@pytest.mark.parametrize("asker", [None, "fleet-anchor", "gone"])
-def test_asker_that_is_no_named_agent_is_told_that_no_message_comes(paths, unsure, capsys, asker):
-    spawned = []
-    assert ask(paths, unsure, "q", spawned=spawned, asker=asker) == 1
-    assert "You will get no message" in last_json(capsys)["reasons"][1] and "Nobody waits for the answer" in spawned[0][-1]
+# refresh (section 7)
 
 
-def test_managers_own_question_and_a_test_question_are_not_passed_on(paths, unsure, capsys):
-    spawned = []
-    ask(paths, unsure, "q", spawned=spawned, asker="prose_info_manager")
-    assert "Settle it" in last_json(capsys)["reasons"][1]
-    ask(paths, unsure, "--no-pass-on", "q", spawned=spawned)
-    assert len(last_json(capsys)["reasons"]) == 1 and spawned == []
+def test_the_first_refresh_reads_every_file_and_the_next_finds_nothing_new(world: World) -> None:
+    code, output = world.refresh()
+    assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "rebuild", world.git("rev-parse", "HEAD"))
+    assert "no warm session exists" in output["why"]
+    (prompt,) = world.prompts
+    assert all(text in prompt for text in FILES.values()) and "Never read by the expert" not in prompt
+    code, output = world.refresh()
+    assert (code, output["output_state"], output["action"], len(world.prompts)) == (0, "current", "current", 1)
 
 
-def test_answered_question_is_not_passed_on(paths, unsure, capsys):
-    unsure.answer, spawned = DEFAULT_ANSWER, []
-    assert ask(paths, unsure, "q", spawned=spawned, asker="tools_manager") == 0 and spawned == []
-    assert last_json(capsys)["passed_on"] is False
+def test_a_change_outside_the_reading_list_is_not_news(expert: World) -> None:
+    read = expert.git("rev-parse", "HEAD")
+    expert.commit({"src/unlisted.md": "# Changed\n"})
+    _, output = expert.refresh()
+    assert (output["output_state"], output["corpus_commit"], expert.prompts) == ("current", read, [])
+
+
+def test_a_diff_gives_the_new_text_of_changed_files_and_the_names_of_deleted_ones(expert: World) -> None:
+    renamed = {"docs/glossary.md": None, "docs/words.md": FILES["docs/glossary.md"]}
+    commit = expert.commit({**renamed, "docs/rules.md": RULES + "\nA new line.\n", "docs/new.md": "# A new page\n"})
+    code, output = expert.refresh()
+    assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "diff", commit)
+    assert sorted(output["changed_files"]) == ["A docs/new.md", "A docs/words.md", "D docs/glossary.md", "M docs/rules.md"]
+    assert expert.resumed() == "session-1"
+    (prompt,) = expert.prompts
+    assert all(text in prompt for text in (RULES + "\nA new line.\n", "# A new page\n", FILES["docs/glossary.md"], "docs/glossary.md"))
+    assert "# Readme" not in prompt
+
+
+def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
+    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.refresh()
+    code, output = expert.ask("q")
+    assert (code, output["stale_files"], expert.resumed()) == (0, [], "session-2")
+    assert expert.refresh()[1]["output_state"] == "current"
+
+
+def test_after_a_diff_citations_are_checked_against_the_new_files(expert: World) -> None:
+    expert.commit({"docs/rules.md": RULES.replace("above** 2", "above** 7") + "A newer line.\n", "docs/glossary.md": None, "docs/words.md": "# Words\n"})
+    expert.refresh()
+    new, moved = cite(quote="A newer line."), cite("docs/words.md", "Words")
+    replaced, deleted = cite(quote="No tool uses a code above 2"), cite("docs/glossary.md", "Terms", quote="A page is a page.")
+    expert.answer = answer("answered", new, moved, replaced, deleted)
+    _, output = expert.ask("q")
+    assert [citation["verified"] for citation in output["citations"]] == [True, True, False, False]
+
+
+def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(expert.origin), str(other)], check=True)
+    (other / "AGENTS.md").write_text("# Agents, from elsewhere\n")
+    commit = ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
+    subprocess.run(["git", "-C", str(other), *commit], check=True)
+    subprocess.run(["git", "-C", str(other), "push", "-q"], check=True)
+    head, seen = expert.git("rev-parse", "HEAD"), expert.git("rev-parse", "origin/main")
+    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [] and expert.git("rev-parse", "origin/main") == seen
+    assert expert.refresh("--no-fetch")[1]["output_state"] == "current"
+    assert expert.refresh()[1]["changed_files"] == ["M AGENTS.md"]
+    assert (expert.git("rev-parse", "HEAD"), expert.git("status", "--porcelain")) == (head, "")
+    assert (expert.repo / "AGENTS.md").read_text() == "# Agents\n"
+
+
+def other_model(world: World) -> tuple[str, ...]:
+    return ("--model", "claude-sonnet-5-6")
+
+
+def asked_to_rebuild(world: World) -> tuple[str, ...]:
+    return ("--rebuild",)
+
+
+def compacted(world: World) -> tuple[str, ...]:
+    with (world.transcripts / "session-1.jsonl").open("a") as transcript:
+        transcript.write(COMPACTED + "\n")
+    return ()
+
+
+def too_much_changed(world: World) -> tuple[str, ...]:
+    """About 300,000 tokens, which pass the limit only together with the 200,000 that the session holds."""
+    world.commit({"docs/big.md": "word " * 150_000})
+    return ()
+
+
+@pytest.mark.parametrize(
+    "cause, words",
+    [(other_model, "reading list changed"), (asked_to_rebuild, "--rebuild was given"), (compacted, "compacted"), (too_much_changed, "past 400000")],
+)
+def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[str, ...]], words: str) -> None:
+    arguments = cause(expert)
+    before = expert.everything_in_home()
+    code, planned = expert.refresh(*arguments, "--dry-run")
+    assert (code, planned["output_state"], planned["action"], planned["changed"]) == (0, "refreshed", "rebuild", True)
+    assert planned["planned_actions"] and expert.commands == [] and expert.everything_in_home() == before
+    code, output = expert.refresh(*arguments)
+    assert (code, output["output_state"], output["action"]) == (0, "refreshed", "rebuild")
+    assert words in planned["why"] and words in output["why"]
+    (command,) = expert.commands
+    assert "--resume" not in command and "# Readme" in expert.prompts[0]
+
+
+def test_a_model_is_not_remembered_by_a_later_refresh_but_is_used_by_ask(expert: World) -> None:
+    expert.refresh("--model", "claude-sonnet-5-6")
+    assert expert.ask("q")[1]["model"] == "claude-sonnet-5-6"
+    _, output = expert.refresh()
+    assert (output["action"], expert.ask("q")[1]["model"]) == ("rebuild", "claude-opus-5-6")
+
+
+def test_a_dry_run_of_a_diff_or_a_first_build_changes_nothing(world: World) -> None:
+    code, output = world.refresh("--dry-run")
+    assert (code, output["output_state"], output["action"], output["changed"]) == (0, "refreshed", "rebuild", True)
+    assert output["planned_actions"] and world.commands == [] and world.everything_in_home() == {}
+    world.refresh()
+    world.commit({"docs/rules.md": RULES + "More.\n"})
+    before = world.everything_in_home()
+    code, output = world.refresh("--dry-run")
+    assert (code, output["output_state"], output["action"], output["changed"]) == (0, "refreshed", "diff", True)
+    assert output["planned_actions"] and len(world.commands) == 1 and world.everything_in_home() == before
+
+
+@pytest.mark.parametrize("arguments, fails", [((), "copy"), ((), "slow"), ((), "unusable"), (("--rebuild",), "build")])
+def test_when_a_refresh_fails_the_old_session_still_answers(expert: World, arguments: tuple[str, ...], fails: str) -> None:
+    expert.commit({"docs/rules.md": RULES.replace("above** 2", "above** 7")})
+    expert.fails, expert.slow = fails, fails == "slow"
+    if fails == "unusable":
+        expert.answer = {}
+    assert expert.refresh(*arguments)[0] == 2
+    expert.fails, expert.slow, expert.answer = None, False, answer("answered", cite(quote="No tool uses a code above 2"))
+    code, output = expert.ask("q", "--no-refresh")
+    assert (code, output["stale_files"], expert.resumed()) == (0, ["docs/rules.md"], "session-1")
+    assert output["citations"][0]["verified"] is True
+    assert expert.refresh(*arguments)[1]["output_state"] == "refreshed"
+
+
+@pytest.mark.parametrize("program", ["git", "claude"])
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_a_missing_program_is_an_error(world: World, program: str, command: str) -> None:
+    world.fails = program
+    assert (world.ask("q") if command == "ask" else world.refresh())[0] == 2
+
+
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_a_missing_clone_is_an_error(world: World, command: str) -> None:
+    world.repo.rename(world.folder / "moved")
+    assert (world.ask("q") if command == "ask" else world.refresh())[0] == 2
+
+
+def test_a_fresh_build_that_is_compacted_is_an_error_for_refresh_and_for_ask(world: World) -> None:
+    world.compact = "build"
+    reasons = world.refresh()[1]["reasons"]
+    for _ in range(2):
+        code, output = world.ask("q")
+        assert code == 2 and "answer" not in output
+        assert any(reason in " ".join(output["reasons"]) for reason in reasons)
+    assert all("--resume" not in command for command in world.commands)
+    world.compact = None
+    world.refresh("--rebuild")
+    assert world.ask("q")[0] == 0
+
+
+def test_a_compacted_build_is_not_built_again_until_the_files_change(world: World) -> None:
+    world.compact = "build"
+    reasons = world.refresh()[1]["reasons"]
+    assert world.refresh() == (2, {**world.refresh()[1], "reasons": reasons}) and len(world.commands) == 1
+    world.compact = None
+    world.commit({"docs/glossary.md": None})
+    assert world.refresh()[1]["action"] == "rebuild" and world.ask("q")[0] == 0
+
+
+def test_when_the_copy_of_a_diff_is_compacted_the_same_refresh_rebuilds(expert: World) -> None:
+    commit = expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.compact = "copy"
+    code, output = expert.refresh()
+    assert (code, output["output_state"], output["action"], output["corpus_commit"]) == (0, "refreshed", "rebuild", commit)
+    assert "compacted" in output["why"] and "--resume" not in expert.commands[-1]
+    expert.compact = None
+    assert expert.ask("q")[1]["stale_files"] == []
+
+
+def test_a_build_over_the_limit_warns_and_is_not_repeated(world: World) -> None:
+    world.build_tokens = 420_000
+    code, output = world.refresh()
+    assert code == 0 and any("past the 400000-token rebuild line" in warning for warning in output["warnings"])
+    assert world.refresh()[1]["output_state"] == "current" and len(world.commands) == 1
+
+
+def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -> None:
+    manifest = json.loads((expert.repo / MANIFEST).read_text())
+    (expert.repo / MANIFEST).write_text(json.dumps({**manifest, "new_field": 1}))
+    expert.git("commit", "-qam", "x")
+    expert.git("push", "-q", "origin", "main")
+    code, output = expert.refresh()
+    assert (code, output["action"], output["changed_files"], expert.commands) == (0, "diff", [], [])
+    assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
+
+
+def test_claude_never_compacts_by_itself(expert: World) -> None:
+    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    expert.refresh()
+    expert.ask("q")
+    assert [environment["DISABLE_AUTO_COMPACT"] for environment in expert.environments] == ["1", "1", "1"]
+
+
+def test_two_refreshes_at_once_and_a_question_during_the_first_build(world: World) -> None:
+    seen = []
+    world.during_build = lambda: seen.extend([world.refresh(), world.ask("q")])
+    assert world.refresh()[1]["output_state"] == "refreshed"
+    (second, output), (asked, refused) = seen
+    assert "ask again in a minute" in " ".join(refused["reasons"])
+    assert (second, output["output_state"], asked, len(world.commands)) == (1, "busy", 2, 1)
+
+
+@pytest.mark.parametrize("rebuild", [True, False])
+def test_a_diff_or_a_rebuild_deletes_transcripts_over_an_hour_old_but_not_the_one_in_use(expert: World, rebuild: bool) -> None:
+    ages = {expert.transcripts / "old.jsonl": 3700, expert.transcripts / "young.jsonl": 3500, expert.projects / "-another-folder" / "old.jsonl": 9000}
+    for path, age in ages.items():
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        os.utime(path, (CLOCK - age, CLOCK - age))
+    old, young, elsewhere = ages
+    expert.refresh()
+    assert old.exists()
+    if rebuild:
+        expert.refresh("--rebuild")
+    else:
+        expert.commit({"docs/rules.md": RULES + "More.\n"})
+        expert.refresh()
+    assert (old.exists(), young.exists(), elsewhere.exists()) == (False, True, True)
+    assert expert.ask("q")[0] == 0 and expert.resumed() == "session-2"
+
+
+@pytest.mark.parametrize("manifest", ["{", "[]", "{}", '{"files": null}', None])
+def test_a_manifest_that_cannot_be_used_is_an_error(expert: World, manifest: str | None) -> None:
+    path = expert.repo / MANIFEST
+    path.write_text(manifest) if manifest else path.unlink()
+    expert.git("commit", "-qam", "x")
+    expert.git("push", "-q", "origin", "main")
+    code, output = expert.refresh()
+    assert (code, expert.commands) == (2, [])
+    assert manifest is None or "isn't a docs export manifest" in " ".join(output["reasons"])
+
+
+def test_a_failed_fetch_or_a_damaged_record_is_named(expert: World) -> None:
+    expert.git("remote", "set-url", "origin", str(expert.folder / "nowhere"))
+    assert "fetch" in " ".join(expert.refresh()[1]["reasons"])
+    for damaged in ("{", "{}"):
+        (expert.home / "state.json").write_text(damaged)
+        code, output = expert.refresh("--no-fetch")
+        assert code == 2 and "--rebuild" in " ".join(output["reasons"])
+    assert expert.refresh("--no-fetch", "--rebuild")[1]["output_state"] == "refreshed"
+
+
+# ask (section 6)
+
+
+def no_session(world: World) -> None:
+    world.fails = "build"
+
+
+def failed_question(world: World) -> None:
+    world.refresh()
+    world.fails = "copy"
+
+
+def slow_question(world: World) -> None:
+    world.refresh()
+    world.slow = True
+
+
+def no_answer(world: World) -> None:
+    world.refresh()
+    world.answer = None
+
+
+def compacted_session(world: World) -> None:
+    world.refresh()
+    compacted(world)
+
+
+def compacted_copy(world: World) -> None:
+    world.refresh()
+    world.compact = "copy"
+
+
+def compacted_build(world: World) -> None:
+    world.compact = "build"
+
+
+def damaged_record(world: World) -> None:
+    world.refresh()
+    (world.home / "state.json").write_text("{")
+
+
+def no_git(world: World) -> None:
+    world.fails = "git"
+
+
+def failed_git(world: World) -> None:
+    world.refresh()
+    world.git("update-ref", "-d", "refs/remotes/origin/main")
+
+
+@pytest.mark.parametrize("expert_name, advice", [("documentation", "Search the docs yourself"), ("code_review", "Search ~/NN/src/nn/design_to_main yourself")])
+@pytest.mark.parametrize(
+    "cause, words",
+    [
+        (no_session, "claude is out of paper"),
+        (failed_question, "claude is out of paper"),
+        (slow_question, "no answer within 5s"),
+        (no_answer, "no structured answer"),
+        (compacted_session, "compacted"),
+        (compacted_copy, "compacted"),
+        (compacted_build, "compacted"),
+        (damaged_record, "--rebuild"),
+        (no_git, ""),
+        (failed_git, ""),
+    ],
+)
+def test_every_error_says_why_and_to_search_the_files(world: World, cause: Callable[[World], None], words: str, expert_name: str, advice: str) -> None:
+    if expert_name == "code_review":
+        world.commit(CODE_FILES, stubs=True)
+    world.expert = expert_name
+    cause(world)
+    code, output = world.ask("--timeout", "5", "q")
+    reasons = " ".join(output["reasons"])
+    assert (code, output["refresh_started"]) == (2, False)
+    assert advice in reasons
+    assert words in reasons
+
+
+@pytest.mark.parametrize("kind, code, state", [("answered", 0, "answered"), ("not-in-docs", 1, "not_in_docs"), ("docs-conflict", 1, "docs_conflict")])
+def test_each_kind_of_answer(expert: World, kind: str, code: int, state: str) -> None:
+    expert.answer = answer(kind, cite(), **({"conflict": "One says 2, one says 3."} if kind == "docs-conflict" else {}))
+    result, output = expert.ask("Which codes?")
+    assert (result, output["output_state"], output["answer"], output["question"]) == (code, state, "Only 0, 1 and 2.", "Which codes?")
+    assert output.get("conflict") == ("One says 2, one says 3." if kind == "docs-conflict" else None)
+    assert (output["corpus_commit"], output["model"], output["duration_ms"]) == (expert.git("rev-parse", "HEAD"), "claude-opus-5-6", 1200)
+    assert (output["fork_session_id"], output["refresh_started"], output["stale_files"]) == ("session-2", False, [])
+    assert expert.resumed() == "session-1"
+
+
+@pytest.mark.parametrize("question", ["-x is what?", "--rebuild", 'He said "no"\nand `why`; $HOME \u00e9', "  two  spaces "])
+def test_a_question_reaches_the_expert_as_it_is(expert: World, question: str) -> None:
+    expert.ask("-", stdin=question)
+    assert question.strip() in expert.prompts[0]
+    expert.ask("--", question)
+    assert question.strip() in expert.prompts[1]
+
+
+@pytest.mark.parametrize("arguments, stdin", [(("",), ""), ((" \n",), ""), (("-",), " \n")])
+def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...], stdin: str) -> None:
+    code, output = expert.ask(*arguments, stdin=stdin)
+    assert (code, expert.commands) == (2, [])
+    assert "blank" in " ".join(output["reasons"])
+
+
+@pytest.mark.parametrize(
+    "citation, why_not",
+    [
+        (cite(quote="No tool uses a code above 2"), None),
+        (cite(quote='no TOOL uses   a code\nabove 2, and it says "why".'), None),
+        (cite(section="Nowhere", quote="Every tool"), "does not contain the quote"),
+        (cite(quote="Every tool uses a code above 2"), "does not contain the quote"),
+        (cite(), None),
+        (cite("./docs/rules.md"), None),
+        (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
+        (cite(section="4. Something Else"), ""),
+        (cite("docs/missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
+        (cite("src/unlisted.md", quote="Never read by the expert"), "not in the corpus"),
+        (cite("src/unlisted.md", "Never read by the expert"), "not in the corpus"),
+        (cite("../NN/docs/rules.md", quote="No tool uses a code above 2"), "not in the corpus"),
+    ],
+)
+def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, citation: dict[str, str], why_not: str | None) -> None:
+    expert.answer = answer("answered", citation, cite("README.md", "Readme"))
+    code, output = expert.ask("q")
+    first, second = output["citations"]
+    assert (code, first["verified"], second["verified"]) == (0, why_not is None, True)
+    assert {name: first[name] for name in citation} == citation
+    if why_not is None:
+        assert output["warnings"] == []
+    else:
+        (warning,) = output["warnings"]
+        assert all(words in warning for words in ("unverified citation", citation["doc"], why_not))
+
+
+def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_text(expert: World) -> None:
+    expert.answer = answer("answered", cite(quote="No tool uses a code above 2"))
+    expert.commit({"docs/rules.md": "# All new\n"})
+    assert expert.ask("q")[1]["citations"][0]["verified"] is True
+
+
+def test_changed_files_are_named_and_one_refresh_starts_behind_the_answer(expert: World) -> None:
+    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "src/unlisted.md": "x\n"})
+    code, output = expert.ask("q")
+    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/rules.md"], True)
+    (warning,) = output["warnings"]
+    assert "2" in warning and "changed since" in warning
+    (command,) = expert.spawned
+    assert "documentation_expert_refresh" in " ".join(command)
+    code, output = expert.ask("--no-refresh", "q")
+    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 2, False, 1)
+
+
+@pytest.mark.parametrize("asker, agents", [("tools_manager", ["tools_manager"]), ("tools_manager", []), (None, ["tools_manager"])])
+@pytest.mark.parametrize("kind", ["not-in-docs", "docs-conflict"])
+def test_an_open_question_goes_to_the_manager_with_what_was_found(expert: World, kind: str, asker: str | None, agents: list[str]) -> None:
+    expert.answer = answer(kind, cite(), **({"conflict": "One says 2."} if kind == "docs-conflict" else {}))
+    expert.asker, expert.agents = asker, agents
+    code, output = expert.ask("Where do logs go?")
+    assert (code, output["passed_on"], len(expert.spawned)) == (1, True, 1)
+    _python, *options, message = expert.spawned[0]  # Python's path holds the worktree's name, which can be an agent's
+    assert "prose_info_manager" in options
+    found = ["Only 0, 1 and 2.", "docs/rules.md", "3. Exit Codes", *(["One says 2."] if kind == "docs-conflict" else [])]
+    assert all(part in message for part in ("Where do logs go?", *found))
+    will_come = asker in agents
+    assert ("tools_manager" in message) is will_come
+    assert ("will message you" in output["reasons"][-1], "You will get no message" in output["reasons"][-1]) == (will_come, not will_come)
+
+
+def test_a_question_is_not_passed_on_when_answered_or_unwanted_or_the_managers_own(expert: World) -> None:
+    assert expert.ask("q")[1]["passed_on"] is False
+    expert.answer, expert.asker = answer("not-in-docs"), "tools_manager"
+    assert expert.ask("--no-pass-on", "q")[1]["passed_on"] is False
+    expert.asker = "prose_info_manager"
+    output = expert.ask("q")[1]
+    assert output["passed_on"] is False and "Settle it" in output["reasons"][-1]
+    assert expert.spawned == []
+
+
+def test_without_tmux_the_asker_is_told_that_no_message_comes(expert: World) -> None:
+    expert.answer, expert.asker, expert.fails = answer("not-in-docs"), "tools_manager", "tmux"
+    code, output = expert.ask("q")
+    assert (code, output["passed_on"]) == (1, True) and "You will get no message" in output["reasons"][-1]
 
 
 @pytest.mark.parametrize("error", [OSError("no more processes"), ValueError("embedded null byte")])
-def test_failed_pass_on_keeps_what_the_expert_found(paths, unsure, capsys, error):
-    class Broken(list):
-        def append(self, _):
-            raise error
+def test_an_answer_stands_when_it_cannot_be_passed_on(expert: World, error: Exception) -> None:
+    def broken(command: list[str], log: Path) -> None:
+        raise error
 
-    assert ask(paths, unsure, "q", spawned=Broken()) == 1
-    output = last_json(capsys)
-    assert output["output_state"] == "not_in_docs" and output["passed_on"] is False and "Couldn't pass it on" in output["reasons"][1]
-
-
-def test_ask_records_a_docs_conflict_once(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.answer = {
-        "kind": "docs-conflict",
-        "answer": "Two rules.",
-        "conflict": "A says x; B says y.",
-        "citations": [{"doc": "docs/glossary.md", "section": "Terms"}, {"doc": "README.md", "section": "NN"}],
-    }
-    capsys.readouterr()
-    spawned = []
-    assert ask(paths, run, "q1", spawned=spawned) == 1
-    assert last_json(capsys)["passed_on"] and "The conflict: A says x; B says y." in spawned[0][-1]
-    assert ask(paths, run, "q2", spawned=spawned) == 1
-    assert len(paths.conflicts_file.read_text().splitlines()) == 1
+    expert.answer, expert.asker, expert.spawn = answer("not-in-docs"), "tools_manager", broken
+    code, output = expert.ask("q")
+    assert (code, output["output_state"], output["answer"], output["passed_on"]) == (1, "not_in_docs", "Only 0, 1 and 2.", False)
+    assert "Couldn't pass it on" in output["reasons"][-1]
 
 
-def test_ask_with_no_structured_answer_is_an_error(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    run.answer = None
-    capsys.readouterr()
-    assert ask(paths, run, "q") == 2
-    output = last_json(capsys)
-    assert "no structured answer" in output["reasons"][0] and "grep -ril" in output["reasons"][0]
-    run.answer = {"kind": "maybe", "answer": "x", "citations": []}
-    assert ask(paths, run, "q") == 2
-    assert "not one of" in last_json(capsys)["reasons"][0]
+def test_an_ask_without_a_session_builds_one_first_and_says_so(world: World) -> None:
+    code, output = world.ask("q")
+    assert (code, output["output_state"], len(world.commands), world.resumed()) == (0, "answered", 2, "session-1")
+    (warning,) = output["warnings"]
+    assert "built a new warm session first" in warning
+    assert world.ask("q")[1]["warnings"] == [] and len(world.commands) == 3
 
 
-def test_ask_reports_a_failed_fork(paths, capsys):
-    refresh(paths, FakeClaude(paths))
-    capsys.readouterr()
-    assert ask(paths, FakeClaude(paths, returncode=1), "q") == 2
-    assert "fork failed" in last_json(capsys)["reasons"][0]
+def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
+    limits = []
+    run = world.run
 
-
-def test_ask_builds_the_warm_session_first_when_there_is_none(paths, capsys):
-    run = FakeClaude(paths)
-    run.answer = {"kind": "answered", "answer": "ready", "citations": []}
-    assert documentation_expert_ask.main(["q"], paths=paths, run=_no_fetch(run), environment={}, spawn=lambda c, l: None) == 0
-    output = last_json(capsys)
-    assert "built a new warm session first" in output["warnings"][0] and len(run.calls) == 2
-
-
-def _no_fetch(run):
-    def wrapped(command, **options):
-        if command[:1] == ["git"] and "fetch" in command:
-            return subprocess.CompletedProcess(command, 0, "", "")
+    def note(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        if command[0] == "claude":
+            limits.append(options["timeout"])
         return run(command, **options)
 
-    return wrapped
+    world.run = note  # type: ignore[method-assign]
+    world.ask("--timeout", "7", "q")
+    world.ask("q")
+    assert limits == [600, 7, 180]
 
 
-def test_ask_refuses_while_a_first_build_holds_the_lock(paths, capsys):
-    with hold_refresh_lock(paths):
-        assert ask(paths, FakeClaude(paths), "q") == 2
-    assert "ask again in a minute" in last_json(capsys)["reasons"][0]
+@pytest.mark.parametrize("bad", [None, {}, "text", {"kind": "maybe", "answer": "x", "citations": []}, {"kind": "answered", "citations": []}])
+def test_an_answer_that_is_missing_or_unusable_is_an_error(expert: World, bad: Any) -> None:
+    expert.answer = bad
+    assert expert.ask("q")[0] == 2
+    assert expert.spawned == []
 
 
-def test_ask_lists_stale_files_and_starts_a_refresh(paths, capsys):
-    run = FakeClaude(paths)
-    refresh(paths, run)
-    commit_corpus(paths.repo, {"docs/glossary.md": GLOSSARY + "More.\n"}, "second")
-    capsys.readouterr()
-    spawned = []
-    assert ask(paths, run, "q", spawned=spawned) == 0
-    output = last_json(capsys)
-    assert output["stale_files"] == ["docs/glossary.md"] and output["refresh_started"] and "documentation_expert_refresh" in " ".join(spawned[0])
-    spawned.clear()
-    assert ask(paths, run, "--no-refresh", "q", spawned=spawned) == 0
-    assert spawned == []
-
-
-def test_ask_rejects_a_blank_question(paths, capsys):
-    assert ask(paths, FakeClaude(paths), "  ") == 2
-    assert "blank" in last_json(capsys)["reasons"][0]
-
-
-def test_ask_catches_an_unexpected_error(paths, capsys):
-    def explode(command, **options):
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_an_unexpected_failure_is_an_error_like_any_other(expert: World, command: str) -> None:
+    def explode(arguments: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
         raise RuntimeError("kaboom")
 
-    assert ask(paths, explode, "q") == 2
-    output = last_json(capsys)
-    assert output["output_state"] == "error" and "kaboom" in output["reasons"][-1]
+    expert.run = explode  # type: ignore[method-assign]
+    code, output = expert.ask("q") if command == "ask" else expert.refresh()
+    assert code == 2 and "kaboom" in " ".join(output["reasons"])
+    assert command == "refresh" or "Search the docs yourself" in " ".join(output["reasons"])
 
 
-def test_ask_help_exits_0(capsys):
+def test_a_compacted_session_or_copy_never_answers(expert: World) -> None:
+    expert.compact = "copy"
+    assert "answer" not in expert.ask("q")[1]
+    expert.compact = None
+    assert expert.ask("q")[0] == 0
+    compacted(expert)
+    asked = len(expert.commands)
+    code, output = expert.ask("q", "--no-refresh")
+    assert code == 2 and "answer" not in output and len(expert.commands) == asked
+
+
+def test_a_question_costs_only_itself_and_leaves_no_transcript(expert: World) -> None:
+    costs = []
+    for tokens in (100_000, 200_000):
+        expert.build_tokens = tokens
+        costs.append(expert.ask("q")[1]["cost_usd"])
+    assert 0 < costs[0] and costs[1] == pytest.approx(2 * costs[0], rel=0.01)
+    assert [path.stem for path in expert.transcripts.iterdir()] == ["session-1"]
+    kept = expert.ask("--keep-transcript", "q")[1]["fork_session_id"]
+    assert (expert.transcripts / f"{kept}.jsonl").exists()
+
+
+def test_the_cost_is_null_when_the_models_price_is_unknown(expert: World) -> None:
+    expert.refresh("--model", "claude-of-tomorrow")
+    code, output = expert.ask("q")
+    assert (code, output["model"], output["cost_usd"]) == (0, "claude-of-tomorrow", None)
+
+
+def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> None:
+    both = (cite(), cite("docs/glossary.md", "Terms"))
+    for citations in (both, both, (cite(), cite("README.md", "Readme"))):
+        expert.answer = answer("docs-conflict", *citations, conflict="They disagree.")
+        expert.ask("q")
+    expert.answer = answer()
+    expert.ask("the last one")
+    lines = (expert.home / "asks.jsonl").read_text().splitlines()
+    assert len(lines) == 4 and "the last one" in json.loads(lines[-1]).values()
+    assert len((expert.home / "conflicts.jsonl").read_text().splitlines()) == 2
+
+
+def test_ask_changes_nothing_in_the_repo(expert: World) -> None:
+    before = (expert.git("status", "--porcelain", "--ignored"), expert.git("show-ref"))
+    expert.ask("q")
+    assert (expert.git("status", "--porcelain", "--ignored"), expert.git("show-ref")) == before
+
+
+# The code_review expert
+
+
+def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(world: World) -> None:
+    world.commit({**CODE_FILES, **CODE_LEFT_OUT}, stubs=True)
+    world.expert = "code_review"
+    world.refresh()
+    (prompt,) = world.prompts
+    assert all(text in prompt for text in (*CODE_FILES.values(), FILES["AGENTS.md"])) and "LEFT_OUT" not in prompt and "Glossary" not in prompt
+    quoted = cite(f"{CODE}/code_review/review.py", "MAX_ROUNDS", quote="MAX_ROUNDS = 3")
+    unquoted = cite(f"{CODE}/code_review/review.py", "MAX_ROUNDS")
+    world.answer, world.asker = answer("not-in-docs", quoted, unquoted), "prose_info_manager"
+    _, output = world.ask("q")
+    assert [citation["verified"] for citation in output["citations"]] == [True, False]
+    (warning,) = output["warnings"]
+    assert "unverified citation" in warning and "no quote to check" in warning
+    assert output["passed_on"] is True and "code_review_manager" in world.spawned[0][1:]
+    world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
+    assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
+    world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})
+    world.spawned.clear()
+    world.answer = answer()
+    assert sorted(world.ask("q")[1]["stale_files"]) == [f"{CODE}/code_review/review.py", f"{CODE}/merge/new.py"]
+    (command,) = world.spawned
+    assert command[command.index("--expert") + 1] == "code_review"
+    assert sorted(world.refresh()[1]["changed_files"]) == [f"A {CODE}/merge/new.py", f"D {CODE}/code_review/review.py"]
+    world.commit({f"{CODE}/merge/new.py": None})
+    assert world.refresh()[1]["changed_files"] == [f"D {CODE}/merge/new.py"]
+
+
+def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -> None:
+    folders = [f"{CODE}/code_review", f"{CODE}/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"]
+    assert all((REPO / path).is_dir() for path in folders)
+    assert all((REPO / path).is_file() for path in ("AGENTS.md", ".agents/skills/merge/SKILL.md"))
+
+
+# The commands' arguments, and as real processes with the default paths
+
+
+@pytest.mark.parametrize("module, question", [(documentation_expert_ask, ["q"]), (documentation_expert_refresh, [])])
+@pytest.mark.parametrize("arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "nobody"], 2, "nobody")])
+def test_help_exits_0_and_a_bad_argument_2_with_no_json(
+    module: Any, question: list[str], arguments: list[str], code: int, named: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as stopped:
-        documentation_expert_ask.main(["--help"])
-    assert stopped.value.code == 0 and "Exit 0 if NN's docs answer" in capsys.readouterr().out
+        module.main([*arguments, *question])
+    captured = capsys.readouterr()
+    assert stopped.value.code == code and named in captured.err
+    assert bool(captured.out) is (code == 0) and not captured.out.startswith("{")
 
 
-class TimingOutClaude(FakeClaude):
-    """A FakeClaude whose forks run past their timeout."""
-
-    def __call__(self, command, **options):
-        if command[0] == "claude" and "--resume" in command:
-            raise subprocess.TimeoutExpired(command, options.get("timeout"))
-        return super().__call__(command, **options)
-
-
-def test_ask_reports_a_fork_timeout_without_calling_it_unexpected(paths, capsys):
-    refresh(paths, FakeClaude(paths))
-    capsys.readouterr()
-    assert ask(paths, TimingOutClaude(paths), "--timeout", "5", "q") == 2
-    reason = last_json(capsys)["reasons"][-1]
-    assert "no answer within 5s" in reason and "grep -ril" in reason and "unexpected" not in reason
+FAKE_CLAUDE = """#!{python}
+import json, os, pathlib, re, sys
+sys.stdin.read()
+folder = pathlib.Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+folder.mkdir(parents=True, exist_ok=True)
+session = "copy" if "--resume" in sys.argv else "first"
+usage = dict.fromkeys(["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"], 1)
+line = {{"type": "assistant", "message": {{"id": session, "model": "claude-opus-5-6", "usage": usage}}}}
+(folder / (session + ".jsonl")).write_text(json.dumps(line) + "\\n")
+answer = {{"kind": "answered", "answer": "Yes.", "citations": []}}
+print(json.dumps({{"session_id": session, "is_error": False, "duration_ms": 1, "structured_output": answer}}))
+"""
 
 
-def test_refresh_reports_a_diff_fork_timeout_and_keeps_the_old_session(paths, capsys):
-    refresh(paths, FakeClaude(paths))
-    commit_corpus(paths.repo, {"README.md": "# NN 2\n"}, "second")
-    capsys.readouterr()
-    assert refresh(paths, TimingOutClaude(paths)) == 2
-    assert "diff refresh failed" in last_json(capsys)["reasons"][0] and read_state(paths)["warm_session_id"] == "session-1"
-
-
-def test_a_failed_rebuild_leaves_the_old_snapshot(paths, capsys):
-    refresh(paths, FakeClaude(paths))
-    commit_corpus(paths.repo, {"README.md": "# NN 2\n"}, "second")
-    capsys.readouterr()
-    assert refresh(paths, FakeClaude(paths, returncode=1), "--rebuild") == 2
-    assert (paths.corpus / "README.md").read_text() == "# NN\n" and read_state(paths)["warm_session_id"] == "session-1"
-
-
-def test_a_broken_prompt_file_is_an_expert_error_naming_it(tmp_path):
-    config = dataclasses.replace(DOCUMENTATION_EXPERT_CONFIG, system_prompt_file=tmp_path / "missing__prompt.md")
-    with pytest.raises(DocumentationExpertError, match="missing__prompt.md"):
-        fingerprint_expert(config, "sonnet")
-
-
-def test_refresh_prompt_names_deleted_files_only_when_there_are_some():
-    assert " These files were deleted, so never cite them again: a.md, b.md. Reply" in build_refresh_prompt("0123456789abcdef", {}, ["a.md", "b.md"])
-    assert "cite it. Reply" in build_refresh_prompt("0123456789abcdef", {}, [])
-
-
-REPO_ROOT = next(folder for folder in Path(__file__).parents if (folder / "pyproject.toml").is_file())
-
-
-@pytest.mark.parametrize("config", SYSTEM_EXPERTS.values(), ids=lambda config: config.key)
-def test_search_yourself_names_only_paths_in_the_repo(config):
-    paths = [word.strip("()").removeprefix("~/NN/") for word in config.search_yourself.split() if word.startswith("~/NN/")]
-    assert paths and all(any(REPO_ROOT.glob(path)) for path in paths)
-
-
-# --- the code_review expert ---
-
-
-def test_code_review_experts_reading_list_exists_and_leaves_out_tests():
-    listed = [*CODE_REVIEW_EXPERT_CONFIG.corpus_files, *CODE_REVIEW_EXPERT_CONFIG.corpus_folders]
-    assert all((REPO_ROOT / path).exists() for path in listed)
-    assert "Status: #raw" in read_documentation_expert_prompt(CODE_REVIEW_EXPERT_CONFIG.system_prompt_file)
-
-
-CODE_FILE = "src/nn/design_to_main/merge/pull_request_merge.py"
-CODE_REVIEW_FILES = {
-    **{path: f"# {path}\n" for path in CODE_REVIEW_EXPERT_CONFIG.corpus_files},
-    CODE_FILE: 'GATE_FILE_PREFIXES = (\n    ".github/",\n)\n',
-    "src/nn/design_to_main/merge/__init__.py": "",
-    "src/nn/design_to_main/merge/tests/pull_request_merge__test.py": "assert True\n",
-    "src/nn/design_to_main/code_review/old.py": "x = 1\n",
-}
-
-
-def test_code_review_expert_reads_its_folders_and_follows_their_changes(paths, capsys):
-    commit_corpus(paths.repo, CODE_REVIEW_FILES, "code")
-    run = FakeClaude(paths)
-    assert refresh(paths, run, "--expert", "code_review") == 0
-    read = sorted([*CODE_REVIEW_EXPERT_CONFIG.corpus_files, CODE_FILE, "src/nn/design_to_main/code_review/old.py"])
-    assert sorted(str(path.relative_to(paths.corpus)) for path in paths.corpus.rglob("*") if path.is_file()) == read
-    assert run.prompts[0].startswith("Below is NN's code and docs on reviewing and merging pull requests") and "GATE_FILE_PREFIXES" in run.prompts[0]
-    capsys.readouterr()
-    new_file = "src/nn/design_to_main/code_review/new.py"
-    commit_corpus(paths.repo, {"src/nn/design_to_main/code_review/old.py": None, new_file: "y = 2\n"}, "replace a file")
-    assert refresh(paths, run, "--expert", "code_review") == 0
-    assert last_json(capsys)["changed_files"] == [f"A {new_file}", "D src/nn/design_to_main/code_review/old.py"]
-    commit_corpus(paths.repo, {"src/nn/design_to_main/code_review/new.py": None}, "delete a file")
-    assert refresh(paths, run, "--expert", "code_review") == 0
-    assert last_json(capsys)["changed_files"] == [f"D {new_file}"]
-
-
-def test_code_review_expert_is_rebuilt_when_its_reading_list_changes():
-    shorter = dataclasses.replace(CODE_REVIEW_EXPERT_CONFIG, corpus_folders=CODE_REVIEW_EXPERT_CONFIG.corpus_folders[:1])
-    assert fingerprint_expert(shorter, "m") != fingerprint_expert(CODE_REVIEW_EXPERT_CONFIG, "m")
-
-
-def test_code_review_expert_passes_on_to_its_own_manager_and_refreshes_itself(paths, capsys):
-    commit_corpus(paths.repo, CODE_REVIEW_FILES, "code")
-    run = FakeClaude(paths, answer={"kind": "not-in-docs", "answer": "Nothing on that.", "citations": []})
-    assert refresh(paths, run, "--expert", "code_review") == 0
-    commit_corpus(paths.repo, {CODE_FILE: "GATE_FILE_PREFIXES = ()\n"}, "edit")
-    capsys.readouterr()
-    spawned = []
-    assert ask(paths, run, "--expert", "code_review", "Why?", spawned=spawned, asker="tools_manager") == 1
-    result = last_json(capsys)
-    assert "code_review_manager" in result["reasons"][-1] and result["stale_files"] == [CODE_FILE]
-    passed_on, refreshed = spawned
-    assert "code_review_manager" in passed_on and passed_on[-1].startswith(
-        "code_review_expert couldn't settle this question: the code_review code and docs don't"
-    )
-    assert refreshed[refreshed.index("--expert") + 1] == "code_review"
-
-
-def test_a_citation_of_code_needs_a_quote(tmp_path):
-    (tmp_path / "a.py").write_text("# Limits\nMAX_ROUNDS = 3\n")
-    assert verify_citation({"doc": "a.py", "section": "MAX_ROUNDS", "quote": "MAX_ROUNDS = 3"}, tmp_path) == []
-    assert "no quote" in verify_citation({"doc": "a.py", "section": "Limits"}, tmp_path)[0]
-
-
-def test_each_expert_has_its_own_home_and_the_documentation_experts_is_unchanged():
-    homes = {key: config.home for key, config in SYSTEM_EXPERTS.items()}
-    assert homes["documentation"] == DocumentationExpertPaths().home == Path.home() / ".local/state/nn-agents/documentation-expert"
-    assert homes["code_review"] == Path.home() / ".local/state/nn-agents/code_review_expert"
+@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_expert")])
+def test_the_commands_as_real_processes_use_the_promised_places(world: World, tmp_path: Path, expert_name: str, folder: str) -> None:
+    if expert_name == "code_review":
+        world.commit(CODE_FILES, stubs=True)
+    home, programs = tmp_path / "user", tmp_path / "programs"
+    home.mkdir()
+    programs.mkdir()
+    (home / "NN").symlink_to(world.repo)
+    (programs / "claude").write_text(FAKE_CLAUDE.format(python=sys.executable))
+    (programs / "claude").chmod(0o755)
+    environment = {name: value for name, value in os.environ.items() if name != "TMUX_PANE"}
+    environment |= {"HOME": str(home), "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"}
+    outputs = []
+    for command in (["refresh"], ["ask", "--no-refresh", "q"]):
+        module = f"nn.PIA.prose_info.documentation_expert.documentation_expert_{command[0]}"
+        chosen = [] if expert_name == "documentation" else ["--expert", expert_name]  # documentation is the default
+        call = [sys.executable, "-m", module, *chosen, *command[1:]]
+        done = subprocess.run(call, check=False, cwd=REPO, env=environment, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0
+        outputs.append(json.loads(done.stdout))
+        assert (home / ".local/state/nn-agents" / folder / "state.json").exists()
+    assert [output["output_state"] for output in outputs] == ["refreshed", "answered"]
+    assert outputs[1]["warnings"] == []  # it built no second session
+    (log,) = (home / ".local/state/nn-agents").rglob("asks.jsonl")
+    assert log.parent == home / ".local/state/nn-agents" / folder

@@ -442,7 +442,7 @@ def test_remove_original_keys_deletes_nothing_unless_every_copy_matches(copied, 
     if damage == "missing":
         copy.unlink()
     else:
-        copy.write_text(f"{KEY_TEXT} {name}".replace("fake", "Fake"))  # as long as the original
+        copy.write_text(f"{KEY_TEXT} {name[:-1]}X")  # as long as the original, and an error that shows it is noticed
     assert is_refused_with_all_originals_kept(copied, "--copy-keys" if damage == "missing" else "")
 
 
