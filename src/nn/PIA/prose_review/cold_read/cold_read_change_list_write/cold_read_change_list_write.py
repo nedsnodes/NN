@@ -316,7 +316,10 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
     data = _run_nn_gdocs(["read", args.doc], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text = visible_text_from_gdocs_read(data["text"])
     if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
-        raise ColdReadChangeListWriteError(f"--doc {args.doc} has no words to cold-read; check that it is the doc you meant, and write its text first if it is")
+        raise ColdReadChangeListWriteError(
+            f"--doc {args.doc} has no words in the tab that was read; check that it is the doc you meant. If its text is in another tab, "
+            "give that tab's URL as --doc; if it isn't written yet, write it first"
+        )
     return ColdReadTarget(
         text=text,
         doc=args.doc,
