@@ -533,14 +533,16 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     )
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": check}
-    result["next"] = (
-        f"{check} Then triage the change list, as step 2 of the cold-read skill says: drop wrong, minor and duplicate comments, and turn clear "
-        f"fixes into replace changes. Then "
-        + (
-            f"apply it with `nn-gdocs --account {args.account} change-list-apply {target.doc} --changes {args.change_list_file}`."
-            if target.doc
-            else f"make the changes in {args.file} yourself, because the applier writes only to Google Docs."
+    if target.doc:
+        apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} change-list-apply {target.doc} --changes {args.change_list_file}`."
+    else:
+        apply = (
+            f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
+            "If the file is exported from a Google Doc, change that doc instead."
         )
+    result["next"] = (
+        f"{check} Then triage the change list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"ones, and turn clear fixes into replace changes. {apply}"
     )
     return {**result, "output_state": "findings_listed"}
 
