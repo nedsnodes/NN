@@ -57,8 +57,11 @@ def protect_machine() -> None:
     os.environ["HOME"] = str(home)
     os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
-    # Otherwise git commit, merge and fetch start a background process that writes to the test's repository at any moment.
-    os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
+    # Otherwise git commit, merge, fetch and push start a background process that writes to the test's repository at any moment.
+    # The variables outrank a repository's own setting. git push removes them for the receiving side, which still reads the file.
+    system_config = folder / "gitconfig"
+    system_config.write_text("[maintenance]\n\tauto = false\n", encoding="utf-8")
+    os.environ.update(GIT_CONFIG_SYSTEM=str(system_config), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
     socket.socket.connect = local_only(socket.socket.connect)
     socket.socket.connect_ex = local_only(socket.socket.connect_ex)
 
