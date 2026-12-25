@@ -48,6 +48,7 @@ HEADERS = {
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
     "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
+    "a_horizontal_line_in_the_header_lines_paragraph": ([("text", "Owner: x · #suggest"), ("line", "")], True),
     "a_pending_line_break_above_the_tag": (
         [("text", "Parent: x · #raw\nStatus: #raw\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
         True,
@@ -232,6 +233,30 @@ def test_a_header_line_that_a_pending_break_splits_and_the_lines_below_are_never
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW")
     assert (result.state, result.out["write_mode"]) == ("ok", mode), result
     assert doc.view(accepted=False) == (before.replace(find, "NEW") if mode == "EDIT" else before) and "NEW" in doc.view()
+
+
+@pytest.mark.parametrize("place", ["above", "after", "after_the_line_break"])
+def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_command, place) -> None:
+    line = "Owner: x · Status: #raw · #suggest"
+    parts = {
+        "above": [("inserted", "Related: a\n"), ("text", line + "\n")],
+        "after": [("text", line), ("inserted", "\nRelated: a"), ("text", "\n")],
+        "after_the_line_break": [("text", line + "\n"), ("inserted", "Related: a\n")],
+    }[place]
+    doc = google.add(_tokens(google, parts), google.text(BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).out["write_mode"] == "SUGGEST"
+    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
+    assert doc.view(accepted=False) == line.replace("#raw", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
+
+
+def test_a_header_line_that_shares_its_paragraph_with_a_horizontal_line_is_never_edited_directly(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x · #suggest"), google.horizontal_line(), google.text(BODY))
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", "x", "--replace", "NEW", "--occurrence", "1")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, before)
 
 
 @pytest.mark.parametrize(("find", "new"), [("#raw", "#live"), ("Related: example", "Related: NEW"), ("prose", "NEW")])
