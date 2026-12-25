@@ -313,7 +313,8 @@ def run_with_failures(tmp_path, job, failure):
     done_before = []
     whole.before_call = lambda _cmd: done_before.append(relative(installer.done, whole))
     getattr(installer, job)()
-    assert len(done_before) > 3 and done_before[-1]
+    # A step isn't listed before its command has succeeded.
+    assert len(done_before) > 3 and done_before[0] == [] and done_before[-1] == relative(installer.done, whole)[:-1]
     for failing, steps_before in enumerate(done_before):
         machine = build(f"fails-{failing}")
 
@@ -548,13 +549,15 @@ def test_cli_keeps_the_steps_done_before_a_failure(capsys, as_root, error):
 @pytest.mark.parametrize("job", ["install", "copy_keys"])
 def test_a_second_run_finishes_the_job_whichever_command_failed_in_the_first(tmp_path, job):
     for machine, *_ in run_with_failures(tmp_path, job, "exit 1"):
+        failed = machine.calls[-1][0]
         getattr(machine.installer(), job)()
-        # The contract's three exceptions, which a second run doesn't notice: an unlocked password, a key folder's mode,
+        # The contract's three exceptions, which a second run doesn't notice: an unlocked password, a key folder's mode
         # and, below, the mode of review logs that were moved.
-        machine.locked |= machine.users
-        if job == "copy_keys":
-            for folder in machine.key_copies():
-                folder.chmod(0o700)
+        if failed[0] == "passwd":
+            machine.locked.add(failed[-1])
+        if failed[:2] == ["install", "-d"] and Path(failed[-1]) in machine.key_copies():
+            Path(failed[-1]).chmod(0o700)
         (assert_installed if job == "install" else assert_keys_copied)(machine)
         if job == "install":
-            assert (machine.logs / "reviews.jsonl").read_text() == "old\n"
+            log = machine.logs / "reviews.jsonl"
+            assert log.read_text() == "old\n" and (failed[0] == "chmod" and str(machine.logs) in failed or mode(log) & 0o066 == 0o044)

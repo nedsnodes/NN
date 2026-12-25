@@ -53,7 +53,7 @@ def test_the_state_and_reasons_cover_both_apps(capsys, merge, review):
     assert sorted(role for role, *_ in calls) == ROLES
     not_valid = [role for role in ROLES if outcomes[role] != "minted"]
     assert len(output["reasons"]) == len(not_valid)
-    assert all(any(role in reason for reason in output["reasons"]) for role in not_valid)
+    assert all(any(role in reason and outcomes[role] in reason for reason in output["reasons"]) for role in not_valid)
     assert len(err.splitlines()) == (1 if not_valid else 0)
     assert not not_valid or output["reasons"][0] in err
 
