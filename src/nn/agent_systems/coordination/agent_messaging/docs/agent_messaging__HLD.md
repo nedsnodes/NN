@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:06Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../tools/tools__list.md)
 
@@ -48,11 +48,11 @@ codex and agy (Gemini) don't get messages. An agent with a question calls them f
 
 Pull request reviews by agy keep their present route for now. The scratchpad is now only for these entries:
 
-- a request to agy to review a pull request, addressed to agy. agy posts entries to the author when it starts and finishes, and its review goes on the pull request. The entries don't wake the author, who waits for the review itself, as the call-agent skill describes;
+- a request to agy to review a pull request, addressed to agy. agy posts entries to the author when it starts and finishes, and its review goes on the pull request. An entry starts an author that is parked, but a running author isn't told about it. So an author that keeps running waits in the background for the review on GitHub, as the call-agent skill describes;
 - the transcript sweep timer's reminder to agy about a pull request that has waited too long.
 - an alert to nn-leader from the resume daemon or the park helper, when neither agent\_systems\_manager nor coordination\_manager could be messaged.
 
-For a codex review, don't post an entry, because its outcome would come back as an entry that nobody watches for. Run the merge gate's codex-review command, given in the merge skill. The resume daemon, the program on ned-box that starts parked agents, also keeps reading the scratchpad, to wake agy for its entries.
+For a codex review, don't post an entry, because its outcome would come back as an entry that nobody watches for. Run the merge gate's codex-review command, given in the merge skill. The resume daemon, the program on ned-box that starts parked agents, also keeps reading the scratchpad: an entry wakes agy, and starts any parked agent that it names.
 
 ## 7. The Switch
 

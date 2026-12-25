@@ -1,12 +1,12 @@
-Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:12Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
+Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
 
 Covers: src/nn/operations/efficiency/ and its daily\_spend\_cap/
 
 ---
 
-This is everything the efficiency system promises to its callers. Anything not listed here, including exact message wording, may change without notice. If a promise is unclear or missing, ask efficiency\_manager.
+This is everything the efficiency subsystem promises to its callers. Anything not listed here, including exact message wording, may change without notice. If a promise is unclear or missing, ask efficiency\_manager.
 
-The system has three commands and the functions behind them:
+The subsystem has three commands and the functions behind them:
 
 | **Command (`uv run python -m nn.operations.efficiency.<name>`)** | **What it is for** |
 | --- | --- |
