@@ -141,6 +141,20 @@ def test_a_title_that_two_tabs_share_is_an_error(google, run_command, two_tabs) 
     assert (result.state, result.exit_code) == ("error", 2) and two_tabs.snapshot() == before, result
 
 
+@pytest.mark.parametrize("id_first", [True, False])
+def test_a_tabs_id_wins_over_another_tabs_title(google, run_command, run_mcp_tool, id_first) -> None:
+    doc = google.add(google.text(HEADER + "First.\n"))
+    tabs = [("t.b", "Notes", "By ID: beta beta2.\n"), ("t.c", "t.b", "By title: beta beta2.\n")]
+    for tab_id, title, words in tabs if id_first else reversed(tabs):
+        google.add_tab(doc, google.text(words), tab_id=tab_id, title=title)
+    assert "By ID" in run_command("read", google.doc_id, "--tab", "t.b").out["text"]
+    assert "By ID" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, tab_id="t.b")["text"]
+    assert _replace(run_command, google, "beta ", "NEW ", "--tab", "t.b").state == "ok"
+    out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="beta2", replace="NEW2", tab_id="t.b")
+    assert out.get("output_state") == "ok", out
+    assert sorted(doc.text(tab) for tab in (1, 2)) == ["By ID: NEW NEW2.\n", "By title: beta beta2.\n"]
+
+
 # New text (section 2).
 
 
@@ -445,3 +459,18 @@ def test_a_dry_run_of_a_partly_refused_list_foretells_the_real_run(google, run_c
     assert [c["status"] for c in real.out["changes"]] == ["applied", "not_found"] and "NEW" in doc.view(), real
     assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
     assert [dry.out[f] for f in ("changed", "write_mode")] == [real.out[f] for f in ("changed", "write_mode")], (dry, real)
+
+
+# A full doc (section 4).
+
+
+@pytest.mark.parametrize(("size", "full"), [(1_050_000, True), (900_000, False)])
+def test_an_append_that_google_refuses_says_how_to_make_room_only_in_a_full_doc(google, run_command, run_mcp_tool, size, full) -> None:
+    doc = google.add(google.text(HEADER), google.text("x") * size, google.text("\n"))
+    google.write_failure = "FULL"
+    result = run_command("edit-append", google.doc_id, "--text", "NEW")
+    assert (result.state, result.exit_code) == ("error", 2), result
+    for reason in (result.reasons, run_mcp_tool("gdocs_edit_append", doc_id_or_url=google.doc_id, text="NEW")["raised"]):
+        assert bool(re.search(r"\bfull\b", reason) and re.search(r"archive|move", reason)) == full, reason
+        assert "may have" not in reason, reason
+    assert doc.revision == 1

@@ -169,7 +169,8 @@ class FakeTab:
                 cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._inserted_by(cell_start))
             rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._inserted_by(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
-        body = {"rows": len(rows), "columns": len(columns), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
+        # Google can keep widths for columns that were removed, so the cells say how many columns there are.
+        body = {"rows": len(rows), "columns": len(rows[0]["tableCells"]), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
         return {"startIndex": start, "endIndex": position + 1, "table": body}, position + 1
 
 
@@ -525,11 +526,14 @@ class FakeGoogle:
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        # How Google answers writes: an HTTP status, or an exception for no answer. With write_lands, it carries the write out first.
-        self.write_failure: int | type[httpx.TransportError] | None = None
+        self.writing_to = ""  # the ID of the doc that the write is for, while before_write and after_write run
+        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
+        # With write_lands, it carries the write out first.
+        self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
+        self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -546,9 +550,11 @@ class FakeGoogle:
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
         try:
             return self._answer(request)
-        except AssertionError as error:
-            # The tool may turn this into an ordinary error result, so the test fails when it ends.
-            self.unexpected.append(str(error))
+        except httpx.TransportError:
+            raise
+        except Exception as error:
+            # A mistake in the fake or in a test's before_write. The tool may turn it into an ordinary error result, so the test fails when it ends.
+            self.unexpected.append(repr(error))
             raise
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
@@ -559,6 +565,7 @@ class FakeGoogle:
                 return self._fail(self.read_failure, request)
             return self._answer_read(request)
         self.writes_received += 1
+        self.writing_to = request.url.path.rsplit("/", 1)[-1].removesuffix(":batchUpdate")
         if self.before_write:
             self.before_write()
         if self.write_failure is None:
@@ -571,7 +578,9 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(self.write_failure, request)
 
-    def _fail(self, failure: int | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if failure == "FULL":
+            return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
@@ -592,10 +601,17 @@ class FakeGoogle:
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
+        if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:
+            user = self.users.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
+            return httpx.Response(200, json={"user": user}) if user else _error(401, "Invalid Credentials", "UNAUTHENTICATED")
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
+            for clause, value in re.findall(r"\b(name\s*=|name\s+contains|mimeType\s*=)\s*'((?:[^'\\]|\\.)*)'", query):
+                wanted = re.sub(r"\\(.)", r"\1", value)
+                key = "mimeType" if clause.startswith("mimeType") else "name"
+                files = [f for f in files if (f[key].startswith(wanted) if "contains" in clause else f[key] == wanted)]
             return httpx.Response(200, json={"files": [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]})
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")

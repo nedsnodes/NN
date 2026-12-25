@@ -201,11 +201,11 @@ def test_an_entry_posted_during_the_move_is_kept(google, run_command) -> None:
 
     def another_agent_posts() -> None:
         if any("Entry 2" in archive.view() for archive in _archives(google)) and posted not in doc.view():
-            doc.tokens += google.text(posted)
+            doc.tokens.extend(google.text(posted))
             doc.revision += 1
 
     google.before_write = another_agent_posts
-    _archive(run_command, google)
+    assert _archive(run_command, google).state == "ok" and doc.view().endswith(posted)
     google.before_write = None
     assert _archive(run_command, google).state == "ok"
     everything = doc.view() + "".join(archive.view() for archive in _archives(google))
@@ -266,6 +266,62 @@ def test_a_stopped_archive_run_loses_nothing_and_the_next_run_makes_no_second_co
     assert [everything.count(entry.strip()) for entry in OLD] == [1] * 4 and doc.view() == HEADER + OLD[3]
 
 
+def _dated(date: str, words: str) -> str:
+    return f"[{date} 09:00 UTC — agy → claude] {words}\n"
+
+
+def test_archives_that_start_on_the_same_date_get_a_number(google, run_command) -> None:
+    entries = [_dated("2020-01-01", f"Entry {n}.") for n in range(4)]
+    doc = google.add(google.text(HEADER + "".join(entries)))
+    room_for_one = str(len(entries[0]) + 5)
+    assert _archive(run_command, google, "--archive-max-chars", room_for_one).state == "ok"
+    archives = {archive.title: archive for archive in _archives(google)}
+    assert list(archives) == ["Archive 2020-01-01", "Archive 2020-01-01 (2)", "Archive 2020-01-01 (3)"]
+    assert all(entry.strip() in archive.view() for entry, archive in zip(entries, archives.values(), strict=False))
+    # The next run goes on with the newest of them.
+    doc.tokens.extend(google.text(_dated("2020-01-02", "Newest.")))
+    assert _archive(run_command, google).state == "ok" and len(_archives(google)) == 3
+    assert entries[3].strip() in archives["Archive 2020-01-01 (3)"].view() and "Entry" not in doc.view()
+
+
+def test_an_entry_longer_than_an_archive_may_be_gets_one_of_its_own(google, run_command) -> None:
+    entries = [_dated(f"2020-01-0{n}", words) for n, words in enumerate(("Short one.", "Long. " * 100, "Short two.", "Newest."), start=1)]
+    doc = google.add(google.text(HEADER + "".join(entries)))
+    assert _archive(run_command, google, "--archive-max-chars", "300").state == "ok"
+    assert doc.view() == HEADER + entries[3]
+    held = {archive.title: [n for n, entry in enumerate(entries) if entry.strip() in archive.view()] for archive in _archives(google)}
+    assert held == {"Archive 2020-01-01": [0], "Archive 2020-01-02": [1], "Archive 2020-01-03": [2]}
+
+
+def test_an_entry_header_inside_a_paragraph_stops_the_run_before_anything_moves(google, run_command) -> None:
+    # \v is a line break within a paragraph.
+    entries = [_dated("2020-01-01", "One."), _dated("2020-01-02", "Two.\v" + _dated("2020-01-03", "Three.").strip()), _dated("2020-01-04", "Four.")]
+    doc = google.add(google.text(HEADER + "".join(entries)))
+    before = doc.snapshot()
+    result = _archive(run_command, google)
+    assert (result.state, result.exit_code) == ("error", 2), result
+    assert google.writes_received == 0 and doc.snapshot() == before and not _archives(google)
+
+
+@pytest.mark.parametrize(("changes", "state"), [(2, "ok"), (3, "error")])
+def test_a_deletion_that_meets_other_changes_is_tried_three_times(google, run_command, changes, state) -> None:
+    doc = google.add(google.text(HEADER + "Intro.\n" + "".join(OLD)))
+    made = []
+
+    def someone_types_in_the_doc() -> None:
+        if google.writing_to == google.doc_id and len(made) < changes:
+            made.append("x")
+            doc.someone_inserts("Intro.", "x")
+
+    google.before_write = someone_types_in_the_doc
+    result = _archive(run_command, google)
+    assert (result.state, len(made)) == (state, changes), result
+    assert doc.view() == HEADER + "x" * changes + "Intro.\n" + (OLD[3] if state == "ok" else "".join(OLD))
+    assert _archive(run_command, google).state == "ok"
+    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
+    assert [everything.count(entry.strip()) for entry in OLD] == [1] * 4 and doc.view().endswith("Intro.\n" + OLD[3])
+
+
 # Commands that look things up (section 8).
 
 
@@ -300,6 +356,36 @@ def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkey
     assert run_command("read", "Same title").exit_code != 0
 
 
+def _add_by_title(google, title: str, doc_id: str = "FolderDoc9_abcdefghijklmnopqrstuvwx") -> None:
+    google.add(google.text(HEADER + "Found by title.\n"), doc_id=doc_id, title=title).drive = {"parents": [google.nn_folder_id]}
+
+
+@pytest.mark.parametrize(
+    ("title", "found"),
+    [
+        ("Plan2026-abcdefghijklmnopq", False),
+        ("Plan2026-abcdefghijklmnop", False),
+        ("Plan2026-abcdefghijklmno", True),
+        ("plan2026-abcdefghijklmnopq", True),
+        ("Plan-abcdefghijklmnopqrstuvw", True),
+    ],
+    ids=["26_characters", "25_characters", "24_characters", "no_capital", "no_digit"],
+)
+def test_read_takes_what_could_be_an_id_as_an_id_and_the_rest_as_a_title(folder, run_command, run_mcp_tool, title, found) -> None:
+    _add_by_title(folder, title)
+    result = run_command("read", title)
+    assert result.state == ("ok" if found else "not_found"), result
+    out = run_mcp_tool("gdocs_read", doc_id_or_url=title)
+    assert out["output_state"] == result.state, out
+    assert not found or "Found by title." in result.out["text"] and "Found by title." in out["text"]
+
+
+def test_a_docs_id_wins_over_another_docs_title(folder, run_command) -> None:
+    folder.add(folder.text(HEADER + "Found by ID.\n"))
+    _add_by_title(folder, folder.doc_id)
+    assert "Found by ID." in run_command("read", folder.doc_id).out["text"]
+
+
 @pytest.mark.parametrize(
     ("width", "options", "mode", "state", "exit_code"),
     [
@@ -325,6 +411,15 @@ def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, 
     result = run_command("check-table-widths", *options)
     assert (result.state, result.exit_code) == (state, exit_code), result
     assert (doc.doc_id in json.dumps(result.out)) == (state != "ok")
+
+
+@pytest.mark.parametrize(("width", "state"), [(300, "ok"), (330, "wide_tables_found")])
+def test_the_widths_of_removed_columns_do_not_count(folder, run_command, width, state) -> None:
+    doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
+    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    columns = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 3  # the table has two columns now
+    next(token for token in doc.tokens if token["kind"] == "table")["columns"] = columns
+    assert run_command("check-table-widths").state == state
 
 
 def test_check_table_widths_needs_a_real_limit_and_an_answer(folder, run_command) -> None:
@@ -402,6 +497,76 @@ def test_a_doc_outside_the_nn_folder_is_exempt_and_without_the_setting_unknown(f
     assert (result.state, result.exit_code) == ("unknown", 2), result
 
 
+def test_the_scratchpad_needs_no_cold_read(folder, run_command) -> None:
+    folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True)
+    for scratchpad, state in (("AnotherDoc", "never"), (folder.doc_id, "exempt")):
+        config.write_text(json.dumps({"scratchpad_id": scratchpad}))
+        assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+# The cold_read line of read and the commands that change text (section 8, first paragraph).
+
+COLD_READ_COMMANDS = {
+    "read": [],
+    "edit-replace": ["--find", "beta", "--replace", "NEW"],
+    "edit-insert": ["--after", "beta", "--text", "NEW"],
+    "edit-append": ["--text", "NEW"],
+    "suggest-replace": ["--find", "beta", "--replace", "NEW"],
+    "suggest-insert": ["--after", "beta", "--text", "NEW"],
+}
+COLD_READ_TOOLS = {
+    "gdocs_read": {},
+    "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_change_list_apply": {"changes": [{"op": "replace", "find": "beta", "text": "NEW"}]},
+}
+
+
+@pytest.fixture(params=[*COLD_READ_COMMANDS, *COLD_READ_TOOLS])
+def cold_read_line(request, google, run_command, run_mcp_tool):
+    """Run one command or MCP tool on the doc, and give its cold_read line."""
+
+    def run() -> str | None:
+        if request.param in COLD_READ_COMMANDS:
+            out = run_command(request.param, google.doc_id, *COLD_READ_COMMANDS[request.param]).out
+        else:
+            out = run_mcp_tool(request.param, doc_id_or_url=google.doc_id, **COLD_READ_TOOLS[request.param])
+        assert out.get("output_state") in ("ok", "applied"), out
+        return out.get("cold_read")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("header", "saved", "due"),
+    [
+        (HEADER, None, True),
+        (HEADER, "Quite other words. " * 20, True),
+        (HEADER, "Some beta.\n", False),
+        ("Owner: x · #edit · #dynamic\n", None, False),
+        ("", None, False),
+    ],
+    ids=["never", "changed", "current", "exempt", "no_header"],
+)
+def test_a_result_says_when_a_cold_read_is_due(google, cold_read_line, header, saved, due) -> None:
+    google.add(google.text(header + "Some beta.\n"))
+    _save_cold_read(google.doc_id if saved else "Another", saved or "")
+    line = cold_read_line()
+    assert isinstance(line, str) and line if due else line is None, line
+
+
+@pytest.mark.parametrize("record", [None, "not JSON"], ids=["no_folder_of_records", "unusable_record"])
+def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_line, record) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    if record:
+        _save_cold_read(google.doc_id, "")
+        (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{google.doc_id}.json").write_text(record)
+    assert cold_read_line() is None
+
+
 def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_command) -> None:
     doc = folder.add(folder.text(HEADER + "Kept. "), folder.text(MORE, deleted_by="suggest.a"), folder.text("\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
@@ -442,8 +607,20 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
     result = run_command("auth", "status")
     assert (result.state, result.exit_code) == (state, exit_code), result
-    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
+    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here, and has a test below.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
+    assert "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_auth_status_checks_when_the_sign_in_expires_with_google_only(google, run_command, monkeypatch) -> None:
+    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
+    answer = json.dumps({"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}).encode()
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: lambda *_args, **_more: SimpleNamespace(status=200, headers={}, data=answer))
+    result = run_command("auth", "status")
+    # This check isn't replaced here, so it tries to use the network. The google fixture stops it and notes where it wanted to go.
+    tried, google.unexpected = google.unexpected, []
+    assert tried and all(place.startswith("a connection to ") and place.endswith(".googleapis.com") for place in tried), tried
     assert "made-up-" not in json.dumps(result.out) + result.stderr
 
 

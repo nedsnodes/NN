@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -113,6 +114,46 @@ def test_with_an_empty_list_of_agents_nobody_counts_as_an_agent(google, run_comm
     for argv in (["reply", "--comment-id", "comment.agent", "--text", "Done", "--resolve"], ["reject-suggestion", "--suggestion-id", "suggest.agent"]):
         result = run_command(argv[0], google.doc_id, *argv[1:])
         assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
+@pytest.fixture
+def no_agent_list(google, monkeypatch):
+    """No human-edits-watch.json, and token files for two accounts: the caller's and Codex's."""
+    _watch_file().unlink()
+    tokens = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
+    codex = json.loads((tokens / "claude.json").read_text()) | {"token": "made-up-codex-token"}
+    (tokens / "codex.json").write_text(json.dumps(codex))
+    google.users = {
+        "made-up-token": {"displayName": AGENT, "emailAddress": "agent@example.com", "permissionId": "1"},
+        "made-up-codex-token": {"displayName": "Codex", "emailAddress": "codex@example.com", "permissionId": "2"},
+    }
+    monkeypatch.setattr("nn_gdocs.google_docs_client.GoogleDocsClient", sys.modules["nn_gdocs.nn_gdocs__cli"].GoogleDocsClient)
+
+
+@pytest.mark.parametrize("form", ["command", "mcp"])
+def test_without_a_list_of_agents_every_account_with_a_token_file_is_one(google, run_command, run_mcp_tool, doc, no_agent_list, form) -> None:
+    doc.add_thread("comment", "comment.codex", "Codex")
+    for thread, state in (("comment.user", "refused"), ("comment.agent", "ok"), ("comment.codex", "ok")):
+        if form == "command":
+            out = run_command("reply", google.doc_id, "--comment-id", thread, "--text", "Done", "--resolve").out
+        else:
+            out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, comment_id=thread, text="Done", resolve=True)
+        assert out.get("output_state") == state, out
+        assert _thread(doc, thread)["status"] == ("RESOLVED" if state == "ok" else "OPEN")
+        assert len(_thread(doc, thread)["replies"]) == (state == "ok")
+
+
+def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run_command, doc, no_agent_list) -> None:
+    for command in ("reject-suggestion", "accept-suggestion"):
+        assert run_command(command, google.doc_id, "--suggestion-id", "suggest.user").state == "refused"
+    assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+
+
+def test_when_the_agent_accounts_can_not_be_looked_up_no_thread_is_closed(google, run_command, doc, no_agent_list) -> None:
+    google.users = {"another-token": {}}
+    before = doc.snapshot()
+    result = run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Done", "--resolve")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
 
 
 # Section 5: the sweep.
@@ -426,6 +467,23 @@ def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) ->
     assert "Text of Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
     section = run_command("read", google.doc_id, "--section", "detail").out["text"]
     assert "Text of Detail." in section and "Text of Purpose." not in section and "Text of Format." not in section
+
+
+def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_tool) -> None:
+    block = "```\n# install\nuv sync\n```\n"
+    google.add(
+        google.text(HEADER),
+        google.text("Commands\n", style="HEADING_1"),
+        google.text(f"Run:\n{block}Still here.\n"),
+        google.text("Next\n", style="HEADING_1"),
+        google.text("Done.\n"),
+    )
+    section = run_command("read", google.doc_id, "--section", "commands").out["text"]
+    assert "# install" in section and "Still here." in section and "Done." not in section
+    assert run_command("read", google.doc_id, "--section", "install").state == "not_found"
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, section="install")["output_state"] == "not_found"
+    outline = json.dumps(run_command("read", google.doc_id, "--outline-only").out["outline"])
+    assert "Commands" in outline and "Next" in outline and "install" not in outline
 
 
 @pytest.mark.parametrize("options", [["--section", "x", "--outline-only"], ["--outline-only", "--tail-chars", "5"], ["--section", "x", "--tail-chars", "5"]])
