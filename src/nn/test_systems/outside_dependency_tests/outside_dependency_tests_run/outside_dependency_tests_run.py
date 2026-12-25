@@ -15,7 +15,8 @@ Output is one JSON object on stdout. output_state: "pass" (every check passed), 
 "no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
 outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for no_answer and error.
 
---dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0. --no_record runs
+--dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0,
+or "error" if there is no outside_dependency_test to run. --no_record runs
 the outside_dependency_tests and reports the verdict, but records no result and sends no alert. The tests themselves
 still write to their test doc and their sentinel file.
 """
@@ -62,7 +63,10 @@ class OutsideDependencyPaths:
     def outside_dependency_test_files(self) -> list[Path]:
         """Every check file in the folder and below it, in a stable order. Installed packages in a .venv aren't NN's."""
         found = self.outside_dependency_folder.rglob(OUTSIDE_DEPENDENCY_TEST_PATTERN)
-        return sorted(path for path in found if ".venv" not in path.relative_to(self.outside_dependency_folder).parts)
+        files = sorted(path for path in found if ".venv" not in path.relative_to(self.outside_dependency_folder).parts)
+        if not files:
+            raise OutsideDependencyRunError(f"no {OUTSIDE_DEPENDENCY_TEST_PATTERN} file in {self.outside_dependency_folder} or below it")
+        return files
 
 
 class OutsideDependencyRunError(Exception):
@@ -97,8 +101,6 @@ def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
 
 def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, python: str) -> dict:
     files = paths.outside_dependency_test_files()
-    if not files:
-        raise OutsideDependencyRunError(f"no {OUTSIDE_DEPENDENCY_TEST_PATTERN} file in {paths.outside_dependency_folder} or below it")
     with tempfile.TemporaryDirectory(prefix="nn-outside-dependency-tests-") as folder:
         junit = Path(folder) / "junit.xml"
         try:
@@ -148,7 +150,7 @@ def build_outside_dependency_tests_run_parser() -> argparse.ArgumentParser:
         prog=f"uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}",
         allow_abbrev=False,
         description=(
-            "Exit 0 if every outside_dependency_test check passed, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: always 0). Runs NN's outside_dependency_tests "
+            "Exit 0 if every outside_dependency_test check passed, 1 if one failed, 2 if it couldn't reach a verdict (with --dry-run: 0, or 2 if there is none to run). Runs NN's outside_dependency_tests "
             f"(the outside programs and APIs NN relies on) and alerts {TEST_ALERT_RECIPIENT} on failure."
         ),
     )
@@ -179,9 +181,14 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
     }
     results_file = recorded_results_file(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)
     if args.dry_run:
+        try:
+            files = [str(path.relative_to(paths.outside_dependency_folder)) for path in paths.outside_dependency_test_files()]
+        except OutsideDependencyRunError as error:
+            output.update({"output_state": "error", "reasons": [str(error)]})
+            return print_outside_dependency_output(output, f"error: {error}")
         output["output_state"] = "planned"
         output["planned_actions"] = [
-            f"run {', '.join(path.name for path in paths.outside_dependency_test_files())}, some of which write to their test doc and sentinel file",
+            f"run {', '.join(files)} in {paths.outside_dependency_folder}, some of which write to their test doc and sentinel file",
             f"append a results line to {results_file} and rewrite {recorded_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
