@@ -19,10 +19,10 @@ outside its folder; codex runs in bwrap with $HOME, temporary folders, /run, mou
 disks (REVIEWER_JAIL_HIDDEN_FOLDERS), the machine's other processes and the caller's
 environment hidden, and a private CODEX_HOME holding only a copy of its auth.json, which it can
 read (a login codex refreshes there is saved back to the real file, since a refresh
-spends the old one); agy runs headless with reads allowed only inside the
-review folder, so any other read is refused (and ends its run), and starts beside the PR's tree,
-not in it, so it doesn't run the PR's own .agents/hooks.json. On Linux agy also runs in codex's kind
-of jail, where it can read its own program and sign-in but change neither.
+spends the old one); agy runs headless in the same kind of jail,
+where it can read its own program and sign-in but change neither. Its settings also allow reads only
+inside the review folder, but don't stop it reading /tmp, so on a Mac, which has no bwrap, it is less
+confined. It starts beside the PR's tree, not in it, so it doesn't run the PR's own .agents/hooks.json.
 
 Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
 one reviewer answered, "too_large" (exit 1) when the diff is over the brief's cap,
@@ -327,7 +327,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     # instead tells the model the tool is refused, and it goes on reading.
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
     jail, agy = [], "agy"
-    if sys.platform == "linux":  # macOS has no bwrap; there only agy's settings limit what it reads
+    if sys.platform == "linux":  # macOS has no bwrap; there only agy's settings limit what it reads, and they let it read /tmp
         agy = shutil.which("agy", path=env.get("PATH")) or agy
         # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
         mounts = [arg for path in (agy, str(Path.home() / AGY_SIGN_IN_FILE)) for arg in ("--ro-bind", path, path)]
