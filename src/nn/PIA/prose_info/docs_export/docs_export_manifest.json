@@ -1,15 +1,19 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.9n7u547b6y8c",
+        "suggest.lg5kttts2r",
+        "suggest.tojnt93m15dz",
+        "suggest.ttlcbsgrcab0"
+      ]
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
       "applied_suggestion_ids": [
-        "suggest.3jo9sxsn50zb",
-        "suggest.wlf0as973tuf"
+        "suggest.ufgv9ritj2zr"
       ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
@@ -23,7 +27,7 @@
     },
     "src/nn/PIA/naming/naming__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.zamlvp4eyinf"
+        "suggest.ohk2ykvg7mfm"
       ]
     },
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
@@ -85,12 +89,12 @@
         "suggest.7g5pdmhck7hn",
         "suggest.bfux5lgj9xdm",
         "suggest.c7sj80dwhgb4",
-        "suggest.hb0uz1udbot2",
         "suggest.hh6zfyh80jnl",
         "suggest.m6kdnutl071v",
-        "suggest.maei1ce22lfe",
-        "suggest.n3vrhpewzvz",
+        "suggest.o7v7eywnvpfw",
         "suggest.o9irnsmi4wy8",
+        "suggest.sjf30xccq68x",
+        "suggest.vuqe8h4zk0vr",
         "suggest.yiu6l2m0ppei"
       ]
     },
@@ -99,9 +103,11 @@
     },
     "src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md": {
       "applied_suggestion_ids": [
+        "suggest.1kc9hpmne41v",
+        "suggest.1vjw3o3bvzq5",
         "suggest.6meoywvqf3x3",
-        "suggest.79olvkg4w33c",
         "suggest.7imtaqq0sb51",
+        "suggest.956fx37jui66",
         "suggest.adhq28uwkkt7",
         "suggest.c3o6zutnwfei",
         "suggest.ckc599uh63c5",
@@ -110,11 +116,9 @@
         "suggest.dwq4dj98vj14",
         "suggest.g0j2fp45o8dz",
         "suggest.h8llcs9xl74k",
-        "suggest.n9c7fcfnz1y",
-        "suggest.q6ryfcz3vnxh",
+        "suggest.p9n089nkdhv7",
         "suggest.yll7942i030f",
-        "suggest.ym915e7i8mjy",
-        "suggest.z5ic2miprepe"
+        "suggest.ym915e7i8mjy"
       ]
     },
     "src/nn/benchmark_systems/benchmark_systems__AA.md": {
@@ -123,9 +127,7 @@
       ]
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.ji1dt17op839"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
@@ -133,12 +135,12 @@
       ]
     },
     "src/nn/design_to_main/code_review/code_review__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.jgam4kz1k5u7",
+        "suggest.w8upy672bkdj"
+      ]
     },
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/design_to_main/code_review/docs/code_review_and_release__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
@@ -173,15 +175,38 @@
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
-        "suggest.6aavkoddkn3y",
-        "suggest.7h0iikshysvo",
-        "suggest.9d85hw86muzx",
-        "suggest.c80quxsyf0u7",
-        "suggest.etmmb62n9ot7",
-        "suggest.jvc96heccs6d",
-        "suggest.nun35epbysov",
-        "suggest.s05m44pd4vk",
-        "suggest.zb2yza4n5oh2"
+        "suggest.1fxt9tinfpz7",
+        "suggest.1gc4144wdkf3",
+        "suggest.20sbxeu9pnom",
+        "suggest.42gppzon9175",
+        "suggest.47ysgcaun4xw",
+        "suggest.500b8dx7u9kk",
+        "suggest.5s4cjsyjzitf",
+        "suggest.5x5yeqmy11ha",
+        "suggest.79b19s7ukwwa",
+        "suggest.7mejdk9j8w0",
+        "suggest.7rf3x2wd1mgi",
+        "suggest.c9c4zosn45su",
+        "suggest.crvpdlrr2m4q",
+        "suggest.deb414fmmc4o",
+        "suggest.dp0zll4ym8q8",
+        "suggest.fo3umn8nna3w",
+        "suggest.gxbw0gl09wmg",
+        "suggest.h40g9jc5nh9m",
+        "suggest.mmq2tyv7mmhz",
+        "suggest.nh7d567eif8h",
+        "suggest.omahyf1qux4t",
+        "suggest.op7o1y49hq0j",
+        "suggest.pe5ubfdlh1ur",
+        "suggest.ps2uxfgfhts9",
+        "suggest.qjgq54i4t0x5",
+        "suggest.rzylovqh1ycd",
+        "suggest.sc7n4r1u0y2w",
+        "suggest.sf12duabzgqk",
+        "suggest.tv8f9df38vov",
+        "suggest.wb85s6j2i1zp",
+        "suggest.weapzus5rqvs",
+        "suggest.xcx6m1hoj18e"
       ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_plans__HLD.md": {
@@ -192,16 +217,18 @@
     },
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md": {
       "applied_suggestion_ids": [
-        "suggest.2j4xi0f83b7a",
         "suggest.5nw69qavh3i7",
+        "suggest.avsfop4qwami",
+        "suggest.cdiagrjhhdju",
         "suggest.eqw4eun6nnzx",
+        "suggest.fx9lsbj15xrv",
         "suggest.ibaxd42499l",
-        "suggest.mrcxc2uidhxn",
         "suggest.myk5q6x727on",
-        "suggest.o13ckzi10uol",
         "suggest.q6h9jrxie2j0",
-        "suggest.srr4te5f337g",
-        "suggest.x5xb1kzdvwef"
+        "suggest.qz9j4bcvf5om",
+        "suggest.tny7n5o4u6o2",
+        "suggest.toq024y488z3",
+        "suggest.ucppiiqqv8jl"
       ]
     },
     "src/nn/tools/skills__list.md": {
