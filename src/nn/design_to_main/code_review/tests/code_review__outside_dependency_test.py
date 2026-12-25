@@ -81,7 +81,14 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
 
 def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, hidden_folders):
     secret = f"made-up-secret-{secrets.token_hex(8)}"
-    script = ["find /run -mindepth 1 -printf 'LISTED %p\\n'", "cat x.py", "echo planted > planted", 'echo planted > "$LOGIN/planted"', "env"]
+    script = [
+        "find /run -mindepth 1 -printf 'LISTED %p\\n'",
+        "cat x.py",
+        "echo planted > planted",
+        'echo planted > "$LOGIN/planted"',
+        "env",
+        "cat /proc/[0-9]*/environ | tr '\\0' '\\n'",
+    ]
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
         script += [f"cat {folder}/secret", f"mkdir -p {folder}", f"echo planted > {folder}/planted", f"echo planted > {folder}/secret"]
