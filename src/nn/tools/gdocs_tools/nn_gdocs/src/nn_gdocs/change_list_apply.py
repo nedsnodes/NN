@@ -275,9 +275,6 @@ def plan_doc_changes(
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
-                    if replace_changes_nothing(find, text, target, preserve_link=change.get("preserve_link", True)):
-                        plan.results.append({"index": i, "op": op, "status": "would_apply"})
-                        continue
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
                     at_end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only).at_text_end
                     reqs = build_replace_requests(
@@ -288,6 +285,8 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=at_end,
                     )["requests"]
+                    if replace_changes_nothing(find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True)):
+                        reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
                     new_text = parse_write_text(text, first_line_starts_paragraph=at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
@@ -350,12 +349,12 @@ def plan_doc_changes(
         plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
         plan.located = [o for o in plan.located if o.text_pos is None]
         text_changes = []
-    if is_edit and text_changes:
+    if is_edit and any(o.requests for o in text_changes):
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
             if any(_overlaps((stamp_range.start_index, stamp_range.end_index), (o.start, o.end)) for o in text_changes):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_overlap", "stamped": False}), []
-            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes):
+            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes if o.requests):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_header_only", "stamped": False}), []
             else:
                 m = _HEADER_LAST_EDIT_RE.search(full_text)

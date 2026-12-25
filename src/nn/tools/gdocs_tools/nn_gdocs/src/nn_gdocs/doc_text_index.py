@@ -1591,7 +1591,7 @@ def render_accepted_markdown(
 
 
 def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any]) -> list[tuple[int, int]]:
-    """Find where Google's own code blocks lie in the body's rendered text; an edge character without a partner is ignored."""
+    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
     edge_starts: list[int] = []
     edge_ends: list[int] = []
     offset = 0
@@ -1658,7 +1658,11 @@ def render_document_markdown(
         "tabs": available_tabs,
         "text": full_text,
         "header_before_first_hr": header_before_first_hr,
-        "code_blocks": [[max(0, start - lead_stripped), end - lead_stripped] for start, end in _code_block_spans(body_content, lists_map)],
+        "code_blocks": [
+            [max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)]
+            for start, end in _code_block_spans(body_content, lists_map)
+            if end > lead_stripped
+        ],
         "links": links,
         "suggestions": suggestions,
         "suggestion_threads": doc.get("suggestions", []),

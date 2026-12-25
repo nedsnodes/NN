@@ -478,14 +478,14 @@ def parse_write_text(text: str, *, first_line_starts_paragraph: bool, lists: boo
     return plain, links, list_lines
 
 
-def replace_changes_nothing(find: str, text: str, target: TextRange, *, preserve_link: bool = True) -> bool:
+def replace_changes_nothing(find: str, text: str, target: TextRange, *, at_paragraph_start: bool, preserve_link: bool = True) -> bool:
     """Say whether replacing ``find``, matched at ``target``, with ``text`` would leave the doc as it is.
 
     The same characters still change the doc when the write turns them into a link or a bullet, or drops the old link.
     """
     if text != find or not preserve_link:
         return False
-    _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=True)
+    _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_paragraph_start)
     # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
     return not links and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
 
@@ -2317,7 +2317,7 @@ class GoogleDocsClient:
             and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        if replace_changes_nothing(find, replace, target, preserve_link=preserve_link):
+        if replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link):
             return WriteResult(
                 changed=False,
                 dry_run=dry_run,

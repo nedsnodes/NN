@@ -111,6 +111,8 @@ def trim_doc_read(
         trimmed["text_truncated_from"] = len(text) if len(text) > tail_chars else None
     else:
         trimmed["text"] = text
+        if result.get("code_blocks"):  # their positions fit only the full text
+            trimmed["code_blocks"] = result["code_blocks"]
 
     if include_comments:
         trimmed["comments"] = [_without_html(c) for c in open_comments]
