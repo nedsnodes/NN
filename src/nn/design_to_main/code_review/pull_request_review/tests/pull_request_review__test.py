@@ -6,6 +6,7 @@ import functools
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -412,6 +413,27 @@ def test_the_log_gets_one_line_for_each_reviewer(setting):
 def test_reviewers_that_gave_no_usable_answer_are_logged_too(setting):
     assert setting.run(None, FakeReviewers(claude=TIMEOUT, gpt=TIMEOUT, gemini=TIMEOUT))[0] == 2
     assert [line["output_state"] for line in setting.logged()] == ["timeout"] * 3
+
+
+def test_by_default_the_log_and_codexs_login_are_in_the_users_home_folder(tmp_path):
+    program = """
+import sys
+from pathlib import Path
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
+from nn.design_to_main.code_review.tests.code_review_test_helpers__common import FakeGitHub, FakeReviewers, codex_login_copy, write_nn_files
+
+def show_login(call):
+    if call.family == "gpt":
+        print(codex_login_copy(call).read_text())
+
+review_pull_request("nedsnodes/NN", 7, nn_dir=write_nn_files(Path.home() / "nn"), gh=FakeGitHub(), runner=FakeReviewers(during=show_login))
+"""
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/auth.json").write_text('{"tokens": "in the home folder"}')
+    env = {name: value for name, value in os.environ.items() if name != "CODEX_HOME"} | {"HOME": str(tmp_path)}
+    done = subprocess.run([sys.executable, "-c", program], check=False, capture_output=True, text=True, timeout=60, env=env)
+    assert "in the home folder" in done.stdout, done.stderr
+    assert len((tmp_path / ".local/state/nn-agents/code-review/pull_request_review.jsonl").read_text().splitlines()) == 3
 
 
 # codex's login
