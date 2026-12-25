@@ -287,7 +287,7 @@ def _quiet_home(tmp_path, command="ls"):
     return _home(tmp_path, [_call("c1", command, "m1")])
 
 
-UNREADABLE_LISTS = ["", "{oops", "<html>502</html>", '{"message": "Bad credentials"}', '"text"', "null", "[3]", '[{"number": 1}]']
+UNREADABLE_LISTS = ["", "{oops", "{}", "<html>502</html>", '{"message": "Bad credentials"}', '"text"', "null", "[3]", '[{"number": 1}]']
 
 
 @pytest.mark.parametrize("output", UNREADABLE_LISTS)
