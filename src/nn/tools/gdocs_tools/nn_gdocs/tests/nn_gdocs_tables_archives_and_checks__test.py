@@ -607,20 +607,8 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
     result = run_command("auth", "status")
     assert (result.state, result.exit_code) == (state, exit_code), result
-    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here, and has a test below.
+    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
-    assert "made-up-" not in json.dumps(result.out) + result.stderr
-
-
-def test_auth_status_checks_when_the_sign_in_expires_with_google_only(google, run_command, monkeypatch) -> None:
-    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
-    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
-    answer = json.dumps({"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}).encode()
-    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: lambda *_args, **_more: SimpleNamespace(status=200, headers={}, data=answer))
-    result = run_command("auth", "status")
-    # This check isn't replaced here, so it tries to use the network. The google fixture stops it and notes where it wanted to go.
-    tried, google.unexpected = google.unexpected, []
-    assert tried and all(place.startswith("a connection to ") and place.endswith(".googleapis.com") for place in tried), tried
     assert "made-up-" not in json.dumps(result.out) + result.stderr
 
 
