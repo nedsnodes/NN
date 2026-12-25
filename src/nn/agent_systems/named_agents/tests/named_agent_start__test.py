@@ -954,3 +954,75 @@ def test_the_prompt_stays_short_after_a_hand_off_too(box, prompt):
     box.docs[HANDOFF_ID] += "x" * 60_000
     box.docs[SCRATCHPAD_ID] = f"{CURSOR} c\n[2026-12-08 16:00 PST — agy → trial] " + "y" * 90_000
     assert len(prompt(session=SessionPlan(NEW_ID, previous_transcript=write_dialog_transcript(box))).encode()) < 48_000
+
+
+# --- --previous_transcript
+
+
+@pytest.fixture
+def start_and_read_prompt(box, start, monkeypatch):
+    """Runs the command, and then the command that it gives tmux, up to claude. Returns the first's JSON object and claude's first prompt."""
+
+    def run_both(*options):
+        code, output, _ = start(*options)
+        assert (code, output["output_state"]) == (0, "started")
+        monkeypatch.chdir(box.worktree)  # where the tmux session starts
+        calls, launched = [], []
+        with monkeypatch.context() as patch:
+            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
+            inside = output["tmux_command"]
+            main(inside[inside.index("-m") + 2 :], box.start_paths, run=box.run)
+        exec_named_agent_claude(
+            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
+        )
+        [(_, command, _)] = launched
+        return output, command[-1]
+
+    return run_both
+
+
+@pytest.mark.parametrize("is_relative", [False, True], ids=["absolute", "relative"])
+def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialog(box, start_and_read_prompt, monkeypatch, is_relative):
+    transcript = write_dialog_transcript(box)
+    moved = box.folder / "from another machine" / "previous.jsonl"
+    moved.parent.mkdir()
+    transcript.rename(moved)
+    crash(box)  # without the option, this session would be resumed
+    newest = box.move_main()
+    monkeypatch.chdir(box.folder)
+    output, text = start_and_read_prompt("--previous_transcript", str(moved.relative_to(box.folder) if is_relative else moved))
+    assert output["resumed"] is False and output["session_id"] != OLD_ID and box.git("rev-parse", "HEAD") == newest
+    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    assert text.startswith("Start up as trial.") and str(dialog_file) in text and "launch command" in text.splitlines()[-1]
+    dialog = dialog_file.read_text()
+    assert "THE USER SPOKE" in dialog and "TRIAL SPOKE" in dialog and "A TOOL CALL" not in dialog and "A TOOL RESULT" not in dialog
+
+
+@pytest.mark.parametrize("kind", ["missing", "a folder"])
+def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind):
+    crash(box)
+    path = box.folder / "unusable.jsonl"
+    if kind == "a folder":
+        path.mkdir()
+    output, text = start_and_read_prompt("--previous_transcript", str(path))
+    assert output["resumed"] is False and output["session_id"] != OLD_ID and box.tmux == {NAME}
+    assert text.startswith("Start up as trial.") and str(path) in text
+
+
+def test_a_dry_run_with_previous_transcript_changes_nothing_and_reports_a_new_session(box, start):
+    transcript = crash(box)
+    before = box.files_and_contents()
+    code, output, _ = start("--dry-run", "--previous_transcript", str(transcript))
+    assert (code, output["output_state"], output["resumed"]) == (0, "started", False) and output["session_id"] != OLD_ID
+    assert box.started() == [] and box.files_and_contents() == before
+
+
+def test_previous_transcript_without_a_path_is_a_bad_argument(box, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([NAME, ACCOUNT, "--previous_transcript"], box.start_paths, run=box.run)
+    assert exit_info.value.code == 2 and capsys.readouterr().out == "" and box.commands == []
+
+
+def test_start_named_agent_with_a_previous_transcript_starts_a_new_session(box):
+    transcript = crash(box)
+    assert start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run, previous_transcript=transcript).session.is_resume is False
