@@ -172,6 +172,19 @@ def _maintenance_started(trace: Path) -> list[str]:
     return [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run" in line or "gc --auto" in line]
 
 
+def _clone(tmp_path: Path) -> Path:
+    """A clone, on a new branch main, of a new empty repository."""
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(tmp_path / "origin"))
+    _git(tmp_path, "clone", "-q", str(tmp_path / "origin"), str(tmp_path / "clone"))
+    _git(tmp_path / "clone", "switch", "-q", "-c", "main")
+    return tmp_path / "clone"
+
+
+def _maintenance_started(trace: Path) -> list[str]:
+    """Git's own trace names every program that it starts."""
+    return [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run" in line or "gc --auto" in line]
+
+
 def test_no_git_command_starts_maintenance(tmp_path) -> None:
     clone, trace = _clone(tmp_path), tmp_path / "trace"
     for arguments in (
@@ -184,4 +197,12 @@ def test_no_git_command_starts_maintenance(tmp_path) -> None:
         ["rebase", "-q", "--force-rebase", "HEAD~1"],
     ):
         _git(clone, *arguments, GIT_TRACE=str(trace))
+    assert _maintenance_started(trace) == []
+
+
+def test_a_push_starts_no_maintenance_in_the_repository_it_goes_to(tmp_path) -> None:
+    clone, trace = _clone(tmp_path), tmp_path / "trace"
+    _git(clone, "commit", "-q", "--allow-empty", "-m", "one")
+    _git(clone, "push", "-q", "origin", "main", GIT_TRACE=str(trace))
+    assert "receive-pack" in trace.read_text(encoding="utf-8"), "the trace must cover the repository that the push goes to"
     assert _maintenance_started(trace) == []
