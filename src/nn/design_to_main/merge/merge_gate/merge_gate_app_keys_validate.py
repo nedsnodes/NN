@@ -3,8 +3,8 @@
 Usage (only through the launcher, which runs it as nn-merge-gate, the one user that can read the two keys):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
 
-Read-only: it mints a token per App, narrowed to NN and the permissions the canary expects
-(MERGE_GATE_APP_PERMISSIONS), and never shows it. The canary's App check calls this through the launcher once
+Read-only: it mints a token per App, narrowed to NN and the permissions the outside_dependency_test expects
+(MERGE_GATE_APP_PERMISSIONS), and never shows it. The outside_dependency_test's App check calls this through the launcher once
 merge_gate_install has run.
 
 Stdout is one JSON object. Exit 0 when every App minted (output_state valid), 1 when one couldn't (invalid: its
@@ -24,7 +24,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 
 # The merge gate's GitHub Apps and what each needs on NN: what its tool's token asks for, and for nn-review1 also
 # Contents: write, without which GitHub's review rule ignores its approval (whatever its narrowed token holds).
-# This runs as the key-holding user, so it imports only gate files (the canary reuses this table).
+# This runs as the key-holding user, so it imports only gate files (the outside_dependency_test reuses this table).
 MERGE_GATE_APP_PERMISSIONS = {
     "nn-merge": PULL_REQUEST_MERGE_TOKEN_PERMISSIONS,
     "nn-review1": {**PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS, "contents": "write"},

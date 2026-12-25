@@ -74,7 +74,9 @@ def sweep(drive, tmp_path, capsys):
     agents, export, settled = (tmp_path / name for name in ("agents.json", "export.json", "settled.json"))
     settled.write_text(json.dumps({"kept__HLD": {"owner": "agy", "why": "on purpose"}}))
     agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster", "scratchpad_id": "scratchpad"}))
-    export.write_text(json.dumps({"account": "codex", "doc_export_map": {"names__runbook": "docs/names.md", "manifesto": "README.md"}}))
+    export.write_text(
+        json.dumps({"account": "codex", "doc_export_map": {"names__runbook": "src/nn/PIA/naming/docs/names__runbook.md", "manifesto": "README.md"}})
+    )
 
     def run(*arguments, sleep=lambda _: None, runner=drive):
         code = run_doc_header_sweep_cli(
@@ -269,7 +271,7 @@ def test_exports_tags_and_missing_values(drive, sweep):
         ("extra__HLD", "status"): "missing",
         ("extra__HLD", "edit_mode"): "missing",
     }
-    assert found["names__runbook", "exports_to"]["should_be"] == "docs/names.md"
+    assert found["names__runbook", "exports_to"]["should_be"] == "src/nn/PIA/naming/docs/names__runbook.md"
     assert found["names__runbook", "tag_spelling"]["now"] == "#last-edit #last-full-review"
     assert found["names__runbook", "tag_spelling"]["should_be"] == "#last_edit #last_full_review"
 

@@ -1,10 +1,10 @@
-Index: [NN\_home](../../../NN__AA.md) (this doc exports to docs/tool-writing\_\_runbook.md) · Owner: tools-manager · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: tools\_\_AA (Drive only) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:40Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md) · [naming\_rules](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
+Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
 
 ---
 
-Scope: how to write an NN tool, a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (NN Directory Structure), repo commands ([python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md)), and names (naming\_rules).
+Scope: how to write any NN tool: a meta-tool, a plain tool or a script. A tool is a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool. Out of scope: code layout (directory\_structure\_\_AA), repo commands ([python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md)), and names (naming\_\_AA).
 
 ## 1. Tool or meta-tool
 
@@ -59,7 +59,7 @@ Every tool that changes anything outside itself (a doc, a repo, a file another p
 
 ## 6. Guards and Secrets
 
-Add a check, retry or fallback only when the 2-condition guard rule in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) says to: only when (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #paranoia. Never hide a missing or corrupt input behind a silent default.
+Add a check, retry or fallback only when it passes the 2-condition guard rule: (1) the failure has happened, or is predictable, during the project's life, and (2) its harm, priced as NN-cost over the days left in the project (NN runs for 1000 days), outweighs the complexity the guard adds. Decline the rest as #not\_worth\_checking. Never hide a missing or corrupt input behind a silent default.
 
 Never put a secret on a command line, in an argument list another process can see, in a shell or tmux environment shared with other programs, or in output or logs. Read a token from its file in the process that uses it. To hand it to a child process, put it in that child's own environment (for example GH\_TOKEN in the env argument of subprocess.run or os.execvpe), never in argv or a shared shell or tmux environment. Keep personal email addresses, local paths and private document IDs out of the repo.
 
@@ -73,7 +73,7 @@ Never put a secret on a command line, in an argument list another process can se
 
 ## 8. Before It Merges
 
-Name it by [naming\_rules](../PIA/naming/naming__AA.md), place it by [NN Directory Structure](../PIA/directory_structure/directory_structure__AA.md), run the commands in [python\_tooling\_\_hld](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](./tools__list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
+Name it by [naming\_\_AA](../PIA/naming/naming__AA.md), place it by [directory\_structure\_\_AA](../PIA/directory_structure/directory_structure__AA.md), run the commands in [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](./tools__list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
 
 ## 9. Hooks
 

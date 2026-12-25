@@ -7,7 +7,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's tmux session is running and no park helper for NAME is running;
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
-    commit missing from origin (other agents' branches in the shared repository don't count);
+    commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - the first line of NAME's handoff doc ("NN NAME__handoff") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
@@ -26,7 +26,7 @@ The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, aler
 (send_named_agent_alert) and, on macOS, shows a notification.
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
-{"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (live tests use a test
+{"folder_id": "...", "scratchpad_id": "..."}. --config PATH reads another file instead (end_to_end_tests use a test
 config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
 its failure alert use the same scratchpad.
 
@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle live test
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle end_to_end_test
     HANDOFF_DOC_CURSOR_PATTERN,
     HANDOFF_DOC_STATUS_PATTERN,
     HANDOFF_DOC_TITLE_TEMPLATE,
@@ -85,6 +85,7 @@ NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 NAMED_AGENT_PARK_BUSY_WAIT_S = 1800
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
+NAMED_AGENT_PARK_FETCH_TIMEOUT_S = 120
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -166,6 +167,32 @@ def read_named_agent_handoff_doc_first_line(name: str, config: dict[str, str], p
     return handoff_doc_first_body_line(text)
 
 
+def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
+    """The commits, one per line, on this worktree's HEAD or a NAME/* branch that are in no branch or pull request on origin.
+
+    A merge squashes a pull request and deletes its branch, so after a git fetch --prune no remote-tracking branch has
+    its commits. GitHub keeps every pull request's head as refs/pull/N/head, so those are fetched before refusing.
+    """
+
+    def git(*arguments: str, timeout: float = NAMED_AGENT_PARK_COMMAND_TIMEOUT_S) -> str:
+        completed = run_named_agent_park_command(["git", "-C", str(worktree), *arguments], run, timeout=timeout)
+        if completed.returncode != 0:
+            raise NamedAgentParkError(f"git {arguments[0]} failed in {worktree}: {completed.stderr.strip()}")
+        return completed.stdout.strip()
+
+    # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
+    log = ["log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"]
+    unpushed = git(*log)
+    if not unpushed:
+        return ""
+    pull_request_heads = [line.split()[0] for line in git("ls-remote", "origin", "refs/pull/*/head").splitlines()]
+    if not pull_request_heads:
+        return unpushed
+    # A head may hold this agent's commits and still be missing here, if another clone pushed it.
+    git("fetch", "--quiet", "--no-write-fetch-head", "origin", *pull_request_heads, timeout=NAMED_AGENT_PARK_FETCH_TIMEOUT_S)
+    return git(*log, *pull_request_heads)
+
+
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, docs_account: str, run: Runner) -> NamedAgentParkChecks:
     """Run every check and collect all failures, so the agent fixes them in one pass."""
     reasons: list[str] = []
@@ -187,12 +214,9 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
         raise NamedAgentParkError(f"git status failed in {worktree}: {status.stderr.strip()}")
     if status.stdout.strip():
         reasons.append(f"{worktree} has uncommitted changes; commit and push them to a {name}/TASK branch:\n{status.stdout.strip()[:500]}")
-    # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
-    unpushed = run_named_agent_park_command(["git", "-C", str(worktree), "log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"], run)
-    if unpushed.returncode != 0:
-        raise NamedAgentParkError(f"git log failed in {worktree}: {unpushed.stderr.strip()}")
-    if unpushed.stdout.strip():
-        reasons.append(f"commits not on origin; push them (git push -u origin BRANCH):\n{unpushed.stdout.strip()[:500]}")
+    unpushed = find_unpushed_commits(name, worktree, run)
+    if unpushed:
+        reasons.append(f"commits not on origin, in a branch or a pull request; push them (git push -u origin BRANCH):\n{unpushed[:500]}")
     config = read_named_agent_park_config(paths)
     first_line = read_named_agent_handoff_doc_first_line(name, config, paths, docs_account, run)
     wanted = "active" if hand_off else "parked"
@@ -392,7 +416,7 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=absolute_path,
-        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. a live test's nn-agents__test.json",
+        help="the Drive-ID config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. an end_to_end_test's nn-agents__test.json",
     )
     parser.add_argument("--dry-run", action="store_true", help="run every check; start nothing")
     return parser

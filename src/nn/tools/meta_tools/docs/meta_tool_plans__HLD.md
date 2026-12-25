@@ -1,4 +1,4 @@
-Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/meta-tool-plans\_\_hld.md) · Parent: [meta\_tools\_\_hld](./meta_tools__HLD.md) · Owner: nn-leader · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: meta\_tools\_\_AA (Drive only) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_plans\_\_HLD.md · Parent: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T22:55Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 ---
 
@@ -19,9 +19,9 @@ So: start sequences from code, teach one batching rule, and keep agent-written p
 
 ## 2. Plan Format
 
-A plan is a JSON list of typed steps. A saved, tested plan is a meta-tool. Runner features: meta\_tools\_\_hld §3; version 1 needs only items 1 to 3, for-each, 7, 9 and 10. The example writes the start checks as a plan; NN ships them as plain code.
+A plan is a JSON list of typed steps. A saved, tested plan is a meta-tool. Runner features: meta\_tools\_\_HLD §3; version 1 needs only items 1 to 3, for-each, 7, 9 and 10. The example writes the start checks as a plan; NN ships them as plain code.
 
-`{"meta_tool": "named-agent-start-checks",`
+`{"meta_tool": "named-agent-start-checks",`
 
 `"inputs": ["agent", "gh_login", "agents_folder"],`
 
@@ -45,8 +45,6 @@ A plan is a JSON list of typed steps. A saved, tested plan is a meta-tool. Runne
 
 `"return": ["gh", "brief"]}`
 
-
-
 Later steps read a step's output as $id. A guard stops the run and returns to the calling agent. Writes come last, each behind a guard.
 
 ## 3. When Planning Pays and How an Agent Learns It
@@ -61,11 +59,11 @@ Three triggers, in order of trust:
 2. A prompt rule, best placed where it applies: "If you already know the next steps' arguments, send them in one turn. If they only read, send them even when unsure. Put writes last, behind a guard."
 3. A saved meta-tool picked by name. Each always-loaded 100-token meta-tool line costs $0.05/day now, $0.25/day at projected volume.
 
-Unlike Code Mode (meta\_tools\_\_hld §6), a plan is data, not fresh JavaScript: it runs headless, is saved unchanged as a meta-tool, and can do only what its step types allow.
+Unlike Code Mode (meta\_tools\_\_HLD §6), a plan is data, not fresh JavaScript: it runs headless, is saved unchanged as a meta-tool, and can do only what its step types allow.
 
 ## 4. How a Plan Executes
 
-The runner runs the steps in order, in one call, and stops at the first guard that fires or the first error. It returns ok with the named outputs, or a problem: {kind, step, last output, trace path}. Kinds: meta\_tools\_\_hld §3 item 7.
+The runner runs the steps in order, in one call, and stops at the first guard that fires or the first error. It returns ok with the named outputs, or a problem: {kind, step, last output, trace path}. Kinds: meta\_tools\_\_HLD §3 item 7.
 
 - A for-each step applies the items it can and returns the rest. The calling agent continues by hand from the failed step.
 - The trace marks each finished step done, so nothing is written twice.
@@ -112,10 +110,10 @@ Benefit: about $2.1 to $10.7/day (60% capture of 1.4 removed turns at $0.045, at
 
 2-Condition Guard Rule:
 
-- Decline (#paranoia): a check that all three steps ran. Each write returns its own error in the same turn. A missed error costs one $0.045 turn: at 1% of 280 starts, $126 over 1,000 days, against $100 for 20 lines.
+- Decline (#not\_worth\_checking): a check that all three steps ran. Each write returns its own error in the same turn. A missed error costs one $0.045 turn: at 1% of 280 starts, $126 over 1,000 days, against $100 for 20 lines.
 - Guard, if code posts the hello: never before the identity check passes. A wrong-account post is a hard stop; the guard is 2 lines.
 
-A/B (src/nn/efficiency/ab\_benchmark\_run.py), fresh starts: arm A today; arm B one line in the first prompt, "do the start steps in one turn"; arm C named\_agent\_start sets Status and posts the hello in code. Measure cost and turns to the first task action. Promotion bar: 25% below arm A, no lost step, ratio at least 3.
+A/B (src/nn/operations/efficiency/ab\_benchmark\_run.py), fresh starts: arm A today; arm B one line in the first prompt, "do the start steps in one turn"; arm C named\_agent\_start sets Status and posts the hello in code. Measure cost and turns to the first task action. Promotion bar: 25% below arm A, no lost step, ratio at least 3.
 
 Next, the change-list hook: $0.7 to $1.5/day now against about $0.6/day (60 lines, false fires).
 

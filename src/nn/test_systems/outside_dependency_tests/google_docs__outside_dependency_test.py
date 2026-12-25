@@ -1,6 +1,6 @@
-"""Canary: nn-gdocs still logs in, reads, writes and posts entries, and its MCP server still answers.
+"""outside_dependency_test: nn-gdocs still logs in, reads, writes and posts entries, and its MCP server still answers.
 
-Writes only to the one canary doc named by canary_doc_id in the test config; its body below the rule is
+Writes only to the one outside_dependency_test doc named by outside_dependency_test_doc_id in the test config; its body below the rule is
 replaced on every run, so it doesn't grow.
 """
 
@@ -10,8 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from nn.test_systems.canaries.canary__common import (
-    read_canary_doc_settings,
+from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
+    read_outside_dependency_test_doc_settings,
     validate_mcp_whoami,
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
@@ -26,7 +26,7 @@ def test_nn_gdocs_logins() -> None:
 
 
 def test_nn_gdocs_doc_round_trip() -> None:
-    doc_id, account = read_canary_doc_settings(TEST_CONFIG)
+    doc_id, account = read_outside_dependency_test_doc_settings(TEST_CONFIG)
     validate_nn_gdocs_doc_round_trip(NN_GDOCS_BIN / "nn-gdocs", account, doc_id, time.strftime("%Y-%m-%dT%H:%M:%S%z"), subprocess.run)
 
 

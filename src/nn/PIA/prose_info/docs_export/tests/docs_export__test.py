@@ -379,15 +379,16 @@ def test_load_export_config_and_load_manifest_validation_errors(tmp_path: Path) 
 
     for payload, match in [
         (["not", "a", "dict"], "JSON object"),
-        ({"account": "", "doc_export_map": {"D": "docs/a.md"}}, "account"),
+        ({"account": "", "doc_export_map": {"D": "src/nn/a.md"}}, "account"),
         ({"account": "agy", "doc_export_map": {}}, "doc_export_map"),
-        ({"account": "agy", "doc_export_map": {"": "docs/a.md"}}, "Every entry"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "redirect_map": "bad"}, "redirect_map"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "drive_only_ids": "bad"}, "drive_only_ids"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "retired_files": "bad"}, "retired_files"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "accepted_only_files": "bad"}, "accepted_only_files"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "never_overwrite_files": "bad"}, "never_overwrite_files"),
-        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": "bad"}, "forbidden_substrings"),
+        ({"account": "agy", "doc_export_map": {"": "src/nn/a.md"}}, "Every entry"),
+        ({"account": "agy", "doc_export_map": {"D": "docs/a.md"}}, "out of date.*docs/a.md.*docs_export_manifest.json"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "redirect_map": "bad"}, "redirect_map"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "drive_only_ids": "bad"}, "drive_only_ids"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "retired_files": "bad"}, "retired_files"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "accepted_only_files": "bad"}, "accepted_only_files"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "never_overwrite_files": "bad"}, "never_overwrite_files"),
+        ({"account": "agy", "doc_export_map": {"D": "src/nn/a.md"}, "forbidden_substrings": "bad"}, "forbidden_substrings"),
     ]:
         bad.write_text(json.dumps(payload), encoding="utf-8")
         with pytest.raises(DocsExportError, match=match):
@@ -426,8 +427,7 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
     assert cap_missing.err.startswith("docs_export: ")
 
     # 3. --verify-gate on repo missing manifest -> exit 1 (gate_failed)
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "README.md").write_text("# Clean\n", encoding="utf-8")
+    (tmp_path / "NN__AA.md").write_text("# Clean\n", encoding="utf-8")
     rc_fail = run_docs_export_cli(["--repo-root", str(tmp_path), "--config", str(tmp_path / "none.json"), "--verify-gate"])
     assert rc_fail == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "gate_failed"
@@ -438,7 +438,7 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
         json.dumps(
             {
                 "account": "agy",
-                "doc_export_map": {"DOC_HOME_1234567890": "docs/README.md"},
+                "doc_export_map": {"DOC_HOME_1234567890": "NN__AA.md"},
             }
         ),
         encoding="utf-8",
@@ -463,10 +463,10 @@ def test_cli_export_verify_gate_and_exit_2_error_handling(
     assert out_exp["output_state"] == "ok"
     assert out_exp["export"]["exported_count"] == 1
     assert out_exp["gate"]["ok"] is True
-    assert out_exp["export"]["unlisted_drive_only_links"] == {"DOC_NEW_HLD_12345678": ["docs/README.md"]}
-    assert out_exp["warnings"][0].startswith("Linked doc DOC_NEW_HLD_12345678 (from docs/README.md) is in neither")
+    assert out_exp["export"]["unlisted_drive_only_links"] == {"DOC_NEW_HLD_12345678": ["NN__AA.md"]}
+    assert out_exp["warnings"][0].startswith("Linked doc DOC_NEW_HLD_12345678 (from NN__AA.md) is in neither")
     assert "docs_export: warning: 1 linked doc(s)" in cap_exp.err
-    assert "New HLD (Drive only)" in (tmp_path / "docs" / "README.md").read_text(encoding="utf-8")
+    assert "New HLD (Drive only)" in (tmp_path / "NN__AA.md").read_text(encoding="utf-8")
 
     # 5. Corrupt manifest on --export -> caught cleanly as DocsExportError (exit 2, no traceback!)
     write_manifest(tmp_path, "{corrupt")
@@ -492,23 +492,23 @@ def test_diff_manifests_handles_added_removed_files_and_ids() -> None:
 
 def test_privacy_gate_reports_locations_without_repeating_matches(tmp_path, capsys):
     config = tmp_path / "config.json"
-    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": ["marker"]}), encoding="utf-8")
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs/a.md").write_text(
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "src/nn/a.md"}, "forbidden_substrings": ["marker"]}), encoding="utf-8")
+    (tmp_path / "src/nn").mkdir(parents=True)
+    (tmp_path / "src/nn/a.md").write_text(
         "# Header\n/HOME/sample/file\n/Volumes/sample/file\nContact name+tag@example.test\n`NOREPLY@ANTHROPIC.COM`\nMARKER\nnoreply@example.test\n",
         encoding="utf-8",
     )
-    write_manifest(tmp_path, '{\n"files":{"docs/a.md":{}},\n"note":"Marker"\n}\n')
+    write_manifest(tmp_path, '{\n"files":{"src/nn/a.md":{}},\n"note":"Marker"\n}\n')
 
     assert run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["output_state"] == "gate_failed"
     assert result["reasons"] == [
-        "PRIVACY LEAK in docs/a.md:2 (local path)",
-        "PRIVACY LEAK in docs/a.md:3 (local path)",
-        "PRIVACY LEAK in docs/a.md:4 (email address)",
-        "PRIVACY LEAK in docs/a.md:7 (email address)",
-        "FORBIDDEN SUBSTRING in docs/a.md:6",
+        "PRIVACY LEAK in src/nn/a.md:2 (local path)",
+        "PRIVACY LEAK in src/nn/a.md:3 (local path)",
+        "PRIVACY LEAK in src/nn/a.md:4 (email address)",
+        "PRIVACY LEAK in src/nn/a.md:7 (email address)",
+        "FORBIDDEN SUBSTRING in src/nn/a.md:6",
         f"FORBIDDEN SUBSTRING in {MANIFEST_REL_PATH}:3",
     ]
 
@@ -516,16 +516,16 @@ def test_privacy_gate_reports_locations_without_repeating_matches(tmp_path, caps
 @pytest.mark.parametrize("forbidden", [None, {}, [""], [123]])
 def test_privacy_config_rejects_invalid_substrings(tmp_path, forbidden):
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}, "forbidden_substrings": forbidden}), encoding="utf-8")
+    path.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "src/nn/a.md"}, "forbidden_substrings": forbidden}), encoding="utf-8")
     with pytest.raises(DocsExportError, match="forbidden_substrings"):
         load_export_config(path)
 
 
 def test_privacy_gate_allows_path_placeholders(tmp_path, capsys):
     config = tmp_path / "config.json"
-    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}}), encoding="utf-8")
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs/a.md").write_text('# Header\nNever paste paths (`/Users/...`, `/home/...`).\nSearch with -S "/Users/".\n', encoding="utf-8")
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "src/nn/a.md"}}), encoding="utf-8")
+    (tmp_path / "src/nn").mkdir(parents=True)
+    (tmp_path / "src/nn/a.md").write_text('# Header\nNever paste paths (`/Users/...`, `/home/...`).\nSearch with -S "/Users/".\n', encoding="utf-8")
 
     run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)])
     errors = json.loads(capsys.readouterr().out)["gate"]["errors"]
@@ -534,9 +534,9 @@ def test_privacy_gate_allows_path_placeholders(tmp_path, capsys):
 
 def test_privacy_gate_flags_dash_form_transcript_paths(tmp_path, capsys):
     config = tmp_path / "config.json"
-    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "docs/a.md"}}), encoding="utf-8")
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs/a.md").write_text(
+    config.write_text(json.dumps({"account": "codex", "doc_export_map": {"D": "src/nn/a.md"}}), encoding="utf-8")
+    (tmp_path / "src/nn").mkdir(parents=True)
+    (tmp_path / "src/nn/a.md").write_text(
         "# Header\n"
         "Mac: ~/.claude/projects/-Users-USER-NN-worktrees-NAME/ is fine.\n"
         "Leak: ~/.claude/projects/-Users-alice-NN-worktrees-nn-leader/x.jsonl\n"
@@ -548,8 +548,8 @@ def test_privacy_gate_flags_dash_form_transcript_paths(tmp_path, capsys):
     run_docs_export_cli(["--verify-gate", "--repo-root", str(tmp_path), "--config", str(config)])
     errors = json.loads(capsys.readouterr().out)["gate"]["errors"]
     assert [e for e in errors if "PRIVACY" in e] == [
-        "PRIVACY LEAK in docs/a.md:3 (local path)",
-        "PRIVACY LEAK in docs/a.md:4 (local path)",
+        "PRIVACY LEAK in src/nn/a.md:3 (local path)",
+        "PRIVACY LEAK in src/nn/a.md:4 (local path)",
     ]
 
 

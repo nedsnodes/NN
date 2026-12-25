@@ -240,7 +240,7 @@ def gdocs_suggest_replace(
     preserve_link: bool = True,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Submit a Suggested Edit replacing ``find`` with ``replace`` (leaves ``#last-edit`` untouched).
+    """Submit a Suggested Edit replacing ``find`` with ``replace`` (leaves ``#last_edit`` untouched).
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
@@ -268,7 +268,7 @@ def gdocs_suggest_insert(
     tab_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Submit a Suggested Insertion immediately after ``after`` (supports inline ``[Title](https://...)`` links; leaves ``#last-edit`` untouched)."""
+    """Submit a Suggested Insertion immediately after ``after`` (supports inline ``[Title](https://...)`` links; leaves ``#last_edit`` untouched)."""
     with _client() as client:
         return client.insert_after(
             doc_id_or_url,
@@ -327,7 +327,7 @@ def gdocs_edit_replace(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Replace live text directly and stamp the header ``#last-edit`` time when present, unless only the header changes.
+    """Replace live text directly and stamp the header ``#last_edit`` time when present, unless only the header changes.
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
@@ -361,7 +361,7 @@ def gdocs_edit_insert(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Insert live text directly after ``after`` (stamps header ``#last-edit`` when present, unless only the header changes).
+    """Insert live text directly after ``after`` (stamps header ``#last_edit`` when present, unless only the header changes).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
@@ -389,7 +389,7 @@ def gdocs_edit_append(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Append text to the end of a doc/tab (live edit stamps header ``#last-edit`` when present; ``as_suggestion=True`` leaves it untouched).
+    """Append text to the end of a doc/tab (live edit stamps header ``#last_edit`` when present; ``as_suggestion=True`` leaves it untouched).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. Pass ``mode="edit"`` only
@@ -414,7 +414,7 @@ def gdocs_replace_all(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last-edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -436,7 +436,7 @@ def gdocs_edit_link(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present, unless only the header changes).
+    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last_edit`` when present, unless only the header changes).
 
     mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
     one header line. Pass mode="edit" only for a direct edit the user approved on a #suggest doc.

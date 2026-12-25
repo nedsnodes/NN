@@ -115,6 +115,11 @@ def load_export_config(path: Path) -> ExportConfig:
     for did, rel in raw_map.items():
         if not isinstance(did, str) or not did.strip() or not isinstance(rel, str) or not rel.strip():
             raise DocsExportError("Every entry in 'doc_export_map' must map a non-empty doc ID to a non-empty relative path.")
+        if rel.strip().startswith("docs/"):
+            raise DocsExportError(
+                f"Export config {path} is out of date: 'doc_export_map' sends a doc to {rel.strip()}, but docs/ is no longer used. "
+                f"Take the new paths from {MANIFEST_REL_PATH}."
+            )
         doc_export_map[did.strip()] = rel.strip()
 
     raw_redir = raw.get("redirect_map") or {}

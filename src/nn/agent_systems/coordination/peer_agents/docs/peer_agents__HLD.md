@@ -1,10 +1,10 @@
-Index: [NN\_home](../../../../../../NN__AA.md) (this doc exports to docs/peer-agents\_\_hld.md) · Owner: agent-ops-manager · Status: #aspirational · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-23T21:47Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: [coordination\_\_hld](../../coordination__AA.md) · [mini\_agents\_\_hld](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_hld](../../../../operations/efficiency/efficiency__AA.md) · [project\_and\_agent\_state\_\_hld](../../../agent_memory/docs/project_and_agent_state__HLD.md)
+Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [project\_and\_agent\_state\_\_HLD](../../../agent_memory/docs/project_and_agent_state__HLD.md)
 
 ---
 
-Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and the scratchpad) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents (mini\_agents\_\_hld), which stay the right choice for one small job.
+Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and the scratchpad) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents (mini\_agents\_\_HLD), which stay the right choice for one small job.
 
 ## 1. Why
 
@@ -25,17 +25,17 @@ All of it exists for Codex today unless marked.
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: mac-codex (write access granted 2026-12-08; its token is pending).
 - A way to hear about work: nn-gdocs watch on the coordination doc. #aspirational: watch takes only one --from sender today; with three peers, each needs to hear from the other two (several --from values, or a --not-from SELF option), Ruled by the user, 2026-12-08: "There's no reason to wake an agent unless it's being messaged directly." So each entry's header names its recipients, and an agent's watcher wakes only on entries addressed to it.
-- An agent-state doc (project\_and\_agent\_state\_\_hld §3), so it can be stopped and restored.
+- An agent-state doc (project\_and\_agent\_state\_\_HLD §3), so it can be stopped and restored.
 - A session the user starts, or a headless session that a watcher wakes when an entry names it.
 
 ## 4. Testing It on Real History
 
 Google Docs keep their revision history, so a past review can be replayed:
 
-1. Pick past review rounds, for example the 2026-12-04 Codex reviews on NN\_home and naming\_rules.
+1. Pick past review rounds, for example the 2026-12-04 Codex reviews on NN\_\_AA and naming\_\_AA.
 2. For each, copy the doc as it was just before the review (Drive revisions), into a scratch copy.
 3. Seed two identical scratch copies from that revision (export it to Markdown, then create both copies from it), and run the same review two ways: (A) agy calls Codex as a subagent, as today; (B) Codex reviews the copy directly as a peer.
-4. Score both against ground truth: which comments and suggestions the user later accepted or acted on. Measure tokens spent, context added to agy's session (zero in B), wall time and findings, with the A/B harness (src/nn/efficiency/).
+4. Score both against ground truth: which comments and suggestions the user later accepted or acted on. Measure tokens spent, context added to agy's session (zero in B), wall time and findings, with the A/B harness (src/nn/operations/efficiency/).
 
 ## 5. Working With Any Subset of Agents
 
@@ -45,10 +45,10 @@ Rule: every node that calls a model names a ranked list of choices (harness, mod
 
 Where NN asks for review by two model families, and only one family is available, the node runs two different models or efforts of that family. It records that the review wasn't cross-family, so the human can weigh it.
 
-The rankings live in one place in code, per task kind, beside the mini-agent setups (mini\_agents\_\_hld).
+The rankings live in one place in code, per task kind, beside the mini-agent setups (mini\_agents\_\_HLD).
 
 ## 6. Open Questions
 
 Open question (#open-question): who starts a Codex peer session: the user by hand, or a watcher that launches codex when an entry is addressed to it? Open question (#open-question): one scratchpad for all peers, or one per pair? One shared scratchpad keeps everything in one place but grows faster; read its tail (tail\_chars).
 
-Note (user, 2026-12-08), on Claude Code's built-in agent messaging: it "does work well and quickly", but the session names get mixed up when the user switches accounts after running out of tokens, it keeps no log of names or messages, and it can't reach agy or codex. NN's cross-harness channel is therefore the scratchpad with addressed entries and watch --to: one logged, readable record for every harness. The built-in messaging stays an option only for quick Claude-to-Claude exchanges whose results get written down in project state.
+Note (user, 2026-12-08), on Claude Code's built-in agent messaging: it "does work well and quickly", but the session names get mixed up when the user switches accounts after running out of tokens, it keeps no log of names or messages, and it can't reach agy or codex. On 2026-12-22 the user chose it for all of NN's Claude agents (agent\_messaging\_\_HLD). The scratchpad, with addressed entries, stays the channel to agy; codex and agy reach a Claude agent with send\_named\_agent\_message.

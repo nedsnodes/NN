@@ -80,7 +80,7 @@ def apply(drive, tmp_path, capsys):
     agents, export, settled = (tmp_path / name for name in ("agents.json", "export.json", "settled.json"))
     settled.write_text("{}")
     agents.write_text(json.dumps({"folder_id": "F", "agents_roster_id": "agents_roster", "scratchpad_id": "S"}))
-    export.write_text(json.dumps({"account": "claude", "doc_export_map": {"x": "docs/x.md"}}))
+    export.write_text(json.dumps({"account": "claude", "doc_export_map": {"x": "src/nn/x.md"}}))
     messages = []
 
     def message(command, **options):
