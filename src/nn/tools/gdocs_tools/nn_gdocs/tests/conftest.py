@@ -573,6 +573,7 @@ class FakeGoogle:
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
         self.folders: dict[str, list[str]] = {"root": [], NN_FOLDER_ID: []}  # a folder's ID -> its parents' IDs
+        self.requests_received = 0  # reads and writes
         self.writes_received = 0
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
@@ -594,6 +595,7 @@ class FakeGoogle:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)], parent=parent))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests_received += 1
         sign_in = request.headers.get("Authorization", "")
         if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)

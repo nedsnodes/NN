@@ -859,7 +859,7 @@ def test_edit_replace_all_requires_expected_revision_id_and_refuses_moved_revisi
 
     # 3. MCP blank expected_revision_id raises ValueError without hitting network
     with pytest.raises(ValueError, match="expected_revision_id"):
-        mcp_mod.gdocs_replace_all("DOC_MOVED", text="Overwrite", expected_revision_id="  ")
+        mcp_mod.gdocs_overwrite_body_below_rule("DOC_MOVED", text="Overwrite", expected_revision_id="  ")
     assert batch_called is False
 
 
@@ -1107,7 +1107,7 @@ def test_a_suggest_tag_refusal_is_reported_as_refused_and_mode_edit_reaches_the_
         assert cli.run_nn_gdocs_cli([*argv, "--mode", "edit"]) == 0
         capsys.readouterr()
     for tool, args in (
-        (mcp_server.gdocs_replace_all, ("D", "x", "r")),
+        (mcp_server.gdocs_overwrite_body_below_rule, ("D", "x", "r")),
         (mcp_server.gdocs_edit_link, ("D", "x", "https://example.com/")),
         (mcp_server.gdocs_format_tables, ("D",)),
     ):
