@@ -84,6 +84,7 @@ def test_a_shell_write_in_the_shared_checkout_is_refused(refusal, command):
         "merge origin/x",
         "pull origin some-branch",
         "switch --detach main",
+        "switch -d main",
         "-c user.name=x commit -m x",
         "rebase x",
     ],
@@ -182,6 +183,9 @@ def test_git_in_another_agents_worktree_may_only_read(refusal):
     assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager_old_task")
     for force in ("", "--force"):
         assert "permanent worktree" in refusal(f"git -C ~/NN worktree remove {force} ~/NN-worktrees/pia_manager")
+    assert "permanent worktree" in refusal("git -C ~/NN worktree remove pia_manager")
+    assert "without --force" in refusal("git -C ~/NN worktree remove -ff ~/NN-worktrees/pia_manager_old_task")
+    assert refusal("git -C ~/NN worktree remove --force tools-manager-side; git worktree remove --force /tmp/x/gone") is None
     for agent in ("nn-leader", "agent_systems_manager"):  # they retire agents
         assert refusal("git -C ~/NN worktree remove ~/NN-worktrees/pia_manager", agent=agent) is None
         assert "without --force" in refusal("git -C ~/NN worktree remove --force ~/NN-worktrees/pia_manager", agent=agent)

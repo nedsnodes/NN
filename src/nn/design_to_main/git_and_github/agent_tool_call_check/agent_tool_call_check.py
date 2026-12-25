@@ -240,8 +240,10 @@ class ShellCheck:
             return None
         verb, rest = arguments[0], [word or "" for word in arguments[1:]]
         if verb == "worktree" and rest[:1] and rest[0] in ("remove", "move"):
-            is_forced = rest[0] == "move" or bool({"--force", "-f"} & set(rest))
+            is_forced = rest[0] == "move" or any(re.fullmatch(r"--force|-f+", word) for word in rest)
             paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
+            named = [self.checkouts.worktrees / path.name for path in paths if path and not path.is_dir()]  # git also takes a worktree's folder name alone
+            paths += [path for path in named if path.is_dir()]
             others = [other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other]
             permanent = next((other for other in others if PERMANENT_WORKTREE.fullmatch(other)), None)
             if permanent and (is_forced or normalize_name(self.checkouts.me) not in RETIRES_AGENTS):
@@ -268,7 +270,7 @@ class ShellCheck:
             )
         if self.checkouts.is_shared(folder):
             named = [word for word in rest if not word.startswith("-")]
-            leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or "--detach" in rest)) or (
+            leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or {"--detach", "-d"} & set(rest))) or (
                 verb == "pull" and len(named) > 1 and named[1:] != ["main"]
             )
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
