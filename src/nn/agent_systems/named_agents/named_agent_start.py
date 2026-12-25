@@ -19,7 +19,8 @@ If NAME's last session ended without named_agent_park (a crash or a kill), it re
 --resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
 After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to read
-that file before it starts work (named_agent_session_dialog.py).
+that file before it starts work (named_agent_session_dialog.py). --previous_transcript PATH does the same for a start
+by hand, with the transcript of the session that the new one follows, and implies --fresh.
 
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
@@ -383,6 +384,7 @@ class NamedAgentStartArgumentParser(argparse.ArgumentParser):
 def build_named_agent_start_parser() -> argparse.ArgumentParser:
     parser = NamedAgentStartArgumentParser(
         prog=NAMED_AGENT_START_COMMAND,
+        allow_abbrev=False,
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
             "session is already running, 2 if it could not start it. Starts a named NN agent in "
@@ -394,6 +396,12 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=plain_word, help="the agent's GitHub account, for example nn-claude")
     parser.add_argument("--dry-run", action="store_true", help="check everything and report what it would do; write and start nothing")
     parser.add_argument("--fresh", action="store_true", help="start a new session even if the last one crashed, instead of resuming it")
+    parser.add_argument(
+        "--previous_transcript",
+        type=lambda argument: Path(argument).expanduser().absolute(),  # the new session runs in another folder
+        metavar="PATH",
+        help="start a new session, as --fresh does, that first reads the dialog of the session with this transcript, as after a hand-off",
+    )
     return parser
 
 
@@ -460,7 +468,15 @@ def main(
     }
     try:
         try:
-            result = start_named_agent(args.name, args.account, paths, run=run, dry_run=args.dry_run, fresh=args.fresh)
+            result = start_named_agent(
+                args.name,
+                args.account,
+                paths,
+                run=run,
+                dry_run=args.dry_run,
+                fresh=args.fresh or args.previous_transcript is not None,
+                previous_transcript=args.previous_transcript,
+            )
         except NamedAgentAlreadyRunningError as error:
             output.update(output_state="already_running", reasons=[str(error)])
             return print_named_agent_start_output(output, f"already_running: {error}")
