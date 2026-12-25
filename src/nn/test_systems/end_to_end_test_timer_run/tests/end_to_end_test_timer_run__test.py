@@ -330,3 +330,23 @@ def test_a_watched_file_renamed_to_an_unwatched_folder_makes_the_suite_due(paths
     fake = FakeGitAndSuite()
     code, out = _run(paths, lambda cmd, **kwargs: subprocess.run(cmd, check=False, **kwargs) if cmd[0] == "git" else fake(cmd, **kwargs), capsys)
     assert code == 0 and len(fake.suite_runs) == 1 and out["main_sha"] == git(origin, "rev-parse", "HEAD"), out
+
+
+def test_a_changed_watched_file_with_a_non_ascii_name_makes_the_suite_due(paths, tmp_path, capsys) -> None:
+    def git(folder: Path, *arguments: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        return subprocess.run(["git", "-C", str(folder), *identity, *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+    origin = tmp_path / "origin"
+    watched = origin / "src/nn/agent_systems/named_agents/café.py"
+    watched.parent.mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main", str(origin))
+    for text in ("one", "two"):
+        watched.write_text(text, encoding="utf-8")
+        git(origin, "add", ".")
+        git(origin, "commit", "-qm", text)
+    git(tmp_path, "clone", "-q", str(origin), str(paths.checkout))
+    _state(paths, last_attempted_sha=git(origin, "rev-parse", "HEAD~1"))
+    fake = FakeGitAndSuite()
+    _run(paths, lambda cmd, **kwargs: subprocess.run(cmd, check=False, **kwargs) if cmd[0] == "git" else fake(cmd, **kwargs), capsys)
+    assert len(fake.suite_runs) == 1
