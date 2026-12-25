@@ -2,7 +2,8 @@
 
 This runs before any test module is imported, so paths that a module builds from the home folder are covered too:
 - HOME is a new empty folder, and only the variables in KEPT_VARIABLES stay, so no login, token or socket path is left.
-- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message. Git reaches only local repositories and starts no background maintenance.
+- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message. Git reaches only local repositories.
+- Git starts no background maintenance, unless a test gives it an environment without GIT_CONFIG_SYSTEM and the GIT_CONFIG_COUNT variables.
 - Connecting to another machine raises an error. Loopback and Unix sockets still work.
 
 A program that a test starts inherits everything but the connection check. This catches mistakes and isn't a sandbox:

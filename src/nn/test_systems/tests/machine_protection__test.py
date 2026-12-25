@@ -172,19 +172,6 @@ def _maintenance_started(trace: Path) -> list[str]:
     return [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run" in line or "gc --auto" in line]
 
 
-def _clone(tmp_path: Path) -> Path:
-    """A clone, on a new branch main, of a new empty repository."""
-    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(tmp_path / "origin"))
-    _git(tmp_path, "clone", "-q", str(tmp_path / "origin"), str(tmp_path / "clone"))
-    _git(tmp_path / "clone", "switch", "-q", "-c", "main")
-    return tmp_path / "clone"
-
-
-def _maintenance_started(trace: Path) -> list[str]:
-    """Git's own trace names every program that it starts."""
-    return [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run" in line or "gc --auto" in line]
-
-
 def test_no_git_command_starts_maintenance(tmp_path) -> None:
     clone, trace = _clone(tmp_path), tmp_path / "trace"
     for arguments in (
