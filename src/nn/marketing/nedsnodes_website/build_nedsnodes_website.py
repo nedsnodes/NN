@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 REPOSITORY = "https://github.com/nedsnodes/NN"
 DOCS_INDEX = f"{REPOSITORY}/blob/main/NN__AA.md"
 
-source = (ROOT / "google-export.html").read_text()
+source = (ROOT / "google_docs_export.html").read_text()
 stylesheet = re.search(r"<style\b[^>]*>(.*?)</style>", source, re.DOTALL)
 article = re.search(r'<body\b[^>]*\bclass="([^"]+)"[^>]*>(.*?)</body>', source, re.DOTALL)
 if not stylesheet or not article:
