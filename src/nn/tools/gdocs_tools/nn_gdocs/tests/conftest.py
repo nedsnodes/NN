@@ -434,6 +434,7 @@ class FakeGoogle:
         self.write_failure: int | type[httpx.TransportError] | None = None
         self.write_lands = False
         self.read_failure_after_write: int | None = None
+        self.read_failure: int | type[httpx.TransportError] | None = None
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -448,6 +449,8 @@ class FakeGoogle:
         if request.method == "GET":
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")
+            if self.read_failure:
+                return self._fail(self.read_failure, request)
             return self._answer_read(request)
         self.writes_received += 1
         if self.before_write:
@@ -460,10 +463,13 @@ class FakeGoogle:
         if self.write_lands:
             carried_out = self._carry_out(request)
             assert carried_out.status_code == 200, carried_out.text
-        if isinstance(self.write_failure, int):
+        return self._fail(self.write_failure, request)
+
+    def _fail(self, failure: int | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
-            return _error(self.write_failure, "Something about the request.", names[self.write_failure])
-        raise self.write_failure("the fake Google gave no answer", request=request)
+            return _error(failure, "Something about the request.", names[failure])
+        raise failure("the fake Google gave no answer", request=request)
 
     def _unexpected(self, request: httpx.Request) -> httpx.Response:
         self.unexpected.append(f"{request.method} {request.url}")
