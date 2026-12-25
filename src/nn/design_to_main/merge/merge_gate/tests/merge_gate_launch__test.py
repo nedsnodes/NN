@@ -450,7 +450,7 @@ def test_an_empty_setup_token_fails_before_anything_runs(tmp_path, capsys, argv,
     assert run(tmp_path, argv, runner, claude_login=False) == 2
     assert runner.calls == []
     output = json.loads(capsys.readouterr().out)
-    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch" and output["reasons"]
+    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch" and "claude-oauth-token" in output["reasons"][0]
 
 
 def test_an_empty_setup_token_does_not_matter_beside_a_sign_in_or_for_a_merge(tmp_path):

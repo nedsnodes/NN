@@ -148,7 +148,7 @@ class FakeGh:
         self.calls = []
         self.envs = []
         self.fail_on = fail_on
-        self.error = error or GhError("HTTP 405")
+        self.error = error or GhError("(HTTP 405)")
 
     def __call__(self, args, env):
         self.envs.append(env)
@@ -445,6 +445,12 @@ class MergeAnswerGh(FakeGh):
         GhError("error connecting to api.github.com"),
         "",
         "<html>Unicorn!</html>",
+        "null",
+        "[]",
+        '"merged"',
+        "true",
+        '{"merged": false, "message": "not merged"}',
+        '{"merged": false, "sha": "cccccccccccccccccccccccccccccccccccccccc"}',
     ],
 )
 def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(token_file, capsys, answer):

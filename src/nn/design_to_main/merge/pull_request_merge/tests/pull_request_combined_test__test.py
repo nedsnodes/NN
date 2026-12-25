@@ -111,7 +111,7 @@ def test_tests_that_could_not_run_are_not_reported_as_failed(origin, machine, ex
 
 def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
     git(origin.folder, "switch", "--quiet", "topic")
-    own = {"sync": [["", "uv sync"]], "commands": [["", "a new check of pytest"]]}
+    own = {"sync": [["", "uv sync"]], "commands": [["", "uv run pytest --a-new-option"]]}
     (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
     (origin.folder / COMMANDS_IN_REPO).write_text(json.dumps({REPO: own}))
     git(origin.folder, "add", ".")
@@ -132,7 +132,8 @@ def test_only_the_watched_files_that_main_changed_since_are_newer(origin):
 
 def test_a_stale_head_and_an_unknown_repo_do_not_run(origin):
     assert "served head" in run(origin, FakeMachine(origin), head="f" * 40).reasons[0]
-    assert "has no commands" in run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other").reasons[0]
+    unknown = run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other")
+    assert unknown.output_state == "not_run" and "pull_request_combined_test__commands.json" in unknown.reasons[0]
 
 
 def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
@@ -218,7 +219,13 @@ args = sys.argv[1:]
 os.chdir(args[args.index("--chdir") + 1])
 env = {{args[i + 1]: args[i + 2] for i, arg in enumerate(args) if arg == "--setenv"}}
 command = args[-3:] if {runs_commands} else ["true"]
-os.execvpe(command[0], command, env | {{"PATH": env.get("PATH", os.defpath)}})
+os.execvpe(command[0], command, env | {{"PATH": {fake_uv!r} + ":" + env.get("PATH", os.defpath)}})
+"""
+
+# Fails if it isn't started at the top of the combined files, and exits with N for --fake-exit=N.
+FAKE_UV = """#!/bin/sh
+test -f from_pr.txt && test -f from_main.txt || exit 9
+case "$*" in *--fake-exit=*) exit "${*##*--fake-exit=}";; esac
 """
 
 
@@ -231,8 +238,11 @@ class StandInMachine:
         self.home.mkdir()
         self.bin.mkdir()
         bwrap = self.bin / "bwrap"
-        bwrap.write_text(BWRAP_STAND_IN.format(python=sys.executable, runs_commands=runs_commands))
+        bwrap.write_text(BWRAP_STAND_IN.format(python=sys.executable, runs_commands=runs_commands, fake_uv=str(tmp_path / "fake-uv")))
         bwrap.chmod(0o755)
+        (tmp_path / "fake-uv").mkdir()
+        (tmp_path / "fake-uv" / "uv").write_text(FAKE_UV)
+        (tmp_path / "fake-uv" / "uv").chmod(0o755)
 
     def __call__(self, cmd, **options):
         env, check = dict(options.pop("env", None) or {}), options.pop("check", False)
@@ -262,25 +272,55 @@ def entry(commands, sync=(("", "true"),)):
     return json.dumps({REPO: {"sync": sync, "commands": commands}})
 
 
+PYTEST = "uv run pytest"
+
+
+def assert_blames_the_list(result):
+    """Running the merge again can't help, so the reasons must send the author to the list."""
+    reasons = " ".join(result.reasons)
+    assert result.output_state == "not_run", reasons
+    assert "pull_request_combined_test__commands.json" in reasons and re.search(r"\bfix\b", reasons, re.IGNORECASE)
+    assert not re.search(r"(?<!not )(?<!n't )(?<!never )\brun the merge again", reasons, re.IGNORECASE)
+
+
 @needs_timeout
 @pytest.mark.parametrize(
-    ("text", "expected"),
+    ("commands", "expected"),
     [
-        (entry([["", "true # pytest"]]), "passed"),
-        (entry([["", "true"], ["", "test -f from_pr.txt # pytest"]]), "passed"),
-        (entry([["", "exit 1 # pytest"]]), "failed"),
-        (entry([]), "not_run"),
-        (entry([["", "true"]]), "not_run"),
-        (entry([["src", "true # pytest"]]), "not_run"),
-        (entry([["", "true"]], sync=[["", "true # pytest"]]), "not_run"),
+        ([["", PYTEST]], "passed"),
+        ([["", "true"], ["", f"{PYTEST} -q src"]], "passed"),
+        ([["", "uv run --frozen pytest"]], "passed"),
+        ([["", "uv run --frozen --no-sync pytest -q"]], "passed"),
+        ([["", f"{PYTEST} --fake-exit=1"]], "failed"),
+        ([["", PYTEST], ["", "exit 1"]], "failed"),
     ],
 )
-def test_a_list_without_pytest_at_the_top_of_the_repo_does_not_run(origin, tmp_path, text, expected):
-    """Otherwise a PR that empties the list would pass with no tests run."""
-    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
+def test_a_list_that_runs_pytest_at_the_top_of_the_repo_gives_the_commands_result(origin, tmp_path, commands, expected):
+    result = run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands))
     assert result.output_state == expected, result.reasons
-    if expected == "not_run":
-        assert any("pytest" in reason for reason in result.reasons)
+
+
+@needs_timeout
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [],
+        [["", "true"]],
+        [["", "true # pytest"]],
+        [["", f"true # {PYTEST}"]],
+        [["", f"echo {PYTEST}"]],
+        [["", "uv run ruff check . # pytest"]],
+        [["", "uv run python -c 'pytest = 1'"]],
+        [["src", PYTEST]],
+    ],
+)
+def test_a_list_without_pytest_at_the_top_of_the_repo_does_not_run(origin, tmp_path, commands):
+    """Otherwise a PR that empties the list, or only mentions pytest in it, would pass with no tests run."""
+    # pytest among the sync commands doesn't count.
+    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands, sync=[["", PYTEST]])))
+
+
+GOOD = [["", PYTEST]]
 
 
 @needs_timeout
@@ -293,27 +333,29 @@ def test_a_list_without_pytest_at_the_top_of_the_repo_does_not_run(origin, tmp_p
         "{}",
         json.dumps({REPO: None}),
         json.dumps({REPO: []}),
-        json.dumps({REPO: {"sync": [["", "true"]]}}),
-        json.dumps({REPO: {"commands": [["", "true # pytest"]]}}),
-        json.dumps({REPO: {"sync": [["", "true"]], "commands": None}}),
-        json.dumps({REPO: {"sync": None, "commands": [["", "true # pytest"]]}}),
-        json.dumps({REPO: {"sync": [["", "true"]], "commands": "true # pytest"}}),
-        entry(["true # pytest"]),
-        entry([["", "true # pytest"], ["true"]]),
-        entry([["", "true # pytest"], ["", "true", "extra"]]),
-        entry([["", "true # pytest"], [None, "true"]]),
-        entry([["", "true # pytest"], ["", 5]]),
+        json.dumps({REPO: {"sync": GOOD}}),
+        json.dumps({REPO: {"commands": GOOD}}),
+        entry(None),
+        entry(GOOD, sync=None),
+        entry(PYTEST),
+        entry(GOOD, sync="true"),
+        *(entry([*GOOD, bad]) for bad in (PYTEST, None, [], ["true"], ["", "true", "extra"], [None, "true"], ["", None], ["", 5], {"": "true"})),
+        *(entry(GOOD, sync=[["", "true"], bad]) for bad in ("true", None, ["true"], ["", "true", "extra"], [None, "true"], ["", 5])),
     ],
 )
 def test_a_list_that_cannot_be_read_or_has_the_wrong_shape_does_not_run(origin, tmp_path, text):
-    result = run_with_list(origin, StandInMachine(origin, tmp_path), text)
-    assert result.output_state == "not_run" and result.reasons
+    assert_blames_the_list(run_with_list(origin, StandInMachine(origin, tmp_path), text))
 
 
 @needs_timeout
 @pytest.mark.parametrize(
     ("sync", "command", "expected"),
-    [("true", "true # pytest", "passed"), ("true", "exit 1 # pytest", "failed"), ("exit 3", "true # pytest", "not_run")],
+    [
+        ("true", f"{PYTEST} --new", "passed"),
+        ("true", f"{PYTEST} --fake-exit=1", "failed"),
+        ("exit 3", f"{PYTEST} --new", "not_run"),
+        ("true", "true", "not_run"),
+    ],
 )
 def test_each_command_that_the_prs_list_drops_is_named_in_a_warning(origin, tmp_path, sync, command, expected):
     result = run_with_list(origin, StandInMachine(origin, tmp_path), entry([["", command]], sync=[["", sync]]))
