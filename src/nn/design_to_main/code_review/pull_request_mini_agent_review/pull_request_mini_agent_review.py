@@ -566,8 +566,10 @@ def review_pull_request_with_mini_agent(
             else:
                 record = run_replay(runner)
             result.replay = {**record, "effort": setup.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
-            result.output_state = "replayed" if record["output_state"] == "answered" else "error"
-            result.reasons += record.get("reasons", [])
+            answered = record["output_state"] == "answered"
+            problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
+            result.output_state = "replayed" if answered and not problems else "error"
+            result.reasons += problems
             return result
         author_agent = find_pull_request_author_agent(branch)
         author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)
