@@ -742,7 +742,7 @@ def build_parser() -> argparse.ArgumentParser:
     cr = sub.add_parser(
         "create",
         help="Create a new Google Doc in a shared folder.",
-        description="Create a new Google Doc. Exit 0 if created, 1 if folder not found, 2 on error.",
+        description="Create a new Google Doc. Exit 0 if created, 1 if the folder or the --beside doc was not found, 2 on error.",
     )
     cr.add_argument("--title", required=True, help="Document title.")
     cr_place = cr.add_mutually_exclusive_group()

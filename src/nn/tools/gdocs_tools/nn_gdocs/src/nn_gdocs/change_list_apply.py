@@ -677,8 +677,9 @@ def apply_doc_changes(
     if not direct:
         return run(everything, header_only=False, first=True)
     rest = [i for i in everything if i not in direct]
-    rest_edits = [changes[i] for i in rest if changes[i].get("op") not in ("reply", "comment")]
-    if rest_edits and plan_doc_changes(raw, rest_edits, mode="suggest", tab_id=tab, tab_id_only=tab_id_only).requests:
+    # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
+    first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
+    if any(o.requests and changes[rest[o.indices[0]]]["op"] != "comment" for o in first_write.located):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if all(changes[i]["op"] == "comment" for i in direct):
