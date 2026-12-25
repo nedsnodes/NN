@@ -1,6 +1,6 @@
-Parent: operations\_\_AA (Drive only) · Owner: maintenance\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-25T00:17Z · #last\_edit: 2026-12-25T04:40Z
+Parent: [operations\_\_AA](../operations__AA.md) · Owner: maintenance\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-25T00:17Z · #last\_edit: 2026-12-25T04:40Z
 
-Related: [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [test\_systems\_\_AA](../../test_systems/test_systems__AA.md) · [efficiency\_\_AA](../efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
+Related: maintenance\_\_contract (Drive only) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [test\_systems\_\_AA](../../test_systems/test_systems__AA.md) · [efficiency\_\_AA](../efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 

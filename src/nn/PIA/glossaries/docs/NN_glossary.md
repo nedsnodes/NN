@@ -177,7 +177,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | --- | --- |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
-| `__common` | A Python file of code that several files in a system use. |
+| `__common` | A Python file of code that several files use, either in one system or, in src/nn/common/, in several systems. |
 | `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
 | `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |
