@@ -85,17 +85,6 @@ for name in ALLOWED:
 """)
 
 names = ALLOWED + ["robots.txt", "sitemap.xml", "404.html"]
-manifest = {
-    "domain": "lerner1.com",
-    "provider": "Cloudflare Pages",
-    "status": "prepared, not deployed",
-    "files": {n: hashlib.sha256((PUBLIC / n).read_bytes()).hexdigest() for n in names},
-}
-(BUILD / "build-manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
-archive = BUILD / "lerner1-cloudflare-pages.zip"
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-    for name in names:
-        z.write(PUBLIC / name, name)
 
 
 class Document(HTMLParser):
@@ -137,4 +126,15 @@ assert len([i for i in docs["sources.html"].ids if re.fullmatch(r"source-\d+", i
 assert "noindex" not in (PUBLIC / "index.html").read_text()
 assert "noindex" not in (PUBLIC / "sources.html").read_text()
 assert json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', (PUBLIC / "index.html").read_text(), re.DOTALL).group(1)) == person
+manifest = {
+    "domain": "lerner1.com",
+    "provider": "Cloudflare Pages",
+    "status": "prepared, not deployed",
+    "files": {n: hashlib.sha256((PUBLIC / n).read_bytes()).hexdigest() for n in names},
+}
+(BUILD / "build-manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+archive = BUILD / "lerner1-cloudflare-pages.zip"
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    for name in names:
+        z.write(PUBLIC / name, name)
 print(json.dumps({"output_state": "ok", "files": len(names), "archive": str(archive)}))
