@@ -87,6 +87,7 @@ class SystemExpertConfig:
     """One system expert: its name, the files on origin/main it reads, its brief and its answer schema."""
 
     name: str
+    manager: str  # the named agent that gets the questions it can't answer
     corpus_root_files: tuple[str, ...]  # read as well as every file the manifest lists
     corpus_manifest: str  # docs_export's manifest: the list of exported docs
     system_prompt_file: Path
@@ -95,6 +96,7 @@ class SystemExpertConfig:
 
 DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
+    manager="prose_info_manager",
     corpus_root_files=("AGENTS.md", "README.md"),
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
@@ -129,6 +131,10 @@ class DocumentationExpertPaths:
     @property
     def asks_log(self) -> Path:
         return self.home / "asks.jsonl"
+
+    @property
+    def pass_on_log(self) -> Path:
+        return self.home / "pass_on.log"
 
     @property
     def refresh_log(self) -> Path:

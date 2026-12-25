@@ -2,7 +2,7 @@
 
 Usage (on ned-box; from the Mac, through ssh ned-box):
     uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "QUESTION"
-        [--timeout SECONDS] [--no-refresh] [--keep-transcript] [--home FOLDER]
+        [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
 The expert is a warm Claude session that has read AGENTS.md, README.md and every exported doc on origin/main. Each ask
@@ -10,8 +10,12 @@ runs in a discarded fork of it (design: NN Documentation Expert__hld), so asks n
 checks every citation against the expert's copy of the corpus, notes the docs changed since that copy, and starts a
 refresh in the background when there are any.
 
+A question the docs don't answer, or on which they conflict, is passed on to prose_info_manager in the background, with
+what the expert found. It answers a named agent by message and has the docs fixed, so the asker carries on meanwhile. A
+question already passed on in the last week isn't passed on again, nor is prose_info_manager's own.
+
 Output is one JSON object on stdout, with answer, citations (each marked verified or not), corpus_commit, stale_files,
-cost_usd and warnings. output_state is "answered" (exit 0), "not_in_docs" (exit 1: the docs don't say),
+passed_on, cost_usd and warnings. output_state is "answered" (exit 0), "not_in_docs" (exit 1: the docs don't say),
 "docs_conflict" (exit 1: the docs disagree with themselves; recorded for prose_info_manager) or "error" (exit 2:
 no answer; search the docs yourself and carry on).
 """
@@ -25,11 +29,13 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
+from nn.agent_systems.named_agents.send_named_agent_message import build_send_named_agent_message_command
 from nn.PIA.prose_info.documentation_expert.documentation_expert_refresh import refresh_documentation_expert
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     CORPUS_TOO_BIG,
@@ -60,6 +66,8 @@ OUTPUT_STATE_BY_KIND = {"answered": "answered", "not-in-docs": "not_in_docs", "d
 SEARCH_YOURSELF = (
     "Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/docs ~/NN/src/nn) and carry on; a failed ask never blocks your work."
 )
+
+PASS_ON_AGAIN_AFTER = timedelta(days=7)
 
 Spawner = Callable[[list[str], Path], None]
 
@@ -108,6 +116,62 @@ def record_conflict(paths: DocumentationExpertPaths, question: str, answer: dict
     return True
 
 
+def find_asker(environment: Mapping[str, str], run: Runner, agents_config: Path) -> str | None:
+    """The named agent whose tmux session this ask runs in, or None, as for a mini-agent's or a person's."""
+    pane = environment.get("TMUX_PANE")
+    if not pane:
+        return None
+    try:
+        done = run(["tmux", "display-message", "-p", "-t", pane, "#S"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    name = done.stdout.strip()
+    return name if done.returncode == 0 and is_named_agent(name, agents_config) else None
+
+
+def find_earlier_pass_on(paths: DocumentationExpertPaths, question: str, now: datetime) -> str | None:
+    """When this same question was last passed on, if that was less than a week ago."""
+    if not paths.asks_log.exists():
+        return None
+    for line in reversed(paths.asks_log.read_text(encoding="utf-8").splitlines()):
+        try:
+            ask = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ask.get("passed_on") and " ".join(ask["question"].split()) == " ".join(question.split()):
+            return ask["time"] if now - datetime.fromisoformat(ask["time"]) < PASS_ON_AGAIN_AFTER else None
+    return None
+
+
+def pass_on_question(paths: DocumentationExpertPaths, question: str, output: dict, asker: str | None, spawn: Spawner, now: datetime) -> str:
+    """Send the expert's manager a question the docs don't settle; returns what to tell the asker."""
+    manager = DOCUMENTATION_EXPERT_CONFIG.manager
+    if asker == manager:
+        return "Settle it and put the answer in the docs."
+    earlier = find_earlier_pass_on(paths, question, now)
+    if earlier:
+        return f"This question was already passed on to {manager} at {earlier}. If you still need the answer, message {manager}."
+    found = "the docs don't answer it" if output["output_state"] == "not_in_docs" else "the docs conflict"
+    places = "; ".join(f"{citation.get('doc')} ({citation.get('section')})" for citation in output["citations"]) or "none"
+    reply = f"1. Send {asker} the answer with SendMessage." if asker else "1. Nobody waits for the answer: the asker isn't a named agent."
+    text = f"""{DOCUMENTATION_EXPERT_CONFIG.name} couldn't settle this question: {found}. Please settle it.
+Question{f" from {asker}" if asker else ""}: {question}
+What the expert found: {output["answer"]}
+{f"The conflict: {output['conflict']}" if output.get("conflict") else ""}
+Places it cited: {places}
+{reply}
+2. Put the answer in the doc where it belongs, or ask that doc's owner to, so that the expert knows it after the next docs export.
+If the question is where something belongs and you can't tell, ask pia_manager."""
+    try:
+        spawn([*build_send_named_agent_message_command(DOCUMENTATION_EXPERT_ASK_TOOL_NAME, manager), text], paths.pass_on_log)
+    except OSError as error:  # the expert's answer still stands
+        return f"Couldn't pass it on to {manager} ({error}). If you still need the answer, message {manager}."
+    output["passed_on"] = True
+    if asker:
+        return f"Passed on to {manager}, who will message you the answer; carry on meanwhile. If you hear nothing and still need it, message {manager}."
+    return f"Passed on to {manager}, to be settled in the docs. You will get no message, so if you need the answer now, find it in the code."
+
+
 def ensure_warm_session(paths: DocumentationExpertPaths, state: dict | None, run: Runner, environment: Mapping[str, str], output: dict) -> dict:
     """The warm session's state, building it first when there is none or it was built with other flags."""
     if state is not None and state["fingerprint"] == fingerprint_expert(DOCUMENTATION_EXPERT_CONFIG, state["model"]):
@@ -148,6 +212,8 @@ def ask_documentation_expert(
     environment: Mapping[str, str],
     spawn: Spawner,
     now: Callable[[], datetime],
+    pass_on: bool,
+    agents_config: Path,
 ) -> str:
     state = ensure_warm_session(paths, read_state(paths), run, environment, output)
     if state.get("compacted_at_build"):
@@ -207,17 +273,16 @@ def ask_documentation_expert(
     output.update(answer=answer["answer"], citations=citations)
     if answer.get("conflict"):
         output["conflict"] = answer["conflict"]
-    output_state = OUTPUT_STATE_BY_KIND[answer["kind"]]
+    output_state = output["output_state"] = OUTPUT_STATE_BY_KIND[answer["kind"]]
     if output_state == "docs_conflict":
-        added = record_conflict(paths, question, answer, state["corpus_commit"], now().isoformat(timespec="seconds"))
+        record_conflict(paths, question, answer, state["corpus_commit"], now().isoformat(timespec="seconds"))
         output["reasons"].append(
-            f"the docs disagree with themselves; {'recorded in' if added else 'already recorded in'} {paths.conflicts_file} for prose_info_manager. "
-            "Follow the answer, which names the version it trusts, and say in your work that the docs conflict."
+            "the docs disagree with themselves. Follow the answer, which names the version it trusts, and say in your work that the docs conflict."
         )
     elif output_state == "not_in_docs":
-        output["reasons"].append(
-            "the docs don't answer this. Find the answer from the code or the owning agent; if it is a rule others will need, ask prose_info_manager to add it to the docs."
-        )
+        output["reasons"].append("the docs don't answer this.")
+    if output_state != "answered" and pass_on:
+        output["reasons"].append(pass_on_question(paths, question, output, find_asker(environment, run, agents_config), spawn, now()))
     latest = find_latest_corpus_commit(paths, DOCUMENTATION_EXPERT_CONFIG, run)
     stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, DOCUMENTATION_EXPERT_CONFIG, state["corpus_commit"], latest, run)
     output["stale_files"] = [path for _, path in stale]
@@ -261,6 +326,7 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
     parser.add_argument("question", help="one question about NN's docs; '-' reads it from stdin")
     parser.add_argument("--timeout", type=float, default=DEFAULT_ASK_TIMEOUT_S, help=f"seconds before the ask is stopped (default {DEFAULT_ASK_TIMEOUT_S})")
     parser.add_argument("--no-refresh", action="store_true", help="don't start a background refresh when the docs changed since the expert read them")
+    parser.add_argument("--no-pass-on", action="store_true", help="don't pass the question on when the docs don't settle it, as for a test question")
     parser.add_argument("--keep-transcript", action="store_true", help="keep the fork's transcript (it is deleted by default)")
     parser.add_argument("--home", type=Path, help="the expert's home folder (default ~/.local/state/nn-agents/documentation-expert)")
     return parser
@@ -282,11 +348,12 @@ def main(
     spawn: Spawner = spawn_detached,
     stdin: Callable[[], str] = sys.stdin.read,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    agents_config: Path | None = None,
 ) -> int:
     args = build_documentation_expert_ask_parser().parse_args(arguments)
     environment = {**environment, **EXPERT_ENVIRONMENT}
     paths = paths or (DocumentationExpertPaths(home=args.home) if args.home else DocumentationExpertPaths())
-    output: dict = {"output_state": "error", "reasons": [], "warnings": []}
+    output: dict = {"output_state": "error", "passed_on": False, "reasons": [], "warnings": []}
     started = time.monotonic()
     try:
         question = stdin() if args.question == "-" else args.question
@@ -305,8 +372,11 @@ def main(
                 environment=environment,
                 spawn=spawn,
                 now=now,
+                pass_on=not args.no_pass_on,
+                agents_config=agents_config or WakePaths().config,
             )
         except DocumentationExpertError as error:
+            output["output_state"] = "error"
             output["reasons"].append(str(error))
         _log_ask(paths, output, now, time.monotonic() - started)
         return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
@@ -325,6 +395,7 @@ def _log_ask(paths: DocumentationExpertPaths, output: dict, now: Callable[[], da
                 "time": now().isoformat(timespec="seconds"),
                 "question": output.get("question"),
                 "output_state": output["output_state"],
+                "passed_on": output["passed_on"],
                 "cost_usd": output.get("cost_usd"),
                 "seconds": round(seconds, 1),
                 "corpus_commit": output.get("corpus_commit"),
