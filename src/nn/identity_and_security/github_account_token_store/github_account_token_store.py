@@ -282,6 +282,12 @@ def list_other_token_users(account: str, token_folder: Path, process_folder: Pat
     return found
 
 
+def parse_destination(text: str) -> str:
+    if not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+", text):
+        raise argparse.ArgumentTypeError(f"--also_on takes LOGIN@HOST (got {text!r})")
+    return text
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
@@ -297,7 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="ask for the token and check it, but store nothing")
     mode.add_argument("--check", action="store_true", help="list this Unix user's programs, and gh's saved login, that hold a token other than the stored one")
-    parser.add_argument("--also_on", metavar="LOGIN@HOST", help="then store the same token on this machine too, over ssh")
+    parser.add_argument("--also_on", type=parse_destination, metavar="LOGIN@HOST", help="then store the same token on this machine too, over ssh")
     parser.add_argument(
         "--token_file", type=Path, metavar="PATH", help="store the token in this file only, and leave gh's saved login alone (for the merge gate)"
     )
