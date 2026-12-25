@@ -221,6 +221,12 @@ def test_an_author_whose_account_was_deleted_is_null(report):
     assert row["author"] is None and row["reviewers"] == ["amy"]
 
 
+@pytest.mark.parametrize("author", ["author", None])
+def test_a_review_by_a_deleted_account_counts_but_is_not_named(report, author):
+    row = only_row(report, pull_request(author=author, reviews=[review(None, "c1"), review("amy", "c2"), review(None, "c3")]))
+    assert (row["author"], row["reviews"], row["reviewed_commits"], row["reviewers"]) == (author, 3, 3, ["amy"])
+
+
 @pytest.mark.parametrize("field", ["commits", "reviews"])
 def test_a_row_is_truncated_over_100_commits_or_reviews_and_not_at_100(report, field):
     item = {"commits": f"{DAY}T09:00:00Z", "reviews": review("amy")}[field]

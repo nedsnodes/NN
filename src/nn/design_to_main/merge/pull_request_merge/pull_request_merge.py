@@ -16,7 +16,7 @@ nn-merge, with a token minted for this run) or as the account whose token is in
     agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS).
     nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
     the base and the pinned Gemini model (the user, 2026-12-22);
-    no person approves by hand (the user, 2026-12-10).
+    no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if every test passes. A lock per
 repo keeps it to one PR at a time, since each merge changes what the next is
@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
+from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
@@ -182,8 +183,15 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     # GitHub gives "user": null for a deleted account, on the PR and on its reviews.
     author = None if pr["user"] is None else pr["user"]["login"]
 
+    base = pr["base"]["ref"]
+    # GitHub starts no checks for a PR that conflicts, so without this its author is told only that there are none.
+    if pr.get("mergeable") is False:
+        blockers.append(f"conflicts with {base}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed")
     if checks_required and not checks:
-        blockers.append("no status checks ran on the head commit")
+        reason = "no status checks ran on the head commit"
+        if pr.get("mergeable") is None:
+            reason += f"; GitHub starts none for a PR that conflicts, so if this one conflicts with {base}, merge origin/{base} into the branch"
+        blockers.append(reason)
     for check in checks:
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
@@ -212,7 +220,6 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         # The approval covers the diff against the base it names; a retargeted PR (a stacked PR moved onto main)
         # brings in commits it never saw, though its head is unchanged.
         marker = parse_pull_request_mini_agent_review_marker(latest[REVIEW_APPROVER_LOGIN].get("body"))
-        base = pr["base"]["ref"]
         if marker is None:
             problem = "has no readable marker on its last line"
         elif marker[1] != base:
@@ -232,11 +239,17 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     other_family_approvers = set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
     unpinned = ""
+    codex = PULL_REQUEST_CODEX_REVIEW_TOOL
+    if codex.github_login in other_family_approvers:
+        codex_marker = parse_second_family_review_marker(codex.name, latest[codex.github_login].get("body"))
+        if codex_marker is not None and codex_marker.base_ref != base:
+            other_family_approvers.remove(codex.github_login)
+            unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again, on a new commit if it already reviewed this one against {base}"
     if agy.github_login in other_family_approvers:
-        pinned = SecondFamilyReviewMarker(head, pr["base"]["ref"], "approve", agy.reviewer.model)
+        pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned = f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if gate_files and not other_family_approvers:
         blockers.append(
             f"changes to gate files need an approval of head {head[:7]} from another model family "
@@ -292,7 +305,7 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     head = pr["head"]["sha"]
     reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
     reviews = [r for page in reviews for r in page]
-    checks = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs"], env)).get("check_runs", [])
+    checks = read_check_runs(repo, head, env, gh)
     file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
     files = [item for page in file_pages for item in page]
     current_pr = json.loads(gh(["api", pr_path], env))
@@ -303,7 +316,24 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     gate_files = tuple(
         sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
     )
-    return pr, find_merge_blockers(pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+    # The second reading: GitHub may have found a conflict in the meantime.
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+
+
+def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
+    """The latest run of every check on the head commit; GitHub gives 30 per page."""
+    checks: list[dict] = []
+    page = 1
+    while True:
+        query = f"?page={page}" if page > 1 else ""
+        answer = json.loads(gh(["api", f"repos/{repo}/commits/{head}/check-runs{query}"], env))
+        found = answer.get("check_runs", [])
+        checks += found
+        if len(checks) >= answer.get("total_count", 0):
+            return checks
+        if not found:
+            raise GhError(f"GitHub listed only {len(checks)} of the {answer['total_count']} check runs on {head[:7]}. Run the merge check again.")
+        page += 1
 
 
 @contextmanager
