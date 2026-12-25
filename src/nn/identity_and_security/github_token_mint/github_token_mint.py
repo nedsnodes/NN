@@ -167,8 +167,10 @@ def sign_github_app_jwt(app: GitHubApp, now: float, run: Runner = subprocess.run
 
 
 def withhold_text_with_jwt(text: str, jwt: str) -> str:
-    """Return text that came from outside, unless it holds the JWT's signature, even split over lines."""
-    return "text withheld, because it repeats the JWT" if jwt.rpartition(".")[2] in "".join(text.split()) else text
+    """Return text that came from outside, unless it holds the start of the JWT's signature, without which the JWT is useless.
+
+    So an echo of the JWT that is cut short or split over lines is withheld too."""
+    return "text withheld, because it repeats the JWT" if jwt.rpartition(".")[2][:16] in "".join(text.split()) else text
 
 
 def describe_github_error_body(error: urllib.error.HTTPError, jwt: str) -> str:
