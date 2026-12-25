@@ -67,7 +67,7 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool tests the PR combined with the latest main, one PR at a time.
+Add `--dry-run` to check without merging. It runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge. Just before merging, the tool tests the PR combined with the latest main, one PR at a time.
 
 Exit 0 means merged, 1 blocked, 2 error. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
