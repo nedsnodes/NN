@@ -313,6 +313,25 @@ def test_the_reviewers_text_forms_no_heading_link_or_marker(setting, before):
     assert outside.count(f"<!-- {setting.tool.name}") == 1
 
 
+@pytest.mark.parametrize(
+    "name", ["[x](https:evil.invalid).py", "a`[x](https:evil.invalid)`b.py", "``[x](https:evil.invalid)", "x.py\n\n[x](https:evil.invalid)"]
+)
+def test_a_findings_file_name_forms_no_link(setting, name):
+    github = setting.github()
+    setting.run(github, setting.reviewers([answer("approve", finding(file=name))] * 2))
+    body = github.posts[0]["body"]
+    assert "evil.invalid" in body and "evil.invalid" not in markdown_outside_code(body)
+
+
+def test_the_review_holds_no_email_address(setting):
+    address = "a.person+x@mail.example.com"
+    found = finding(file=f"docs/{address}.md", summary=f"Signed in as {address}.")
+    github = setting.github()
+    setting.run(github, setting.reviewers([answer("approve", found, summary=f"By {address}, for <{address}>.")] * 2))
+    body = github.posts[0]["body"]
+    assert "example.com" not in body and "a.person" not in body and "Signed in as" in body
+
+
 # --dry-run, the time limit and the log
 
 

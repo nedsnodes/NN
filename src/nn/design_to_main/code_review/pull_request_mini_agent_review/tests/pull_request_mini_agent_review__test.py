@@ -337,6 +337,12 @@ def test_odd_file_names_and_binary_files_are_reviewed_as_usual(tmp_path, capsys)
         assert set(call.files) == {"x.py", *new} and "\x00" not in call.request
 
 
+def test_a_diff_that_is_not_utf8_is_reviewed_as_usual(world):
+    world.push_to_pr({"old.py": b"name = 'caf\xe9'\nafter = 1\n"})
+    assert world.run()[0] == 0 and len(world.github.posts) == 1
+    assert len(world.reviews) == 2 and all("+name = 'caf" in call.request and "+after = 1" in call.request for call in world.reviews)
+
+
 @pytest.mark.parametrize("target", ["/etc/passwd", "../../outside.md"])
 def test_a_link_that_leaves_the_repo_is_an_error_and_no_reviewer_runs(world, target):
     world.push_to_pr({"docs/link.md": Path(target)})
