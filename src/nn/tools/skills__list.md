@@ -1,24 +1,25 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:44Z · #last\_fast\_review: 2026-12-25T06:44Z · #last\_full\_review: pending
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [agent\_instructions\_\_AA](../agent_systems/agent_instructions/agent_instructions__AA.md)
 
 ---
 
-The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a meta-tool based skill puts its mechanical steps in code and leaves only judgment to CPC steps or mini-agents. None of these is built yet in NN 2.0.
+The skills NN needs. A skill is a named, reusable procedure an agent invokes as /\<skill-name\>; a meta-tool based skill puts its mechanical steps in code and leaves only judgment to CPC steps or mini-agents. The Status column says which ones exist: a #live skill can be used now, and an #aspirational one isn't built yet.
 
 | **Skill** | **What it does** | **Status** |
 | --- | --- | --- |
 | **/advisor-consult** | **Lets agy and codex do what Claude Code's advisor tool does: before committing to an approach and again before declaring done, send the task, plan and evidence to the strongest model in the agent's own family (for codex, gpt-6.2-astra; for agy, the top Gemini tier) and act on its advice. The skill builds the context bundle, because unlike Claude's advisor no transcript is forwarded automatically. Worth measuring like cold\_read\_\_HLD: with and without the consult, scored on review findings and cost** | **#aspirational** |
-| **/call-agent** | **Before an agent briefs another agent or a mini-agent, picks whom to message, or asks agy for a pull request review: picks the channel (SendMessage, a scratchpad entry for agy, mini\_agent\_start, cold-read, review launcher), and gives the cold-brief, recipient and waiting rules. Replaces AGENTS.md's 'Call another agent or watch a scratchpad' router row; on a replayed 160k-token context it fired on 9 of 9 should-trigger prompts and 0 of 6 controls, while the row led to 0 HLD reads. File: .agents/skills/call-agent/SKILL.md (master NN call-agent SKILL.md\_\_instructions; see coordination\_\_AA)** | **#live** |
+| **/call-agent** | **Before an agent briefs another agent or a mini-agent, picks whom to message, or asks agy for a pull request review: picks the channel (SendMessage, a scratchpad entry for agy, mini\_agent\_start, the cold-read skill, or the merge gate's code review), and gives the rules for writing the brief, choosing the recipient and waiting for an answer. File: .agents/skills/call-agent/SKILL.md (master NN call-agent SKILL.md\_\_instructions; see coordination\_\_AA)** | **#live** |
 | /cold-read | Cold-reads a doc with fresh reader mini-agents (cold\_read\_change\_list\_write), then triages their findings and applies them as one change list with nn-gdocs change-list-apply. File: .agents/skills/cold-read/SKILL.md (see [prose\_review\_\_AA](../PIA/prose_review/prose_review__AA.md)) | #live |
 | /explain | Re-explains a message the reader couldn't follow | #aspirational |
 | /find-info | Meta-tool based skill that finds a file or information in a backup, file, log, transcript or document | #aspirational |
 | /find-missing-file | Meta-tool based skill an agent runs before it reports that it cannot find a file; searches Git, backups, and so on | #aspirational |
 | /ghi-write | Runs before any write or edit to a GitHub issue, so the issue follows NN's GHI procedures | #aspirational |
-| /git-and-github | The steps from starting a task's branch to opening its pull request, with task\_to\_pull\_request, and what to do when Git or a hook refuses something. Used before the first edit of a file in the NN repo. File: .agents/skills/git-and-github/SKILL.md (master NN git-and-github SKILL.md\_\_instructions) | Live (NN PR 295) |
+| /git-and-github | The steps from starting a task's branch to opening its pull request, with task\_to\_pull\_request, and what to do when Git or a hook refuses something. Used before the first edit of a file in the NN repo. File: .agents/skills/git-and-github/SKILL.md (master NN git-and-github SKILL.md\_\_instructions) | #live |
 | /handoff | Writes the session-handoff that a successor agent-session reads when it starts | #aspirational |
-| /hld-from-code | Writes a high-level design (HLD) from existing code; the method will be written the first time we run it | #aspirational (Needed) |
+| /hld-from-code | Writes a high-level design (HLD) from existing code; the method will be written the first time we run it | #aspirational |
 | /hld-write | Meta-tool based skill that writes or updates a high-level design (HLD) | #aspirational |
+| /merge | Merges an approved NN pull request: says when one may merge, how to get it reviewed, and how to merge it through the merge gate. File: .agents/skills/merge/SKILL.md | #live |
 | /pr-review-write | Meta-tool based skill that writes or updates a PR review | #aspirational |
 | /root-cause | Finds and fixes why a problem could happen, in code or prose, instead of patching the one case; used at the first failure, and again when a fix didn't work. File: .agents/skills/root-cause/SKILL.md (master NN root-cause SKILL.md\_\_instructions; see [root\_cause](../common/docs/root_cause.md)) | #live |
 | /sanity-check | Simplifies, cleans up or stress-tests a design | #aspirational |

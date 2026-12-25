@@ -890,6 +890,13 @@ def test_a_missing_or_unusable_input_starts_nothing(box, start, breaking, option
         assert box.claude_json.read_bytes() == settings
 
 
+def test_a_missing_input_is_an_error_even_while_the_agent_runs(box, start):
+    box.tmux.add(NAME)
+    box.instructions.unlink()
+    code, output, _ = start()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and box.tmux == {NAME}
+
+
 def test_the_two_settings_files_may_be_missing(box, start):
     box.config.unlink()
     assert not box.claude_json.exists()
@@ -956,7 +963,7 @@ def test_the_author_is_set_for_this_worktree_only(box, start):
     box.git("config", "user.name", "shared", folder=box.repository)
     assert start()[0] == 0
     name, email = author(box)
-    assert name == ACCOUNT and re.fullmatch(rf"(\d+\+)?{ACCOUNT}@users\.noreply\.github\.com", email)
+    assert name == ACCOUNT and re.fullmatch(rf"\d+\+{ACCOUNT}@users\.noreply\.github\.com", email)
     assert author(box, other) == author(box, box.repository) == ("shared", "")
     assert box.git("config", "extensions.worktreeConfig", folder=box.repository) == "true"
 
@@ -1268,7 +1275,9 @@ def test_without_a_usable_cursor_the_agent_is_told_to_read_the_scratchpad(box, p
     }[handoff]
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     told = prompt()
-    assert told.startswith("Start up as trial.") and "FIRST NEW" not in told and tells_to_read(told, usable)
+    assert box.docs[HANDOFF_ID].strip() in told
+    instructions = told.replace(box.docs[HANDOFF_ID].strip(), "")
+    assert told.startswith("Start up as trial.") and "FIRST NEW" not in told and tells_to_read(instructions, usable)
 
 
 @pytest.mark.parametrize("header", ["Index: a page\n\n---\n# A heading\n\n- ", "- Parent: a page\n\n"])

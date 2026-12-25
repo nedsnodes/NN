@@ -582,9 +582,36 @@ def test_the_hook_prints_a_denial_and_still_exits_0(command):
     assert_denied(output)
 
 
+def test_wake_says_that_an_agent_can_receive(sender, command, monkeypatch):
+    """HOME is a temporary folder in tests, so the session can be put where Claude Code would write it."""
+    programs, sessions = sender.box.folder / "programs", Path.home() / ".claude" / "sessions"
+    programs.mkdir()
+    (programs / "tmux").write_text("#!/bin/sh\nexit 1\n")  # no session NAME-park
+    (programs / "tmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    sender.box.start_session()
+    sessions.mkdir(parents=True, exist_ok=True)
+    record = sessions / f"{NAME}.json"
+    record.write_text((sender.box.sessions_folder / f"{NAME}.json").read_text())
+    try:
+        code, out = command("--wake", NAME)
+    finally:
+        record.unlink()
+    assert (code, json.loads(out)["output_state"]) == (0, "can_receive") and "reasons" in json.loads(out)
+
+
 def test_wake_says_that_a_name_is_not_an_agents(command):
     code, out = command("--wake", "stranger")
     assert (code, json.loads(out)["output_state"]) == (0, "not_a_named_agent") and "reasons" in json.loads(out)
+
+
+@pytest.mark.parametrize("content", [None, "{"])
+def test_wake_without_a_readable_config_knows_no_agents(sender, command, content):
+    sender.box.config.unlink()
+    if content:
+        sender.box.config.write_text(content)
+    code, out = command("--wake", NAME)
+    assert (code, json.loads(out)["output_state"]) == (0, "not_a_named_agent")
 
 
 def test_wake_says_that_it_was_refused_and_why(command):

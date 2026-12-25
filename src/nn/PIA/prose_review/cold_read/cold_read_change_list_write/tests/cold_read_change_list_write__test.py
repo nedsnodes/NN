@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -291,6 +292,35 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["change_list_file"] == str(tool.tmp_path / "cl.json")
     assert result.get("snapshot_file") is None and "warnings" not in result and "report_file" in result["next"]
+
+
+# Findings that are in the change list, in unplaced, and in both
+LISTED = [[finding("Kappa lambda")], [finding("nowhere")], [finding("Kappa lambda"), finding("nowhere")]]
+
+
+@pytest.mark.parametrize("findings", LISTED)
+@pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "codex"], "codex")])
+def test_next_gives_the_command_that_applies_a_google_docs_change_list(tool, argv, account, findings):
+    code, result = tool.doc(*argv, records={"fast-clarify": answered(*findings)})
+    (command,) = re.findall(r"nn-gdocs[^`\n]*change-list-apply[^`\n]*", result["next"])
+    words = shlex.split(command)
+    assert code == 1 and words[1:5] == ["--account", account, "change-list-apply", "DOC9"]
+    assert words[5:] == ["--changes", str(tool.out)]
+
+
+@pytest.mark.parametrize("findings", LISTED)
+def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exported_from(tool, findings):
+    code, result = tool.file(records={"fast-clarify": answered(*findings)})
+    assert code == 1 and str(tool.tmp_path / "doc.md") in result["next"]
+    assert "yourself" in result["next"] and re.search(r"exported from a Google Doc.*change that doc", result["next"])
+    assert "change-list-apply" not in result["next"]
+
+
+@pytest.mark.parametrize("findings", LISTED)
+@pytest.mark.parametrize("source", ["doc", "file"])
+def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
+    _, result = getattr(tool, source)(records={"fast-clarify": answered(*findings)})
+    assert re.search(r"triage[^.:]*change list[^.:]*unplaced", result["next"])
 
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):

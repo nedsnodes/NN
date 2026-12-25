@@ -1039,6 +1039,21 @@ def test_a_park_that_cannot_check_is_an_error(ready, park, change):
     assert ready.tmux == {NAME}
 
 
+def test_a_git_fetch_that_a_check_needs_and_that_fails_is_an_error(ready, park):
+    merge_and_delete_a_pull_request(ready)
+    ready.answers.append(fail(lambda command: command[0] == "git" and "fetch" in command))
+    code, output = park()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", False) and ready.started() == []
+
+
+def test_a_check_that_cannot_be_made_outweighs_one_that_failed(ready, park):
+    ready.token.unlink()
+    (ready.worktree / "new").write_text("new")
+    ready.answers.append(fail(is_program("nn-gdocs")))
+    code, output = park()
+    assert (code, output["output_state"]) == (2, "error") and ready.started() == []
+
+
 def test_the_config_and_docs_account_can_be_chosen(ready, park):
     other = ready.folder / "other.json"
     other.write_text(ready.config.read_text())
@@ -1296,11 +1311,12 @@ def test_a_hand_off_starts_a_new_session_that_gets_the_old_transcript(ready, hel
 
 
 @pytest.mark.parametrize("hand_off", [False, True])
-def test_a_restart_that_fails_leaves_the_agent_parked_and_alerts(ready, helper, hand_off):
+def test_a_restart_that_fails_leaves_the_agent_ended_and_its_handoff_doc_as_it_is_and_alerts(ready, helper, hand_off):
     busy(ready, 0, 5)
     ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
     ready.answers.append(fail(lambda command: command[:2] == ["tmux", "new-session"]))
-    assert helper(hand_off=hand_off)[0] == 2
+    before = ready.docs[HANDOFF_ID]
+    assert helper(hand_off=hand_off)[0] == 2 and ready.docs[HANDOFF_ID] == before
     assert NAME not in ready.tmux and [sender for sender, _ in ready.alerts] == [PARK]
 
 
@@ -1328,6 +1344,15 @@ def test_an_entry_that_the_last_turn_handled_does_not_start_the_agent(ready, hel
     ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, LATE)}))
     assert_parked(ready, helper())
     assert ready.started() == []
+
+
+@pytest.mark.parametrize("entry_waits", [False, True])
+def test_a_handoff_doc_that_has_lost_its_cursor_means_the_cursor_it_held_at_the_park(ready, helper, entry_waits):
+    busy(ready, 0, 5)
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n" if entry_waits else ""
+    ready.at(4, lambda: ready.docs.update({HANDOFF_ID: ready.docs[HANDOFF_ID].replace(CURSOR, "")}))
+    code, _ = helper()
+    assert (code, ready.alerts) == (0, []) and helpers(ready) == ([NAME] if entry_waits else [])
 
 
 # --- a scratchpad that can't be read after a park

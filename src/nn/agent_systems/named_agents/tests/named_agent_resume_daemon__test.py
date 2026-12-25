@@ -1860,6 +1860,16 @@ def test_a_start_that_fails_for_an_entry_is_alerted_and_not_tried_again(daemon):
     assert ("wake_failed", "error", "a") in [told[:3] for told in daemon.told()]
 
 
+def test_an_agent_that_turns_out_to_run_already_is_no_failure(daemon):
+    def start(name, account, dry_run):
+        raise NamedAgentAlreadyRunningError(f"{name} is running")
+
+    daemon.start = start
+    daemon.post(10, entry(1, "a"))
+    assert daemon.run(200) is None
+    assert daemon.alerts == [] and "wake_failed" not in daemon.kinds()
+
+
 # --- caps
 
 
@@ -1940,6 +1950,30 @@ def test_starts_by_hand_do_not_count_for_the_limits_on_starts(daemon):
     daemon.post(90, entry(1, "a"))
     daemon.run(200)
     assert daemon.names() == ["a"]
+
+
+ONE_START = [{key: 1} for key in ("max_starts_per_hour_per_agent", "max_starts_per_hour_total", "max_starts_per_day_total")]
+
+
+@pytest.mark.parametrize("caps", [{"cooldown_seconds": 300}, *ONE_START], ids=str)
+def test_a_start_that_failed_does_not_count_for_the_caps(daemon, caps):
+    daemon.caps(**{"cooldown_seconds": 0, **caps})
+    daemon.failing.add("a")
+    daemon.post(10, entry(1, "a"))
+    daemon.box.at(40, daemon.failing.clear)
+    daemon.post(50, entry(2, "a"))
+    daemon.run(200)
+    assert daemon.starts == [(60, "a")]
+
+
+@pytest.mark.parametrize("caps", ONE_START, ids=str)
+def test_a_start_for_a_message_counts_for_the_limits_on_starts(daemon, caps):
+    daemon.caps(cooldown_seconds=0, **caps)
+    daemon.ask(5, "a")
+    daemon.park(20, "a")
+    daemon.post(40, entry(1, "a"))
+    daemon.run(500)
+    assert daemon.names() == ["a"] and daemon.kinds().count("blocked") == 1
 
 
 def test_the_daily_cap_is_alerted_and_reported_once_in_24_hours(daemon):
@@ -2061,23 +2095,43 @@ def test_a_request_starts_its_agent_within_about_a_second_even_in_an_outage_and_
     daemon.post(10, entry(1, "a"))
     daemon.park(35, "a")
     outage(daemon, 40, 400)
-    daemon.ask(41, "a")
-    daemon.run(60)
-    assert daemon.names() == ["a", "a"] and 41 <= daemon.starts[1][0] <= 43 and daemon.reason() is None
+    daemon.box.at(64, lambda: setattr(daemon, "reads_before", daemon.reads))
+    daemon.ask(65, "a")
+    daemon.run(80)
+    assert daemon.reads_before == daemon.reads == 3  # the third read, at 60, failed
+    assert daemon.names() == ["a", "a"] and 65 <= daemon.starts[1][0] <= 67 and daemon.reason() is None
 
 
 def test_two_requests_and_an_entry_for_one_agent_start_it_once(daemon):
     daemon.post(5, entry(1, "a"))
     daemon.ask(5, "a", "r1")
     daemon.ask(5, "a", "r2", sender="sender_c")
+    replies = []
+    daemon.box.at(100, lambda: replies.extend([daemon.reason("r1"), daemon.reason("r2")]))
     daemon.run(500)
-    assert daemon.names() == ["a"] and daemon.reason("r1") is None and daemon.reason("r2") is None
+    assert daemon.names() == ["a"] and replies == [None, None] and "wake_refused" not in daemon.kinds()
 
 
 def test_a_request_past_its_time_starts_no_one_and_is_deleted(daemon):
     daemon.ask(5, "a", lasts=-1)
     daemon.run(50)
     assert daemon.starts == [] and not list(daemon.requests.glob("*.request.json"))
+
+
+@pytest.mark.parametrize("content", ["", '{"name": "a", ', "[]", "{}", '{"name": "a", "sender": "sender_b"}'])
+def test_a_broken_request_is_deleted_starts_no_one_and_holds_up_no_other(daemon, content):
+    daemon.box.at(5, lambda: (daemon.requests / "broken.request.json").write_text(content))
+    daemon.ask(5, "b")
+    daemon.run(50)
+    assert daemon.names() == ["b"] and daemon.starts[0][0] <= 7 and not (daemon.requests / "broken.request.json").exists()
+
+
+def test_a_reply_whose_request_is_gone_is_deleted(daemon):
+    daemon.failing.add("a")
+    daemon.ask(5, "a")
+    daemon.box.at(10, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))
+    daemon.run(500)
+    assert "wake_refused" in daemon.kinds() and daemon.reason() is None
 
 
 def test_a_request_for_a_closing_agent_waits_for_its_helper(daemon):
@@ -2104,9 +2158,9 @@ def test_a_request_whose_start_fails_is_refused_with_the_reason(daemon):
 def test_a_request_over_a_cap_is_refused_at_once_and_not_kept(daemon, caps, minutes):
     daemon.caps(**caps)
     daemon.ask(5, "a", "r1")
+    daemon.box.at(7.5, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
     if minutes:
         daemon.park(8, "a")
-    daemon.box.at(9, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))
     daemon.ask(10, "a" if minutes else "b", "r2")
     daemon.box.at(12, lambda: setattr(daemon, "answered", daemon.reason("r2")))
     daemon.box.at(13, lambda: (daemon.requests / "r2.request.json").unlink(missing_ok=True))
@@ -2115,7 +2169,7 @@ def test_a_request_over_a_cap_is_refused_at_once_and_not_kept(daemon, caps, minu
     assert daemon.answered and daemon.names() == ["a"]
     if minutes:
         assert re.search(rf"\b({minutes}|{minutes - 1}) min", daemon.answered)
-    assert "wake_refused" in daemon.kinds()
+    assert [told[:3] for told in daemon.told() if told[0] == "wake_refused"] == [("wake_refused", "refused", "a" if minutes else "b")]
 
 
 def test_the_daemon_records_its_process_id_while_it_serves_requests(daemon):
@@ -2290,6 +2344,16 @@ def test_a_state_file_that_cannot_be_written_is_an_error(daemon, cli):
     daemon.state_file.parent.rmdir()
     daemon.state_file.parent.write_text("a file where the folder should be")
     assert_error(cli("--once"))
+
+
+def test_a_state_file_that_can_no_longer_be_written_after_the_read_is_an_error(daemon, cli):
+    def block_the_state_file(command):
+        if "read" in command:
+            daemon.state_file.mkdir()
+
+    daemon.box.answers.append(block_the_state_file)
+    assert_error(cli("--once"))
+    assert daemon.state_file.is_dir()
 
 
 def test_a_second_daemon_on_one_state_file_is_an_error(daemon, cli):
