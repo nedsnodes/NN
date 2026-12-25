@@ -1,4 +1,4 @@
-"""What only agy's tool promises: it checks its own code and its sign-in first. The rest is in code_review/tests/pull_request_second_family_review__common__test.py."""
+"""What only agy's tool promises: without --token-file, it checks its own code and its sign-in first. The rest is in code_review/tests/pull_request_second_family_review__common__test.py."""
 
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_revi
     check_pull_request_agy_review_source_is_main,
     run_pull_request_agy_review_cli,
 )
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewResult, ReviewerOutcome
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewError
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     CODE_THAT_IS_MAINS,
     CODE_THAT_IS_NOT_MAINS,
+    HEAD,
     FakeGitHub,
     assert_reasons_say,
     load_a_module_from,
@@ -52,6 +54,23 @@ def test_code_that_is_refused_is_an_error_before_the_pr_is_read(capsys):
     github = FakeGitHub(login="nn-agy")
     code, result = run(capsys, github, refuse)
     assert (code, result["changed"]) == (2, False) and not any("repos/" in arg for call in github.calls for arg in call)
+
+
+def test_with_a_token_file_neither_the_code_nor_the_sign_in_is_checked(tmp_path, capsys):
+    def refuse():
+        raise SecondFamilyReviewError("the code is not main's")
+
+    def review(repo, number, **asked):
+        outcome = ReviewerOutcome(family="gemini", model="gemini-4-neon-high", output_state="approve", summary="Fine.", findings=[])
+        return PullRequestReviewResult("observed", repo, number, head_sha=HEAD, reviewers=[outcome])
+
+    (tmp_path / "token").write_text("github_pat_made_up")
+    signed_in, with_token = FakeGitHub(login="someone-else"), FakeGitHub(login="nn-agy")
+    fakes = {"build_gh": lambda: build_pull_request_agy_review_gh(gh=signed_in, check_source=refuse), "build_token_gh": lambda token: with_token}
+    argv = ["7", "--token-file", str(tmp_path / "token")]
+    code, _ = run_command(run_pull_request_agy_review_cli, argv, capsys, review=review, **fakes)
+    assert (code, len(with_token.posts), signed_in.calls) == (0, 1, [])
+    assert not any(call[:2] == ["api", "user"] for call in with_token.calls)
 
 
 def git_in(checkout):

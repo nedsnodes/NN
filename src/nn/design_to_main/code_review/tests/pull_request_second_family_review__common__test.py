@@ -1,8 +1,10 @@
-"""What codex's and agy's tools both promise, in section 3 of the contract. Each test runs both commands, with the real pull_request_review behind them."""
+"""What codex's and agy's tools both promise, in section 3 of the contract. Each test runs both commands, and agy's with and without --token-file,
+with the real pull_request_review behind them."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,10 +12,14 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import run_pull_request_agy_review_cli
-from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import run_pull_request_codex_review_cli
-from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
+from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
+    build_pull_request_codex_review_gh,
+    run_pull_request_codex_review_cli,
+)
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, review_pull_request
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     DIFF_LIMIT_BYTES,
+    GITHUB_TOKEN_NAMES,
     HEAD,
     NUMBER,
     OTHER_SHA,
@@ -38,7 +44,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 
 FIELDS = {"output_state", "repo", "number", "head_sha", "base_ref", "changed", "summary", "findings", "review_url", "body", "reasons", "dry_run"}
-CODEX_TOKEN = "github_pat_of_nn_codex"
+TOKEN = "github_pat_made_up"
 
 
 @dataclass(frozen=True)
@@ -57,13 +63,15 @@ AGY = Tool("pull_request_agy_review", "nn-agy", "gemini", "gemini-4-neon-high")
 
 
 class Setting:
-    """Runs one of the two commands with a fake GitHub and a fake codex or agy, in temporary folders."""
+    """Runs one of the two commands with a fake GitHub and a fake codex or agy, in temporary folders. codex's always gets a token file."""
 
-    def __init__(self, tool: Tool, tmp_path: Path, capsys) -> None:
+    def __init__(self, tool: Tool, tmp_path: Path, capsys, *, token: bool = True) -> None:
         self.tool, self.capsys, self.log = tool, capsys, tmp_path / "logs" / "review.jsonl"
         self.nn_dir, self.environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
         self.token_file = tmp_path / "github-token"
-        self.token_file.write_text(f"{CODEX_TOKEN}\n")
+        self.token_file.write_text(f"{TOKEN}\n")
+        self.token_argv = ["--token-file", str(self.token_file)] if token else []
+        self.builder = "build_token_gh" if token and tool is AGY else "build_gh"  # the argument that makes the gh of this run
 
     def github(self, **more) -> FakeGitHub:
         return FakeGitHub(**{"login": self.tool.login, **more})
@@ -78,14 +86,20 @@ class Setting:
             fakes = {"nn_dir": self.nn_dir, "runner": reviewers, "environ": self.environ, "log_path": self.log}
             return review_pull_request(repo, number, **{**asked, **fakes})
 
+        def build(*token):
+            assert token == ((TOKEN,) if self.token_argv else ())
+            return github
+
+        def refuse(*args):
+            raise AssertionError("this run may not use this gh")
+
         if self.tool is CODEX:
-            return run_pull_request_codex_review_cli, {"review": review, "build_gh": lambda token: github}
-        return run_pull_request_agy_review_cli, {"review": review, "build_gh": lambda: github}
+            return run_pull_request_codex_review_cli, {"review": review, "build_gh": build}
+        return run_pull_request_agy_review_cli, {"review": review, "build_gh": refuse, "build_token_gh": refuse, self.builder: build}
 
     def run(self, github=None, reviewers=None, *argv: str, number: int = NUMBER) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
-        token = ["--token-file", str(self.token_file)] if self.tool is CODEX else []
-        code, result = run_command(cli, [str(number), *token, *argv], self.capsys, **fakes)
+        code, result = run_command(cli, [str(number), *self.token_argv, *argv], self.capsys, **fakes)
         assert set(result) >= FIELDS
         return code, result
 
@@ -93,8 +107,14 @@ class Setting:
         return github_review(login or self.tool.login, user_type, state, body or f"Fine.\n\n{self.tool.marker(**marker)}", at)
 
 
-@pytest.fixture(params=[CODEX, AGY], ids=lambda tool: tool.name)
+@pytest.fixture(params=[(CODEX, True), (AGY, False), (AGY, True)], ids=["codex", "agy", "agy with a token file"])
 def setting(request, tmp_path, capsys) -> Setting:
+    tool, token = request.param
+    return Setting(tool, tmp_path, capsys, token=token)
+
+
+@pytest.fixture(params=[CODEX, AGY], ids=lambda tool: tool.name)
+def token_setting(request, tmp_path, capsys) -> Setting:
     return Setting(request.param, tmp_path, capsys)
 
 
@@ -159,7 +179,9 @@ def test_a_diff_that_github_refuses_to_give_is_an_error(setting):
     assert_posts_nothing(setting, setting.github(refuse="github.diff"), 2, "error", reviewed=False)
 
 
-@pytest.mark.parametrize("given", [TIMEOUT, Raw("words"), OSError("not installed"), answer("approve", finding("huge"))])
+@pytest.mark.parametrize(
+    "given", [TIMEOUT, Raw("words"), Raw('{"status": "SUCCESS", "response": ""}'), OSError("not installed"), answer("approve", finding("huge"))]
+)
 def test_a_reviewer_without_a_usable_answer_is_an_error(setting, given):
     assert_posts_nothing(setting, setting.github(), 2, "error", setting.reviewers(given), reviewed=True)
 
@@ -179,8 +201,7 @@ def test_a_failure_that_nobody_foresaw_is_an_error_and_nothing_is_posted(setting
     def review(*args, **asked):
         raise ZeroDivisionError("unforeseen")
 
-    argv = [str(NUMBER), *(["--token-file", str(setting.token_file)] if setting.tool is CODEX else [])]
-    code, result = run_command(cli, argv, setting.capsys, **{**fakes, "review": review})
+    code, result = run_command(cli, [str(NUMBER), *setting.token_argv], setting.capsys, **{**fakes, "review": review})
     assert (code, result["changed"], github.posts) == (2, False, [])
 
 
@@ -375,6 +396,51 @@ def test_another_repo_is_the_one_reviewed(setting):
     github = setting.github()
     _, result = setting.run(github, None, "--repo", "someone/else")
     assert result["repo"] == "someone/else" and all("someone/else" in " ".join(call) for call in github.calls)
+
+
+# The token file
+
+
+@pytest.mark.parametrize("content", [None, b"", b" \n", b"one two", b"one\ntwo\n", b"\xff\xfe"])
+def test_a_token_file_without_exactly_one_token_is_an_error_before_anything_is_read(token_setting, content):
+    if content is None:
+        token_setting.token_file.unlink()
+    else:
+        token_setting.token_file.write_bytes(content)
+    github, reviewers = token_setting.github(), token_setting.reviewers()
+    code, result = token_setting.run(github, reviewers)
+    assert (code, result["changed"], github.calls, reviewers.calls) == (2, False, [], [])
+
+
+class FakeGhProgram:
+    """The gh program, called as subprocess.run is."""
+
+    def __init__(self, github: FakeGitHub) -> None:
+        self.github, self.calls = github, []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((cmd, kwargs["env"]))
+        try:
+            return subprocess.CompletedProcess(cmd, 0, self.github(cmd[1:]), b"")
+        except PullRequestReviewError as problem:
+            return subprocess.CompletedProcess(cmd, 1, b"", f"{problem}\n".encode())
+
+
+@pytest.mark.parametrize("problem", [{}, {"refuse": "pulls/7"}, {"post_problem": "refused"}], ids=str)
+def test_every_call_uses_only_the_files_token_which_is_never_shown(token_setting, monkeypatch, problem):
+    for name in GITHUB_TOKEN_NAMES:
+        monkeypatch.setenv(name, "the-callers-token")
+    program, reviewers = FakeGhProgram(token_setting.github(**problem)), token_setting.reviewers()
+    cli, fakes = token_setting.command(program.github, reviewers)
+    fakes[token_setting.builder] = lambda token: build_pull_request_codex_review_gh(token, run=program)
+    code = cli([str(NUMBER), *token_setting.token_argv], **fakes)
+    out, err = token_setting.capsys.readouterr()
+    assert code == (2 if problem else 0) and program.calls and TOKEN not in out + err
+    for cmd, env in program.calls:
+        assert cmd[0] == "gh" and TOKEN not in " ".join(cmd)
+        assert env["GH_TOKEN"] == TOKEN and "the-callers-token" not in env.values()
+    for call in reviewers.calls:
+        assert TOKEN not in " ".join([*call.argv, *call.env.values()])
 
 
 # codex only
