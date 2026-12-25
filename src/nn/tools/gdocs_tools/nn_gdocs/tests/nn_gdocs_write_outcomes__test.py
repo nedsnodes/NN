@@ -514,14 +514,14 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
     def someone_changes_the_doc() -> None:
         if blank_line_goes:
             doc.someone_deletes("\n\n")
-            doc.someone_inserts("NEW" if "NEW" in text else "Last", "\n")
+            doc.someone_inserts("NEW", "\n")
         if line_above_changes:
             doc.someone_inserts("First", "Longer first")
             doc.someone_deletes("First")
 
     google.after_write = someone_changes_the_doc
     out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "First", "text": text}])
-    left = text.replace("\n\n", "\n") if "NEW" in text and blank_line_goes else "" if blank_line_goes else text
+    left = text.replace("\n\n", "\n") if blank_line_goes else text
     assert doc.view() == f"{header}{above}{left}\nLast\n", doc.view()
     assert out["changes"][0]["status"] == status, out
     assert out["output_state"] == ("applied" if status == "applied" else "partly_applied"), out

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -85,12 +85,21 @@ def test_a_table_change_on_a_suggest_doc_is_a_suggestion(google, run_mcp_tool) -
     assert _rows(doc, accepted=False)[1] == ["one", "old"] and _rows(doc)[1] == ["one", "new"]
 
 
+def test_a_suggested_row_is_gone_when_it_is_rejected(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["Name", "State"], ["one", "old"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "one", "cells": ["two", "new"]})
+    assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST") and _rows(doc)[2] == ["two", "new"], out
+    for suggestion in [thread["suggestionId"] for thread in doc.suggestions]:
+        assert run_mcp_tool("gdocs_reject_suggestion", doc_id_or_url=google.doc_id, suggestion_id=suggestion)["output_state"] == "ok"
+    assert _rows(doc) == [["Name", "State"], ["one", "old"]]
+
+
 # archive-entries (section 7).
 
 
 def _entry(hours_ago: float, words: str) -> str:
-    time = datetime.now().astimezone() - timedelta(hours=hours_ago)
-    return f"[{time:%Y-%m-%d %H:%M} {time.tzname()} — agy → claude] {words}\n"
+    time = datetime.now(UTC) - timedelta(hours=hours_ago)
+    return f"[{time:%Y-%m-%d %H:%M} UTC — agy → claude] {words}\n"
 
 
 OLD = [_entry(100 - n, f"Entry {n}.") for n in range(4)]
@@ -235,7 +244,7 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == ("unknown", 2), result  # no folder of records yet
     _save_cold_read(folder.doc_id, run_command("read", folder.doc_id).out["text"])
-    doc.someone_inserts("\nSome", " Few new words.")
+    doc.someone_inserts("Some words", "Few new words. ")
     assert run_command("check_cold_read", folder.doc_id).state == "current"
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)

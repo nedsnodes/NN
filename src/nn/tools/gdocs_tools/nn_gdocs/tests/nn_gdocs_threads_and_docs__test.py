@@ -314,6 +314,7 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     new = google.docs[result.out["document_id"]]
     assert result.out["title"] == new.title == "Fresh" and new.doc_id in result.out["url"]
     assert new.drive["parents"] == [google.nn_folder_id]
+    assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     again = google.docs[run_command("create", "--title", "Fresh").out["document_id"]]
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]

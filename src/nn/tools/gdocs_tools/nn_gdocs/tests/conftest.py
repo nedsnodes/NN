@@ -11,6 +11,7 @@ import copy
 import importlib
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -179,6 +180,8 @@ class FakeDoc:
     def view(self, *, accepted: bool = True) -> str:
         """The first tab as a reader sees it, with suggestions accepted or rejected: links as [words](address), new comments as {words: comment}."""
         dropped = "deleted_by" if accepted else "inserted_by"
+        typed = _join([t["unit"] for t in self.tokens if t["kind"] == "char" and not t[dropped]])
+        assert not re.search(r"\]\(https?://", typed), f"a link is only typed, not real: {typed}"
         starts = {thread["quoted_from"]: thread for thread in self.comments if "quoted_from" in thread}
         units: list[str] = []
         last_url = None
@@ -342,9 +345,10 @@ class FakeDoc:
         rows = [i for i in range(start, end) if tokens[i]["kind"] == "row"]
         row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
         position = rows[row] if row < len(rows) else end
-        new = [{"kind": "row"}]
+        by = {"inserted_by": [suggestion] if suggestion else []}
+        new = [{"kind": "row", **by}]
         for _ in tokens[start]["columns"]:
-            new += [{"kind": "cell"}, _char("\n", inserted_by=suggestion)]
+            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", inserted_by=suggestion)]
         tokens[position:position] = new
 
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
@@ -387,8 +391,9 @@ class FakeDoc:
         for tab in self.tabs:
             tab.tokens[:] = [t for t in tab.tokens if suggestion_id not in t.get(removed, [])]
             for token in tab.tokens:
-                if token["kind"] == "char":
+                if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
+                if token["kind"] == "char":
                     style = token["style_changes"].pop(suggestion_id, None)
                     if accept and style is not None:
                         token["text_style"] = style
@@ -535,7 +540,7 @@ class FakeGoogle:
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
-            return httpx.Response(200, json={"files": [f for f in files if not f["trashed"]]})
+            return httpx.Response(200, json={"files": [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]})
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")
             if parts[0] in self.folders and len(parts) == 1:
@@ -575,6 +580,7 @@ class FakeGoogle:
             described = json.JSONDecoder().raw_decode(request.content.decode()[request.content.decode().index("{") :])[0]
             doc = self.add(text("\n"), doc_id=new_id, title=described["name"])
             doc.drive["parents"] = described.get("parents", ["root"])
+            doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
             return httpx.Response(200, json=doc.drive_file())
         return self._unexpected(request)
 
