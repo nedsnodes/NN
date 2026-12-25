@@ -1,8 +1,8 @@
-Index: [NN\_home](../../../../../NN__AA.md) (this doc exports to docs/agent-tasks\_\_hld.md) · Owner: nn-leader · Status: #live · #edit · #last-edit: 2026-12-21 · #last-fast-review: pending · #last-full-review: pending
+Parent: agent\_systems\_\_AA (Drive only) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
-Related: [NN Goals](../../../common/docs/NN_principles.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md) · [benchmark\_systems\_\_aa](../../../benchmark_systems/benchmark_systems__AA.md) · [test\_systems\_\_hld](../../../test_systems/test_systems__AA.md) · [project\_and\_agent\_state\_\_hld](../../agent_memory/docs/project_and_agent_state__HLD.md) · [named\_agent\_lifecycle\_\_hld](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [root\_cause](../../../common/docs/root_cause.md)
+Related: [NN\_principles](../../../common/docs/NN_principles.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) · [project\_and\_agent\_state\_\_HLD](../../agent_memory/docs/project_and_agent_state__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [root\_cause](../../../common/docs/root_cause.md)
 
-Scope: the shared list of work NN's agents do (agent\_tasks\_\_list), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs the user (user\_tasks\_\_runbook), how experiments are run and budgeted (benchmark\_systems\_\_aa), and where tests run (test\_systems\_\_hld).
+Scope: the shared list of work NN's agents do (agent\_tasks\_\_list), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs the user (user\_tasks\_\_runbook), how experiments are run and budgeted (benchmark\_systems\_\_AA), and where tests run (test\_systems\_\_AA).
 
 ## 1. Why
 
@@ -15,7 +15,7 @@ Named agents divide and conquer NN's work by picking tasks from one shared list.
 agent\_tasks\_\_list is a Drive doc with one record per task, kept as one table. Each record has:
 
 1. Title: what the task does, verb first, specific enough to grep.
-2. Owner: the named agent doing it (NN Agents Roster), or "unclaimed".
+2. Owner: the named agent doing it (agents\_roster), or "unclaimed".
 3. $state: where it is in the gate (section 3).
 4. #blocked-by and #blocking: NN-citations of the tasks it waits on and the tasks waiting on it, kept cross-linked as the NN\_glossary defines them. #blocked-by may also name the reserved ID user, meaning the task waits on the user's answer (put the question in user\_tasks\_\_list). user always blocks until someone removes it from the row, and no task may use user as its ID.
 5. Cost-benefit line: "Benefit: about $B/day · Cost: about $C/day (including maintenance of about N added lines) · Ratio: B/C". Both sides are dollars per day averaged over the project's 1,000 days, the unit user\_tasks\_\_runbook §2 already uses; harms are priced as NN-cost (NN\_glossary). Following the user, the initial implementation is ignored except as lines of code, which carry a maintenance cost every day they exist.
@@ -35,7 +35,7 @@ Every task moves through these $states in order. Any state can end in $agent\_ta
 | $agent\_task\_proposed | Written down with a one-line why. | Someone fills in the cost-benefit line. |
 | $agent\_task\_priced | Has a cost-benefit estimate. | The benefit far exceeds the cost. If the estimator is unsure, the task waits for an answer (section 5). |
 | $agent\_task\_researched | Homework done: existing tools, docs and past experiments checked, and a mini-test or prototype run in a sandbox (section 6); the estimate is redone with what was learned. | The re-estimated ratio still passes, and a realistic test is designed. |
-| $agent\_task\_tested | Tested in realistic conditions: an A/B run or a live test, typically on a fork of a warm agent already carrying a large real context (benchmark\_systems\_\_aa). The result is recorded as evidence. | The test ran to completion and its evidence is linked. |
+| $agent\_task\_tested | Tested in realistic conditions: an A/B run or a live test, typically on a fork of a warm agent already carrying a large real context (benchmark\_systems\_\_AA). The result is recorded as evidence. | The test ran to completion and its evidence is linked. |
 | $agent\_task\_vetted | Judged on the test's evidence by an agent that did not run the test: did it work, and does the measured ratio still pass? | It lands through the normal PR or doc review. |
 | $agent\_task\_done | Landed on main or in the master Google Docs. | Terminal. |
 | $agent\_task\_dropped | Stopped at any stage because the ratio failed, with the reason recorded. | Terminal; reopen only with new evidence. |
@@ -48,24 +48,24 @@ Small, obviously cheap tasks skip stages, so the gate never costs more than it s
 
 Work the open, unblocked task with the highest long-term benefit-to-cost ratio first. Among close ratios, prefer the task that blocks the most others. Re-estimate a task's ratio whenever a stage produces new evidence; the order follows the latest estimate.
 
-Picking a task (nn-leader, 2026-12-08): a named agent with nothing left to do runs agent\_tasks\_next\_unblocked\_find before it parks. It takes the best task it may take: one of its own rows, or an unclaimed row at $agent\_task\_priced or later whose ratio passes. It never takes a row owned by another agent, or an unclaimed row that is still $agent\_task\_proposed. It claims an unclaimed row by setting the row's Owner cell from unclaimed to its own name, with a compare-and-swap cell write. If another agent claimed the row first, that write is refused, and the agent picks again. It records each $state change the same way. A parked agent wakes only on a scratchpad entry, so whoever assigns a row to an agent, or finishes a task that unblocks a row, posts an entry to that row's owner.
+Picking a task (nn-leader, 2026-12-08): a named agent with nothing left to do runs agent\_tasks\_next\_unblocked\_find before it parks. It takes the best task it may take: one of its own rows, or an unclaimed row at $agent\_task\_priced or later whose ratio passes. It never takes a row owned by another agent, or an unclaimed row that is still $agent\_task\_proposed. It claims an unclaimed row by setting the row's Owner cell from unclaimed to its own name, with a compare-and-swap cell write. If another agent claimed the row first, that write is refused, and the agent picks again. It records each $state change the same way. Whoever assigns a row to an agent, or finishes a task that unblocks a row, messages that row's owner with SendMessage, which starts a parked agent.
 
 ## 5. Where Uncertainty Goes
 
-When an agent is not sure a task passes (the estimate is too uncertain, or the decision changes a rule the user set), it does not guess. It adds an anchored comment in the doc that holds the task or its design, saying what it is unsure of and what it recommends, and sends nn-leader one user\_tasks\_\_list line, "Read the comments in DOC", on the scratchpad (nn-leader is the only editor of user\_tasks\_\_list). The comments and the User Tasks line are two halves of one whole: the line tells the user where to look, and the comments hold the detail. The user (2026-12-08): "user tasks and comments are kind of two halves of a whole, because the user tasks, if there's a bunch of comments, the user task should be read this file and look for comments and reviews, suggestions and stuff." This is the Docs to Review list user\_tasks\_\_runbook §1 already keeps (#live).
+When an agent is not sure a task passes (the estimate is too uncertain, or the decision changes a rule the user set), it does not guess. It adds an anchored comment in the doc that holds the task or its design, saying what it is unsure of and what it recommends, and sends nn-leader one user\_tasks\_\_list line, "Read the comments in DOC", with SendMessage (nn-leader is the only editor of user\_tasks\_\_list). The comments and the User Tasks line are two halves of one whole: the line tells the user where to look, and the comments hold the detail. The user (2026-12-08): "user tasks and comments are kind of two halves of a whole, because the user tasks, if there's a bunch of comments, the user task should be read this file and look for comments and reviews, suggestions and stuff." This is the Docs to Review list user\_tasks\_\_runbook §1 already keeps (#live).
 
 ## 6. The Sandbox Rule
 
-Anything not committed to main and not written to the master Google Docs is fair game for testing: forks of warm agents, branches and worktrees, and copies of docs. The user (2026-12-08): "As long as it doesn't get committed to main ... or edit our actual master GDocs. You can do pretty much anything." This extends the ground rules in benchmark\_systems\_\_aa §2 (never touch live state, pre-register, budget caps, report rather than act), which still apply. Hard stops still apply too.
+Anything not committed to main and not written to the master Google Docs is fair game for testing: forks of warm agents, branches and worktrees, and copies of docs. The user (2026-12-08): "As long as it doesn't get committed to main ... or edit our actual master GDocs. You can do pretty much anything." This extends the ground rules in benchmark\_systems\_\_AA §2 (never touch live state, pre-register, budget caps, report rather than act), which still apply. Hard stops still apply too.
 
 ## 7. What Exists Today
 
-Live (#live): the A/B harness (src/nn/efficiency/ab\_benchmark\_run.py); forking a warm agent's session (claude --resume ID --fork-session, codex exec fork ID; measured in cold\_read\_\_hld); the #blocked-by and #blocking tags (NN\_glossary); user\_tasks\_\_list with its Docs to Review list.
+Live (#live): the A/B harness (src/nn/operations/efficiency/ab\_benchmark\_run.py); forking a warm agent's session (claude --resume ID --fork-session, codex exec fork ID; measured in cold\_read\_\_HLD); the #blocked-by and #blocking tags (NN\_glossary); user\_tasks\_\_list with its Docs to Review list.
 
-Live (#live): the agent\_tasks\_\_list doc and the agent\_tasks\_next\_unblocked\_find reader (src/nn/agent\_tasks/), which reads that doc's table.
+Live (#live): the agent\_tasks\_\_list doc and the agent\_tasks\_next\_unblocked\_find reader (src/nn/agent\_systems/agent\_tasks/), which reads that doc's table.
 
 Aspirational (#aspirational): the gate $states above as a habit every agent follows, a safe way for an agent to claim a row or change its $state (a cell write that refuses if the cell changed since it was read), and named agents picking their next task from the list.
 
 ## 8. Other Task Lists
 
-A harness task list is scratch work for one session (project\_and\_agent\_state\_\_hld §7). user\_tasks\_\_list lists only what needs the user. agent\_tasks\_\_list is the shared, cross-agent list of everything else.
+A harness task list is scratch work for one session (project\_and\_agent\_state\_\_HLD §7). user\_tasks\_\_list lists only what needs the user. agent\_tasks\_\_list is the shared, cross-agent list of everything else.
