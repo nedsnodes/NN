@@ -187,6 +187,7 @@ class TranscriptSummary:
     big_results: int = 0
     models: Counter[str] = field(default_factory=Counter)
     failed_calls: list[FailedCall] = field(default_factory=list)  # left out of to_json; sweep_transcripts adds it on request
+    skipped_lines: int = 0  # left out of to_json; sweep_transcripts lists the files that have any
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -421,24 +422,44 @@ def _parse_time(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
         return None
     try:
-        return datetime.fromisoformat(stamp)
+        when = datetime.fromisoformat(stamp)
     except ValueError:
         return None
+    return when if when.tzinfo else None  # a time without a zone can't be compared with the window
+
+
+def _read_record(line: str) -> dict[str, Any] | None:
+    """The line's JSON object, or None if it isn't one."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _is_bookkeeping(record: dict[str, Any]) -> bool:
+    """Whether a record is one of the kinds Claude Code writes without a time, such as a title or a mode: nothing the sweep reads."""
+    return "timestamp" not in record and record.get("type") not in ("assistant", "user")
 
 
 def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
+    """The transcript's counts and flags since a time. skipped_lines counts the whole file's unreadable lines, since they have no time."""
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
     calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = {}
     requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a line still being written at the end of a live transcript
+            record = _read_record(line)
+            if record is None:
+                if line.endswith("\n"):  # without one, it is the last line of a live transcript, still being written
+                    summary.skipped_lines += 1
+                continue
             when = _parse_time(record.get("timestamp"))
-            if when is None or when < since:
+            if when is None:
+                summary.skipped_lines += not _is_bookkeeping(record)
+                continue
+            if when < since:
                 continue
             clock = when.strftime("%H:%MZ")
             kind = record.get("type")
@@ -543,6 +564,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     since = now - timedelta(minutes=minutes)
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
+    skipped_lines: list[dict[str, Any]] = []
     missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
     if missing_required:
         raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
@@ -555,6 +577,8 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
                 if path.stat().st_mtime < since.timestamp():
                     continue
                 summary, found = sweep_transcript(path, label_transcript(root.machine, root.path, path), since)
+                if summary.skipped_lines:
+                    skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
                 if summary.turns or summary.tool_calls:
                     summaries.append(summary)
                     flags += found
@@ -570,6 +594,7 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
         "flag_counts": dict(kinds),
         "flags": [flag.to_json() for flag in flags],
         "transcripts": [s.to_json() for s in summaries],
+        "skipped_lines": skipped_lines,
         "warnings": [f"transcript folder not found, so not swept: {path}" for path in missing],
     }
 
