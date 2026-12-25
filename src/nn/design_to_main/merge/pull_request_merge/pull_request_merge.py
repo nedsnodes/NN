@@ -188,7 +188,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     if pr.get("mergeable") is False:
         blockers.append(f"conflicts with {base}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed")
     if checks_required and not checks:
-        blockers.append("no status checks ran on the head commit")
+        reason = "no status checks ran on the head commit"
+        if pr.get("mergeable") is None:
+            reason += f"; GitHub starts none for a PR that conflicts, so if this one conflicts with {base}, merge origin/{base} into the branch"
+        blockers.append(reason)
     for check in checks:
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
@@ -241,7 +244,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         codex_marker = parse_second_family_review_marker(codex.name, latest[codex.github_login].get("body"))
         if codex_marker is not None and codex_marker.base_ref != base:
             other_family_approvers.remove(codex.github_login)
-            unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again"
+            unpinned = f"; nn-codex's approval was made against {codex_marker.base_ref}, not the current base {base}, so ask codex to review again, on a new commit if it already reviewed this one against {base}"
     if agy.github_login in other_family_approvers:
         pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
