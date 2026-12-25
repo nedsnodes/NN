@@ -1084,7 +1084,7 @@ def test_a_transcript_with_no_response_or_call_in_the_window_is_left_out_with_it
 def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
     usage = {"input_tokens": 1000, "output_tokens": 1000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     costly = [_assistant("m1", usage={**usage, "output_tokens": 900_000}), _assistant("m2", model="claude-from-the-future")]
-    cheap = [_assistant("m3", usage=usage, content=[_tool_use("c1", "Read", {}), _tool_use("c2", "Read", {})])]
+    cheap = [_assistant("m3", usage={**usage, "output_tokens": 100_000}, content=[_tool_use("c1", "Read", {}), _tool_use("c2", "Read", {})])]
     cheap += [_result("c1", "x" * 20_000), _result("c2", "x" * 20_001)]
     _transcript(tmp_path, "a-cheap.jsonl", "\n".join(map(json.dumps, cheap)) + "\n")
     _transcript(tmp_path, "b-costly.jsonl", "\n".join(map(json.dumps, costly)) + "\n")
@@ -1094,6 +1094,7 @@ def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
     assert (first["turns"], first["models"]) == (2, {"claude-opus-5-5": 1, "claude-from-the-future": 1})
     assert first["cost_usd"] == pytest.approx(price_turn("claude-opus-5-5", {**usage, "output_tokens": 900_000}), abs=0.01)  # the unknown model costs 0
     assert (second["tool_calls"], second["big_results"]) == (2, 1)
+    assert second["cost_usd"] > 0.1
     assert out["total_cost_usd"] == pytest.approx(first["cost_usd"] + second["cost_usd"], abs=0.02)  # each is rounded
 
 

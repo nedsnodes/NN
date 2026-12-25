@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -352,7 +353,8 @@ def test_flags_beyond_the_10_listed_are_counted_logged_and_not_sent_later(tmp_pa
     assert _run(paths, gh, capsys=capsys)[0] == 1
     (message,) = gh.sent
     assert sum(branch in message for branch in branches) == 10
-    assert "3" in message.replace(str(tmp_path), "") and "transcript-sweep.jsonl" in message
+    rest = "\n".join(line for line in message.splitlines() if not any(branch in line for branch in branches))
+    assert re.search(r"\b3\b", rest.replace(str(tmp_path), "")) and "transcript-sweep.jsonl" in message
     assert len(_log(tmp_path)[0]["new_flags"]) == 13
     assert _run(paths, gh, now=NOW + timedelta(minutes=5), capsys=capsys)[0] == 0 and len(gh.sent) == 1
 

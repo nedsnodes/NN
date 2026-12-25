@@ -664,7 +664,7 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
 @pytest.mark.parametrize(
     ("first", "second", "is_new"),
     [
-        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("cat a | python3 -", "Traceback ⏎ KeyError: 'other words'"), False),
+        (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("cp a", "Traceback ⏎ KeyError: other words"), False),
         (("python3 a.py", "Traceback ⏎ KeyError: 'x'"), ("python3 a.py", "Traceback ⏎ ValueError: 'x'"), True),
         (("ls a", "Exit code 2 ⏎ one"), ("ls b", "Exit code 2 ⏎ two words"), False),
         (("ls a", "Exit code 2 ⏎ one"), ("ls a", "Exit code 3 ⏎ one"), True),
@@ -700,7 +700,9 @@ def test_a_message_lists_the_12_repeats_with_most_calls_and_the_rest_count_as_re
     _, result = _digest(paths, capsys, model=by_signature, runner=runner)
     assert len(result["repeats"]) == 15
     text = runner.calls[0][-1]
-    assert sum(program in text for program in programs) == 12 and re.search(r"\b3\b", text)
+    assert sum(program in text for program in programs) == 12
+    rest = "\n".join(line for line in text.splitlines() if not any(program in line for program in programs))
+    assert re.search(r"\b3\b", rest)
     first = sorted((text.index(program), program) for program in programs if program in text)[:2]
     assert {program for _, program in first} == {"progn", "progo"}  # the two with most calls
     log = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text()

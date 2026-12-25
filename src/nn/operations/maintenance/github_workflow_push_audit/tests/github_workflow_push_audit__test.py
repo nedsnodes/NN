@@ -613,7 +613,7 @@ def test_every_page_of_a_paged_answer_is_read(tmp_path, capsys):
         pages = [[item] for item in items] or [[]]  # one item a page
         if "--paginate" not in argv:
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(pages[0]), stderr="")
-        text = json.dumps(pages) if "--slurp" in argv else "".join(json.dumps(page) for page in pages)
+        text = json.dumps(pages if "--slurp" in argv else items)  # without --slurp, gh joins the pages into one list
         return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
 
     assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), run) == 1
