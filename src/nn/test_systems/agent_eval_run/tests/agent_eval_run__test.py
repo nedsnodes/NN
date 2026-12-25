@@ -146,7 +146,7 @@ def _assert_error_without_a_call(folder: Folder, start, *options: str) -> dict:
 BAD_OPTIONS = [
     ["--unknown"],
     *(["--runs", value] for value in ("many", "0", "-1", "2.5")),
-    *(["--max-usd", value] for value in ("much", "0", "-1", "nan", "inf")),
+    *(["--max_usd", value] for value in ("much", "0", "-1", "nan", "inf")),
 ]
 
 
@@ -169,15 +169,15 @@ def test_help_exits_0(folder, capsys) -> None:
 # --- What the model is given
 
 
-def test_the_model_gets_the_setups_model_tools_files_and_time_limit(folder, start) -> None:
-    folder.setup(files=["system.md", "extra.md"], tools=["Read", "Grep"])
+def test_the_model_gets_the_setups_model_files_and_time_limit(folder, start) -> None:
+    folder.setup(files=["system.md", "extra.md"])
     folder.cases(_case())
     fake = FakeClaude()
     code, out = start(fake, "--runs", "1")
     assert (code, out["output_state"], out.get("model")) == (0, "pass", MODEL), out
     (call,) = fake.calls
     assert call.command[0] == "claude" and "-p" in call.command
-    assert call.model == MODEL and call.after("--tools") == "Read,Grep" and call.timeout == 77
+    assert call.model == MODEL and call.timeout == 77
     assert 0 <= call.system.index(SYSTEM_TEXT) < call.system.index("EXTRA-TEXT one.")
 
 
@@ -238,7 +238,7 @@ def test_rule_out_removes_the_text_after_the_file_edits(folder, start) -> None:
     folder.cases(_case(file_edits=[_edit(replace_with="NEW-RULE.")], rule_out=_rule_out(text="NEW-RULE.")), _case("b"))
     before = folder.contents()
     fake = FakeClaude()
-    code, out = start(fake, "--rule-out", "--runs", "2")
+    code, out = start(fake, "--rule_out", "--runs", "2")
     assert (code, out["output_state"], out["rule_out"]) == (0, "measured", True), out
     assert set(out["cases"]) == {"a"} and len(fake.calls) == 2
     assert all("NEW-RULE." not in call.system and "Always" not in call.system and "Be short." in call.system for call in fake.calls)
@@ -301,7 +301,7 @@ def test_a_wrong_case_is_an_error_before_any_model_is_called(folder, start, case
 @pytest.mark.parametrize("name", [name for name in WRONG_CASES if name.startswith("a rule_out")])
 def test_a_wrong_rule_out_is_an_error_with_rule_out_too(folder, start, name) -> None:
     folder.cases(*WRONG_CASES[name])
-    _assert_error_without_a_call(folder, start, "--rule-out")
+    _assert_error_without_a_call(folder, start, "--rule_out")
 
 
 @pytest.mark.parametrize(
@@ -326,11 +326,19 @@ def test_a_wrong_key_beside_the_cases_is_an_error(folder, start, changes) -> Non
     _assert_error_without_a_call(folder, start)
 
 
-@pytest.mark.parametrize("tool", ["Bash", "Write", "Edit"])
-def test_a_setup_with_a_tool_that_does_more_than_read_is_an_error(folder, start, tool) -> None:
-    folder.setup(tools=["Read", tool])
-    folder.cases(_case())
+@pytest.mark.parametrize("change", [{}, {"file_edits": [_edit()]}, {"rule_out": _rule_out()}], ids=["no edit", "file_edits", "rule_out"])
+@pytest.mark.parametrize("tools", [["Read"], ["Grep", "Glob"], ["Bash"]], ids=" ".join)
+def test_a_setup_with_any_tool_is_an_error(folder, start, tools, change) -> None:
+    folder.setup(tools=tools)
+    folder.cases(_case(**change))
     _assert_error_without_a_call(folder, start)
+    _assert_error_without_a_call(folder, start, "--dry-run")
+
+
+def test_a_setup_without_a_tools_key_is_fine(folder, start) -> None:
+    folder.write("setup.json", json.dumps({"kind": "trial", "model": MODEL, "files": ["system.md"]}))
+    folder.cases(_case())
+    assert start(FakeClaude(), "--runs", "1")[0] == 0
 
 
 def test_a_missing_file_of_the_setup_is_an_error(folder, start) -> None:
@@ -339,17 +347,8 @@ def test_a_missing_file_of_the_setup_is_an_error(folder, start) -> None:
     _assert_error_without_a_call(folder, start)
 
 
-@pytest.mark.parametrize("change", [{"file_edits": [_edit()]}, {"rule_out": _rule_out()}], ids=["file_edits", "rule_out"])
-def test_an_edited_case_needs_a_setup_without_tools(folder, start, change) -> None:
-    folder.setup(tools=["Read"])
-    folder.cases(_case(**change))
-    _assert_error_without_a_call(folder, start)
-    if "rule_out" in change:
-        _assert_error_without_a_call(folder, start, "--rule-out")
-
-
 @pytest.mark.parametrize(
-    "options", [["--case", "z"], ["--case", "a", "--case", "z"], ["--rule-out"], ["--rule-out", "--case", "a"], ["--dry-run", "--case", "z"]]
+    "options", [["--case", "z"], ["--case", "a", "--case", "z"], ["--rule_out"], ["--rule_out", "--case", "a"], ["--dry-run", "--case", "z"]]
 )
 def test_options_that_name_no_usable_case_are_an_error(folder, start, options) -> None:
     folder.cases(_case())
@@ -358,7 +357,7 @@ def test_options_that_name_no_usable_case_are_an_error(folder, start, options) -
 
 def test_rule_out_with_a_case_that_has_none_is_an_error_though_another_has_one(folder, start) -> None:
     folder.cases(_case(), _case("b", rule_out=_rule_out()))
-    _assert_error_without_a_call(folder, start, "--rule-out", "--case", "a")
+    _assert_error_without_a_call(folder, start, "--rule_out", "--case", "a")
 
 
 @pytest.mark.parametrize(
@@ -367,7 +366,7 @@ def test_rule_out_with_a_case_that_has_none_is_an_error_though_another_has_one(f
 def test_a_wrong_case_that_case_leaves_out_is_still_an_error(folder, start, change) -> None:
     folder.cases(_case("a", rule_out=_rule_out()), _case("b", **change))
     _assert_error_without_a_call(folder, start, "--case", "a")
-    _assert_error_without_a_call(folder, start, "--case", "a", "--rule-out")
+    _assert_error_without_a_call(folder, start, "--case", "a", "--rule_out")
 
 
 def test_case_picks_the_cases_that_run(folder, start) -> None:
@@ -503,7 +502,7 @@ LOST = subprocess.CompletedProcess(["claude"], 1, "", "boom")
 def test_a_case_passes_at_80_percent_and_fails_when_it_cant_any_more(folder, start, right, wrong, lost, outcome) -> None:
     folder.cases(_case())
     replies = [_reply(YES)] * right + [_reply(NO)] * wrong + [LOST] * lost
-    code, out = start(FakeClaude(*replies), "--runs", str(len(replies)), "--max-usd", "9")
+    code, out = start(FakeClaude(*replies), "--runs", str(len(replies)), "--max_usd", "9")
     assert out["cases"]["a"]["outcome"] == out["output_state"] == outcome, out
     assert code == {"pass": 0, "fail": 1, "no_answer": 2}[outcome]
 
@@ -524,12 +523,12 @@ def test_a_failed_case_outweighs_one_without_a_verdict(folder, start) -> None:
     assert len(out["reasons"]) == 2
 
 
-# --- --rule-out
+# --- --rule_out
 
 
 def test_rule_out_measures_wrong_runs_without_failing(folder, start) -> None:
     folder.cases(_case(rule_out=_rule_out()))
-    code, out = start(FakeClaude(_reply(YES), _reply(NO)), "--rule-out", "--runs", "4")
+    code, out = start(FakeClaude(_reply(YES), _reply(NO)), "--rule_out", "--runs", "4")
     assert (code, out["output_state"]) == (0, "measured"), out
     counts = out["cases"]["a"]
     assert (counts["right"], counts["wrong"], counts["no_verdict"]) == (1, 3, 0) and "outcome" not in counts and len(out["reasons"]) == 3
@@ -537,7 +536,7 @@ def test_rule_out_measures_wrong_runs_without_failing(folder, start) -> None:
 
 def test_rule_out_with_one_run_without_a_verdict_is_no_answer(folder, start) -> None:
     folder.cases(_case(rule_out=_rule_out()))
-    code, out = start(FakeClaude(_reply(YES), LOST, _reply(YES)), "--rule-out", "--max-usd", "9")
+    code, out = start(FakeClaude(_reply(YES), LOST, _reply(YES)), "--rule_out", "--max_usd", "9")
     assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
 
 
@@ -574,14 +573,14 @@ def test_a_run_records_its_reservation_and_sends_no_message(folder, start) -> No
     assert all(call.command[0] == "claude" for call in fake.calls) and not (folder.paths.results_folder / "alerts").exists()
 
 
-@pytest.mark.parametrize("options", [[], ["--rule-out"]])
+@pytest.mark.parametrize("options", [[], ["--rule_out"]])
 def test_dry_run_calls_no_model_and_writes_nothing(folder, start, options) -> None:
     folder.cases(_case(rule_out=_rule_out()))
     before = folder.contents()
     fake = FakeClaude()
     code, out = start(fake, "--dry-run", *options)
     assert (code, out["output_state"], out["dry_run"], out["rule_out"]) == (0, "planned", True, bool(options)), out
-    assert out["planned_actions"] and out["model"] == MODEL
+    assert out["planned_actions"] and out["model"] == MODEL and out["changed"] is True
     assert not fake.calls and not folder.paths.results_folder.exists() and not folder.paths.spend_folder.exists() and folder.contents() == before
 
 
@@ -620,14 +619,29 @@ def test_an_unusable_verdict_still_costs(folder, start) -> None:
 def test_later_runs_are_priced_at_the_dearest_run_so_far(folder, start) -> None:
     folder.cases(_case())
     fake = FakeClaude(_reply(YES, 0.1), _reply(YES, 0.5))
-    _, out = start(fake, "--runs", "12", "--max-usd", "2.9")  # six runs cost 2.60: a seventh fits at 0.10, but not at 0.50
+    _, out = start(fake, "--runs", "12", "--max_usd", "2.9")  # six runs cost 2.60: a seventh fits at 0.10, but not at 0.50
     assert len(fake.calls) == 6 and out["cost_usd"] == pytest.approx(2.6), out
+
+
+def test_a_run_that_doesnt_fit_yet_waits_for_cheaper_ones(folder, start) -> None:
+    folder.cases(_case())
+    fake = FakeClaude(_reply(YES, 0.5), _reply(YES, 0.1))
+    code, out = start(fake, "--max_usd", "1.40")
+    assert code == 0 and len(fake.calls) == 5 and out["cost_usd"] == pytest.approx(0.9), out
+
+
+@pytest.mark.parametrize(("limit", "calls"), [("0.30", 3), ("0.29", 2)])
+def test_the_budget_holds_at_the_exact_limit(folder, start, limit, calls) -> None:
+    folder.cases(_case())
+    fake = FakeClaude(_reply(YES, 0.1))
+    _, out = start(fake, "--runs", "4", "--max_usd", limit)
+    assert len(fake.calls) == calls and out["cases"]["a"]["no_verdict"] == 4 - calls, out
 
 
 def test_the_first_run_starts_even_when_max_usd_is_tiny(folder, start) -> None:
     folder.cases(_case())
     fake = FakeClaude(_reply(YES, 0.5))
-    _, out = start(fake, "--max-usd", "0.1")
+    _, out = start(fake, "--max_usd", "0.1")
     assert len(fake.calls) == 1 and out["cases"]["a"]["no_verdict"] == 4, out
 
 
@@ -635,7 +649,7 @@ def test_the_first_run_starts_even_when_max_usd_is_tiny(folder, start) -> None:
 def test_a_call_without_a_cost_counts_as_50_cents(folder, start, reply) -> None:
     folder.cases(_case())
     fake = FakeClaude(reply)
-    _, out = start(fake, "--max-usd", "1.2")
+    _, out = start(fake, "--max_usd", "1.2")
     assert len(fake.calls) == 2 and out["cost_usd"] == pytest.approx(1.0), out
 
 
@@ -664,26 +678,26 @@ def test_all_commands_together_reserve_at_most_10_dollars(folder, start) -> None
     folder.cases(_case())
     for _ in range(4):
         assert start(FakeClaude(), "--runs", "1")[0] == 0
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "1.5")[0] == 0
-    out = _assert_error_without_a_call(folder, start, "--runs", "1", "--max-usd", "0.75")
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "1.5")[0] == 0
+    out = _assert_error_without_a_call(folder, start, "--runs", "1", "--max_usd", "0.75")
     assert out["changed"] is False
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "0.25")[0] == 0
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "0.25")[0] == 0
 
 
 def test_a_max_usd_above_the_cap_is_an_error(folder, start) -> None:
     folder.cases(_case())
-    _assert_error_without_a_call(folder, start, "--max-usd", "11")
+    _assert_error_without_a_call(folder, start, "--max_usd", "11")
 
 
 def test_a_wrong_input_reserves_nothing(folder, start) -> None:
     folder.cases(_case())
-    _assert_error_without_a_call(folder, start, "--case", "z", "--max-usd", "9")
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "9")[0] == 0
+    _assert_error_without_a_call(folder, start, "--case", "z", "--max_usd", "9")
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "9")[0] == 0
 
 
 def test_a_reservation_counts_for_24_hours(folder, start) -> None:
     folder.cases(_case())
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "9")[0] == 0
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "9")[0] == 0
     fake = FakeClaude()
     code, out = start(fake, "--runs", "1", now=NOW + DAY - 60)
     assert (code, out["output_state"]) == (2, "error") and not fake.calls, out
@@ -693,20 +707,20 @@ def test_a_reservation_counts_for_24_hours(folder, start) -> None:
 
 def test_dry_run_is_planned_when_nothing_is_left_of_the_cap(folder, start) -> None:
     folder.cases(_case())
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "10")[0] == 0
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "10")[0] == 0
     code, out = start(FakeClaude(), "--dry-run")
     assert (code, out["output_state"]) == (0, "planned"), out
 
 
 def test_commands_at_the_same_moment_cant_together_pass_the_cap(folder, start, capsys) -> None:
     folder.cases(_case())
-    assert start(FakeClaude(), "--runs", "1", "--max-usd", "6")[0] == 0
+    assert start(FakeClaude(), "--runs", "1", "--max_usd", "6")[0] == 0
     together = threading.Barrier(2, timeout=10)
     fake = FakeClaude()
 
     def one(_number: int) -> int:
         together.wait()
-        return main([folder.cases_file, "--runs", "1", "--max-usd", "3"], paths=folder.paths, root=folder.root, run=fake, clock=lambda: NOW)
+        return main([folder.cases_file, "--runs", "1", "--max_usd", "3"], paths=folder.paths, root=folder.root, run=fake, clock=lambda: NOW)
 
     with ThreadPoolExecutor(2) as pool:
         codes = sorted(pool.map(one, range(2)))
