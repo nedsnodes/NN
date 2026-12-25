@@ -28,6 +28,8 @@ def _assert_only_suggested(doc, before: str) -> None:
     assert doc.suggestions
 
 
+UNKNOWN_FIELD_HEADER = "Parent: x\nStatus: #live\nBuilds: z\nOwner: y · #suggest\nExports To: a\nRelated: b\n"
+
 # Which docs are #suggest docs. Each case is the text above the body, and whether the doc is a #suggest doc.
 HEADERS = {
     "first_line": ([("text", SUGGEST_HEADER)], True),
@@ -47,6 +49,11 @@ HEADERS = {
     "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
+    "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
+    "a_horizontal_line_in_the_header_lines_paragraph": ([("text", "Owner: x · #suggest"), ("line", "")], True),
+    "a_pending_table_above_the_tag": ([("text", "Parent: x\n"), ("inserted_table", ""), ("text", "Owner: y · #suggest\n")], True),
+    "a_table_above_the_tag": ([("text", "Parent: x\n"), ("table", ""), ("text", "Owner: y · #suggest\n")], False),
+    "a_field_with_another_name_above_the_tag": ([("text", UNKNOWN_FIELD_HEADER), ("line", "")], True),
     "a_pending_line_break_above_the_tag": (
         [("text", "Parent: x · #raw\nStatus: #raw\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
         True,
@@ -65,7 +72,9 @@ HEADERS = {
 def _tokens(google, parts):
     tokens = []
     for kind, words in parts:
-        if kind in ("line", "inserted_line"):
+        if kind in ("table", "inserted_table"):
+            tokens += google.table(["a", "b"], inserted_by="suggest.a" if kind == "inserted_table" else None)
+        elif kind in ("line", "inserted_line"):
             tokens += google.horizontal_line(inserted_by="suggest.a" if kind == "inserted_line" else None)
         else:
             tokens += google.text(words, inserted_by="suggest.a" if kind == "inserted" else None, deleted_by="suggest.a" if kind == "deleted" else None)
@@ -75,7 +84,7 @@ def _tokens(google, parts):
 @pytest.mark.parametrize(("parts", "is_suggest_doc"), HEADERS.values(), ids=HEADERS)
 def test_the_header_tag_decides_whether_an_edit_is_direct(google, run_command, parts, is_suggest_doc) -> None:
     doc = google.add(_tokens(google, parts), google.text(BODY))
-    if any(kind in ("inserted", "deleted", "inserted_line") for kind, _ in parts):
+    if any(kind in ("inserted", "deleted", "inserted_line", "inserted_table") for kind, _ in parts):
         doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.view(accepted=False)
     result = _replace_beta(run_command, google)
@@ -210,6 +219,60 @@ def test_a_header_line_without_a_tag_and_the_suggest_tag_are_never_edited_direct
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
     _assert_only_suggested(doc, header + "Some beta.\n")
+
+
+@pytest.mark.parametrize("above", ["horizontal_line", "table"])
+def test_a_header_below_a_horizontal_line_or_a_table_is_never_edited_directly(google, run_command, above) -> None:
+    first = google.text("Title\n") + google.horizontal_line() if above == "horizontal_line" else google.table(["a", "b"])
+    doc = google.add(first, google.text(HEADER), google.text(BODY))
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, before)
+
+
+@pytest.mark.parametrize(("find", "mode"), [("up", "EDIT"), ("first", "SUGGEST"), ("second", "SUGGEST"), ("below", "SUGGEST")])
+def test_a_header_line_that_a_pending_break_splits_and_the_lines_below_are_never_edited_directly(google, run_command, find, mode) -> None:
+    parts = google.text("Parent: up · #raw\nRelated: first"), google.text("\n", inserted_by="suggest.a"), google.text(" second\nOwner: below · #suggest\n")
+    doc = google.add(*parts, google.text(BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW")
+    assert (result.state, result.out["write_mode"]) == ("ok", mode), result
+    assert doc.view(accepted=False) == (before.replace(find, "NEW") if mode == "EDIT" else before) and "NEW" in doc.view()
+
+
+@pytest.mark.parametrize("place", ["above", "after", "after_the_line_break"])
+def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_command, place) -> None:
+    line = "Owner: x · Status: #raw · #suggest"
+    parts = {
+        "above": [("inserted", "Related: a\n"), ("text", line + "\n")],
+        "after": [("text", line), ("inserted", "\nRelated: a"), ("text", "\n")],
+        "after_the_line_break": [("text", line + "\n"), ("inserted", "Related: a\n")],
+    }[place]
+    doc = google.add(_tokens(google, parts), google.text(BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).out["write_mode"] == "SUGGEST"
+    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
+    assert doc.view(accepted=False) == line.replace("#raw", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
+
+
+def test_a_header_line_that_shares_its_paragraph_with_a_horizontal_line_is_never_edited_directly(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x · #suggest"), google.horizontal_line(), google.text(BODY))
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", "x", "--replace", "NEW", "--occurrence", "1")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, before)
+
+
+@pytest.mark.parametrize(("find", "new"), [("y", "NEW"), ("#suggest", "#edit"), ("Exports To: a", "Exports To: NEW")])
+def test_a_header_line_below_a_field_with_another_name_is_never_edited_directly(google, run_command, find, new) -> None:
+    doc = google.add(google.text(UNKNOWN_FIELD_HEADER), google.horizontal_line(), google.text(BODY))
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new, "--occurrence", "1")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, before)
 
 
 @pytest.mark.parametrize(("find", "new"), [("#raw", "#live"), ("Related: example", "Related: NEW"), ("prose", "NEW")])

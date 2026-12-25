@@ -1356,6 +1356,15 @@ def test_one_huge_entry_or_many_tiny_ones_never_make_the_prompt_too_long(box, pr
         assert len(prompt(session=session).encode()) < 48_000
 
 
+@pytest.mark.parametrize("is_resume", [False, True])
+def test_no_size_of_the_entry_before_many_tiny_ones_makes_the_prompt_too_long(box, prompt, is_resume):
+    sizes = []
+    for length in range(0, 100, 5):
+        box.docs[SCRATCHPAD_ID] = f"{CURSOR} c\n[2026-12-08 16:00 PST — agy → trial] {'y' * length}\n" + "[2026-12-08 16:00 PST — agy → trial] z\n" * 3_000
+        sizes.append(len(prompt(session=SessionPlan(NEW_ID, is_resume=is_resume)).encode()))
+    assert max(sizes) < 48_000
+
+
 # --- after a crash of a resumed session, and after a hand-off
 
 

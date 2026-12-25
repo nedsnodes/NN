@@ -235,6 +235,16 @@ def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title
     assert (result.state, result.exit_code) == (state, exit_code), result
 
 
+@pytest.mark.parametrize("above", [False, True], ids=["after", "above"])
+def test_a_pending_line_beside_the_header_does_not_hide_its_placeholder_tag(folder, run_command, above) -> None:
+    header, pending = folder.text("Owner: x · #placeholder\n"), folder.text("Related: a\n", inserted_by="suggest.a")
+    doc = folder.add(pending + header if above else header + pending, folder.text("Text.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "exempt"
+
+
 def _save_cold_read(doc_id: str, words: str) -> None:
     records = Path(os.environ["HOME"]) / ".local/state/nn-agents/cold_reads"
     records.mkdir(parents=True, exist_ok=True)
