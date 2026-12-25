@@ -4,7 +4,7 @@ No agent token may change .github/workflows/: GitHub refuses such a push without
 Workflows permission, which only the GitHub App nn-tools has (the user, 2026-12-10,
 for reviewed CI changes). So a PR proposes each workflow at a staging path,
 .github/workflows-staged/NAME.yml, and goes through review like any gate-file PR.
-Once the PR would merge as it stands (merge_pull_request's own readiness checks:
+Once the PR is ready to merge (pull_request_merge's own readiness checks, without its combined test:
 nn-review1's marker approval and another model family's approval of the head commit,
 passing checks), this tool:
   - fetches that head commit H1 into a temporary repository;
@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, merge_pull_request, run_gh
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, read_pull_request_blockers, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -193,10 +193,10 @@ def push_pull_request_workflows(
             if done is not None:
                 result.output_state, result.reviewed_head, result.pushed_head, result.moved = "pushed", done[0], head, done[1]
                 return result
-            readiness = merge_pull_request(repo, number, token, checks_required=checks_required, dry_run=True, gh=gh)
-            if readiness.output_state != "merged":
-                result.output_state = readiness.output_state
-                result.reasons = [f"the PR would not merge as it stands: {reason}" for reason in readiness.reasons]
+            _, blockers = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+            if blockers:
+                result.output_state = "blocked"
+                result.reasons = [f"the PR would not merge as it stands: {blocker}" for blocker in blockers]
                 return result
             if json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))["head"]["sha"] != head:
                 raise GhError(f"PR {number}'s head moved while it was checked; run this again")

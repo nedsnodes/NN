@@ -76,7 +76,7 @@ def test_the_pr_is_tested_together_with_what_main_gained_since(origin, monkeypat
     result = run(origin, machine)
     assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
     assert machine.files == ["from_main.txt", "from_pr.txt", "shared.txt"]
-    assert machine.spec["sync"] == "uv sync" and [tuple(command) for command in machine.spec["commands"]] == list(node.COMBINED_TEST_COMMANDS[REPO])
+    assert machine.spec["sync"][0] == ["", "uv sync"] and [tuple(command) for command in machine.spec["commands"]] == list(node.COMBINED_TEST_COMMANDS[REPO])
     assert all("GH_TOKEN" not in env for env in machine.envs)
     # The tree is the one the squash merge makes, so pull_request_merge can compare them afterwards.
     git(origin.folder, "merge", "--quiet", "--squash", "topic")
@@ -110,20 +110,26 @@ def test_a_missing_result_never_passes(origin):
     assert result.output_state == "failed"
 
 
-def test_a_conflict_a_stale_head_and_an_unknown_repo_do_not_run(origin):
+def test_a_stale_head_and_an_unknown_repo_do_not_run(origin):
     assert "served head" in run(origin, FakeMachine(origin), head="f" * 40).reasons[0]
     assert "COMBINED_TEST_COMMANDS" in run(origin, FakeMachine(origin), repo="nedsnodes/other").reasons[0]
+
+
+def test_a_conflict_names_the_files_and_tells_the_author_to_merge_main(origin):
     (origin.folder / "from_pr.txt").write_text("not the PR's\n")
     git(origin.folder, "add", ".")
     git(origin.folder, "commit", "--quiet", "-m", "conflict")
     result = run(origin, FakeMachine(origin))
-    assert result.output_state == "not_run" and "may conflict" in result.reasons[0]
+    assert result.output_state == "conflict" and "in from_pr.txt: merge origin/main into the branch" in result.reasons[0]
 
 
 def test_nn_is_tested_with_the_commands_ci_runs():
-    ci = (Path(__file__).resolve().parents[6] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    # A PR that changes CI holds the new ci.yml in the staging folder until pull_request_workflow_push moves it.
+    github = Path(__file__).resolve().parents[6] / ".github"
+    staged = github / "workflows-staged" / "ci.yml"
+    ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
     steps = re.findall(r"- run: (.+)(?:\n\s+working-directory: (.+))?", ci)
-    assert [(folder, command) for command, folder in steps] == [("", node.COMBINED_TEST_SYNC_COMMAND), *node.COMBINED_TEST_COMMANDS[REPO]]
+    assert [(folder, command) for command, folder in steps] == [("", "uv sync"), *node.COMBINED_TEST_COMMANDS[REPO]]
 
 
 @pytest.fixture
@@ -148,7 +154,7 @@ def run_folder(tmp_path, monkeypatch):
 
 def test_the_runner_reports_each_command_and_its_failed_tests(run_folder):
     commands = [["inner", "cat marker.txt"], ["", "echo FAILED src/a__test.py::test_b - boom; exit 1"]]
-    report = run_node.run_combined_test({"limit_s": 30, "sync": "true", "commands": commands}, run_folder)
+    report = run_node.run_combined_test({"limit_s": 30, "sync": [["", "true"]], "commands": commands}, run_folder)
     assert report["state"] == "ran"
     good, bad = report["results"]
     assert (good["command"], good["returncode"], good["output_tail"]) == ("cat marker.txt (in inner)", 0, "hello")
@@ -158,8 +164,8 @@ def test_the_runner_reports_each_command_and_its_failed_tests(run_folder):
 @pytest.mark.parametrize(
     ("spec", "expected"),
     [
-        ({"limit_s": 30, "sync": "echo no network; exit 2", "commands": [["", "true"]]}, "exited 2: no network"),
-        ({"limit_s": 1, "sync": "true", "commands": [["", "sleep 60"], ["", "true"]]}, "time ran out while these were running: sleep 60"),
+        ({"limit_s": 30, "sync": [["", "true"], ["", "echo no network; exit 2"]], "commands": [["", "true"]]}, "exited 2: no network"),
+        ({"limit_s": 1, "sync": [["", "true"]], "commands": [["", "sleep 60"], ["", "true"]]}, "time ran out while these were running: sleep 60"),
     ],
 )
 def test_the_runner_says_when_the_tests_did_not_run(run_folder, spec, expected):
@@ -174,3 +180,4 @@ def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
     assert ["--tmpfs", "/home"] == jail[jail.index("/home") - 1 : jail.index("/home") + 1]
     assert {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(jail)
     assert jail.index("/home") < jail.index("--bind")
+    assert [jail[i + 1] for i, part in enumerate(jail) if part == "--bind"] == [str(tmp_path / "tree"), str(tmp_path / "home")]
