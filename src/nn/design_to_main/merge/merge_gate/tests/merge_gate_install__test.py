@@ -98,7 +98,7 @@ class FakeMachine:
         name = next(user for user in (GATE, TESTER) if user in args)
         self.users.add(name)
         home = self.gate if name == GATE else self.test
-        home.mkdir()
+        home.mkdir(exist_ok=True)
         home.chmod(0o755)
         self.owners[home] = name
 
@@ -222,7 +222,7 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
 @pytest.mark.parametrize("program", ["uv", "claude"])
 def test_a_program_the_caller_lacks_is_an_error(machine, program):
     (machine.caller / ".local" / "bin" / program).unlink()
-    with pytest.raises(FAILURES):
+    with pytest.raises(FAILURES, match=rf"\b{program}\b"):
         machine.installer().install()
 
 
@@ -298,6 +298,11 @@ def run_with_failures(tmp_path, job, failure):
         if job == "copy_keys":
             machine.installer().install()
             machine.calls.clear()
+        if job == "install":  # with old review logs, so that moving them is one of the steps
+            (machine.gate / LOGS_IN_HOME).mkdir(parents=True)
+            machine.owners[machine.gate / LOGS_IN_HOME] = GATE
+            (machine.gate / LOGS_IN_HOME / "reviews.jsonl").write_text("old\n")
+            (machine.gate / LOGS_IN_HOME / "reviews.jsonl").chmod(0o600)
         return machine
 
     def relative(steps, machine):
@@ -382,7 +387,7 @@ def test_copy_keys_copies_nothing_when_one_of_the_four_is_missing(installed, mis
     (installed.caller / KEY_FOLDER / missing).unlink()
     before = snapshot(installed.folder)
     installer = installed.installer()
-    with pytest.raises(FAILURES):
+    with pytest.raises(FAILURES, match=re.escape(missing)):
         installer.copy_keys()
     assert installer.done == [] and snapshot(installed.folder) == before
 
@@ -420,11 +425,11 @@ def test_remove_original_keys_goes_on_after_a_run_that_was_stopped_halfway(copie
     assert list((copied.caller / KEY_FOLDER).iterdir()) == []
 
 
-def is_refused_with_all_originals_kept(machine):
+def is_refused_with_all_originals_kept(machine, expected=""):
     installer = machine.installer()
     with pytest.raises(FAILURES) as error:
         installer.remove_original_keys()
-    assert installer.done == [] and KEY_TEXT not in str(error.value)
+    assert installer.done == [] and KEY_TEXT not in str(error.value) and expected in str(error.value)
     return all((machine.caller / KEY_FOLDER / name).read_text() == f"{KEY_TEXT} {name}" for name in KEYS)
 
 
@@ -437,13 +442,13 @@ def test_remove_original_keys_deletes_nothing_unless_every_copy_matches(copied, 
         copy.unlink()
     else:
         copy.write_text(f"{KEY_TEXT}- {name}")
-    assert is_refused_with_all_originals_kept(copied)
+    assert is_refused_with_all_originals_kept(copied, "--copy-keys" if damage == "missing" else "")
 
 
 @pytest.mark.parametrize("other", ["nn-merge.pem.aside", "old-nn-review1.json"])
 def test_remove_original_keys_deletes_nothing_beside_another_file_named_like_a_key(copied, other):
     (copied.caller / KEY_FOLDER / other).write_text("set aside")
-    assert is_refused_with_all_originals_kept(copied)
+    assert is_refused_with_all_originals_kept(copied, other)
     assert (copied.caller / KEY_FOLDER / other).read_text() == "set aside"
 
 
@@ -474,6 +479,8 @@ def test_cli_refuses_a_caller_who_is_not_root_through_sudo(capsys, monkeypatch, 
     code, output, _ = run_cli(capsys, argv)
     assert recorder.caller is None and recorder.ran == []
     assert code == 2 and output["output_state"] == "error" and "sudo" in output["reasons"][0].lower()
+    if uid:
+        assert " ".join(["merge_gate_install.py", *argv]) in output["reasons"][0]
     assert output["changed"] is False and output["steps"] == [] and output["dry_run"] is ("--dry-run" in argv)
 
 
@@ -542,9 +549,12 @@ def test_cli_keeps_the_steps_done_before_a_failure(capsys, as_root, error):
 def test_a_second_run_finishes_the_job_whichever_command_failed_in_the_first(tmp_path, job):
     for machine, *_ in run_with_failures(tmp_path, job, "exit 1"):
         getattr(machine.installer(), job)()
-        # The contract's two exceptions, which a second run doesn't notice: an unlocked password and a key folder's mode.
+        # The contract's three exceptions, which a second run doesn't notice: an unlocked password, a key folder's mode,
+        # and, below, the mode of review logs that were moved.
         machine.locked |= machine.users
         if job == "copy_keys":
             for folder in machine.key_copies():
                 folder.chmod(0o700)
         (assert_installed if job == "install" else assert_keys_copied)(machine)
+        if job == "install":
+            assert (machine.logs / "reviews.jsonl").read_text() == "old\n"
