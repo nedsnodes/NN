@@ -22,7 +22,9 @@ from pathlib import Path
 
 OUTPUT_TAIL_CHARACTERS = 3000
 # Running the merge again helps only when a download failed.
-SYNC_FAILURE_ADVICE = "If this says that packages can't be resolved or built, merge the base branch into the PR's branch and fix that there"
+SYNC_FAILURE_ADVICE = (
+    "Unless this is a failed download (failed to fetch, connection or DNS error), merge the base branch into the PR's branch and fix that there"
+)
 FAILED_TESTS_LISTED = 20
 # Where other accounts keep files, temporary ones and mounted disks included.
 HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
