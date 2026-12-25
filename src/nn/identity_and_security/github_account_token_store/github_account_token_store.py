@@ -79,8 +79,9 @@ def call_github(token: str, method: str, path: str, body: dict[str, str] | None,
         raise TokenStoreError(
             f"no complete answer from GitHub ({type(error).__name__}). Nothing was changed. Check the network, then run this again."
         ) from None
-    if status == 429 or status >= 500:
-        raise TokenStoreError(f"GitHub is busy or down (HTTP {status}). Nothing was changed. Run this again in a few minutes.")
+    # GitHub answers 403 to a rate limit too, with one of these headers.
+    if status == 429 or status >= 500 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0" or headers.get("retry-after"))):
+        raise TokenStoreError(f"GitHub is busy, down or limiting requests (HTTP {status}). Nothing was changed. Run this again in a few minutes.")
     if status == 401:
         raise TokenRefusedError("GitHub doesn't accept this token (HTTP 401). Copy it again; if that fails too, make a new one.")
     try:
@@ -106,11 +107,11 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
         )
     for repository in REPOSITORIES:
         path = f"/repos/{GITHUB_ORGANIZATION}/{repository}"
-        # Neither request can create anything: no commit has this ID, and no branch has this name. GitHub checks the
+        # Neither request can create anything: no commit has this ID, and no branch can have this name (Git forbids two dots in a row). GitHub checks the
         # permission first (403), then the request (422), so 422 means that the token has the permission.
         probes = (
             ("Contents: Read and write", f"{path}/git/refs", {"ref": "refs/heads/nn-token-permission-probe", "sha": "0" * 40}),
-            ("Pull requests: Read and write", f"{path}/pulls", {"title": "probe", "head": "nn-token-permission-probe-no-such-branch", "base": "main"}),
+            ("Pull requests: Read and write", f"{path}/pulls", {"title": "probe", "head": "nn-token-permission-probe..no-such-branch", "base": "main"}),
         )
         for permission, probe_path, body in probes:
             status, _, _ = call_github(token, "POST", probe_path, body, open_url)
@@ -153,7 +154,8 @@ def write_token_file(path: Path, token: str) -> None:
 
 def run_gh(arguments: Sequence[str], run: Runner, environment: Mapping[str, str], token: str | None = None) -> subprocess.CompletedProcess:
     # With a token variable set, gh would answer from it and refuse to save a login.
-    cleaned = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+    # Without NN_GITHUB_APP, a named agent's gh shim starts the real gh and mints no App token.
+    cleaned = {key: value for key, value in environment.items() if key not in (*GITHUB_CREDENTIAL_VARIABLES, "NN_GITHUB_APP")}
     try:
         return run(["gh", *arguments], input=token or "", env=cleaned, capture_output=True, text=True, timeout=GH_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -188,8 +190,14 @@ def replace_gh_login(account: str, token: str, run: Runner, environment: Mapping
     done = run_gh(login, run, environment, token)
     if done.returncode != 0:
         raise TokenStoreError(f"gh didn't save the new login: {done.stderr.replace(token, '[token]').strip()[-300:]}")
-    if active and active != account and run_gh(["auth", "switch", "--hostname", "github.com", "--user", active], run, environment).returncode != 0:
-        raise TokenStoreError(f"gh's active account is now {account}. Run: gh auth switch --hostname github.com --user {active}")
+    if active and active != account:
+        switch = ["auth", "switch", "--hostname", "github.com", "--user", active]
+        try:
+            switched = run_gh(switch, run, environment).returncode == 0
+        except TokenStoreError:
+            switched = False
+        if not switched:  # running this tool again wouldn't switch back, because gh then has the new token already
+            raise TokenStoreError(f"gh's active account may now be {account}. Run: gh {' '.join(switch)}")
     if read_gh_login(account, run, environment) != token:
         raise TokenStoreError(f"gh still has another token for {account}")
 
