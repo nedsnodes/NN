@@ -224,6 +224,8 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
     assert [(item["reader"], item["problem"]) for item in result["unplaced"]] == [("defect-hunt", "kept too")]
     rows = {row["reader"]: row for row in result["readers"]}
     assert rows["fast-clarify"]["findings"] is None
+    reasons = " ".join(result["reasons"])
+    assert "fast-clarify" in reasons and "again" in reasons and all(cause in reasons for cause in record.get("reasons", []))
     if record["output_state"] != "answered":
         assert rows["fast-clarify"]["output_state"] == record["output_state"]
     assert (rows["defect-hunt"]["findings"], rows["defect-hunt"]["output_state"]) == (2, "answered")
@@ -628,6 +630,22 @@ def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call
     tool.assert_stopped_before_the_readers(code, result)
     assert "nn-gdocs" in " ".join(result["reasons"]) and call in " ".join(result["reasons"])
     assert tool.tree() == before
+
+
+@pytest.mark.parametrize("call", ["read", "check"])
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        (subprocess.CompletedProcess([], 2, "", "a warning\nthe doc is gone\n"), "the doc is gone"),
+        (FileNotFoundError("no such file"), "start|no such file"),
+        (subprocess.TimeoutExpired("nn-gdocs", 120), "120|too long|timed out"),
+    ],
+    ids=["fails", "missing", "slow"],
+)
+def test_the_reasons_give_the_cause_of_a_failed_nn_gdocs_call(tool, call, answer, cause):
+    tool.snapshots.mkdir()
+    setattr(tool, call, answer)
+    assert re.search(cause, " ".join(tool.doc()[1]["reasons"]))
 
 
 @pytest.mark.parametrize("exit_code", [0, 1, 2])
