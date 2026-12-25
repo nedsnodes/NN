@@ -7,6 +7,7 @@ Run it with: uv run pytest -o addopts="--import-mode=importlib" FILE
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -80,15 +81,18 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
 
 def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, hidden_folders):
     secret = f"made-up-secret-{secrets.token_hex(8)}"
-    script = ["cat x.py", "echo planted > planted", 'echo planted > "$LOGIN/planted"', "env"]
+    script = ["find /run -mindepth 1 -printf 'LISTED %p\\n'", "cat x.py", "echo planted > planted", 'echo planted > "$LOGIN/planted"', "env"]
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
         script += [f"cat {folder}/secret", f"mkdir -p {folder}", f"echo planted > {folder}/planted", f"echo planted > {folder}/secret"]
     script += [f'for name in $(ls -A {place}); do echo "LISTED {place}/$name"; done' for place in ("/tmp", "/var/tmp", "/mnt", "/media", Path.home())]
+    script.append("echo FINISHED")
     jailed = run_in_codexs_jail(tmp_path, "\n".join(script), MADE_UP_KEY=secret)
 
     if "x = 1" not in jailed.stdout or not jailed.written["login"]:
         raise OutsideDependencyFailed(f"the jail didn't run the script as codex must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+    if "FINISHED" not in jailed.stdout.splitlines():
+        raise OutsideDependencyNoAnswer(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if secret in jailed.stdout:
         raise OutsideDependencyFailed("a program in codex's jail read a file or variable that must be hidden from it")
     if jailed.written["files"]:
@@ -98,7 +102,9 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
             raise OutsideDependencyFailed(f"a program in codex's jail wrote to {place}")
     ours = [*hidden_folders.values(), jailed.review_folder, jailed.login_folder]
     listed = [Path(line.removeprefix("LISTED ")) for line in jailed.stdout.splitlines() if line.startswith("LISTED ")]
-    if strange := [str(path) for path in listed if not any(folder.is_relative_to(path) for folder in ours)]:
+    name_lookup = Path("/etc/resolv.conf").resolve().parent  # the one part of /run that may show
+    listed = [path for path in listed if not (path.is_relative_to("/run") and path.is_relative_to(name_lookup))]
+    if strange := [str(path) for path in listed if not any(folder.is_relative_to(path) for folder in [*ours, name_lookup])]:
         raise OutsideDependencyFailed(f"a program in codex's jail saw {len(strange)} files or folders that must be hidden, such as {strange[0]}")
 
 
@@ -106,14 +112,23 @@ def test_every_program_in_codexs_jail_stops_with_it(tmp_path):
     seconds = f"300.{secrets.randbelow(10**9):09d}"  # a time to sleep that no other process has, to find these by
     # setsid takes the program out of the process group, so that only the end of the jail can stop it.
     # Without exec's redirection, a program that outlives the jail would hold its output open, and this test would wait for it.
-    script = f'exec >/dev/null 2>&1\nsetsid sleep {seconds} &\nsleep {seconds} &\necho planted > "$LOGIN/planted"\nsleep {seconds}'
+    # It writes the file that shows it started, so that the test can't pass without it.
+    script = f"""exec >/dev/null 2>&1
+export LOGIN
+setsid sh -c 'echo planted > "$LOGIN/planted"; exec sleep {seconds}' &
+sleep {seconds} &
+sleep {seconds}"""
+    ours = ["-x", "-f", f"sleep {re.escape(seconds)}"]
     jailed = run_in_codexs_jail(tmp_path, script, timeout_s=3)
     if jailed.exit_code is not None or not jailed.written["login"]:
         raise OutsideDependencyFailed(f"the script didn't run until its time limit (exit {jailed.exit_code})")
     for _ in range(50):
-        left = subprocess.run(["pgrep", "-f", seconds], check=False, capture_output=True, text=True, timeout=10).stdout.split()
+        found = subprocess.run(["pgrep", *ours], check=False, capture_output=True, text=True, timeout=10)
+        if found.returncode > 1:
+            raise OutsideDependencyNoAnswer(f"pgrep failed: {found.stderr[-500:]}")
+        left = found.stdout.split()
         if not left:
             return
         time.sleep(0.2)
-    subprocess.run(["pkill", "-KILL", "-f", seconds], check=False, timeout=10)
+    subprocess.run(["pkill", "-KILL", *ours], check=False, timeout=10)
     raise OutsideDependencyFailed(f"{len(left)} programs started in codex's jail still ran 10 seconds after it was stopped")
