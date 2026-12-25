@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 
 OUTPUT_TAIL_CHARACTERS = 3000
+# Running the merge again helps only when a download failed.
+SYNC_FAILURE_ADVICE = "If this says that packages can't be resolved or built, merge the base branch into the PR's branch and fix that there"
 FAILED_TESTS_LISTED = 20
 # Where other accounts keep files, temporary ones and mounted disks included.
 HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
@@ -78,7 +80,8 @@ def run_combined_test(spec: dict, run_folder: Path) -> dict:
     for sync in run_commands(run_folder, spec["sync"], deadline):
         if sync["returncode"] != 0:
             ended = "ran out of time" if sync["returncode"] is None else f"exited {sync['returncode']}"
-            return {"state": "not_run", "reason": f"{sync['command']} {ended}: {sync['output_tail'].strip()}"}
+            advice = "" if sync["returncode"] is None else f". {SYNC_FAILURE_ADVICE}"
+            return {"state": "not_run", "reason": f"{sync['command']} {ended}: {sync['output_tail'].strip()}{advice}"}
     results = run_commands(run_folder, spec["commands"], deadline)
     late = [result["command"] for result in results if result["returncode"] is None]
     if late and all(result["returncode"] in (0, None) for result in results):
