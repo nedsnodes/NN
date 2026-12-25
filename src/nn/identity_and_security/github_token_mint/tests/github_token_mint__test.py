@@ -1,4 +1,5 @@
 import base64
+import http.client
 import io
 import json
 import os
@@ -519,3 +520,77 @@ def test_none_filters_still_mean_no_filter(tmp_path):
     github = FakeGitHub()
     mint_with(tmp_path, github, repositories=None, permissions=None)
     assert github.requests[-1].data is None
+
+
+# Failures of GitHub's answer, as each caller sees them (contract, section 2.3)
+
+BROKEN_CONNECTIONS = [
+    http.client.IncompleteRead(b'{"token": "' + TOKEN.encode(), 100),
+    http.client.IncompleteRead(b""),
+    ConnectionResetError(104, "Connection reset by peer"),
+]
+BOTH_CALLS = [("GET", INSTALLATION_PATH), ("POST", ACCESS_TOKENS_PATH)]
+MALFORMED_FIELDS = [
+    {"permissions": ["contents"]},
+    {"permissions": []},
+    {"permissions": "write"},
+    {"permissions": ""},
+    {"permissions": 5},
+    {"repositories": {"name": "NN"}},
+    {"repositories": {}},
+    {"repositories": "NN"},
+    {"repositories": 5},
+    {"repositories": ["NN"]},
+    {"repositories": [{"name": "NN"}, "nn-gdocs"]},
+    {"repositories": [None]},
+]
+
+
+def mint_uncached(tmp_path, github):
+    return mint_with(tmp_path, github)
+
+
+def mint_through_cache(tmp_path, github):
+    return mint_cached(tmp_path, github, tmp_path / "token.json")
+
+
+both_mint_functions = pytest.mark.parametrize("mint_function", [mint_uncached, mint_through_cache])
+
+
+def malformed_github(fields: dict) -> FakeGitHub:
+    return FakeGitHub({("POST", ACCESS_TOKENS_PATH): {"token": TOKEN, "expires_at": EXPIRES_AT, **fields}})
+
+
+@both_mint_functions
+@pytest.mark.parametrize("call", BOTH_CALLS)
+@pytest.mark.parametrize("error", BROKEN_CONNECTIONS, ids=repr)
+def test_a_connection_that_breaks_during_the_answer_means_github_is_unavailable(tmp_path, mint_function, call, error):
+    github = FakeGitHub({call: error})
+    with pytest.raises(GitHubUnavailableError) as caught:
+        mint_function(tmp_path, github)
+    assert TOKEN not in str(caught.value) and TOKEN not in repr(caught.value)
+    assert len(github.requests) == BOTH_CALLS.index(call) + 1  # nothing is tried again
+
+
+@both_mint_functions
+@pytest.mark.parametrize("fields", MALFORMED_FIELDS, ids=json.dumps)
+def test_an_answer_with_malformed_permissions_or_repositories_is_a_mint_error(tmp_path, mint_function, fields):
+    with pytest.raises(GitHubTokenMintError) as caught:
+        mint_function(tmp_path, malformed_github(fields))
+    assert not isinstance(caught.value, GitHubUnavailableError)
+    assert TOKEN not in str(caught.value) and TOKEN not in repr(caught.value)
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        *(pytest.param(FakeGitHub({("POST", ACCESS_TOKENS_PATH): error}), id=repr(error)) for error in BROKEN_CONNECTIONS),
+        *(pytest.param(malformed_github(fields), id=json.dumps(fields)) for fields in MALFORMED_FIELDS),
+    ],
+)
+def test_cli_reports_a_broken_or_malformed_answer_as_an_error_and_runs_nothing(tmp_path, capsys, github):
+    code, calls = run_cli(tmp_path, ["nn-tools", "--", "gh"], github=github)
+    captured = assert_no_secret(capsys)
+    result = json.loads(captured.out)
+    assert (code, result["output_state"], len(result["reasons"]), calls) == (2, "error", 1, [])
+    assert captured.err.startswith("github_token_mint: ")
