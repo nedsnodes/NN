@@ -164,3 +164,17 @@ def test_unwritable_output_is_an_error(tmp_path, capsys):
     code = run_pull_request_review_rounds_report_cli(argv, runner=gh)
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and out["output_state"] == "error" and str(blocker) in out["reasons"][0]
+
+
+@pytest.mark.parametrize("author", [{"login": "agent-author"}, None])
+def test_a_review_by_a_deleted_account_counts_but_is_not_named(author, capsys):
+    reviews = [
+        {"author": None, "state": "COMMENTED", "body": "", "commit": {"oid": "c1"}},
+        {"author": {"login": "amy"}, "state": "APPROVED", "body": "", "commit": {"oid": "c2"}},
+        {"author": None, "state": "COMMENTED", "body": "", "commit": {"oid": "c3"}},
+    ]
+    gh = FakeGh({"2026-12-08": {None: page([pr_node(reviews=reviews) | {"author": author}])}})
+    code = run_pull_request_review_rounds_report_cli(["--merged-since", "2026-12-08", "--merged-until", "2026-12-08"], runner=gh)
+    row = json.loads(capsys.readouterr().out)["rows"][0]
+    assert code == 0 and (row["reviews"], row["reviewed_commits"], row["reviewers"]) == (3, 3, ["amy"])
+    assert row["author"] == (author and "agent-author")
