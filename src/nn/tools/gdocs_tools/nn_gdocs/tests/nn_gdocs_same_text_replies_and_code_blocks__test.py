@@ -1,4 +1,6 @@
-"""tools__contract, sections 4, 5, 8 and 9: promises that were known gaps when the other tests were written."""
+"""tools__contract, sections 4, 5, 8 and 9: replacements with the same text, empty replies, the message of a full scratchpad, the docs that need no
+cold read, Google's own code blocks, and the check of when the sign-in expires.
+"""
 
 from __future__ import annotations
 
@@ -131,6 +133,15 @@ def test_a_header_change_beside_a_replacement_with_the_same_text_is_direct(googl
     out = _apply(run_mcp_tool, google, same, {"op": "replace", "find": "x", "text": "y", "occurrence": 2})
     assert (out["output_state"], out["changed"]) == ("applied", True) and "EDIT" in (out["write_mode"], out["changes"][1].get("write_mode")), out
     assert doc.view(accepted=False) == "Parent: x · Owner: y · #suggest\nText.\n" and not doc.suggestions, doc.view()
+
+
+def test_dropping_the_link_of_a_title_does_not_move_a_header_change_to_another_match(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("NN Tools", link=URL), google.text("\nParent: Tools · Owner: Tools · #suggest\nText.\n"))
+    drop_link = {"op": "replace", "find": "NN Tools", "text": "NN Tools", "preserve_link": False}
+    out = _apply(run_mcp_tool, google, drop_link, {"op": "replace", "find": "Tools", "text": "X", "occurrence": 2})
+    assert out["output_state"] == "applied" and {c["status"] for c in out["changes"]} == {"applied"}, out
+    assert doc.view(accepted=True) == "NN Tools\nParent: X · Owner: Tools · #suggest\nText.\n", (out, doc.view())
+    assert "Owner: Tools ·" in doc.view(accepted=False), doc.view(accepted=False)
 
 
 # Section 5: an empty reply.
