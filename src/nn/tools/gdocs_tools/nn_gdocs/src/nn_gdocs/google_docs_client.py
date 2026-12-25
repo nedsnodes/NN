@@ -1670,6 +1670,9 @@ class GoogleDocsClient:
         is_write = method != "GET"
         try:
             resp = self._http.request(method, url, headers=headers, **kwargs)
+        except httpx.LocalProtocolError:
+            # Its text can quote the Authorization header, so neither show it nor chain it.
+            raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
         except httpx.TransportError as exc:
             if not is_write:
                 raise
