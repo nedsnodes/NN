@@ -2,7 +2,8 @@
 
 Google refuses appends to a doc at its size limit (the scratchpad reached it at 1.55 million characters), and every read
 of the scratchpad costs time in proportion to its size. nn-gdocs archive-entries does the move: it copies whole entries
-to the newest "NN Scratchpad Archive YYYY-MM-DD" doc in the NN folder, checks the copy, then deletes them here.
+to the newest "NN Scratchpad Archive YYYY-MM-DD" doc, checks the copy, then deletes them here. It looks for that doc, and
+creates the next one, in the folder that nn-agents.json names as scratchpad_archive_folder_id.
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
 reads "Last scratchpad entry handled: [HEADER]" from NN NAME__handoff, and holds the first entry addressed to that
@@ -72,7 +73,7 @@ def read_archive_config(paths: ScratchpadArchivePaths) -> dict[str, Any]:
         config = json.loads(paths.config.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise ScratchpadArchiveError(f"can't read {paths.config}: {error}") from error
-    kinds = {"folder_id": str, "scratchpad_id": str, "agents": dict}
+    kinds = {"folder_id": str, "scratchpad_id": str, "scratchpad_archive_folder_id": str, "agents": dict}
     wrong = [key for key, kind in kinds.items() if not isinstance(config, dict) or not isinstance(config.get(key), kind) or not config[key]]
     if wrong:
         raise ScratchpadArchiveError(f"{paths.config} lacks a usable {', '.join(wrong)}")
@@ -139,8 +140,8 @@ def archive_scratchpad_entries(
 ) -> dict[str, Any]:
     config = read_archive_config(paths)
     held = find_held_entry_headers(config, paths, docs_account, run, now)
-    command = ["archive-entries", config["scratchpad_id"], "--folder", config["folder_id"], "--archive-title-prefix", ARCHIVE_TITLE_PREFIX]
-    command += ["--min-age-hours", str(min_age_hours)]
+    command = ["archive-entries", config["scratchpad_id"], "--folder", config["scratchpad_archive_folder_id"]]
+    command += ["--archive-title-prefix", ARCHIVE_TITLE_PREFIX, "--min-age-hours", str(min_age_hours)]
     for header in sorted(set(held.values())):
         command += ["--hold-header", header]
     result = run_nn_gdocs_json(paths, docs_account, [*command, "--apply"] if apply else command, run)
