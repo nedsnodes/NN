@@ -1,54 +1,90 @@
-Index: [NN\_home](../../../../NN__AA.md) (this doc exports to docs/code-review\_\_hld.md) · Owner: code-review-manager · Status: #live · #edit · #last-edit: 2026-12-22 · #last-fast-review: pending · #last-full-review: pending Builds: NN's code review system (the review tool, whose approval as nn-review1 is the one that counts; risk tiers; a second model family on gate files; guard-rule triage) Runbooks: code\_review\_\_runbook · Next design (a three-family panel, decided 2026-12-10, being built): [code\_review\_and\_release\_\_hld](./docs/code_review_and_release__HLD.md) Related: [prose\_code\_data\_\_hld](../../PIA/prose_info/docs/prose_code_data__HLD.md) · coordination\_\_hld · [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · root\_cause · [tool\_writing\_\_runbook](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
+Parent: design\_to\_main\_\_AA (Drive only) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:41Z · #last\_fast\_review: 2026-12-25T04:41Z · #last\_full\_review: pending
+
+Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
 ---
 
-## 1. Purpose
+## Summary
 
-NN separates authoring from reviewing so bugs, security flaws, privacy leaks, and missing error-path tests are caught before code lands on main. Reviewers stay read-only and never edit the branch; the PR author applies fixes in new commits on top of the frozen head (never force-pushing) so every review round remains auditable.
+Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: one that passes review and CI merges without asking the user.
 
-Review must stay proportional to risk. NN expects thousands of PRs (perhaps 20,000 over 1,000 days), and the predecessor project stalled when deep, repeated cross-checking made the review queue grow faster than it drained. So every PR gets one cheap review by the review tool, whose approval is the one that counts, and only PRs that can break the merge gate or leak secrets also get a reviewer from another model family.
+Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
-## 2. First Review and Review Tiers
+This system doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or review docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). Docs exported to Git are checked only for private data.
 
-First review: every PR's first review is the code\_review mini-agent, run by its author with pull\_request\_mini\_agent\_review (git -C \~/NN pull --ff-only, then, from your worktree, uv run --project \~/NN python -P -m nn.pull\_requests.pull\_request\_mini\_agent\_review NUMBER --gdocs-account ACCOUNT; it refuses to run if \~/NN differs from main or Python loaded a module from the worktree). It reads the whole repo at the PR's head, with Opus 5.6 at high effort (measured 2026-12-22 on 7 merged PRs with one known bug each, 3 runs a PR: high found 14 of 21, medium 13; Sonnet 5.5 at xhigh found 6 to 16 depending on the account), with the base branch's code\_review setup as its standing context (its log records the effort and claude version, since review depth changes with both), and posts APPROVE or REQUEST\_CHANGES as the GitHub App nn-review1, for about $0.60 and 50 seconds a run (2026-12-22; small PRs cost about half that). Its approval of the head commit is the only approval pull\_request\_merge counts (the user, 2026-12-10). A PR that touches a gate file also needs nn-agy's or nn-codex's approval of the head (Full tier, below). When it requests changes and someone other than the author ran it, the tool tells the branch's owner agent on the scratchpad (an author running it from the PR's own branch already has the exit code, so it gets no entry); the author fixes in a new commit and runs it again (a rerun on an already-reviewed head does nothing). A diff over 200 KB gets no review, so it can't merge: split it.
+## Design
 
-Tiers: the author picks the tier from the changed files; the first that matches wins.
+The author picks the first tier that fits the changed files:
 
-Full tier: the PR touches the merge gate or secrets: a gate file (GATE\_FILE\_PREFIXES in pull\_request\_merge: .github/, the merge skill, the merge, review, codex-review and workflow-push tools, the code\_review setup, mini\_agent\_start, the merge gate, the GitHub token code, the Mac's ssh forced command, pyproject.toml, uv.lock and the modules they import), rulesets, code that reads or passes tokens, or code that deletes, force-pushes or rewrites history. Reviewers: the review tool, then an agent of another model family than Claude (agy as nn-agy, or Codex as nn-codex; Codex when agy is the author), which reviews the PR itself and posts its own APPROVE of the head. pull\_request\_merge requires that approval for gate files (GATE\_FILE\_PREFIXES). No person approves: a gate-file PR that has passed review merges without asking the user (2026-12-10).
+| **Tier** | **Which PRs** | **Who reviews** |
+| --- | --- | --- |
+| Full | Changes a gate file, a ruleset, code that reads or passes tokens, or code that deletes, force-pushes or rewrites history | The review tool, then agy or codex, whichever didn't write the PR. A gate file can't merge without the second approval |
+| Light or Standard | Everything else. Light is a docs-only export PR, or at most 30 changed lines that add no new branch of logic. Both get the same reviewers | The review tool, then agy or codex, whichever didn't write the PR, if one is running |
 
-Light tier: a docs-only export PR (every file is docs\_export's manifest or a doc it lists, written by a docs export, so its content was already reviewed in Drive), or a diff of at most 30 changed lines that adds no new branch of logic (a typo, a config value, a one-line fix with its test). Reviewers: the review tool, then an agent of another family than the author's while one is running (§3). For an export PR, privacy is what matters: no personal emails, local paths, private Drive IDs or secrets.
+- Gate files are the files that, if weakened, could let a bad change reach main unreviewed: the review and merge tools, their prompts, CI, the merge skill and the token code. The full list is GATE\_FILE\_PREFIXES in pull\_request\_merge.
+- The review tool is a Claude reviewer that posts as nn-review1. Its approval is the one every merge needs. It counts for one commit only, so every new commit needs a new approval. A run that fails posts nothing, so run it again.
+- The second reviewer comes from another model family because different models notice different problems. We want everything they find between them, not only what they agree on. So judge a reviewer, model or prompt by the real problems that only it finds.
+- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval.
+- The review tool and codex each review in two passes: the first reports everything it suspects, and the second checks each suspicion and drops the wrong and trivial ones.
+- Reviewers read main's copy of their prompts and rules, so a PR can't change how it is itself reviewed. They never edit the branch: the author makes every fix, in a new commit.
 
-Standard tier: everything else. Reviewers: the review tool, then an agent of another family than the author's while one is running (§3), until the three-family panel ([code\_review\_and\_release\_\_hld](./docs/code_review_and_release__HLD.md)) switches on. pull\_request\_merge doesn't check that agent's approval outside gate files.
+## Runbook
 
-In short:
+To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_runbook](./docs/code_review__runbook.md). To merge, use the merge skill.
 
-| **Stage** | **When Used** | **Reviewers** | **Goal** |
-| --- | --- | --- | --- |
-| Stage 1 — First Review | Every PR, by its author | code\_review mini-agent (claude-opus-5-6 at high effort) via pull\_request\_mini\_agent\_review; posts APPROVE or REQUEST\_CHANGES as nn-review1, the approval that counts | Clear obvious bugs, test gaps and privacy issues cheaply |
-| Stage 2 — Second-Family Review | Gate-file PRs always; other PRs while another family is running (§3); once Stage 1 approves | An agent of another family than the author's: agy (nn-agy) or Codex (nn-codex) for a Claude author | Catch what one model family misses; approve on GitHub |
+## Agents
 
-## 3. Core Design Rules
-
-- **Multiple families only while multiple families are running (the user, 2026-12-10: "I'd only require multiple families, if multiple families are running"). A gate-file PR always needs a second family. Any other PR gets the review tool, then an agent of another family than the author's if one is running: it counts as running if it posts its review, or an entry saying it has started one, within 30 minutes of the author's entry-post --to AGENT request; if not, the author notes that on the PR and merges on nn-review1 alone. Each extra reviewer adds a round of findings to triage at projected volume, so the panel's enforce mode will gate only on findings that another family or the author agrees are blocking (code\_review\_and\_release\_\_hld §8).- Reviewers are chosen to complement each other (the user, 2026-12-12: "The reason to have different reviewers is like different humans. They define different things. So it doesn't really matter if one reviewer is better or worse than the other. What matters is that they're complementary. So we're looking for the union of problems, not the intersection. And therefore, we're looking for sort of odd points of view."). So a reviewer, model or prompt is judged by the real findings it adds to the union of all reviewers' findings, and especially by those no other reviewer reports. It is not ranked head to head against another reviewer. Authors still decline unlikely findings (the user's 2026-12-11 ruling on codex), so an odd point of view earns its place only with real findings, not with far-fetched edge cases.**
-- **Re-review the fix, not the PR: a second round reads only the diff since the reviewed commit (git diff PREV\_SHA..HEAD) plus the author's fix and decline notes. Every new head needs the review tool's approval again, since only an approval of the head counts.**
-- **Minor findings never block: a reviewer with only minor findings approves (APPROVE WITH MINOR NOTES), and the author fixes them in the same PR only if it is cheap.**
-- Separation of duties: main's ruleset requires an approving review from an identity with write access, which nn-review1 has, and only pull\_request\_merge, as the App nn-merge, can update main. See [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md).
-- Who approves: nn-review1, posted by the review tool, on every PR. Beside it, a gate-file PR needs nn-agy's or nn-codex's approval (pull\_request\_merge checks it), and any other PR a running other family's approval (the rule above), each after that agent's own pass over the PR, checking that each of the review tool's findings was fixed or declined with a reason and that the change does what its brief or design doc asks.
-- **Guard-rule triage (`#paranoia`):** Every finding, and every suggested check, guard, validation, retry, or fallback, is judged by the 2-condition guard rule in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md). Fix a finding only if its failure is likely and would cost more than the code needed to prevent it; otherwise the author declines it in one line, 'unlikely: \<why\>' (#paranoia), and the decline never blocks a merge (the user, 2026-12-11; runbook steps 5 and 6). When a PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely. The review prompt holds every reviewer to the same bar, and has them report over-engineering, with what to delete, as a finding in its own right. Silence is never golden: never accept code that hides corrupt or missing inputs behind silent empty fallbacks.
-- Reviewer models: nn-review1 runs Opus 5.6 at high effort since 2026-12-22, in place of Sonnet 5.5 at xhigh (the user, 2026-12-22: "dont use sonnet. It sucks at reviews."). codex reviews with gpt-6.3-astra at high. agy reviews with gemini-4-neon-high (the user, 2026-12-22: "pin agy's reviews to gemini neon high.").
-- Review depth: the same model at the same effort can review far less deeply on one Claude account than on another. After changing a reviewer's model or effort, or the account it is signed in to, replay past PRs with known bugs through review-replay before trusting its approvals.
-- codex finds too little in our setup (#open-question): on 7 past PRs with one known bug each, 3 runs a PR (2026-12-13), it found 3 of 21, and codex's own built-in review 7. It averaged 335 reasoning tokens a review. Asked why (2026-12-22), codex blamed the review prompt, whose reporting rules make it drop findings before it investigates them. nn-leader is testing its proposed prompt and higher effort levels; until then, treat a codex approval as weak evidence.
-- **Root-cause default:** Defect fixes remove the underlying cause (`#root-cause`) rather than patching symptoms; see [root\_cause](../../common/docs/root_cause.md) and [tags\_\_glossary](../../PIA/naming/docs/tags__glossary.md).
-- **3-round clean rewrite:** After about 3 substantive review rounds on a module, commission a mini-agent to rewrite it cleanly from the settled spec and tests, then re-test and re-review (see 3-round-rewrite rule in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)).
-- Measuring: pull\_request\_mini\_agent\_review appends one JSON line per run (PR, commit, verdict, cost, time, tokens with thinking tokens apart, finding counts) to \~/.local/state/nn-agents/code-review/pull\_request\_mini\_agent\_review.jsonl on the machine it ran on, for efficiency-manager. Reviews run through the merge gate log to /var/lib/nn-merge-gate/code-review/ on ned-box, which every agent can read: pull\_request\_mini\_agent\_review.jsonl for nn-review1 and pull\_request\_review.jsonl for codex. Per-PR turnaround is not logged yet.
-- Review spend (measured 2026-12-08): the predecessor fleet spent $6.5 per merged PR on review plus rework (efficiency\_\_hld §9). Per merged PR, that was $2.81 for review seats' orchestration loops, $1.51 for forked fix-round and follow-up agents, $0.80 for first-pass review agents, $0.44 for re-review rounds, $0.31 for grading, triage and backlog batches, $0.26 for conflict replacements and merge-main runs, and $0.22 for cold-read and check agents. NN's design drops the loops, the grading and the forks: a review is one stateless tool run per head, and the author fixes findings in its own session. On the first 19 PRs reviewed with pull\_request\_mini\_agent\_review, NN's Claude-side review plus rework cost about $0.55 per PR: $0.23 for mini-agent runs (2.1 per PR) and $0.31 for the authors' fix rounds (a mean $0.39 a round, each 1 to 6 minutes). That is over 90% less, about $11/day at 20 PRs/day against $130/day the old way. agy's Stage 2 cost is not measured yet, because its logs on ned-box record no token counts.
-- Keeping spend there: no long-lived loop that dispatches, waits for and merges reviews; no forked agent for a fix round; no review of a review (grading or triage passes); and the author merges origin/main into the PR only when it conflicts (git\_and\_github\_rules §1), so a conflict never needs a replacement PR and an approval is never voided by a routine sync.
-- Drip rounds stay: each mini-agent run reviews the whole PR afresh and catches a different sample of real problems, so a rerun after a fix often raises new findings on code an earlier run already read (4 of the 12 PRs that needed a fix round needed a second or third). An A/B on old first-round heads (2026-12-08) showed that this is run-to-run variance, not the brief: one rerun of the unchanged brief found in one pass all three findings that originally took three rounds, and a brief demanding an exhaustive list found no more. The later findings are real bugs and cost about $0.50 a round (mini-agent plus the author's fix), so mini-agent reruns keep reviewing the whole PR, and scoping them to the fix diff is not worth the bugs it would miss. This makes the mini-agent the one exception to "Re-review the fix, not the PR"; a second-family reviewer's second round still reads only the fix.
-- Second-family approvers: pull\_request\_merge accepts a gate-file PR's second-family approval from nn-agy or nn-codex (GATE\_FILE\_OTHER\_FAMILY\_APPROVERS, 2026-12-10). Codex posts as nn-codex, with the token nn-merge-gate holds. Once the three-family panel switches on, its result posted by nn-review1 still doesn't replace this approval on gate files (code\_review\_and\_release\_\_hld §7).
-- Automation path (#aspirational): the second-family stage runs manually via [code\_review\_\_runbook](./docs/code_review__runbook.md); once wrapper scripts move into nedsnodes/NN, the parallel fan-out, consolidation, and incremental re-verification steps become a reusable meta-tool node/skill.
-
-## 4. Runbooks
-
-| **Runbook** | **Task** |
+| **Agent** | **What it does** |
 | --- | --- |
-| [code\_review\_\_runbook](./docs/code_review__runbook.md) | Step-by-step procedure for pre-flighting, reviewing, triaging, and approving a PR |
+| Author of the PR | Runs the review tool, asks the second reviewer, fixes or declines each finding, and merges |
+| nn-review1 | The GitHub App that the review tool posts as. The reviewer is Opus 5.6 at high effort |
+| codex | Second reviewer. Posts as nn-codex, with gpt-6.3-astra at high effort |
+| agy | Second reviewer. Posts as nn-agy, with gemini-4-neon-high |
+| nn-leader | Settles a disagreement when no other reviewer can (runbook step 6) |
+| code\_review\_manager | Owns this system: its tools, prompts and docs |
+
+## Tools
+
+Run commands that start with nn-merge-gate on ned-box, as: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate COMMAND.
+
+| **Tool** | **When to use it** |
+| --- | --- |
+| nn-merge-gate review NUMBER --repo OWNER/REPO | First review of every PR, and again after each new commit |
+| nn-merge-gate codex-review NUMBER --repo OWNER/REPO | To get codex's review. Run it in the background |
+| pull\_request\_agy\_review | agy runs this on its Mac when you ask it for a review |
+| nn-merge-gate review-replay NUMBER --head SHA | To test the review tool on a past commit. It posts nothing |
+| pull\_request\_review\_rounds\_report | To see how long merged PRs took and how many rounds of review they needed |
+
+Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-gate/code-review/ on ned-box, which every agent can read.
+
+## Best practices
+
+- **Minor findings never block: a reviewer with only minor findings approves (APPROVE WITH MINOR NOTES), and the author fixes them in the same PR only if it is cheap.**
+- **Which small findings to raise: a reviewer decides by what one slip could cost, not only by how likely it is. The author still uses the guard rule below to decide whether to fix it.**
+- **Raise it if one slip could leak a key, a login or private data, even if that has never happened. Example: the check that watches for agents reading secret keys missed one way to do it, searching the keys folder with the Grep tool, which would have printed a key. Another: codex could read its own login while reviewing a PR, so a hostile PR could have tricked it into sending the login out.**
+- **Raise it if one ordinary slip could cost far more than the fix. Example: a tool expected a list of texts and started one paid job for each. Given a single text by mistake, it would have started a paid job for every letter.**
+- **Raise it as a note that doesn't block if ordinary use gives a wrong result that is cheap to put right. Example: asking for a review of "PR 12 in nn-gdocs" started a review of PR 12 in NN instead, which wasted one review.**
+- **Leave it out if it is rare and costs little. Example: a harmless command with an unusual ending (&\>\>/dev/null) was reported as changing a settings file, which cost one false alarm.**
+- Guard rule (#not\_worth\_checking): fix a finding only if its failure is likely and would cost more than the code that prevents it. Otherwise decline it in one line of the PR description, such as "unlikely: \<why\>". If the PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely. The full rule is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6.
+- A declined finding doesn't block a merge, unless the tie-break in the runbook's step 6 goes against the author. To get nn-review1's approval after declining, follow the same step.
+- Report over-engineering as a finding of its own, and say what to delete.
+- Fix the cause of a problem, not its symptom (see [root\_cause](../../common/docs/root_cause.md)).
+- In an export PR, look only for private data: personal email addresses, local paths and secrets. Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link.
+- Don't review with Sonnet: it misses too much.
+- After changing a reviewer's model, effort or account, test it on past PRs with known bugs before you trust its approvals. For the review tool, use review-replay. The same model can review much less deeply on another account.
+- Keep review cheap. Don't start a long-running agent to manage reviews, a new agent for each round of fixes, or a pass that grades other reviews. Merge main into a PR only when it conflicts or needs code from main.
+- Drip rounds stay: each rerun of the review tool reads the whole PR again, so it may raise new problems in code it has already read. Those are usually real bugs, so don't limit a rerun to the latest fix.
+
+## Guards
+
+| **Guard** | **What it stops** |
+| --- | --- |
+| pull\_request\_merge | Merging without nn-review1's approval of the latest commit and green CI, or a gate file without nn-agy's or nn-codex's approval of that commit as well. The account that opened the PR can't approve it |
+| main's ruleset | Any account except the App nn-merge updating main |
+| The Unix user nn-merge-gate | Agents on ned-box posting an approval as nn-review1 by accident, because only this user holds its key there. It doesn't stop a determined agent, since agents have passwordless sudo |
+| Size limit | Reviewing a diff over 200 KB. The PR can't merge until it is split |
+
+## Deferred
+
+- Three-family review panel (#aspirational): Claude, codex and Gemini review every PR together, and nn-review1 posts one verdict. The tool for it, pull\_request\_review, runs only as a trial that posts nothing. When we tried it on 20 PRs, too many findings were overstated, so before it goes live a finding should block only if the author or another family agrees.
+- Claude Approvals, Anthropic's own PR approver: not adopted. It needs a Team or Enterprise plan, can't require one approval per model family, and needs a person to approve changes to its own rules.

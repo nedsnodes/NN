@@ -1,12 +1,12 @@
-Index: [NN\_home](../../../../NN__AA.md) · Owner: merge-manager (planned; code-review-manager holds it until then) · Status: #live · #edit (this doc exports to docs/git-and-github\_\_overview.md) · #last-edit: 2026-12-21
+Parent: design\_to\_main\_\_AA (Drive only) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-25T04:38Z
 
-Children: [merge\_\_hld](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
+Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (this system's best practices) · the merge skill (.agents/skills/merge/SKILL.md, this system's runbook)
 
-Related: [github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_hld](../code_review/code_review__AA.md) · [code\_review\_and\_release\_\_hld](../code_review/docs/code_review_and_release__HLD.md)
+Related: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../code_review/code_review__AA.md)
 
 ## 1. What This System Is
 
-The Git & GitHub system is how a change gets from an agent's branch onto main. It covers the Git habits every agent follows, the merge gate at GitHub, and the merge tool. Two neighbors own the rest. Code Review decides whether a change is good. Security decides who holds which GitHub account, App and key ([github\_accounts\_and\_tokens\_\_hld](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
+The Git & GitHub system is how a change gets from an agent's branch onto main. It covers the Git habits every agent follows, the merge gate at GitHub, and the merge tool. Two neighbors own the rest. Code Review decides whether a change is good. Security decides who holds which GitHub account, App and key ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
 
 Owner: a gap. merge-manager is planned to own Git, GitHub and the merge system; until it exists, code-review-manager holds this system and its docs.
 
@@ -22,13 +22,13 @@ Owner: a gap. merge-manager is planned to own Git, GitHub and the merge system; 
 
 The day-to-day rules: read-only reference checkouts, one worktree and branch per task, forward-only branches, syncing with main only on conflict, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the v1 mechanisms worth porting. It becomes NN Git & GitHub\_\_best-practices in the doc-tree migration; its rules stay binding.
 
-## 4. How Merging Works ([merge\_\_hld](../merge/docs/merge__HLD.md))
+## 4. How Merging Works ([merge\_\_HLD](../merge/docs/merge__HLD.md))
 
 The design: a PR's states, computed from facts GitHub already holds; what pull\_request\_merge checks; what GitHub's rulesets still enforce; the identities and the key boundary; and the planned merge job, which will run every 5 minutes on ned-box as its own Unix user.
 
 ## 5. Merging a PR (the merge skill)
 
-The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may merge, the one command (uv run python -m nn.pull\_requests.pull\_request\_merge OWNER/REPO NUMBER --app nn-merge), and what to do after. Its master is a Google Doc under agent\_instructions\_\_aa, exported to Git through a reviewed PR. Since it is the runbook, this system has no separate \_\_runbook page.
+The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may merge, the one command (uv run python -m nn.design\_to\_main.merge.pull\_request\_merge OWNER/REPO NUMBER --app nn-merge), and what to do after. Its master is a Google Doc under agent\_instructions\_\_AA, exported to Git through a reviewed PR. Since it is the runbook, this system has no separate \_\_runbook page.
 
 ## 6. Keeping These Docs Current
 
@@ -41,4 +41,4 @@ The user, 2026-12-10: keep the GitHub rules, overview, best practices, design an
 
 - The review-and-merge Unix user on ned-box (agent-ops-manager is building it): the only holder on ned-box of the nn-review1 and nn-merge keys (the Mac keeps its copies, accepted by the user), reached through one narrow launcher.
 - The scheduled merge job, which takes over from authors running pull\_request\_merge by hand.
-- The three-family review panel (code\_review\_and\_release\_\_hld). Once it posts as nn-review1, the separate other-family agent approval stops.
+- The three-family review panel ([code\_review\_\_AA](../code_review/code_review__AA.md), Deferred). Once it posts as nn-review1, the separate other-family agent approval stops.
