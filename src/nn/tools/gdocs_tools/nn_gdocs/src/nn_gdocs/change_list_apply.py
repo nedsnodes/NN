@@ -149,8 +149,11 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
     start = expected.rfind("\n", 0, pos) + 1
     end = expected.find("\n", pos + len(new_text))
     paragraph = expected[start : end if end != -1 else len(expected)]
+    if not paragraph.strip() and end != -1:  # a cleared paragraph is only a blank line, so look for it with the line below it
+        next_end = expected.find("\n", end + 1)
+        paragraph = expected[start : next_end if next_end != -1 else len(expected)]
     line = f"\n{paragraph}\n"  # whole lines only, so a line that still has words the edit removed doesn't count
-    copies = _all_positions(f"\n{after}\n", line) if paragraph.strip() else []
+    copies = _all_positions(f"\n{after}\n", line) if paragraph else []
     if not copies or len(copies) < len(_all_positions(f"\n{expected}\n", line)):
         return None
     return min((copy + pos - start for copy in copies), key=lambda found: abs(found - pos))

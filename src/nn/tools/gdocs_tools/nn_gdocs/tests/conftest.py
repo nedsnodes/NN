@@ -478,6 +478,9 @@ class FakeGoogle:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        sign_in = request.headers.get("Authorization", "")
+        if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
+            raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
         try:
             return self._answer(request)
         except AssertionError as error:
