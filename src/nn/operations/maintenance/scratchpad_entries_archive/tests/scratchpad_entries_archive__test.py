@@ -231,7 +231,7 @@ def test_a_name_in_both_lists_follows_the_mac_rule_when_it_finds_an_entry(paths,
         (_entry("10 04:01", "beta", "agy", " PDT"), True),
         (_entry("10 03:59", "beta", "agy", " PDT"), False),
         (_entry("10 03:01", "beta", "agy", ""), True),
-        (_entry("10 02:59", "beta", "agy", " CET"), False),
+        (_entry("10 03:01", "beta", "agy", " CET"), True),  # any other zone reads as PST
     ],
 )
 def test_a_mac_agents_entry_stays_for_3_days_in_the_entrys_own_time_zone(paths, capsys, header, held):
@@ -297,7 +297,7 @@ def test_each_required_config_value_is_checked_and_named(paths, capsys, key, val
     paths.config.write_text(json.dumps(config), encoding="utf-8")
     world = FakeNnGdocs()
     code, out, _ = _main(paths, world, capsys, "--apply")
-    assert (code, world.calls) == (2, []) and key in out["reasons"][0]
+    assert (code, world.calls) == (2, []) and key in out["reasons"][0].replace(str(paths.config), "")
 
 
 def test_a_missing_config_exits_2(paths, capsys):
