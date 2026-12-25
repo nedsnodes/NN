@@ -891,7 +891,7 @@ def test_entries_that_do_not_fit_are_counted_and_named(box, prompt, is_resume):
     assert len(text.encode()) < 48_000
     left_out = [minute for minute in range(40) if f"TAIL{minute}." not in text]
     assert left_out and re.search(rf"\b{len(left_out)}\b", re.sub(r"\[2026-[^\]]*\]", "", text))  # not counting the headers' minutes
-    [line] = [line for line in text.splitlines() if f"16:{left_out[0]:02d} PST" in line]
+    [line] = [line for line in text.splitlines() if f"[2026-12-08 16:{left_out[0]:02d} PST — agy → trial]" in line]
     assert len(line.encode()) <= 400
     assert "launch command" in text.splitlines()[-1]
 
