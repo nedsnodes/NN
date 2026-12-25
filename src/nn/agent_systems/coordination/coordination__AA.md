@@ -1,4 +1,4 @@
-Parent: agent\_systems\_\_AA (Drive only) · Exports To: src/nn/agent\_systems/coordination/coordination\_\_AA.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T17:36Z · #last\_fast\_review: pending · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/coordination/coordination\_\_AA.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-24T17:36Z · #last\_fast\_review: pending · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md) · [prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md) · [named\_agent\_lifecycle\_\_HLD](../named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md)
 
