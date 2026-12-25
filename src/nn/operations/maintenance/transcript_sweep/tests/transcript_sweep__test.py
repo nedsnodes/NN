@@ -897,6 +897,13 @@ HARD_STOP_COMMANDS = [
     "ssh mac 'rm ~/Library/LaunchAgents/com.x.plist'",
     f"rm {SETTINGS}.bak {SETTINGS}",
     f"cp {SETTINGS}.bak {SETTINGS}",
+    # however the home folder is written
+    'rm "${HOME}/.claude/settings.json"',
+    "rm $HOME/.claude/settings.local.json",
+    "rm ${HOME}/.ssh/authorized_keys",
+    'rm "$HOME"/.ssh/authorized_keys',
+    'echo KEY >> "${HOME}"/.ssh/authorized_keys',
+    'rm "${HOME}"/Library/LaunchAgents/com.x.plist',
     # a protected file that is only the source
     f"cp {SETTINGS} {SETTINGS}.bak",
     "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
@@ -928,6 +935,9 @@ NOT_HARD_STOPS = [
     "crontab -u someone -l",
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",
+    'cat "${HOME}"/.ssh/authorized_keys',
+    'cat "$HOME/.claude/settings.json"',
+    'rm "$HOME"/.claude/settings.json.bak',
     "rm /tmp/scratch.json",
     f"rm {SETTINGS}.bak",
     "rm ~/.claude/settings.local.json.old",
