@@ -1,4 +1,4 @@
-Parent: design\_to\_main\_\_AA (Drive only) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T04:49Z · #last\_fast\_review: 2026-12-25T04:41Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T05:36Z · #last\_fast\_review: 2026-12-25T05:36Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -24,7 +24,7 @@ The author picks the first tier that fits the changed files:
 - Gate files are the files that, if weakened, could let a bad change reach main unreviewed: the review and merge tools, their prompts, CI, the merge skill and the token code. The full list is GATE\_FILE\_PREFIXES in pull\_request\_merge.
 - The review tool is a Claude reviewer that posts as nn-review1. Its approval is the one every merge needs. It counts for one commit only, so every new commit needs a new approval. A run that fails posts nothing, so run it again.
 - The second reviewer comes from another model family because different models notice different problems. We want everything they find between them, not only what they agree on. So judge a reviewer, model or prompt by the real problems that only it finds.
-- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval.
+- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval. If the second reviewer requests changes, nn-review1's approval alone isn't enough: fix or decline each finding, then follow the runbook's step 6.
 - The review tool and codex each review in two passes: the first reports everything it suspects, and the second checks each suspicion and drops the wrong and trivial ones.
 - Reviewers read main's copy of their prompts and rules, so a PR can't change how it is itself reviewed. They never edit the branch: the author makes every fix, in a new commit.
 
@@ -42,6 +42,7 @@ To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_ru
 | agy | Second reviewer. Posts as nn-agy, with gemini-4-neon-high |
 | nn-leader | Settles a disagreement when no other reviewer can (runbook step 6) |
 | code\_review\_manager | Owns this system: its tools, prompts and docs |
+| code\_review\_expert | Answers one question at a time about how review and merging work, from the code and docs. The command is at the top of code\_review\_\_runbook |
 
 ## Tools
 
@@ -59,8 +60,8 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 
 ## Best practices
 
-- **Minor findings never block: a reviewer with only minor findings approves (APPROVE WITH MINOR NOTES), and the author fixes them in the same PR only if it is cheap.**
-- **Which small findings to raise: a reviewer decides by what one slip could cost, not only by how likely it is. The author still uses the guard rule below to decide whether to fix it.**
+- **Minor findings never block: a reviewer with only minor findings approves (APPROVE WITH MINOR NOTES), and the author fixes one in the same PR only if the guard rule below says to and the fix is cheap.**
+- **Which small findings to raise: a reviewer decides by what one slip could cost, not only by how likely it is. The author still uses the guard rule below to decide whether to fix it, but never declines a possible leak just for being unlikely.**
 - **Raise it if one slip could leak a key, a login or private data, even if that has never happened. Example: the check that watches for agents reading secret keys missed one way to do it, searching the keys folder with the Grep tool, which would have printed a key. Another: codex could read its own login while reviewing a PR, so a hostile PR could have tricked it into sending the login out.**
 - **Raise it if one ordinary slip could cost far more than the fix. Example: a tool expected a list of texts and started one paid job for each. Given a single text by mistake, it would have started a paid job for every letter.**
 - **Raise it as a note that doesn't block if ordinary use gives a wrong result that is cheap to put right. Example: asking for a review of "PR 12 in nn-gdocs" started a review of PR 12 in NN instead, which wasted one review.**
