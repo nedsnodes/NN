@@ -204,22 +204,37 @@ def test_outside_any_worktree_only_the_shared_checkout_is_guarded(refusal):
     assert refusal("touch ~/NN/x", cwd=".", agent=None)
 
 
-@pytest.mark.parametrize("command", ["branch -m main x", "symbolic-ref HEAD refs/heads/x", "stash branch x"])
+@pytest.mark.parametrize("command", ["branch -m main x", "branch -M main x", "branch --move main x", "symbolic-ref HEAD refs/heads/x", "stash branch x"])
 def test_taking_the_shared_checkout_off_main_is_refused_however_it_is_done(refusal, command):
     assert refusal(f"git -C ~/NN {command}")
     assert refusal(f"cd ~/NN && git {command}")
-    assert refusal(f"git {command}") is None  # in the agent's own worktree
 
 
-@pytest.mark.parametrize("command", ["branch -D x", "branch -m x y", "symbolic-ref HEAD", "symbolic-ref --short HEAD", "stash", "stash list", "stash pop"])
+@pytest.mark.parametrize("option", ["-m", "-M", "--move"])
+def test_renaming_main_is_refused(refusal, option):
+    assert refusal(f"git -C ~/NN branch {option} x")  # main is the current branch there
+    assert refusal("git branch -m main x")  # from any worktree, this renames the branch that the shared checkout is on
+    assert refusal(f"git branch {option} x") is None  # the agent's own current branch
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["branch -D x", "branch -m x y", "symbolic-ref HEAD", "symbolic-ref --short HEAD", "symbolic-ref HEAD refs/heads/main", "stash", "stash list", "stash pop"],
+)
 def test_like_commands_that_keep_the_shared_checkout_on_main_go_through(refusal, command):
     assert refusal(f"git -C ~/NN {command}") is None
 
 
+@pytest.mark.parametrize("command", ["symbolic-ref HEAD refs/heads/x", "stash branch x"])
+def test_leaving_a_branch_in_the_agents_own_worktree_goes_through(refusal, command):
+    assert refusal(f"git {command}") is None
+
+
+@pytest.mark.parametrize("command", ["config --global", "config --system", "config set --global"])
 @pytest.mark.parametrize("cwd", [".", "elsewhere", "NN", f"NN-worktrees/{ME}"])
 @pytest.mark.parametrize("agent", [ME, None])
-def test_turning_the_hooks_off_for_every_repo_is_refused_in_any_folder(refusal, cwd, agent):
-    assert refusal("git config --global core.hooksPath /x", cwd=cwd, agent=agent)
+def test_turning_the_hooks_off_for_every_repo_is_refused_in_any_folder(refusal, command, cwd, agent):
+    assert refusal(f"git {command} core.hooksPath /x", cwd=cwd, agent=agent)
 
 
 @pytest.mark.parametrize(
@@ -228,6 +243,7 @@ def test_turning_the_hooks_off_for_every_repo_is_refused_in_any_folder(refusal, 
         "git config --global core.hooksPath",
         "git config --global --get core.hooksPath",
         "git config --global --unset core.hooksPath",
+        "git config --system --unset core.hooksPath",
         "git config --global user.name x",
         "git config core.hooksPath /x",  # sets it for one unrelated repo only
     ],
@@ -236,8 +252,14 @@ def test_other_git_config_outside_nn_goes_through(refusal, command):
     assert refusal(command, cwd="elsewhere") is None
 
 
-@pytest.mark.parametrize("option", ["--git-dir={}/.git", "--git-dir {}/.git", "--work-tree={}", "--work-tree {}", "--git-dir={0}/.git --work-tree={0}"])
-@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
+# Fill these in with $HOME, not ~, because neither the shell nor git expands ~ after "=".
+GIT_FOLDER_OPTIONS = ["--git-dir={}/.git", "--git-dir {}/.git", "--work-tree={}", "--work-tree {}"]
+
+
+@pytest.mark.parametrize(
+    "option", [*GIT_FOLDER_OPTIONS, "--git-dir={0}/.git --work-tree={0}", "--git-dir={}/.git --work-tree=/tmp", "--git-dir=/tmp/.git --work-tree={}"]
+)
+@pytest.mark.parametrize("checkout", ["$HOME/NN", "$HOME/NN-worktrees/pia_manager"])
 def test_a_checkout_named_with_git_dir_or_work_tree_is_guarded(refusal, option, checkout):
     options = option.format(checkout)
     assert refusal(f"git {options} commit -m x")
@@ -245,20 +267,40 @@ def test_a_checkout_named_with_git_dir_or_work_tree_is_guarded(refusal, option, 
     assert refusal(f"git {options} log -1; git {options} status") is None
 
 
-@pytest.mark.parametrize("option", ["--git-dir={}/.git", "--work-tree={}"])
+def test_the_current_folder_counts_too_unless_both_options_are_given(refusal):
+    assert refusal("cd ~/NN && git --git-dir=/tmp/.git commit -m x")
+    assert refusal("cd ~/NN && git --work-tree=/tmp commit -m x")
+    assert refusal("git -C ~/NN --work-tree=/tmp commit -m x")
+    assert refusal("cd ~/NN && git --git-dir=/tmp/.git --work-tree=/tmp commit -m x") is None
+
+
+def test_a_tilde_after_an_equals_sign_names_no_checkout(refusal):
+    assert refusal("git --git-dir=~/NN/.git commit -m x") is None
+    assert refusal("git --git-dir ~/NN/.git commit -m x")
+
+
+@pytest.mark.parametrize("option", GIT_FOLDER_OPTIONS)
 def test_skipping_the_hooks_of_a_checkout_named_with_git_dir_or_work_tree_is_refused(refusal, option):
-    options = option.format(f"~/NN-worktrees/{ME}")
+    options = option.format(f"$HOME/NN-worktrees/{ME}")
     assert refusal(f"git {options} commit --no-verify -m x", cwd="elsewhere")
     assert refusal(f"git {options} commit -m x", cwd="elsewhere") is None
 
 
-@pytest.mark.parametrize("program", ["cp", "install"])
-@pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
-def test_a_target_folder_given_with_t_is_a_folder_that_is_written(refusal, program, checkout):
-    assert refusal(f"{program} -t {checkout}/src a b")
-    assert refusal(f"{program} -t {checkout}/src a")
-    assert refusal(f"cd {checkout} && {program} -t src /tmp/a")
-    assert refusal(f"{program} -t src {checkout}/a {checkout}/b") is None  # only reads there
+@pytest.mark.parametrize(
+    "program", ["cp -t {}", "cp -t{}", "cp -rt {}", "cp --target-directory={}", "install -t {}", "ln -st {}", "ln --target-directory={}", "mv -t {}"]
+)
+@pytest.mark.parametrize("checkout", ["$HOME/NN", "$HOME/NN-worktrees/pia_manager"])
+def test_a_target_folder_given_as_an_option_is_a_folder_that_is_written(refusal, program, checkout):
+    assert refusal(f"{program.format(checkout + '/src')} a b")
+    assert refusal(f"{program.format(checkout + '/src')} a")
+    assert refusal(f"cd {checkout} && {program.format('src')} /tmp/a")
+
+
+def test_with_a_target_folder_the_other_paths_are_only_read_unless_they_are_moved(refusal):
+    for program in ("cp -t src", "install -t src", "ln -s -t src"):
+        assert refusal(f"{program} ~/NN/a ~/NN/b") is None
+    assert refusal("mv -t src ~/NN/a b")
+    assert refusal("rsync -t ~/NN/a src/") is None  # rsync's -t is another option
 
 
 @pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
@@ -270,7 +312,15 @@ def test_ln_with_one_path_writes_in_the_current_folder(refusal, checkout):
 
 @pytest.mark.parametrize(
     "command",
-    ["sudo rm {}/f", "sudo -u root rm {}/f", "echo x | sudo tee {}/f", "sudo bash -c 'rm {}/f'", "sudo git -C {} commit -m x", "cd {} && sudo touch f"],
+    [
+        "sudo rm {}/f",
+        "sudo -u root rm {}/f",
+        "sudo -n rm {}/f",
+        "echo x | sudo tee {}/f",
+        "sudo bash -c 'rm {}/f'",
+        "sudo git -C {} commit -m x",
+        "cd {} && sudo touch f",
+    ],
 )
 @pytest.mark.parametrize("checkout", ["~/NN", "~/NN-worktrees/pia_manager"])
 def test_a_command_started_through_sudo_is_checked(refusal, command, checkout):
