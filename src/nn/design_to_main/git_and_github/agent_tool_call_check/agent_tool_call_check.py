@@ -197,7 +197,7 @@ class ShellCheck:
         while words and words[0] in WRAPPERS:
             wrapper, words = words[0], words[1:]
             while words and words[0] and (words[0].startswith("-") or (wrapper in ("env", "sudo") and "=" in words[0])):
-                words = words[2:] if words[0] in WRAPPERS[wrapper] else words[1:]
+                words = words[2:] if self.value_follows(words[0], WRAPPERS[wrapper]) else words[1:]
             if wrapper == "timeout":
                 words = words[1:]
         if not words or words[0] is None:
@@ -226,8 +226,8 @@ class ShellCheck:
         elif name in CHANGES_LAST_PATH:
             named = [word for word in arguments if word is None or not word.startswith("-")]  # an unknown word is a path too
             targets = named[-1:] if len(named) > 1 else []
-            if name == "ln" and len(named) == 1 and named[0]:  # the link goes in the current folder
-                targets = [os.path.basename(named[0].rstrip("/"))]
+            if name == "ln" and len(named) == 1:  # the link goes in the current folder, whatever its name
+                targets = [os.path.basename((named[0] or "link").rstrip("/"))]
             if name == "rsync" and targets and ":" in (targets[0] or ""):  # on another machine
                 return None
         elif name in ("sed", "perl") and any(re.match(r"-(?![MmI])[a-zA-Z0-9]*i|--in-place", word or "") for word in arguments):
@@ -236,6 +236,12 @@ class ShellCheck:
         else:
             return None
         return next((refusal for refusal in (self.path_refusal(target, state) for target in targets) if refusal), None)
+
+    @staticmethod
+    def value_follows(option: str, with_value: tuple) -> bool:
+        """Whether the next word is this option's value: -u root, or joined, -nu root; but not -uroot."""
+        letters = "".join(name[1] for name in with_value if len(name) == 2)
+        return option in with_value or bool(letters and re.fullmatch(f"-[^-{letters}]*[{letters}]", option))
 
     @staticmethod
     def target_folders(arguments: list) -> list:
@@ -323,13 +329,18 @@ class ShellCheck:
             return self.hooks_refusal(verb)
         named = [word for word in rest if not word.startswith("-")]
         is_shared = self.checkouts.is_shared(folder)
-        is_rename = verb == "branch" and any(re.fullmatch(r"--move|-[a-zA-Z]*[mM]", word) for word in rest)
+        is_rename = verb == "branch" and any(re.fullmatch(r"--move|-[a-zA-Z]*[mM][a-zA-Z]*", word) for word in rest)
         renames_main = is_rename and (named[:1] == ["main"] and len(named) > 1 or is_shared and len(named) == 1)  # git moves every checkout on main along
-        if is_shared or renames_main:
+        if renames_main:
+            return (
+                f"this git branch would rename main, and git would then take {self.checkouts.shared}, the shared checkout, off main, whichever worktree you run it in.\n"
+                f"To start a branch, in your own worktree, {self.checkouts.worktrees / self.checkouts.me}: git fetch origin && git switch --no-track --create {self.checkouts.me}/TASK origin/main"
+            )
+        if is_shared:
             leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or {"--detach", "-d"} & set(rest))) or (
                 verb == "pull" and len(named) > 1 and named[1:] != ["main"]
             )
-            leaves_main = leaves_main or renames_main or (verb == "stash" and rest[:1] == ["branch"])
+            leaves_main = leaves_main or (verb == "stash" and rest[:1] == ["branch"])
             leaves_main = leaves_main or (verb == "symbolic-ref" and "HEAD" in named[:-1] and named[-1] != "refs/heads/main")
             is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
             if not leaves_main and (
