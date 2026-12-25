@@ -148,7 +148,7 @@ class PullRequestMergeResult:
     warnings: list[str] = field(default_factory=list)
     dry_run: bool = False
     # Whether the PR was merged (with --dry-run: whether a real run would merge it);
-    # None when a merge request timed out and the outcome is unknown.
+    # None when the merge call got no clear answer, so the outcome is unknown.
     changed: bool | None = False
     planned_actions: list[str] = field(default_factory=list)
     merged_sha: str | None = None
@@ -388,16 +388,18 @@ def merge_tested_pull_request(
             return result
         try:
             merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
+            if not isinstance(merged, dict) or merged.get("merged") is False:
+                raise GhError("GitHub's answer to the merge call doesn't say that it merged")
         except (GhError, json.JSONDecodeError) as exc:
             # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
-            if re.search(r"HTTP 4\d\d\b", str(exc)):
+            if re.search(r"\(HTTP 4\d\d\)", str(exc)):
                 raise
             result.changed = None
             raise GhError(
                 f"{exc}, so the PR may have merged. Don't run the merge again before you know. Check: gh pr view {number} --repo {repo} --json state. "
-                "MERGED: it worked. OPEN after a minute: it didn't, and you can run this again"
+                "MERGED: it worked, and only the branch is left to delete, unless open PRs are based on it. OPEN after a minute: it didn't, and you can run this again"
             ) from exc
-        result.merged_sha = merged.get("sha") if isinstance(merged, dict) else None
+        result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
         if deletes_branch:
