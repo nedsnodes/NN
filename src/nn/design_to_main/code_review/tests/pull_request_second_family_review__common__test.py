@@ -204,3 +204,19 @@ def test_one_tools_marker_is_not_the_others():
     codex, agy = PULL_REQUEST_CODEX_REVIEW_TOOL, PULL_REQUEST_AGY_REVIEW_TOOL
     body = build_second_family_review_marker(codex, SecondFamilyReviewMarker(HEAD, "main", "approve", codex.reviewer.model))
     assert parse_second_family_review_marker(agy.name, body) is None
+
+
+def test_a_posted_review_holds_no_email_address(tool):
+    address = "a.person+x@mail.example.com"
+    findings = [{"severity": "minor", "file": f"docs/{address}.md", "line": 3, "summary": f"Signed in as {address}."}]
+    review = fake_review(findings=findings)
+    answered = review(REPO, 7).reviewers[0]
+    answered.summary = f"Written by {address}, for <{address}>."
+    gh = FakeGh()
+    result = review_pull_request_with_second_family(
+        tool, REPO, 7, gh, review=lambda repo, number, **kwargs: PullRequestReviewResult("observed", repo, number, head_sha=HEAD, reviewers=[answered])
+    )
+    body = next(arg for arg in gh.posts[0] if arg.startswith("body="))[5:]
+    assert result.output_state == "approve" and "example.com" not in body and "a.person" not in body
+    assert "Written by" in body and "Signed in as" in body
+    assert parse_second_family_review_marker(tool.name, body) == SecondFamilyReviewMarker(HEAD, "main", "approve", tool.reviewer.model)
