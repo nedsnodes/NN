@@ -58,6 +58,7 @@ from nn_gdocs.google_docs_client import (
     parse_inline_links,
     parse_write_text,
     plan_last_edit_stamp,
+    replace_changes_nothing,
     thread_settle_refusals,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
@@ -274,6 +275,9 @@ def plan_doc_changes(
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
+                    if replace_changes_nothing(find, text, target, preserve_link=change.get("preserve_link", True)):
+                        plan.results.append({"index": i, "op": op, "status": "would_apply"})
+                        continue
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
                     at_end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only).at_text_end
                     reqs = build_replace_requests(

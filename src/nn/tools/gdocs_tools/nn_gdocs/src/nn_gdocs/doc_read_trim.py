@@ -18,7 +18,7 @@ from __future__ import annotations
 import html
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
@@ -103,9 +103,9 @@ def trim_doc_read(
     text = result.get("text", "")
     if section is not None:
         trimmed["section"] = section
-        trimmed["text"] = extract_section(text, section)
+        trimmed["text"] = extract_section(text, section, result.get("code_blocks") or ())
     elif outline_only:
-        trimmed["outline"] = [line for line, is_heading in _lines_with_headings(text) if is_heading]
+        trimmed["outline"] = [line for line, is_heading in _lines_with_headings(text, result.get("code_blocks") or ()) if is_heading]
     elif tail_chars is not None:
         trimmed["text"] = text[-tail_chars:]
         trimmed["text_truncated_from"] = len(text) if len(text) > tail_chars else None
@@ -130,9 +130,9 @@ def trim_doc_read(
     return trimmed
 
 
-def extract_section(text: str, section: str) -> str:
+def extract_section(text: str, section: str, code_blocks: Sequence[Sequence[int]] = ()) -> str:
     """Return the first section whose heading contains `section`; raise ValueError naming the headings if none does."""
-    marked = _lines_with_headings(text)
+    marked = _lines_with_headings(text, code_blocks)
     lines = [line for line, _ in marked]
     wanted = section.strip().lower()
     for start, (line, is_heading) in enumerate(marked):
@@ -150,11 +150,18 @@ def extract_section(text: str, section: str) -> str:
     raise TargetNotFoundError(f"No heading contains {section!r}. Headings: {titles}")
 
 
-def _lines_with_headings(text: str) -> list[tuple[str, bool]]:
-    """Pair each line with whether it is a heading; a "# comment" inside a ``` or ~~~ fence is not."""
+def _lines_with_headings(text: str, code_blocks: Sequence[Sequence[int]]) -> list[tuple[str, bool]]:
+    """Pair each line with whether it is a heading; a "# comment" in a ``` or ~~~ fence, or in one of ``code_blocks``, is not."""
     marked: list[tuple[str, bool]] = []
     fence: str | None = None
-    for line in text.splitlines():
+    offset = 0
+    for whole_line in text.splitlines(keepends=True):
+        [line] = whole_line.splitlines()
+        in_code_block = any(start <= offset <= end for start, end in code_blocks)
+        offset += len(whole_line)
+        if in_code_block:
+            marked.append((line, False))
+            continue
         stripped = line.lstrip()
         if fence is None and stripped[:3] in ("```", "~~~"):
             fence = stripped[:3]

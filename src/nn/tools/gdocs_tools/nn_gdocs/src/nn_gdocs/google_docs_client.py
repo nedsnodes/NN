@@ -477,6 +477,18 @@ def parse_write_text(text: str, *, first_line_starts_paragraph: bool, lists: boo
     return plain, links, list_lines
 
 
+def replace_changes_nothing(find: str, text: str, target: TextRange, *, preserve_link: bool = True) -> bool:
+    """Say whether replacing ``find``, matched at ``target``, with ``text`` would leave the doc as it is.
+
+    The same characters still change the doc when the write turns them into a link or a bullet, or drops the old link.
+    """
+    if text != find or not preserve_link:
+        return False
+    _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=True)
+    # A "- item" that was found as a real bullet covers less of the doc than its own length: the marker isn't text there.
+    return not links and (not list_lines or (list_lines == {0} and target.end_index - target.start_index < utf16_len(find)))
+
+
 def build_list_paragraph_requests(
     *,
     base_index: int,
@@ -1035,6 +1047,8 @@ def build_reply_comment_requests(
     if assignee_email and action:
         raise ValueError("Google Docs API does not allow combining assignee with resolve/reopen.")
 
+    if not content.strip():
+        raise ValueError("The reply is empty; give its text.")
     post: dict[str, Any] = {"content": content}
     if action:
         post["commentAction"] = action
@@ -2125,15 +2139,32 @@ class GoogleDocsClient:
         }
         return {**result, "text": cold_read_text(raw)} if with_text else result
 
+    def _folder_of(self, doc_id: str) -> str:
+        meta = self._request(
+            "GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(folder)", params={"fields": "parents,trashed", "supportsAllDrives": "true"}
+        )
+        if meta.get("trashed") or not meta.get("parents"):
+            why = "it is in the trash" if meta.get("trashed") else "this account can't see its folder"
+            raise ValueError(f"Can't create a doc beside {doc_id}: {why}. Nothing was created; pass the folder instead.")
+        return str(meta["parents"][0])
+
     def create_doc(
         self,
         title: str,
         *,
         folder_id_or_url: str | None = None,
+        beside_doc_id_or_url: str | None = None,
         markdown: str | None = None,
         pageless: bool = True,
     ) -> dict[str, Any]:
-        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with tables fitted to the fewest lines)."""
+        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with tables fitted to the fewest lines).
+
+        ``beside_doc_id_or_url`` puts it in that doc's folder; it can't be combined with ``folder_id_or_url``.
+        """
+        if beside_doc_id_or_url is not None:
+            if folder_id_or_url:
+                raise ValueError("Give a folder or a doc to put the new one beside, not both.")
+            folder_id_or_url = self._folder_of(extract_doc_id(beside_doc_id_or_url))
         metadata: dict[str, Any] = {
             "name": title,
             "mimeType": "application/vnd.google-apps.document",
@@ -2284,6 +2315,16 @@ class GoogleDocsClient:
             and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        if replace_changes_nothing(find, replace, target, preserve_link=preserve_link):
+            return WriteResult(
+                changed=False,
+                dry_run=dry_run,
+                document_id=doc_id,
+                url=doc_url(doc_id),
+                write_mode=write_mode,
+                revision_id=raw.get("revisionId"),
+                mode_reason=mode_reason,
+            )
         payload = build_replace_requests(
             target,
             replace,
@@ -2493,7 +2534,7 @@ class GoogleDocsClient:
                 raise DocFullError(
                     f"Nothing was appended: {doc_url(doc_id)} is full. It holds {doc_chars:,} characters, and Google refuses appends to a doc "
                     f"that large ({exc}) Retrying won't help until old text is moved out. For NN's scratchpad, run this on ned-box: "
-                    "uv run --project ~/NN python -m nn.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
+                    "uv run --project ~/NN python -m nn.operations.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
                     "nn-gdocs archive-entries --help. Then append again."
                 ) from exc
             except RevisionConflictError:
