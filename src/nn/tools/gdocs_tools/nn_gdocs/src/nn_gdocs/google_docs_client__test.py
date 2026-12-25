@@ -3669,3 +3669,21 @@ def test_reject_suggestion_takes_an_agents_and_refuses_the_users(monkeypatch: py
     assert sent == []
     client.reject_suggestion("DOC12345678901234567", suggestion_id=" suggest.agent ")
     assert sent == [{"requests": [{"rejectSuggestion": {"suggestionId": "suggest.agent"}}]}]
+
+
+@pytest.mark.parametrize("config", ["not json", "{}", '{"ignore_display_names": []}'])
+def test_a_broken_or_empty_agent_list_refuses_instead_of_trusting_every_local_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str) -> None:
+    path = tmp_path / "human-edits-watch.json"
+    path.write_text(config, encoding="utf-8")
+    monkeypatch.setattr("nn_gdocs.human_edits_watch.DEFAULT_IGNORE_CONFIG_PATH", path)
+    refusals = google_docs_client.thread_settle_refusals(_settle_doc(), comment_ids=["c.agent"])
+    assert "the agent accounts couldn't be looked up" in refusals["c.agent"]
+
+
+def test_agent_names_match_whole_never_in_part(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = tmp_path / "human-edits-watch.json"
+    path.write_text('{"ignore_display_names": ["agy Lerner"]}', encoding="utf-8")
+    monkeypatch.setattr("nn_gdocs.human_edits_watch.DEFAULT_IGNORE_CONFIG_PATH", path)
+    raw = {"comments": [_comment_thread(name, {"displayName": name}) for name in ("agy Lerner", "Ned Lerner", "Lerner", "agy")]}
+    refusals = google_docs_client.thread_settle_refusals(raw, comment_ids=["agy Lerner", "Ned Lerner", "Lerner", "agy"])
+    assert sorted(refusals) == ["Lerner", "Ned Lerner", "agy"]
