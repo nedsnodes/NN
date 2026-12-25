@@ -86,8 +86,8 @@ def test_a_name_the_mac_would_refuse_is_refused_here_and_nothing_is_sent(tmp_pat
         ("echo 'Host key verification failed.' >&2; exit 255", 2, "not_woken", "host key"),
         ("echo 'could not be written' >&2; exit 6", 2, "not_woken", "could not be written"),
         ("echo 'no agent was woken, because' >&2; exit 2", 1, "refused", "no agent was woken"),
-        ("echo 'hello'; exit 0", 2, "not_woken", "did not acknowledge waking agy"),
-        ("echo 'nn-wake-ack nn-leader'; exit 0", 2, "not_woken", "did not acknowledge waking agy"),
+        ("echo 'hello'; exit 0", 2, "not_woken", "did not answer with 'nn-wake-ack agy'"),
+        ("echo 'nn-wake-ack nn-leader'; exit 0", 2, "not_woken", "did not answer with 'nn-wake-ack agy'"),
     ],
 )
 def test_each_failure_has_its_state_exit_code_and_reason(
