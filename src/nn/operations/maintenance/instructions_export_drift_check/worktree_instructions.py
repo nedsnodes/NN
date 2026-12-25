@@ -21,7 +21,8 @@ from typing import Any
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
 GIT_TIMEOUT_S = 60
 TMUX_TIMEOUT_S = 15
-TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running")
+# The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
+TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 BEHIND_GRACE = timedelta(hours=24)
 
 Runner = Callable[..., subprocess.CompletedProcess]

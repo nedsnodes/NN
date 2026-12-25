@@ -36,6 +36,7 @@ MAX_FLAGS_POSTED = 10
 # (seen-file entries expire after SEEN_KEEP, so a still-stuck review is posted again every few hours).
 STUCK_REVIEW_AFTER = timedelta(minutes=30)
 REVIEW_REPOS = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
+MAX_OPEN_PRS_READ = 45  # with commits and reviews asked for, GitHub refuses 50: the query could return over 500,000 nodes
 # agy still reads the scratchpad; agent_systems_manager gets a message, and tells nn-leader if agy is down.
 STUCK_REVIEW_SCRATCHPAD_RECIPIENT = "agy"
 STUCK_REVIEW_MESSAGE_RECIPIENT = "agent_systems_manager"
@@ -76,9 +77,13 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
     """Seen flag keys and when each was first seen, dropping entries older than SEEN_KEEP."""
     if not path.exists():
         return {}
-    seen = json.loads(path.read_text(encoding="utf-8"))
+    start_fresh = "delete it to start fresh (flags from the last few hours may be reported again)"
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
     if not isinstance(seen, dict):
-        raise TypeError(f"{path} is not a JSON object; delete it to start fresh (flags from the last hour may be reported again)")
+        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
     return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
 
 
@@ -106,7 +111,8 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
     for repo in REVIEW_REPOS:
         fields = "number,title,url,author,isDraft,headRefOid,commits,reviews"
         try:
-            listed = run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", fields], capture_output=True, text=True, timeout=120)
+            command = ["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", str(MAX_OPEN_PRS_READ), "--json", fields]
+            listed = run(command, capture_output=True, text=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as error:
             warnings.append(f"couldn't list open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
             continue
@@ -115,24 +121,34 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
                 f"couldn't list open PRs in {repo} (gh exit {listed.returncode}: {listed.stderr.strip()[:200]}); stuck reviews there weren't checked"
             )
             continue
-        for pr in json.loads(listed.stdout):
-            if pr["isDraft"] or not pr["commits"] or "DO NOT MERGE" in pr["title"].upper():
-                continue
-            author = pr["author"]["login"]
-            reviewed = any(r["author"]["login"] != author and (r.get("commit") or {}).get("oid") == pr["headRefOid"] for r in pr["reviews"])
-            waiting = now - datetime.fromisoformat(pr["commits"][-1]["committedDate"])
-            if not reviewed and waiting >= STUCK_REVIEW_AFTER:
-                stuck.append(
-                    {
-                        "repo": repo,
-                        "number": pr["number"],
-                        "title": pr["title"],
-                        "url": pr["url"],
-                        "head": pr["headRefOid"][:7],
-                        "waiting_minutes": int(waiting.total_seconds() // 60),
-                    }
-                )
+        try:
+            prs = json.loads(listed.stdout)
+            stuck += [found for pr in prs if (found := _find_stuck_review(repo, pr, now))]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            warnings.append(f"couldn't read gh's list of open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
+            continue
+        if len(prs) >= MAX_OPEN_PRS_READ:
+            warnings.append(f"only the {MAX_OPEN_PRS_READ} newest open PRs in {repo} were checked for stuck reviews")
     return stuck, warnings
+
+
+def _find_stuck_review(repo: str, pr: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """What to report about one open PR, or None if it isn't waiting too long for a review."""
+    if pr["isDraft"] or not pr["commits"] or "DO NOT MERGE" in pr["title"].upper():
+        return None
+    author = pr["author"]["login"]
+    reviewed = any(r["author"]["login"] != author and (r.get("commit") or {}).get("oid") == pr["headRefOid"] for r in pr["reviews"])
+    waiting = now - datetime.fromisoformat(pr["commits"][-1]["committedDate"])
+    if reviewed or waiting < STUCK_REVIEW_AFTER:
+        return None
+    return {
+        "repo": repo,
+        "number": pr["number"],
+        "title": pr["title"],
+        "url": pr["url"],
+        "head": pr["headRefOid"][:7],
+        "waiting_minutes": int(waiting.total_seconds() // 60),
+    }
 
 
 def stuck_review_key(pr: dict[str, Any], recipient: str) -> str:
