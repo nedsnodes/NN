@@ -245,6 +245,15 @@ def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
     assert expert.refresh()[1]["output_state"] == "current"
 
 
+def test_after_a_diff_citations_are_checked_against_the_new_files(expert: World) -> None:
+    expert.commit({"docs/rules.md": RULES + "A newer line.\n", "docs/glossary.md": None, "docs/words.md": "# Words\n"})
+    expert.refresh()
+    new, moved = cite(quote="A newer line."), cite("docs/words.md", "Words")
+    expert.answer = answer("answered", new, moved, cite("docs/glossary.md", "Terms", quote="A page is a page."))
+    _, output = expert.ask("q")
+    assert [citation["verified"] for citation in output["citations"]] == [True, True, False]
+
+
 def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> None:
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(expert.origin), str(other)], check=True)
@@ -669,6 +678,17 @@ def test_an_answer_that_is_missing_or_unusable_is_an_error(expert: World, bad: A
     expert.answer = bad
     assert expert.ask("q")[0] == 2
     assert expert.spawned == []
+
+
+@pytest.mark.parametrize("command", ["ask", "refresh"])
+def test_an_unexpected_failure_is_an_error_like_any_other(expert: World, command: str) -> None:
+    def explode(arguments: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        raise RuntimeError("kaboom")
+
+    expert.run = explode  # type: ignore[method-assign]
+    code, output = expert.ask("q") if command == "ask" else expert.refresh()
+    assert code == 2 and "kaboom" in " ".join(output["reasons"])
+    assert command == "refresh" or "Search the docs yourself" in " ".join(output["reasons"])
 
 
 def test_a_compacted_session_or_copy_never_answers(expert: World) -> None:
