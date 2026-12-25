@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ class Alert:
     """Runs the script in a temporary home folder with a fake uv."""
 
     def __init__(self, folder: Path) -> None:
+        self.stderr = ""  # of the last run
         self.start_hour = datetime.now(UTC).hour  # read once, so that a test's local dates stay the same if the hour changes
         self.home = folder / "home"
         self.log_file = self.home / ".local/state/nn-agents/maintenance_manager/job-failures.log"
@@ -58,6 +60,7 @@ class Alert:
     def fail(self, job: str = JOB, *options: str, **settings: int) -> tuple[int, dict[str, Any]]:
         """Run the script for a failed job, and return its exit code and its JSON."""
         done = self.run(*options, job, **settings)
+        self.stderr = done.stderr
         return done.returncode, json.loads(done.stdout)
 
     def alert_state(self, job: str = JOB, *options: str, **settings: int) -> tuple[int, str]:
@@ -143,7 +146,9 @@ def test_failure_on_the_next_local_day_is_sent_again(alert: Alert) -> None:
 def test_failed_send_is_logged_and_tried_again(alert: Alert, send_exit: int, exit_code: int) -> None:
     code, output = alert.fail(send_exit=send_exit)
     assert (code, output["output_state"], output["dry_run"], output["changed"]) == (exit_code, "not_told", False, True)
-    assert output["reasons"]
+    reasons = " ".join(output["reasons"])
+    assert str(alert.log_file) in reasons and re.search(rf"\b{send_exit}\b", reasons.replace(str(alert.home), ""))
+    assert all(f"job_failure_alert: {reason}" in alert.stderr.splitlines() for reason in output["reasons"])
     failed, not_told = alert.log
     assert _is_log_line(failed, JOB, "failed")
     after_the_time = " ".join(not_told.split()[2:])
@@ -180,7 +185,8 @@ def test_log_that_cannot_be_written(alert: Alert, blocked: str) -> None:
         alert.log_file.mkdir(parents=True)
     code, output = alert.fail()
     assert (code, output["output_state"], output["dry_run"], output["changed"]) == (2, "error", False, False)
-    assert output["reasons"]
+    assert str(alert.log_file) in " ".join(output["reasons"])
+    assert all(f"job_failure_alert: {reason}" in alert.stderr.splitlines() for reason in output["reasons"])
     assert alert.calls == []
 
 
