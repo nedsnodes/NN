@@ -21,6 +21,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__claude-in-chrome__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/NN/src/nn/tools/browser_use/browser_use_runbook_hook.py 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
