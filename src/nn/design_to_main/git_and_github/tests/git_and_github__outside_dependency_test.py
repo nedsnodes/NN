@@ -81,6 +81,8 @@ def tool_call_shown(stdout: str) -> bool:
 
 @pytest.mark.parametrize("program", ["claude", "codex", "agy"])
 def test_the_program_runs_the_check_and_obeys_its_refusal(program, tmp_path):
+    """For codex, a pass doesn't show that it is guarded in NN's own checkouts: there it runs the check only if the user's
+    codex settings trust the checkout and its hooks, and this run trusts its temporary repo by itself."""
     repo, empty = (tmp_path.resolve() / name for name in ("repo", "empty"))
     empty.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
