@@ -1322,6 +1322,16 @@ def test_a_new_commit_that_cannot_be_compared_is_only_a_warning(token_file, caps
     assert any("c" * 7 in warning and "CI" in warning for warning in output["warnings"])
 
 
+@pytest.mark.parametrize("answer", [None, [], "text", 5, {"tree": None, "parents": []}, {"tree": {"sha": TREE}, "parents": None}])
+def test_an_answer_of_the_wrong_shape_about_the_new_commit_is_an_error_that_says_to_check(token_file, capsys, answer):
+    """The contract's one exception: here a failure after the merge isn't only a warning."""
+    gh = ready_gh()
+    gh.responses[f"repos/{REPO}/git/commits/{'c' * 40}"] = answer
+    code, output, _ = run_cli(capsys, [REPO, "7", "--token-file", token_file], gh=gh)
+    assert code == 2 and output["output_state"] == "error" and output["changed"] is None
+    assert any("gh pr view 7 --repo nedsnodes/NN --json state" in reason for reason in output["reasons"])
+
+
 FIELDS = {"output_state", "repo", "number", "reasons", "warnings", "dry_run", "changed", "planned_actions", "merged_sha", "branch_deleted"}
 
 
