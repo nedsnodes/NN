@@ -466,6 +466,14 @@ def test_a_files_title_is_its_name_unless_title_is_given_and_the_output_reports_
     assert json.loads(capsys.readouterr().out)["title"] == "real__AA"
 
 
+def test_each_form_in_a_glossary_row_has_the_rows_meaning():
+    meanings = read_glossary_meanings()
+    assert not [term for term in meanings if "," in term]
+    assert meanings["__handoff"] == meanings["nn_handoff"] and meanings["#deferred"] == meanings["__deferred"]
+    about = _about(f"{HEADER} · #deferred\n\n---\nBody.\n", "x__handoff")
+    assert about.subtype_meaning == meanings["__handoff"] and about.tag_meanings["#deferred"] == meanings["#deferred"]
+
+
 @pytest.mark.parametrize("content", [None, b"no table here\n", b"\xff\xfe"])
 def test_an_unusable_glossary_is_an_error_naming_it(tmp_path, content):
     path = tmp_path / "glossary.md"
