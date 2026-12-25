@@ -554,7 +554,8 @@ class FakeDoc:
         mine = {"emailAddress": "agent@example.com", "displayName": AGENT, "me": True}
         capabilities = {"canTrash": True, "canRename": True, "canEdit": True}
         base = {"id": self.doc_id, "name": self.title, "mimeType": DOC_MIME_TYPE, "ownedByMe": True, "owners": [mine], "parents": ["root"], "trashed": False}
-        return base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
+        file = base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
+        return {key: value for key, value in file.items() if value is not None}  # Drive leaves out what the account may not see
 
 
 def _error(status: int, message: str, name: str) -> httpx.Response:
@@ -579,8 +580,9 @@ class FakeGoogle:
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        # How Google answers writes: an HTTP status, or an exception for no answer. With write_lands, it carries the write out first.
-        self.write_failure: int | type[httpx.TransportError] | None = None
+        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
+        # With write_lands, it carries the write out first.
+        self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
@@ -628,7 +630,9 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(self.write_failure, request)
 
-    def _fail(self, failure: int | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if failure == "FULL":
+            return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])

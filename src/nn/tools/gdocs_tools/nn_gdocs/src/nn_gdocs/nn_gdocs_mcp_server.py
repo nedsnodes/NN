@@ -228,12 +228,14 @@ def gdocs_create(
     markdown: str | None = None,
     folder_id_or_url: str | None = None,
     pageless: bool = True,
+    beside: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder (Pageless + tables fitted to the fewest lines by default)."""
+    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID or URL) (Pageless + tables fitted to the fewest lines by default)."""
     with _client() as client:
         return client.create_doc(
             title,
-            folder_id_or_url=_folder(folder_id_or_url),
+            folder_id_or_url=folder_id_or_url if beside is not None else _folder(folder_id_or_url),
+            beside_doc_id_or_url=beside,
             markdown=markdown,
             pageless=pageless,
         )
