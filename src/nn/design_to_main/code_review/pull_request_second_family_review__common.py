@@ -27,6 +27,7 @@ from pathlib import Path
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
+    remove_email_addresses,
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
@@ -120,11 +121,11 @@ def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: lis
 
 
 def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str) -> str:
-    """The GitHub review body, from the answer's checked fields only. The reviewer's text is quoted in fenced
-    blocks, so it can't forge the marker line or format the page."""
+    """The GitHub review body, from the answer's checked fields only, with every email address removed. The reviewer's
+    text is quoted in fenced blocks, so it can't forge the marker line or format the page."""
 
     def quote(text: str) -> str:
-        text = " ".join(text.split())
+        text = " ".join(remove_email_addresses(text).split())
         fence = build_code_fence(text)
         return f"{fence}text\n{text}\n{fence}"
 
@@ -137,7 +138,7 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
         lines += [f"### {severity.capitalize()}", ""]
         for n, finding in enumerate(group, 1):
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
-            lines += [f"{n}. {' '.join(where.replace('`', '').split())}", "", quote(finding["summary"]), ""]
+            lines += [f"{n}. {' '.join(remove_email_addresses(where).replace('`', '').split())}", "", quote(finding["summary"]), ""]
     lines.append(
         f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} {tool.posted_through}. "
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
