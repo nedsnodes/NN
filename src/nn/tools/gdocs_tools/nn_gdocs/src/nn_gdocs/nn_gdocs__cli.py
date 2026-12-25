@@ -59,6 +59,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
+    SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -866,6 +867,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ra.add_argument("--tab", help="Optional tab ID or title.")
     ra.add_argument(
+        "--mode",
+        choices=("auto", "edit"),
+        default="auto",
+        help="auto (default): refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
+    )
+    ra.add_argument(
         "--dry-run",
         action="store_true",
         help="Run sole-editor/revision checks and preview the replace-all (including any #last-edit stamp) without modifying the doc.",
@@ -918,6 +925,12 @@ def build_parser() -> argparse.ArgumentParser:
     lk.add_argument("--occurrence", type=int, default=1, help="1-based occurrence (default: 1).")
     lk.add_argument("--tab", help="Optional tab ID or title.")
     lk.add_argument(
+        "--mode",
+        choices=("auto", "edit"),
+        default="auto",
+        help=EDIT_MODE_HELP,
+    )
+    lk.add_argument(
         "--dry-run",
         action="store_true",
         help="Validate inputs and preview the hyperlink (including any #last-edit stamp) without modifying the doc.",
@@ -929,11 +942,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.",
         description=(
             "Resize all tables in one tab to the column widths that need the fewest lines, within --max-width. "
-            "Exit 0 if formatted (or unchanged / dry-run), 1 if doc/tab not found or revision conflict, 2 on error."
+            "Exit 0 if formatted (or unchanged / dry-run), 1 if doc/tab not found, revision conflict or refused, 2 on error."
         ),
     )
     ft.add_argument("doc", help="Document ID or URL.")
     ft.add_argument("--tab", help="Optional tab ID or title (defaults to the first tab).")
+    ft.add_argument(
+        "--mode",
+        choices=("auto", "edit"),
+        default="auto",
+        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. A dry run always previews. edit: always direct; only for an edit the user approved on a #suggest doc.",
+    )
     ft.add_argument(
         "--max-width",
         type=float,
@@ -1207,6 +1226,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 text=new_text,
                 expected_revision_id=args.expected_revision_id,
                 tab_id=args.tab,
+                write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
@@ -1226,6 +1246,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 url=args.url,
                 occurrence=args.occurrence,
                 tab_id=args.tab,
+                write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
@@ -1239,6 +1260,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                         min_col_pt=args.min_col,
                         expected_revision_id=args.expected_revision_id,
                         pageless=not args.no_pageless,
+                        write_mode=_edit_write_mode(args.mode),
                         dry_run=args.dry_run,
                     )
                 )
@@ -1315,7 +1337,14 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         _print_json({"output_state": "conflict", "reasons": [msg]}, compact=compact)
         return 1
-    except (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ThreadSettleRefusedError, ExportTargetExistsError) as exc:
+    except (
+        SoleEditorRefusedError,
+        RenameRefusedError,
+        SuggestionAcceptRefusedError,
+        SuggestTagRefusedError,
+        ThreadSettleRefusedError,
+        ExportTargetExistsError,
+    ) as exc:
         msg = _one_line(exc)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         _print_json({"output_state": "refused", "reasons": [msg]}, compact=compact)

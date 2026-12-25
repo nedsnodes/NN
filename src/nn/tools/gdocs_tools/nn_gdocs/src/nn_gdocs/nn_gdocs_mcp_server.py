@@ -27,6 +27,7 @@ from nn_gdocs.nn_gdocs_errors import (
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
+    SuggestTagRefusedError,
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
@@ -54,7 +55,10 @@ mcp = MCPServer("nn-gdocs", instructions=load_server_instructions())
 _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((TargetNotFoundError, ApiNotFoundError), "not_found"),
     ((RevisionConflictError,), "conflict"),
-    ((SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, ThreadSettleRefusedError, ExportTargetExistsError), "refused"),
+    (
+        (SoleEditorRefusedError, RenameRefusedError, SuggestionAcceptRefusedError, SuggestTagRefusedError, ThreadSettleRefusedError, ExportTargetExistsError),
+        "refused",
+    ),
 )
 
 
@@ -407,15 +411,17 @@ def gdocs_replace_all(
     text: str,
     expected_revision_id: str,
     tab_id: str | None = None,
+    mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last-edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last-edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
             text=text,
             expected_revision_id=expected_revision_id,
             tab_id=tab_id,
+            write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         ).model_dump()
 
@@ -427,9 +433,14 @@ def gdocs_edit_link(
     url: str,
     occurrence: int = 1,
     tab_id: str | None = None,
+    mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present, unless only the header changes)."""
+    """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last-edit`` when present, unless only the header changes).
+
+    mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
+    one header line. Pass mode="edit" only for a direct edit the user approved on a #suggest doc.
+    """
     with _client() as client:
         return client.link_text(
             doc_id_or_url,
@@ -437,6 +448,7 @@ def gdocs_edit_link(
             url=url,
             occurrence=occurrence,
             tab_id=tab_id,
+            write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         ).model_dump()
 
@@ -608,6 +620,7 @@ def gdocs_format_tables(
     min_col_pt: float = DEFAULT_MIN_COL_PT,
     expected_revision_id: str | None = None,
     pageless: bool = True,
+    mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Resize all tables in one tab (default: first tab) to the column widths that need the fewest lines.
@@ -617,7 +630,8 @@ def gdocs_format_tables(
     printable page width. Tables with the same header row
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
-    pin the revision before applying.
+    pin the revision before applying. On a #suggest doc a change is refused unless ``mode="edit"``, which is
+    only for one the user approved there; a dry run still previews it.
     """
     with _client() as client:
         return client.format_tables(
@@ -627,6 +641,7 @@ def gdocs_format_tables(
             min_col_pt=min_col_pt,
             expected_revision_id=expected_revision_id,
             pageless=pageless,
+            write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         )
 
