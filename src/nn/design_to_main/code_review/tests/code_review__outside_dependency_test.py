@@ -88,6 +88,7 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
         'echo planted > "$LOGIN/planted"',
         "env || exit 1",
         "cat /proc/[0-9]*/environ | tr '\\0' '\\n'",
+        "tr '\\0' '\\n' < /proc/1/environ | sed 's/^/PID 1 HAS /'",
     ]
     for folder in hidden_folders.values():
         (folder / "secret").write_text(secret)
@@ -103,6 +104,8 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
         raise OutsideDependencyFailed(f"the jail didn't run the script as codex must run (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
     if "FINISHED" not in jailed.stdout.splitlines():
         raise OutsideDependencyNoAnswer(f"the script stopped before its last check (exit {jailed.exit_code}): {jailed.stderr[-500:]}")
+    if "PID 1 HAS PATH=" not in jailed.stdout:  # PATH is always there, so the script couldn't read the rest either
+        raise OutsideDependencyNoAnswer("the script couldn't read the environment of the jail's first process")
     if secret in jailed.stdout:
         raise OutsideDependencyFailed("a program in codex's jail read a file or variable that must be hidden from it")
     if jailed.written["files"]:
