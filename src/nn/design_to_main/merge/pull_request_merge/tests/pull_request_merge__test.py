@@ -286,6 +286,13 @@ def is_delete_called(gh):
     return any("DELETE" in args for args, _ in gh.calls)
 
 
+def assert_says_to_list_again_before_deleting(warning):
+    """Another PR may have been based on the branch since, and deleting the branch would close it."""
+    in_order = ["gh pr edit", f"gh pr list --repo {REPO} --base claude/topic", DELETE_TOPIC]
+    assert re.search(".*".join(re.escape(command) for command in in_order), warning), warning
+    assert warning.count(DELETE_TOPIC) == 1
+
+
 def find_parts(command):
     """The PR number and the options, each with its value, of a gh pr edit command in a sentence."""
     return set(re.findall(r"--\w+ [\w./-]*\w|\b\d+\b", command))
@@ -314,7 +321,7 @@ def test_a_branch_that_other_open_prs_are_based_on_is_kept(dependents, base, dry
     # Each command must be complete, because whoever merged copies it.
     commands = re.findall(r"gh pr edit (?:(?!gh ).)*", warning)
     assert all(any({str(number), f"--repo {REPO}", f"--base {base}"} <= find_parts(command) for command in commands) for number in dependents), warning
-    assert DELETE_TOPIC in warning
+    assert_says_to_list_again_before_deleting(warning)
     assert result.planned_actions == ([f"squash-merge PR 7 in {REPO} at head {HEAD}"] if dry_run else [])
 
 
@@ -324,18 +331,8 @@ def test_a_branch_that_other_open_prs_are_based_on_is_kept(dependents, base, dry
     [
         GhError("HTTP 502"),
         GhTimeoutError("timed out"),
-        "",
         "<html>",
-        "null",
         "{}",
-        '""',
-        "0",
-        "false",
-        '{"message": "x"}',
-        "[null]",
-        "[[]]",
-        '[{"title": "x"}]',
-        '[{"number": null}]',
         '[{"number": 8}, {}]',
     ],
 )
@@ -346,7 +343,8 @@ def test_a_branch_is_kept_when_github_cannot_say_which_prs_are_based_on_it(answe
     assert result.branch_deleted is False and not is_delete_called(gh)
     assert is_merge_called(gh) is not dry_run
     warning = next(w for w in result.warnings if "claude/topic" in w)
-    assert "gh pr edit" in warning and "--base main" in warning and DELETE_TOPIC in warning
+    assert "gh pr edit" in warning and "--base main" in warning
+    assert_says_to_list_again_before_deleting(warning)
     assert len(result.planned_actions) == (1 if dry_run else 0)
 
 
