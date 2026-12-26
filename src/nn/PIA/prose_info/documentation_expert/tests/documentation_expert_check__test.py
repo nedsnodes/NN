@@ -83,7 +83,6 @@ class World:
         self.comment_exit, self.lands = 0, True  # what nn-gdocs says about a comment, and whether it is in the doc after it
         self.message_exit, self.message_error = 0, "it is out of paper"
         self.unreadable: Callable[[str], bool] = lambda doc_id: False
-        self.lists_closed = False  # whether a read lists closed threads without --include-closed too, as nn-gdocs once did
         self.dies: str | None = None  # "before" or "after" a comment is added
         self.docs = {DOC_IDS[path]: self.doc(path, HEADER.format(owner="tools_manager") + FILES[path]) for path in DOC_IDS}
 
@@ -188,7 +187,7 @@ class World:
         if command == "read":
             if self.unreadable(doc_id):
                 return 2, ""
-            comments = [comment for comment in doc["comments"] if self.lists_closed or "--include-closed" in words or comment["status"] == "OPEN"]
+            comments = [comment for comment in doc["comments"] if "--include-closed" in words or comment["status"] == "OPEN"]
             return 0, json.dumps({**doc, "comments": comments})
         assert command == "comment", words
         quote, text = words[words.index("--quote") + 1], words[words.index("--text") + 1]
@@ -386,14 +385,25 @@ def test_since_with_a_change_of_the_manifest_alone_records_no_commit(world: Worl
     assert (world.check("--apply", "--since", since)[0], world.asked, world.checks()) == (0, [], before)
 
 
-def test_an_unknown_commit_is_an_error_before_a_waiting_finding_is_posted(world: World) -> None:
+def test_since_that_finds_nothing_changes_nothing(world: World) -> None:
+    since = world.git("rev-parse", "HEAD~1")
+    before = world.everything_in_home()
+    for arguments in ((), ("--apply",)):
+        code, output = world.check("--since", since, *arguments)
+        assert (code, output["output_state"], output["asked"], output["changed"]) == (0, "checked", True, False)
+    assert world.everything_in_home() == before and not (world.home / "findings.json").exists()
+
+
+@pytest.mark.parametrize("commit", ["0123456789abcdef0123456789abcdef01234567", ""])
+def test_an_unknown_or_empty_commit_is_an_error_before_a_waiting_finding_is_posted(world: World, commit: str) -> None:
     world.answer, world.comment_exit, world.lands = [finding()], 1, False
     assert statuses(world.check("--apply")[1]) == ["waiting"]
     world.comment_exit, world.lands = 0, True
     world.posted.clear()
     before = world.everything_in_home()
-    assert world.check("--apply", *unknown_commit(world))[0] == 2
+    assert world.check("--apply", "--since", commit)[0] == 2
     assert (world.posted, world.comments(), world.everything_in_home()) == ([], [], before)
+    assert len(world.asked) == 1
 
 
 def test_the_copy_is_started_like_the_one_for_a_question_and_leaves_no_transcript(world: World) -> None:
@@ -629,17 +639,50 @@ def test_a_finding_with_a_wrong_quote_does_not_hide_a_right_one(world: World, wr
     assert "A problem with a wrong quote." not in world.asked[-1]["prompt"]
 
 
-def test_a_finding_that_was_dropped_for_another_reason_makes_the_next_one_a_repeat(world: World) -> None:
-    doc_id, text, suggestions = LIVE["the quote is gone"]
+def test_a_finding_that_was_dropped_for_a_suggestion_is_posted_once_that_is_rejected(world: World) -> None:
+    doc_id, text, suggestions = LIVE["a suggestion deletes a word of it"]
     now, world.docs[doc_id] = world.docs[doc_id], world.doc("page", text, suggestions)
-    world.answer = [finding("a code above 2", problem="An outdated problem.")]
+    world.answer = [finding(problem="A problem that may go away.")]
     assert_dropped(world, "changed_in_live_doc")
     world.docs[doc_id] = now
     world.change()
-    world.answer = [finding(), finding("No tool uses")]  # the second is only in the first, which is a repeat itself
-    assert_dropped(world, "repeat", 0)
-    assert "An outdated problem." in world.asked[-1]["prompt"]
-    assert ["repeat" in saved["why"] for saved in world.recorded()] == [False, True, True] and world.posted == []
+    _, output = world.check("--apply")
+    assert (statuses(output), len(world.comments())) == (["posted"], 1)
+    assert "A problem that may go away." not in world.asked[-1]["prompt"]
+
+
+def test_a_finding_that_was_dropped_as_a_repeat_makes_no_later_one_a_repeat(world: World) -> None:
+    world.answer = [finding("a code above 2"), finding(problem="A longer quote."), finding("No tool uses")]  # the third is only in the second
+    _, output = world.check("--apply")
+    assert statuses(output) == ["posted", "dropped", "posted"]
+    world.change()
+    world.check()
+    assert "A longer quote." not in world.asked[-1]["prompt"]
+
+
+def make_waiting(world: World) -> None:
+    world.comment_exit, world.lands = 1, False
+
+
+def make_failed(world: World) -> None:
+    world.unreadable = lambda doc_id: bool(world.posted) and doc_id == "DOC_RULES"
+
+
+def make_messaged(world: World) -> None:
+    world.answer[0]["broken_now"] = True
+
+
+@pytest.mark.parametrize("status, prepare", [("waiting", make_waiting), ("failed", make_failed), ("messaged", make_messaged)])
+def test_a_finding_that_was_not_dropped_makes_the_next_one_a_repeat(world: World, status: str, prepare: Callable[[World], None]) -> None:
+    world.answer = [finding(problem="The first of two.")]
+    prepare(world)
+    assert statuses(world.check("--apply")[1]) == [status]
+    world.unreadable = lambda doc_id: False
+    world.change()
+    world.answer = [finding("a code above 2")]
+    last = world.check("--apply")[1]["findings"][-1]
+    assert (last["status"], "repeat" in last["why"]) == ("dropped", True)
+    assert "The first of two." in world.asked[-1]["prompt"]
 
 
 def test_the_same_words_in_another_doc_or_after_a_quote_of_marks_alone_are_no_repeat(world: World) -> None:
@@ -1016,20 +1059,22 @@ def test_a_new_owner_does_not_lead_to_a_second_comment_after_a_run_that_died(wor
     assert (code, statuses(output), output["findings"][0]["comment_id"], len(world.comments())) == (0, ["posted"], "comment-1", 1)
 
 
-def test_its_own_comment_counts_when_somebody_has_resolved_it_and_nn_gdocs_still_lists_it(world: World) -> None:
-    world.answer, world.lands = [finding()], False
-    world.check("--apply")
-    world.lands, world.lists_closed = True, True
-    world.add_comment("DOC_RULES", world.posted[0][2], status="RESOLVED")
-    _, output = world.check("--apply")
-    assert (statuses(output), output["findings"][0]["comment_id"], len(world.posted)) == (["posted"], "comment-1", 1)
+def test_its_own_comment_counts_even_if_somebody_resolved_it_after_the_run_died(world: World) -> None:
+    world.answer, world.dies = [finding()], "after"
+    with pytest.raises(DiedError):
+        world.check("--apply")
+    world.capsys.readouterr()
+    world.dies = None
+    world.docs["DOC_RULES"]["comments"][0]["status"] = "RESOLVED"
+    code, output = world.check("--apply")
+    assert (code, statuses(output), output["findings"][0]["comment_id"], len(world.comments())) == (0, ["posted"], "comment-1", 1)
 
 
-@pytest.mark.parametrize("me, status", [(False, "OPEN"), (True, "RESOLVED")])
-def test_a_comment_by_another_or_a_closed_one_that_is_not_listed_is_not_its_own(world: World, me: bool, status: str) -> None:
+@pytest.mark.parametrize("status", ["OPEN", "RESOLVED"])
+def test_a_comment_by_another_with_the_same_text_is_not_its_own(world: World, status: str) -> None:
     world.answer, world.lands = [finding()], False
     world.check("--apply")
-    world.add_comment("DOC_RULES", world.posted[0][2], me, status)
+    world.add_comment("DOC_RULES", world.posted[0][2], me=False, status=status)
     world.lands = True
     _, output = world.check("--apply")
     assert (statuses(output), output["findings"][0]["comment_id"], len(world.posted)) == (["posted"], "comment-2", 2)
