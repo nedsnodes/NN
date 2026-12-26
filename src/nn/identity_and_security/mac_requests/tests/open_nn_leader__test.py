@@ -259,6 +259,7 @@ def test_the_first_line_that_starts_with_a_brace_is_the_answer_and_the_acknowled
     "script",
     [
         pytest.param("exit 0", id="nothing printed"),
+        pytest.param(r"printf '\377\376\n'", id="not text"),
         pytest.param(prints(answer()), id="no acknowledgement"),
         pytest.param(prints(answer("not_opened", "", "why"), ACKNOWLEDGEMENT), id="not_opened with an acknowledgement"),
         pytest.param(prints(answer(), f"got {ACKNOWLEDGEMENT}"), id="after other text on its line"),

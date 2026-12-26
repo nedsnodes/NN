@@ -195,6 +195,7 @@ def test_the_request_of_a_refused_argument_is_what_would_have_been_sent(ned_box:
     "script",
     [
         pytest.param("exit 0", id="no acknowledgement"),
+        pytest.param(r"printf '\377\376\n'", id="not text"),
         pytest.param("echo 'nn-leader-open-ack'", id="the leader's"),
         pytest.param(f"echo 'nn-open-ack {'x' * 40}'", id="another doc"),
         pytest.param("echo 'ACK'x", id="a longer one"),
