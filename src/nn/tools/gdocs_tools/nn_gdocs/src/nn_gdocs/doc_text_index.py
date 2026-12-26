@@ -522,9 +522,8 @@ class TextAround:
     is_code: bool = False  # in one of Google's own code blocks, or takes a monospaced font
     green_run: str | None = None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side
     replaces_green_run: bool = False  # it takes the place of exactly that run
-    first_line_has_own_style: bool = False  # its first line lands in a heading, a title or a header line, where terms get no color
-    last_line_has_own_style: bool = False
-    header_lines_first: bool = False  # it may start with header lines: it lands in one, or it is a doc's whole text
+    in_header: bool = False  # it starts in one of the doc's header lines
+    is_whole_text: bool = False  # it is the doc's whole text, which may hold header lines of its own
 
 
 def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
@@ -553,8 +552,6 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     run_end = run_start + utf16_len(run_text)
     beside_run = end in (run_start, run_end) if start == end else start <= run_start and end == run_end
     is_green = bool(run_text) and beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
-    header = [el for _, elements in find_header_lines(body) for el in elements]
-    own_style = [el in header or (el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES for el in (first, last)]
     return TextAround(
         before=before,
         after=after,
@@ -562,9 +559,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
         is_code=in_code_block or _is_monospace_font((run_style.get("weightedFontFamily") or {}).get("fontFamily")),
         green_run=run_text if is_green else None,
         replaces_green_run=is_green and (start, end) == (run_start, run_end),
-        first_line_has_own_style=own_style[0],
-        last_line_has_own_style=own_style[1],
-        header_lines_first=first in header,
+        in_header=any(first is el for _, elements in find_header_lines(body) for el in elements),
     )
 
 
@@ -1250,9 +1245,21 @@ def is_green_term_style(text_style: dict[str, Any]) -> bool:
     return font == "Roboto Mono" and all(abs(rgb.get(part, 0) - value) < 0.002 for part, value in green.items())
 
 
-def is_header_field_line(line: str) -> bool:
-    """Whether a line of new text reads as a header line, such as "Owner: ..."."""
-    return bool(_FIELD_LINE_RE.match(line.strip()))
+def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
+    """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
+
+    ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
+    """
+    start = -1 if in_header else None
+    if start is None:
+        filled = [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]
+        start = next((n for n in filled if _FIELD_LINE_RE.match(lines[n].strip())), None)
+        if start is None:
+            return range(0)
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or _FIELD_LINE_RE.match(lines[end].strip())):
+        end += 1
+    return range(max(start, 0), end)
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

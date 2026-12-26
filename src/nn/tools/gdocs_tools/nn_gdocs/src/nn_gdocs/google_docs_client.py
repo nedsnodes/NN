@@ -541,6 +541,36 @@ def replace_changes_nothing(
     return False
 
 
+def _replaces_mixed(place: ParagraphPlace) -> bool:
+    """Whether the text replaces parts of several paragraphs that are not all normal text or all list items."""
+    first = place.replaced_from
+    return first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
+
+
+def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool) -> bool:
+    """Whether the text is whole lines right above a heading or a list, which leave that paragraph as it is."""
+    is_whole_lines = len(lines) > 1 and (not last_line_ends_paragraph or not lines[-1])
+    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list) and is_whole_lines
+
+
+def heading_lines_after_write(
+    plain_text: str, *, list_lines: Collection[int], headings: Collection[int], place: ParagraphPlace, last_line_ends_paragraph: bool
+) -> set[int]:
+    """The lines of the new text that are in a heading or title once build_list_paragraph_requests has run."""
+    lines = plain_text.split("\n")
+    last = len(lines) - 1
+    found = set(headings)
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
+    replaces_mixed = _replaces_mixed(place)
+    if 0 not in list_lines and not goes_above:
+        first = place.replaced_from if replaces_mixed and last > 0 and place.replaced_from else place
+        found |= {0} if first.in_heading else set()
+    keeps_last_line = last == 0 or replaces_mixed or goes_above or not last_line_ends_paragraph
+    if place.in_heading and last not in list_lines and keeps_last_line:
+        found.add(last)
+    return found
+
+
 def build_list_paragraph_requests(
     *,
     base_index: int,
@@ -569,10 +599,10 @@ def build_list_paragraph_requests(
     """
     headings = headings or {}
     first = place.replaced_from
-    replaces_mixed = first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
     lines = plain_text.split("\n")
     last = len(lines) - 1
-    goes_above = first is None and place.at_start and (place.in_heading or place.starts_list) and last > 0 and (not last_line_ends_paragraph or not lines[last])
+    replaces_mixed = _replaces_mixed(place)
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
     if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
         return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
@@ -801,7 +831,13 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
-                names=find_names(plain_replacement, inline_links, headings),
+                names=find_names(
+                    plain_replacement,
+                    inline_links,
+                    heading_lines_after_write(
+                        plain_replacement, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
+                    ),
+                ),
             )
         )
         requests.extend(
@@ -860,7 +896,11 @@ def build_insert_after_requests(
             uniform_link_url=None,
             ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
             preserve_link=False,
-            names=find_names(plain_text, inline_links, headings),
+            names=find_names(
+                plain_text,
+                inline_links,
+                heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end),
+            ),
         )
     )
     requests.extend(
@@ -913,7 +953,8 @@ def build_append_requests(
         write_control["requiredRevisionId"] = required_revision_id
 
     needs_paragraphs = bool(list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
-    names = find_names(plain_text, inline_links, headings)
+    in_headings = heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
+    names = find_names(plain_text, inline_links, in_headings)
     if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
@@ -2646,8 +2687,10 @@ class GoogleDocsClient:
         at_start, ends_in_list_item = place.at_start, place.bulleted
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if link_names else find_no_names
-        names_found = find_names(plain, inline_links, headings)
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
+        find_names = names.at(around) if link_names else names.only_font_at(around)
+        in_headings = heading_lines_after_write(plain, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
+        names_found = find_names(plain, inline_links, in_headings)
         base_pinned = bool(
             inline_links or names_found or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain)
         )
@@ -3071,7 +3114,7 @@ class GoogleDocsClient:
             body_start=start_idx,
             tab_id=resolved_tab,
             required_revision_id=expected_rev,
-            find_names=names.at(TextAround(header_lines_first=True)),
+            find_names=names.at(TextAround(is_whole_text=True)),
         )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(

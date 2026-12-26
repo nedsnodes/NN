@@ -19,7 +19,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.doc_text_index import SHORT_LINK_RE, TextAround, build_char_index_map, fence_after, is_header_field_line, select_tab, utf16_len
+from nn_gdocs.doc_text_index import (
+    SHORT_LINK_RE,
+    TextAround,
+    _has_deletion_marker,
+    build_char_index_map,
+    fence_after,
+    header_lines_in_text,
+    select_tab,
+    utf16_len,
+)
 
 KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
@@ -61,7 +70,7 @@ class NamesFound:
         return bool(self.links or self.green or self.clears_font)
 
 
-# Given the plain text of a write, the links typed in it and the numbers of its lines that become headings, says what to do with its names.
+# Given the plain text of a write, the links typed in it and the numbers of its lines that will be in a heading or title, says what to do with its names.
 NameFinder = Callable[[str, list[InlineLinkSpan], Collection[int]], NamesFound]
 
 
@@ -113,8 +122,12 @@ def glossary_terms(raw_glossary: dict[str, Any]) -> list[str]:
     doc_tab, _ = select_tab(raw_glossary)
     terms: set[str] = set()
     for element in doc_tab.get("body", {}).get("content", []):
-        for row in (element.get("table") or {}).get("tableRows", [])[1:]:
-            cell, *_ = build_char_index_map((row.get("tableCells") or [{}])[0].get("content", []))
+        table = element.get("table") or {}
+        for row in table.get("tableRows", [])[1:]:
+            first_cell = (row.get("tableCells") or [{}])[0]
+            if any(_has_deletion_marker(part) for part in (table, row, first_cell)):
+                continue
+            cell, *_ = build_char_index_map(first_cell.get("content", []))
             terms.update(term.strip() for term in re.split(r"[,\n\x0b]", cell))
     return sorted(terms - {""})
 
@@ -158,14 +171,6 @@ def _parts_outside(text: str, spans: list[tuple[int, int]]) -> list[str]:
 
 def _overlaps_any(start: int, end: int, spans: Iterable[tuple[int, int]]) -> bool:
     return any(start < span_end and span_start < end for span_start, span_end in spans)
-
-
-def _leading_header_lines(lines: list[str], *, first_is_one: bool = False) -> int:
-    """How many lines at the start are header lines or empty."""
-    count = int(first_is_one)
-    while count < len(lines) and (not lines[count].strip() or is_header_field_line(lines[count])):
-        count += 1
-    return count
 
 
 def _spelled(name: str, *, markdown: bool) -> str:
@@ -249,7 +254,7 @@ class DocNameLinker:
         if self._load_terms is None or not any(c.isalpha() for part in _parts_outside(text, code) for c in part) or not self._terms:
             return None
         # In Markdown, backticks beside other backticks would no longer be read as marks, and would land in the doc.
-        not_after, not_before = (_TERM_NOT_AFTER + "(?<!`)", _TERM_NOT_BEFORE_IN_MARKDOWN) if markdown else (_TERM_NOT_AFTER, _TERM_NOT_BEFORE)
+        not_after, not_before = (_TERM_NOT_AFTER + r"(?<![`\\])", _TERM_NOT_BEFORE_IN_MARKDOWN) if markdown else (_TERM_NOT_AFTER, _TERM_NOT_BEFORE)
         return re.compile(f"{not_after}(?:{_longest_first(self._terms, markdown=markdown)}){not_before}")
 
     def _url_of(self, title: str) -> str | None:
@@ -316,8 +321,16 @@ class DocNameLinker:
         """The NameFinder for text that lands at one place in the doc."""
         return functools.partial(self._find_names, around)
 
-    def _find_names(self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], headings: Collection[int]) -> NamesFound:
-        takes_green = around.green_run is not None and around.green_run in self._terms
+    def _takes_green(self, around: TextAround) -> bool:
+        """Whether text there would take the font of a green term, rather than of code, which has the same one."""
+        return around.green_run is not None and around.green_run in self._terms
+
+    def only_font_at(self, around: TextAround) -> NameFinder:
+        """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
+        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self._takes_green(around))
+
+    def _find_names(self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], in_headings: Collection[int]) -> NamesFound:
+        takes_green = self._takes_green(around)
         if around.is_code and not takes_green:
             return NamesFound()
         code = _code_spans(text, around)
@@ -339,19 +352,22 @@ class DocNameLinker:
         links = [InlineLinkSpan(start, end, url) for start, end, title in names if (url := self._url_of(title))]
         if takes_green and around.replaces_green_run and not links and not typed and not re.search(r"\s", text):
             return NamesFound()
-        plain += self._lines_without_color(text, around, headings)
+        plain += self._lines_without_color(text, around, in_headings)
         terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
         return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green)
 
     @staticmethod
-    def _lines_without_color(text: str, around: TextAround, headings: Collection[int]) -> Iterator[tuple[int, int]]:
+    def _lines_without_color(text: str, around: TextAround, in_headings: Collection[int]) -> Iterator[tuple[int, int]]:
         """The headings, titles and header lines of the new text."""
         lines = text.split("\n")
-        first = around.first_line_has_own_style
-        header_count = _leading_header_lines(lines, first_is_one=first) if around.header_lines_first else 0
+        header: Collection[int] = ()
+        if around.is_whole_text:
+            header = header_lines_in_text(lines)
+        elif around.in_header:
+            header = {*header_lines_in_text(lines, in_header=True), *([0] if around.before or len(lines) == 1 else [])}
         offset = 0
         for n, line in enumerate(lines):
-            if n < header_count or n in headings or (n == 0 and first) or (n == len(lines) - 1 and around.last_line_has_own_style):
+            if n in header or n in in_headings:
                 yield offset, offset + len(line)
             offset += len(line) + 1
 
@@ -373,14 +389,13 @@ class DocNameLinker:
 
     def color_terms_in_markdown(self, markdown: str) -> str:
         """The Markdown with backticks around each glossary term, which Drive imports as green text. Names must be links already."""
-        header_count = _leading_header_lines(markdown.split("\n"))
-        header_end = sum(len(line) + 1 for line in markdown.split("\n")[:header_count])
         code = _code_spans(markdown, TextAround())
         pattern = self._term_pattern(markdown, code, markdown=True)
         if pattern is None:
             return markdown
         regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE)
-        taken = [(0, header_end), *code, *(m.span() for regex in regexes for m in regex.finditer(markdown))]
+        header = self._lines_without_color(markdown, TextAround(is_whole_text=True), ())
+        taken = [*header, *code, *(m.span() for regex in regexes for m in regex.finditer(markdown))]
         return pattern.sub(lambda m: m[0] if _overlaps_any(*m.span(), taken) else f"`{_without_backslashes(m[0])}`", markdown)
 
 

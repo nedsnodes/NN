@@ -32,6 +32,7 @@ from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_e
 from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
+    _HEADING_STYLES,
     ChangeMode,
     TextAround,
     TextRange,
@@ -432,6 +433,12 @@ def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], 
     return text, starts, ends, links
 
 
+def _find_names_in_cell(find_names: NameFinder, cell: dict[str, Any]) -> NameFinder:
+    """The finder for text whose every line takes the cell's paragraph style, which may be a heading's."""
+    is_heading = (cell["content"][0].get("paragraph", {}).get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES
+    return lambda text, links, _in_headings: find_names(text, links, range(text.count("\n") + 1) if is_heading else ())
+
+
 def _plan_table_cell_set(
     body: list[dict[str, Any]],
     change: dict[str, Any],
@@ -479,7 +486,7 @@ def _plan_table_cell_set(
         return nothing_to_write
     if old_body:
         target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
-        find_names = find_names_at(target.start_index, target.end_index)
+        find_names = _find_names_in_cell(find_names_at(target.start_index, target.end_index), cell)
         if new_plain == old_body:
             new_links = [*links, *find_names(new_plain, links, ()).links]
             new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
@@ -500,7 +507,7 @@ def _plan_table_cell_set(
                     tab_id=tab,
                     ends_in_link=False,
                     preserve_link=False,
-                    names=find_names_at(start, start)(new_plain, links, ()),
+                    names=_find_names_in_cell(find_names_at(start, start), cell)(new_plain, links, ()),
                 )
             )
     return _Located([i], start, end, reqs, text_pos=bisect.bisect_left(char_starts, start), old_len=len(old_body), new_text=new_plain)
@@ -534,7 +541,7 @@ def _plan_table_row_insert(
                 above_text, *_ = build_char_index_map(row["tableCells"][k]["content"])
                 fits_green = look.green_run is not None and above_text.strip("\n") == look.green_run
                 around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
-                find_names = names.at(around) if names else find_no_names
+                find_names = _find_names_in_cell(names.at(around), row["tableCells"][k]) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
                 reqs.extend(
                     _build_inline_link_style_requests(
