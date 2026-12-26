@@ -128,7 +128,8 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
         return target.name
     name = _first_word(process.argv[0])
     if name == "node":
-        return next((argument.rpartition("/")[2] for argument in process.argv[1:] if not argument.startswith("-")), name)
+        scripts = (argument for argument in process.argv[1:] if argument.endswith((".js", ".mjs", ".cjs")))
+        return next(scripts, name).rpartition("/")[2]
     return name
 
 
