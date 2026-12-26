@@ -61,8 +61,14 @@ def run_mac_programs_update(run: Runner) -> dict[str, Any]:
         return {"output_state": "current"}
     sent = run(SEND, input=build_failure_message(failed), capture_output=True, text=True, timeout=STEP_TIMEOUT_S)
     if sent.returncode:
-        return {"output_state": "error", "reasons": [f"{RECIPIENT} wasn't told: exit {sent.returncode}: {sent.stderr.strip()[-300:]}"], "failed_steps": failed}
-    return {"output_state": "steps_failed", "reasons": [f"{RECIPIENT} was told"], "failed_steps": failed}
+        return {
+            "output_state": "error",
+            "reasons": [
+                f"{RECIPIENT} may not have been told that these steps failed: {', '.join(failed)}: exit {sent.returncode}: {sent.stderr.strip()[-300:]}"
+            ],
+            "failed_steps": failed,
+        }
+    return {"output_state": "steps_failed", "reasons": [f"{RECIPIENT} was told that these steps failed: {', '.join(failed)}"], "failed_steps": failed}
 
 
 def run_mac_programs_update_cli(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
@@ -79,7 +85,7 @@ def run_mac_programs_update_cli(argv: list[str] | None = None, run: Runner = sub
         result = run_mac_programs_update(run)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    if result["output_state"] == "error":
+    if "reasons" in result:
         sys.stderr.write(f"{_TOOL_NAME}: {' '.join(result['reasons'][0].split())}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return {"current": 0, "steps_failed": 1, "error": 2}[result["output_state"]]

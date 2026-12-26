@@ -48,6 +48,7 @@ def test_every_step_runs_and_one_message_names_the_failed_ones(capsys: pytest.Ca
     assert len(mac.sent) == 1
     assert "2 of 3 steps failed on the Mac: codex update, claude update." in mac.sent[0]
     assert "codex update went wrong" in mac.sent[0]
+    assert "python -m nn.operations.setup.mac_programs_update" in mac.sent[0]
 
 
 def test_a_message_that_cannot_be_sent_is_an_error_that_keeps_the_failures(capsys: pytest.CaptureFixture[str]) -> None:
