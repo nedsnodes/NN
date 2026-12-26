@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from nn_gdocs import cold_read_check as crc
+from nn_gdocs import nn_agents_config
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text, count_words_changed
 
 HEADER = "Parent: NN__AA · Owner: a · #edit\n"
@@ -143,7 +144,7 @@ def test_outside_the_folder_is_exempt_and_an_unknown_folder_is_unknown(tmp_path:
 def test_exempt_docs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, title: str, header: str, doc_id: str) -> None:
     config = tmp_path / "nn-agents.json"
     config.write_text('{"scratchpad_id": "PAD_ID"}', encoding="utf-8")
-    monkeypatch.setattr(crc, "AGENTS_CONFIG", config)
+    monkeypatch.setattr(nn_agents_config, "AGENTS_CONFIG", config)
     raw = _doc(header, "Text\n", title=title, doc_id=doc_id)
     assert check_cold_read(raw, in_nn_folder=lambda: True, records=tmp_path)["output_state"] == "exempt"
 
