@@ -8,6 +8,7 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import itertools
 import re
 import sys
 import unicodedata
@@ -528,6 +529,19 @@ class TextAround:
     is_whole_text: bool = False  # it is the whole text of the doc or tab, which may hold header lines of its own
 
 
+def _green_run_at(elements: list[dict[str, Any]], font_run: dict[str, Any]) -> tuple[str, int]:
+    """The text and start of the green text that ``font_run`` is part of; bold on a part of a term splits it into several runs."""
+
+    def is_green(run: dict[str, Any]) -> bool:
+        return is_green_term_style((run.get("textRun") or {}).get("textStyle") or {})
+
+    for green, runs in itertools.groupby(elements, is_green):
+        group = list(runs)
+        if green and any(run is font_run for run in group):
+            return "".join(str(run["textRun"].get("content") or "") for run in group).rstrip("\n"), group[0].get("startIndex", 0)
+    return str((font_run.get("textRun") or {}).get("content") or "").rstrip("\n"), font_run.get("startIndex", 0)
+
+
 def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     """What a replacement for the text from ``start`` to ``end`` lands in; for an insertion the two are the same.
 
@@ -549,8 +563,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     run_style = (font_run.get("textRun") or {}).get("textStyle") or {}
     in_code_block = any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
     fence = _open_fence_at(body, start)
-    run_text = str((font_run.get("textRun") or {}).get("content") or "").rstrip("\n")
-    run_start = font_run.get("startIndex", 0)
+    run_text, run_start = _green_run_at(last["paragraph"].get("elements") or [], font_run)
     run_end = run_start + utf16_len(run_text)
     beside_run = end == run_start or (end == run_end and (start == end or start <= run_start))
     is_green = beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
@@ -562,7 +575,9 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
         green_run=run_text if is_green else None,
         replaces_green_run=is_green and bool(run_text) and (start, end) == (run_start, run_end),
         in_header=any(first is el for _, elements in find_header_lines(body) for el in elements),
-        is_whole_text=not build_char_index_map(body)[0].strip(),
+        is_whole_text=not any(
+            str((run.get("textRun") or {}).get("content") or "").strip() for el in paragraphs for run in el["paragraph"].get("elements") or []
+        ),
     )
 
 
