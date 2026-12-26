@@ -34,9 +34,9 @@ def _setting(key: str, default: Any = None) -> Any:
 def green_glossary_id(doc_id: str | None) -> str | None:
     """The doc ID of NN_glossary if its terms become green in this doc, or None.
 
-    Docs in docs_without_green are published on websites, so if that setting can't be used, nothing becomes green anywhere.
+    Docs in published_docs are published on websites, so if that setting can't be used, nothing becomes green anywhere.
     """
-    left_out = _setting("docs_without_green", [])
+    left_out = _setting("published_docs", [])
     if not isinstance(left_out, list) or not all(isinstance(left, str) for left in left_out) or doc_id in left_out:
         return None
     found = _setting("glossary_id")
