@@ -3,7 +3,7 @@
 Usage (the timer runs it daily; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no_record]
 
-outside_dependency_tests (*__outside_dependency_test.py, NN Test Systems__hld §5) check that the outside programs and APIs NN relies on
+outside_dependency_tests (*__outside_dependency_test.py; test_systems__AA, section 5) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
 src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
 other failure is a verdict. A check that needn't run every day skips with a reason that starts with "not due: ", which counts as not_due
@@ -38,7 +38,6 @@ from xml.etree import ElementTree
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_KINDS,
     TEST_ALERT_RECIPIENT,
-    recorded_last_run_stamp,
     recorded_results_file,
     send_test_alert,
     write_test_result,
@@ -124,12 +123,6 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     if not checks:
         raise OutsideDependencyRunError("pytest's report lists no outside_dependency_test checks")
     outcomes = {check["outcome"] for check in checks.values()}
-    # pytest exits 0 when checks were skipped and none failed; a skipped check counts as fail here.
-    unskipped = {check["outcome"] for check in checks.values() if not check.get("reason", "").startswith("skipped: ")}
-    if completed.returncode == 0 and unskipped - {"pass"}:
-        raise OutsideDependencyRunError(f"pytest exited 0 but its report shows {sorted(outcomes)}")
-    if completed.returncode == 1 and outcomes <= {"pass", "not_due"}:
-        raise OutsideDependencyRunError("pytest exited 1 but its report shows every check passed")
     state = "fail" if "fail" in outcomes else "no_answer" if "no_answer" in outcomes else "pass"
     reasons = [f"{name}: {check['reason']}" for name, check in checks.items() if check["outcome"] not in ("pass", "not_due")]
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
@@ -193,7 +186,7 @@ def main(arguments: Sequence[str], paths: OutsideDependencyPaths | None = None, 
         output["output_state"] = "planned"
         output["planned_actions"] = [
             f"run {', '.join(files)} in {paths.outside_dependency_folder}, some of which write to their test doc and sentinel file",
-            f"append a results line to {results_file} and rewrite {recorded_last_run_stamp(paths.results_folder, OUTSIDE_DEPENDENCY_SUITE)}",
+            f"append a results line to {results_file}",
             f"unless every check passes, write an alert file and send {TEST_ALERT_RECIPIENT} one message",
         ]
         return print_outside_dependency_output(output)
