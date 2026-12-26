@@ -1,7 +1,7 @@
 """Run a prompt's agent_evals: put each case to the prompt's real model several times and report how often it was right.
 
 Usage, from the root of an NN worktree:
-    uv run python -m nn.test_systems.agent_eval_run CASES_FILE [--case NAME]... [--runs N] [--max_usd USD] [--rule_out] [--dry-run]
+    uv run python -m nn.test_systems.agent_eval_run CASES_FILE [--case NAME]... [--runs N] [--rule_out] [--dry-run]
 
 It covers prompts that run as one mini-agent job without tools (mini_agent_start). CASES_FILE is NAME__agent_eval.json, beside the prompt:
     {"setup": "PATH__mini_agent_setup.json", "brief_files": ["PROMPT.md"],
@@ -20,12 +20,10 @@ import math
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
@@ -37,16 +35,13 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
-from nn.operations.efficiency.daily_spend_cap.daily_spend_cap import reserve_daily_spend
 
 AGENT_EVAL_TOOL_NAME = "agent_eval_run"
 AGENT_EVAL_SUITE = "agent_eval"
 AGENT_EVAL_PACKS = "agent_eval_packs"  # in the results folder: the system prompts that the models were given
 AGENT_EVAL_EXIT_CODES = {"pass": 0, "planned": 0, "measured": 0, "fail": 1}
 AGENT_EVAL_PASS_PERCENT = 80
-AGENT_EVAL_DAILY_CAP_USD = Decimal(10)
 AGENT_EVAL_PARALLEL = 5
-AGENT_EVAL_UNKNOWN_COST_USD = 0.5  # counted for a call that ended without saying what it cost, such as a timeout
 AGENT_EVAL_JUDGE = MiniAgentSetup(kind="agent-eval-judge", model="claude-sonnet-5-6", files=("agent_eval_run__judge__prompt.md",), tools=(), timeout_s=300)
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -59,7 +54,6 @@ class AgentEvalError(ValueError):
 @dataclass(frozen=True)
 class AgentEvalPaths:
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
-    spend_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "spend")
 
 
 @dataclass(frozen=True)
@@ -202,34 +196,9 @@ def make_ready_case(evaluation: AgentEval, case: AgentEvalCase, root: Path, *, r
     return ReadyCase(case, pack, "\n\n".join([*(texts[name].rstrip() for name in evaluation.brief_files), case.brief]))
 
 
-class Spending:
-    """What the calls have cost, and whether another run fits under the cap, judging by the dearest run so far."""
-
-    def __init__(self, max_usd: float) -> None:
-        self.max_usd, self.spent, self.dearest, self.running = max_usd, 0.0, 0.0, 0
-        self.changed = threading.Condition()
-
-    def start(self) -> bool:
-        """Wait for a free worker, and while the runs under way may still turn out cheap enough; False if another run doesn't fit."""
-        with self.changed:
-            while self.running >= AGENT_EVAL_PARALLEL or self.spent + (self.running + 1) * self.dearest > self.max_usd + 1e-9:  # 1e-9: float rounding
-                if not self.running:
-                    return False
-                self.changed.wait()
-            self.running += 1
-            return True
-
-    def finish(self, cost: float) -> None:
-        with self.changed:
-            self.running -= 1
-            self.spent += cost
-            self.dearest = max(self.dearest, cost)
-            self.changed.notify_all()
-
-
 def _cost(record: dict) -> float:
-    cost = record.get("cost_usd")
-    return float(cost) if isinstance(cost, int | float) else AGENT_EVAL_UNKNOWN_COST_USD
+    """0 for a call that ended without saying what it cost, such as a timeout."""
+    return float(record.get("cost_usd") or 0)
 
 
 def _same_json(left: object, right: object) -> bool:
@@ -262,46 +231,34 @@ def case_outcome(right: int, wrong: int, runs: int) -> str:
     return "pass" if right >= needed else "fail" if wrong > runs - needed else "no_answer"
 
 
-def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int, max_usd: float, root: Path, pack_dir: Path, run: Runner) -> dict:
-    spending = Spending(max_usd)
-
+def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int, root: Path, pack_dir: Path, run: Runner) -> dict:
     def call(setup: MiniAgentSetup, pack: MiniAgentContextPack, brief: str) -> dict:
         return run_mini_agent_job(setup, pack, brief, cwd=root, pack_dir=pack_dir, runner=run)
 
     def one(ready: ReadyCase) -> dict:
-        cost = 0.0
-        try:
-            record = call(evaluation.setup, ready.pack, ready.brief)
-            cost = _cost(record)
-            verdict, reason, judge_cost = judge_answer(ready, record, call)
-            cost += judge_cost
-        finally:
-            spending.finish(cost)
+        record = call(evaluation.setup, ready.pack, ready.brief)
+        verdict, reason, judge_cost = judge_answer(ready, record, call)
         return {
             "case": ready.case.name,
             "verdict": verdict,
             "reason": reason,
-            "cost_usd": round(cost, 4),
+            "cost_usd": round(_cost(record) + judge_cost, 4),
             "answer": record.get("result"),
             "pack_sha256": ready.pack.sha256,
             "brief_sha256": hashlib.sha256(ready.brief.encode()).hexdigest(),
         }
 
     jobs = [ready for _ in range(runs) for ready in ready_cases]
-    # The first run goes alone: it shows what a run costs, and it puts the context pack in the provider's cache for the others.
-    spending.start()
+    # The first run goes alone: it puts the context pack in the provider's cache for the others.
     done = [one(jobs[0])]
     with ThreadPoolExecutor(AGENT_EVAL_PARALLEL) as pool:
-        # This thread admits the runs in order, so the ones that fit the cap are spread evenly over the cases.
-        started = [(ready, pool.submit(one, ready) if spending.start() else None) for ready in jobs[1:]]
-    not_started = {"verdict": "no_verdict", "reason": f"not started: it could pass the ${max_usd:g} cap", "cost_usd": 0.0}
-    done += [future.result() if future else {"case": ready.case.name, **not_started} for ready, future in started]
+        done += pool.map(one, jobs[1:])
     cases = {}
     for ready in ready_cases:
         mine = [result for result in done if result["case"] == ready.case.name]
         counts = {verdict: sum(result["verdict"] == verdict for result in mine) for verdict in ("right", "wrong", "no_verdict")}
         cases[ready.case.name] = {"outcome": case_outcome(counts["right"], counts["wrong"], runs), **counts}
-    return {"cases": cases, "runs": done, "cost_usd": round(spending.spent, 4)}
+    return {"cases": cases, "runs": done, "cost_usd": round(sum(result["cost_usd"] for result in done), 4)}
 
 
 class AgentEvalArgumentParser(argparse.ArgumentParser):
@@ -317,16 +274,6 @@ def _positive_int(value: str) -> int:
     return number
 
 
-def _positive_usd(value: str) -> Decimal:
-    try:
-        amount = Decimal(value)
-    except ArithmeticError as error:
-        raise ValueError from error
-    if not amount.is_finite() or amount <= 0:
-        raise ValueError
-    return amount
-
-
 def build_agent_eval_run_parser() -> argparse.ArgumentParser:
     parser = AgentEvalArgumentParser(
         prog=f"uv run python -m nn.test_systems.{AGENT_EVAL_TOOL_NAME}",
@@ -340,13 +287,6 @@ def build_agent_eval_run_parser() -> argparse.ArgumentParser:
     parser.add_argument("cases_file", type=Path, metavar="CASES_FILE", help="NAME__agent_eval.json, beside the prompt")
     parser.add_argument("--case", action="append", metavar="NAME", help="run only this case; repeat for more (default: every case)")
     parser.add_argument("--runs", type=_positive_int, default=5, metavar="N", help="runs of each case (default: %(default)s)")
-    parser.add_argument(
-        "--max_usd",
-        type=_positive_usd,
-        default=Decimal(2),
-        metavar="USD",
-        help="start no run that could take this command past it, judging by the dearest run so far; the first run always starts (default: %(default)s)",
-    )
     parser.add_argument(
         "--rule_out", action="store_true", help="run the cases that have a rule_out, with that text removed; report rates, pass or fail nothing"
     )
@@ -369,7 +309,7 @@ def _select_cases(evaluation: AgentEval, names: list[str] | None, *, rule_out: b
     return chosen
 
 
-def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner, clock: Callable[[], float] | None) -> None:
+def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Path, run: Runner) -> None:
     evaluation = read_agent_eval(args.cases_file, root)
     cases = _select_cases(evaluation, args.case, rule_out=args.rule_out)
     every_case = {case.name: make_ready_case(evaluation, case, root, rule_out=args.rule_out) for case in evaluation.cases}  # a wrong case stops any run
@@ -378,23 +318,17 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
     output["model"] = evaluation.setup.model
     if args.dry_run:
         output["output_state"] = "planned"
-        output["changed"] = True  # a real run would reserve money and record its result
+        output["changed"] = True  # a real run would record its result
         output["planned_actions"] = [f"run case {case.name!r} {args.runs} times on {evaluation.setup.model}" for case in cases]
         output["planned_actions"] += [
             f"judge up to {args.runs} answers of case {case.name!r} on {AGENT_EVAL_JUDGE.model}" for case in cases if isinstance(case.right_if, str)
         ]
         output["planned_actions"] += [f"keep the system prompts in {paths.results_folder / AGENT_EVAL_PACKS}"]
-        output["planned_actions"] += [f"reserve ${args.max_usd} of the ${AGENT_EVAL_DAILY_CAP_USD} a day for all evals", f"append a line to {results_file}"]
+        output["planned_actions"] += [f"append a line to {results_file}"]
         return
-    reserved = reserve_daily_spend(AGENT_EVAL_TOOL_NAME, args.max_usd, AGENT_EVAL_DAILY_CAP_USD, ledger_dir=paths.spend_folder, now=clock() if clock else None)
-    if reserved["output_state"] != "recorded":
-        raise AgentEvalError(
-            f"no model was called: with this command's ${args.max_usd}, evals would have reserved ${reserved['total_usd']} in 24 hours, "
-            f"over their ${AGENT_EVAL_DAILY_CAP_USD} cap; give a lower --max_usd (at most ${AGENT_EVAL_DAILY_CAP_USD}), or, if it is already within that, run it tomorrow"
-        )
     output["changed"] = True
     paths.results_folder.mkdir(parents=True, exist_ok=True)
-    done = run_cases(evaluation, ready, args.runs, float(args.max_usd), root, paths.results_folder / AGENT_EVAL_PACKS, run)
+    done = run_cases(evaluation, ready, args.runs, root, paths.results_folder / AGENT_EVAL_PACKS, run)
     outcomes = {name: result["outcome"] for name, result in done["cases"].items()}
     if args.rule_out:
         for result in done["cases"].values():
@@ -416,7 +350,6 @@ def main(
     paths: AgentEvalPaths | None = None,
     root: Path | None = None,
     run: Runner = subprocess.run,
-    clock: Callable[[], float] | None = None,
 ) -> int:
     args = build_agent_eval_run_parser().parse_args(arguments)
     output: dict = {
@@ -431,7 +364,7 @@ def main(
         "warnings": [],
     }
     try:
-        _run(args, output, paths or AgentEvalPaths(), (root or Path.cwd()).resolve(), run, clock)
+        _run(args, output, paths or AgentEvalPaths(), (root or Path.cwd()).resolve(), run)
     except AgentEvalError as error:
         output.update({"output_state": "error", "reasons": [str(error)]})
     except Exception as error:  # noqa: BLE001 - the required top-level catch

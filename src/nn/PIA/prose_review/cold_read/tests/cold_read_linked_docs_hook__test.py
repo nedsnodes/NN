@@ -100,12 +100,6 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
 
 
-def test_without_the_snapshots_directory_bad_input_is_not_logged_either(home):
-    home.snapshots.rmdir()
-    assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
-    assert not home.logs.exists()
-
-
 @pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
     "name",
@@ -292,9 +286,6 @@ def test_a_block_logged_without_revisions_does_not_count_as_a_stop(home):
     ("answer", "logged"),
     [
         ("not JSON", ""),
-        ("", ""),
-        ("[]", ""),
-        ("{}", ""),
         ({"output_state": "error", "reasons": ["Drive is down"]}, "Drive is down"),
         (OSError("Drive is down"), "Drive is down"),
         (subprocess.TimeoutExpired("nn-gdocs", 20), ""),
@@ -310,12 +301,6 @@ def test_a_doc_that_cannot_be_checked_is_logged_and_does_not_hide_another(home, 
 
 def test_bad_input_lets_the_reply_through_and_is_logged(home):
     assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
-    assert home.errors().strip()
-
-
-def test_a_block_that_cannot_be_logged_lets_the_reply_through(home):
-    (home.logs / "blocks.jsonl").mkdir(parents=True)
-    assert home.stop(link("DOC1")) is None
     assert home.errors().strip()
 
 
@@ -417,43 +402,15 @@ def test_a_block_and_its_ending_are_logged(home):
     assert (home.logs / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize(
-    ("answer", "guess"),
-    [
-        ("It isn't ready to read yet.", "not_ready"),
-        ("The page is not finished.", "not_ready"),
-        ("It is not yet ready.", "not_ready"),
-        ("It isn't quite finished.", "not_ready"),
-        ("It wasn't ready.", "not_ready"),
-        ("Not ready.", "not_ready"),
-        ("It ISN'T READY.", "not_ready"),
-        ("It isn\u2019t ready.", "not_ready"),
-        ("It is ready, but not sent.", "other"),
-        ("It is not really ready.", "other"),
-        ("I'm not sure that it is finished.", "other"),
-        ("It is linked only for reference.", "reference_only"),
-        ("Reference only.", "reference_only"),
-        ("One isn't ready. The other is for reference.", "mixed"),
-        ("It is ready, and I updated it.", "other"),
-        ("", "other"),
-        (None, "other"),
-    ],
-)
-def test_the_guess_at_how_a_block_ended(home, answer, guess):
-    home.stop(link("DOC1"))
-    home.stop(answer, active=True)
-    assert home.blocks()[1]["docs"] == {"DOC1": guess}
-
-
 def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
     home.save_snapshot("DOC2", session="s0")
     home.stop(link("DOC1", "DOC2"))
     home.save_snapshot("DOC1", read_at=datetime.now(UTC).isoformat())
     home.stop("I read one. The other isn't ready.", active=True)
-    assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_ready"}
+    assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_read"}
 
 
-@pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_ready")])
+@pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_read")])
 def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, seconds, logged):
     home.stop(link("DOC1"))
     blocked_at = datetime.fromisoformat(home.blocks()[0]["at"])

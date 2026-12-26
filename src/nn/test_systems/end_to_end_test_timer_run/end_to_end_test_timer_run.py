@@ -3,7 +3,7 @@
 Usage (the timer runs it every 15 minutes; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.end_to_end_test_timer_run [--dry-run]
 
-A suite is due when either holds (NN Test Systems__hld §6):
+A suite is due when either holds (test_systems__AA, section 6):
   - origin/main's newest SHA hasn't been attempted, and the commits since the last attempted SHA change a path
     the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the end_to_end_test files in src/nn/test_systems/).
     Exported docs don't count: of the Markdown files there, only prompts change what an agent does;
