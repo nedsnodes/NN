@@ -35,18 +35,23 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
-# Each is the shape of a real one, so that a short made-up token in a test doesn't match.
+# Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
+TOKEN_START = rb"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
 SECRET_PATTERNS = (
     ("private key", re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
-    ("GitHub token", re.compile(rb"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9_.-]{36}|github_pat_[A-Za-z0-9_]{60})")),
-    ("Google key or token", re.compile(rb"(?<![A-Za-z0-9])(?:AIza[\w-]{35}|ya29\.[\w-]{30}|1//0[\w-]{30}|GOCSPX-[\w-]{24})")),
-    ("Anthropic key or token", re.compile(rb"(?<![A-Za-z0-9])sk-ant-[\w-]{40}")),
-    ("OpenAI key", re.compile(rb"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[\w-]{40}|[A-Za-z0-9]{40})")),
+    ("GitHub token", re.compile(TOKEN_START + rb"(?:gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9_.-]{36,}|github_pat_[A-Za-z0-9_]{60,})")),
+    (
+        "Google key or token",
+        re.compile(TOKEN_START + rb"(?:AIza[\w-]{35,}|AQ\.[\w-]{40,}|ya29\.[\w.-]{30,}|1//0[\w-]{30,}|GOCSPX-[\w-]{24,})"),
+    ),
+    ("Anthropic key or token", re.compile(TOKEN_START + rb"sk-ant-[\w-]{40,}")),
+    ("OpenAI key", re.compile(TOKEN_START + rb"sk-(?:(?:proj|svcacct|admin)-[\w-]{40,}|[A-Za-z0-9]{40,})")),
 )
 HUNK_HEADER = re.compile(rb"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -189,7 +194,8 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
 
 def commit_bytes(commit: str, *command: str) -> bytes:
     """What a git command prints for the commit that a push would send, and not for a replacement of it (git replace)."""
-    done = subprocess.run(["git", "--no-replace-objects", *command, commit], capture_output=True, check=False)
+    environment = {name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}  # it would override --unified
+    done = subprocess.run(["git", "--no-replace-objects", *command, commit], capture_output=True, check=False, env=environment)
     if done.returncode != 0:
         raise RuntimeError(f"git {' '.join(command)} {commit} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout
@@ -209,11 +215,19 @@ def added_lines(commit: str, parent_count: int) -> Iterator[tuple[str, bytes]]:
             yield f"{file}:{line_number}", line[1:]
             line_number += 1
             added_left -= 1
-        elif line.startswith(b"+++ b/"):
-            file = line[len(b"+++ b/") :].rstrip(b"\t").decode(errors="replace")
+        elif line.startswith((b"+++ b/", b'+++ "b/')):  # git quotes a path that holds a quote, a backslash or a tab
+            file = line[len(b"+++ ") :].rstrip(b"\t").decode(errors="replace").replace("b/", "", 1)
         elif hunk := HUNK_HEADER.match(line):
             removed_left, added_left = (int(count) if count is not None else 1 for count in hunk.group(1, 3))
             line_number = int(hunk[2])
+
+
+def without_secrets(text: str) -> str:
+    """The text with <secret> in place of each secret, as in a file named after its token."""
+    shown = text.encode(errors="replace")
+    for _, pattern in SECRET_PATTERNS:
+        shown = pattern.sub(b"<secret>", shown)
+    return shown.decode(errors="replace")
 
 
 def secret_refusal(updates: list[list[str]]) -> str | None:
@@ -222,20 +236,27 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
     if not pushed:
         return None
     already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
-    found = []
-    for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
+    found, first_commit = [], ""
+    for commit in git_output("--no-replace-objects", "rev-list", "--topo-order", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
         stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
         parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
-        for place, line in [*(("its commit message", line) for line in stored), *added_lines(commit, parent_count)]:
-            found += [f"  {kind} in commit {commit[:10]}, {place}" for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
+        for place, line in chain((("its commit message", line) for line in stored), added_lines(commit, parent_count)):
+            for kind, pattern in SECRET_PATTERNS:
+                if pattern.search(line):
+                    first_commit = first_commit or commit[:10]
+                    found.append(f"  {kind} in commit {commit[:10]}, {place}")
     if not found:
         return None
     return (
         "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
         + "\n".join(dict.fromkeys(found))
-        + "\nIf it is real, never repeat it anywhere. Take it out of every commit named above, by amending or rebasing the commits you haven't pushed\n"
-        "(a new commit that removes it isn't enough), then push again. The git-and-github skill says more.\n"
-        "If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it, and amend or rebase in the same way."
+        + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
+        "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing:\n"
+        f"  git reset --soft {first_commit}^\n"
+        "which undoes that commit and the ones after it and keeps your files as they are, with every change staged. Take the secret out of the files, then:\n"
+        "  git add FILES\n"
+        "  git commit\n"
+        "with a message that doesn't hold it either, and push again. The git-and-github skill says more."
     )
 
 
@@ -244,14 +265,15 @@ def main() -> int:
     try:
         agent_name = os.environ.get(AGENT_NAME_VARIABLE) or None
         if hook == "pre-push":
-            updates = [line.rsplit(" ", 3) for line in sys.stdin.read().splitlines()]
+            updates: list[list[str]] = []
             try:
+                updates = [os.fsdecode(line).rsplit(" ", 3) for line in sys.stdin.buffer.read().splitlines()]
                 refusal = secret_refusal(updates)
             except Exception as error:  # noqa: BLE001 - fail closed: a published secret can't be taken back
                 refusal = (
-                    f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.35 or newer. If yours is, tell git_and_github_manager."
+                    f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager."
                 )
-            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates)
+            refusal = without_secrets(refusal) if refusal else push_refusal(agent_name, sys.argv[2], updates)
         else:
             refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
