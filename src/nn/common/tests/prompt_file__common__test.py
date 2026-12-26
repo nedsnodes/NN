@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 REAL_PROMPT_FILES = {
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
+    named_agent_start.NAMED_AGENT_FIRST_PROMPT_WITHOUT_PRELOAD_FILE: {"name": "trial-manager", "account": "mac-claude"},
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_PRELOADED_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE: {},
     named_agent_start_context.NAMED_AGENT_START_CONTEXT_ENTRIES_FILE: {},

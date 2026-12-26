@@ -942,13 +942,15 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, p
 
 
 @pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
-@pytest.mark.parametrize("case", ["all can be read", "long handoff doc", "nothing can be read"])
+@pytest.mark.parametrize("case", ["all can be read", "long handoff doc", "nothing can be read", "an unexpected failure"])
 def test_the_prompt_says_when_the_scratch_folder_is_emptied_and_where_to_keep_files(box, prompt, is_resume, case):
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     if case == "long handoff doc":
         box.docs[HANDOFF_ID] += "x" * 30_000
     if case == "nothing can be read":
         box.answers.append(answer(lambda command: is_gdocs(command) or is_gh(command)))
+    if case == "an unexpected failure":
+        build_fails(box, is_gdocs)
     text = " ".join(prompt(session=SessionPlan(OLD_ID, is_resume=is_resume)).split())
     assert "scratch folder" in text and "90 minutes" in text
     assert re.search(rf"~/\.local/state/nn-agents/{NAME}(?![\w-])", text)
@@ -1039,6 +1041,58 @@ def test_a_google_docs_sign_in_that_is_not_ok_is_told_to_the_agent(box, prompt):
 def test_a_token_of_another_account_is_told_to_the_agent(box, prompt):
     box.login = "someone-else"
     assert "someone-else" in prompt()
+
+
+# --- the first prompt when building it fails unexpectedly
+
+
+def build_fails(box, match):
+    """The contract lists how a program can fail. An exception of any other kind is one that the tool can't expect."""
+    box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
+
+
+@pytest.mark.parametrize("match", [is_gh, is_gdocs], ids=["gh", "nn-gdocs"])
+def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_told_to_do_the_reads_itself(box, prompt, match):
+    last_line = prompt().splitlines()[-1]
+    build_fails(box, match)
+    text = prompt()
+    assert text.startswith("Start up as trial.") and text.splitlines()[-1] == last_line
+    told = "\n".join(text.splitlines()[1:-1])
+    assert all(
+        needed in told for needed in ("gh api user", ACCOUNT, "gh api installation/repositories", "auth status", f"NN {NAME}__handoff", "Status: active")
+    )
+    assert re.search(r"\bpreloaded\b", told) and re.search(r"\bhello\b", told) and re.search(r"\bwatcher\b", told)
+    assert not re.search(r"[{}]|\b(NAME|ACCOUNT)\b", told)  # every field is filled in
+
+
+@pytest.mark.parametrize("unread", [None, "the scratchpad", "Google Docs", "all"])
+def test_a_preloaded_prompt_does_not_tell_the_agent_to_do_the_reads_itself(box, prompt, unread):
+    matches = {
+        "the scratchpad": lambda command: is_gdocs(command) and command[-1] == SCRATCHPAD_ID,
+        "Google Docs": is_gdocs,
+        "all": lambda command: is_gdocs(command) or is_gh(command),
+    }
+    if unread:
+        box.answers.append(answer(matches[unread]))
+    preloaded = prompt()
+    box.answers.clear()
+    build_fails(box, is_gdocs)
+    # Every first prompt says where to keep files, so that line is in both.
+    without_preload = [line for line in prompt().splitlines()[1:-1] if line.strip() and f"nn-agents/{NAME}" not in line]
+    assert without_preload and not [line for line in without_preload if line in preloaded]
+
+
+def test_after_a_hand_off_a_prompt_that_could_not_be_built_still_names_the_previous_dialog(box, prompt):
+    build_fails(box, is_gdocs)
+    without_hand_off = prompt().splitlines()
+    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=write_dialog_transcript(box)))
+    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    assert "THE USER SPOKE" in dialog_file.read_text()
+    lines = text.splitlines()
+    assert lines[0] == without_hand_off[0] and lines[-1] == without_hand_off[-1]
+    [place] = [number for number, line in enumerate(lines) if str(dialog_file) in line]
+    told = [line for line in without_hand_off[1:-1] if line.strip()]
+    assert told and all(line in lines[:place] for line in told)
 
 
 # --- the size of the prompt
