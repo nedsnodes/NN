@@ -5,7 +5,7 @@ description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is appro
 
 # Merge an NN Pull Request
 
-The user approves at the design-doc level, not per PR (user, 2026-12-08: "You don't need to ask me about any merges. I approve at the GDOC level."). Never ask the user "may I merge?", except for a change to AGENTS.md (below).
+The user approves at the design-doc level, not per PR. Never ask the user "may I merge?", except for a change to AGENTS.md (below).
 
 Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background.
 
@@ -14,7 +14,7 @@ Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merg
 All of these hold. "Tool" marks what the merge tool checks itself; check the rest yourself, because the tool won't stop you.
 - Tool: nn-review1, the review tool's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
 - Tool: if the PR changes a protected file (below), nn-agy or nn-codex has approved the head too. The PR waits for that approval, however long it takes. If neither has reviewed it 2 hours after you asked, ask nn-leader what to do.
-- If it changes no protected file, an agent of another model family than the author's has approved the head, if one is running (the user, 2026-12-10). codex is running while its command runs. agy counts as running if, within 30 minutes of the author's request, it posted its review or an entry on the scratchpad saying it has started one. If agy did neither, the author notes "no other family answered within 30 minutes" on the PR and merges on nn-review1's approval alone, without having to ask codex too. This doesn't hold for a tie-break (code_review__runbook step 6), which always waits for its answer. If agy said it has started but posts no review in the next 30 minutes, ask it what is holding it up, and tell nn-leader. If there is still no review 2 hours after your request, ask nn-leader what to do.
+- If it changes no protected file, an agent of another model family than the author's has approved the head, if one is running. codex is running while its command runs. agy counts as running if, within 30 minutes of the author's request, it posted its review or an entry on the scratchpad saying it has started one. If agy did neither, the author notes "no other family answered within 30 minutes" on the PR and merges on nn-review1's approval alone, without having to ask codex too. This doesn't hold for a tie-break (code_review__runbook step 6), which always waits for its answer. If agy said it has started but posts no review in the next 30 minutes, ask it what is holding it up, and tell nn-leader. If there is still no review 2 hours after your request, ask nn-leader what to do.
 - Every review finding is fixed, or declined in one line of the PR description, such as "never happened: <why>" or "costs less than the fix: <why>".
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break in code_review__runbook step 6 went against you. Tool: no reviewer's latest review requests changes.
 - Tool: CI is green on the head.
@@ -41,9 +41,9 @@ It posts APPROVE, or its findings as a COMMENT. A COMMENT doesn't block the merg
 
 For agy, post a scratchpad entry as the call-agent skill (.agents/skills/call-agent/SKILL.md) says, under "Ask agy for a pull request review". agy then runs its own tool, pull_request_agy_review, on the Mac. On a protected file, agy's approval counts only when that tool posted it. The merge tool reads only agy's latest review, so agy must not also approve by hand.
 
-No person posts an approval on GitHub, not even the user (the user, 2026-12-10). The user's yes to a change to AGENTS.md isn't a GitHub approval either.
+No person posts an approval on GitHub, not even the user. The user's yes to a change to AGENTS.md isn't a GitHub approval either.
 
-3. Fix every plain bug in ordinary use. Fix a finding that asks for a guard, a check or a test against a failure only if that failure has happened and costs more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them.
+3. Fix every plain bug in ordinary use, unless the reviewer rated it Minor: then you may decline it. Fix a finding that asks for a guard, a check or a test against a failure only if an NN rule requires it, or if that failure has happened and costs more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them.
 
 4. Every new commit needs new approvals, because an approval counts only for the commit it was given on. If nn-review1 requested changes and you declined everything it raised, put the declines in the PR description, push a commit (an empty one will do: `git commit --allow-empty -m "Decline the review's findings"`) and run its review again: it reads the description, but doesn't review an unchanged head twice. If codex or agy doesn't approve, and only findings you declined are left, follow code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) before you push anything, because a new commit cancels the approvals you have.
 
@@ -53,7 +53,7 @@ A change to one of these always needs the second family's approval, because it c
 - .github/, AGENTS.md, pyproject.toml and uv.lock
 - this skill, the merge tool and the merge gate
 - the review tools (nn-review1's, codex's and agy's), their setup code_review__mini_agent_setup.json, and pull_request_workflow_push
-- mini_agent_start, github_token_mint, github_account_token_store and mac_requests (what ned-box may make the user's Mac do)
+- mini_agent_start, github_token_mint, github_account_token_store, mac_requests (what ned-box may make the user's Mac do) and mac_files_push and ned_box_records_fetch (which the Mac runs from main by itself)
 - every NN module that any tool in this list imports
 
 The tools' output, their code and some docs, code_review__runbook included, still call them gate files. The full list is GATE_FILE_PREFIXES in src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py. If you're unsure, a `--dry-run` merge names the protected files that still need an approval.
@@ -70,7 +70,7 @@ Add `--dry-run` to check without merging. Just before merging, the tool runs the
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
-- The reason names pull_request_combined_test__commands.json: fix that list in the PR and get the new head reviewed.
+- The reason says that pull_request_combined_test__commands.json has no command that starts with uv run pytest: fix that list in the PR and get the new head reviewed.
 - uv sync failed, and not because of a failed download: merge origin/main into the branch, fix the dependencies there, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If it fails that way a second time, tell design_to_main_manager.
 - `changed` in the JSON is null: the PR may have merged. Find out with `gh pr view NUMBER --json state` before you run the merge again. If it says MERGED, go on to "After merging". If it still says OPEN after a minute, the PR didn't merge, so run the merge again.
@@ -79,7 +79,7 @@ Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error.
 ## After merging
 
 - Run `git -C ~/NN pull --ff-only` on ned-box. The Mac's ~/NN updates itself within about a minute.
-- If the merged branch is checked out in your own named-agent worktree, run `git fetch origin && git switch --detach origin/main` there, or your next session starts on old code. If you made a separate worktree for this PR, remove it: `git -C ~/NN worktree remove PATH`. Leave every other worktree alone, above all another agent's.
+- If the merged branch is checked out in your own named-agent worktree, run `git fetch origin && git switch --detach origin/main` there, so that you can delete the branch below. If you made a separate worktree for this PR, remove it: `git -C ~/NN worktree remove PATH`. Leave every other worktree alone, above all another agent's.
 - Then delete the branches that this PR has finished with; the merge tool deletes only the PR's own branch on GitHub. Run `git fetch origin && git fetch origin refs/pull/NUMBER/head`, which makes FETCH_HEAD the PR's last commit. Delete a branch only if `git merge-base --is-ancestor BRANCH FETCH_HEAD` exits 0, which means that all its commits are in the PR. Leave any other branch to the agent it is named for: it may hold work that isn't on main.
 - If your own local branch for the PR passes that check, delete it: `git branch -D BRANCH`.
 - On GitHub, delete each tester's branch that was merged into the PR. Check it with the same command, as origin/BRANCH. If it passes, and `gh pr list --head BRANCH` and `gh pr list --base BRANCH` both list no open PR, run `git push origin --delete BRANCH`.
