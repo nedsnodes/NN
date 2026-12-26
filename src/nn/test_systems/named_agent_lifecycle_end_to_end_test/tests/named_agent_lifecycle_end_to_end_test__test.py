@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -117,9 +119,19 @@ class FakeLifecycle:
         with (folder / f"{self.session_id}.jsonl").open("a", encoding="utf-8") as transcript:
             transcript.write(text)
 
+    def make_socket(self, pid: int) -> None:
+        folder = self.paths.park_log_folder / "claude_tmp" / NAME / "cc-socks"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{pid}.sock").unlink(missing_ok=True)
+        # The full path can be longer than the 107 bytes that bind accepts, so bind the bare name from inside the folder.
+        with contextlib.chdir(folder), socket.socket(socket.AF_UNIX) as messages:
+            messages.bind(f"{pid}.sock")
+
     def start(self, *, resumed: bool = False) -> None:
         self.next_pid += 1
         self.sessions[NAME] = self.next_pid
+        if not self.faults.get("no_socket"):
+            self.make_socket(self.next_pid + self.faults.get("socket_pid_offset", 0))
         self.starts = getattr(self, "starts", 0) + 1
         if not resumed:
             self.session_id = f"session-{self.starts}"
@@ -871,6 +883,12 @@ def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> N
 
     code, out = _run(paths, FakeLifecycle(override=started_nothing), capsys)
     assert code == 1 and out["failed_step"] == "start" and out["reasons"]
+
+
+@pytest.mark.parametrize("faults", [{"no_socket": True}, {"socket_pid_offset": 50}], ids=["no socket", "only another process's socket"])
+def test_an_agent_without_its_socket_in_the_promised_place_fails_the_start_step(paths, capsys, faults) -> None:
+    code, out = _run(paths, FakeLifecycle(**faults), capsys)
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "start") and out["reasons"], out
 
 
 def test_a_resume_of_another_session_fails_the_crash_step(paths, capsys) -> None:
