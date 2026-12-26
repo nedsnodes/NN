@@ -124,25 +124,34 @@ def find_folder_of_git_path(header: DocHeader, header_text: str) -> str | None:
     return below_nn.rpartition("/")[0]
 
 
+def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
+    """compare_parent's difference, or None if the Parent is right or may be."""
+    difference = compare_parent(doc, header, tree)
+    parent = tree.docs.get(header.parent_id)
+    # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
+    if difference and difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title):
+        return None
+    return difference
+
+
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
     markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
     header = parse_doc_header(markdown)
     right_folder = find_folder_of_git_path(header, extract_header_text(markdown))
     parent = tree.docs.get(header.parent_id)
-    difference = compare_parent(doc, header, tree)
-    # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
+    difference = find_parent_difference(doc, header, tree)
     if right_folder is not None and doc.folder != right_folder:
         moved = replace(doc, folder=right_folder)
         moved_tree = replace(tree, docs={**tree.docs, doc.doc_id: moved})
-        parent_fits = parent and not compare_parent(moved, header, moved_tree)
+        parent_fits = parent and not find_parent_difference(moved, header, moved_tree)
         expected_page = parent if parent_fits else moved_tree.find_expected_parent(moved)
         expected = expected_page.name if expected_page else ""
         missing = (
             f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "
             "move the doc there, or correct the path if that is what's wrong"
         )
-    elif difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
+    elif difference:
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
     elif doc.subtype == "handoff" and doc.folder not in (HANDOFFS_FOLDER, LIFECYCLE_TEST_FOLDER):
