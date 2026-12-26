@@ -197,7 +197,12 @@ class World:
             now=lambda: datetime(2026, 12, 24, tzinfo=UTC),
             agents_config=config,
         )
-        return self.output(code)
+        code, output = self.output(code)
+        logged = json.loads((self.home / "asks.jsonl").read_text(encoding="utf-8").rstrip("\n").split("\n")[-1])
+        named = self.asker in self.agents and self.fails != "tmux"
+        assert (logged["output_state"], logged["asker"], logged["answer"]) == (output["output_state"], self.asker if named else None, output.get("answer"))
+        assert "asker" not in output
+        return code, output
 
     def spawn(self, command: list[str], log: Path) -> None:
         self.spawned.append([str(part) for part in command])
@@ -559,7 +564,7 @@ def failed_git(world: World) -> None:
 def test_every_error_says_why_and_to_search_the_files(world: World, cause: Callable[[World], None], words: str, expert_name: str, advice: str) -> None:
     if expert_name == "code_review":
         world.commit(CODE_FILES, stubs=True)
-    world.expert = expert_name
+    world.expert, world.asker = expert_name, "tools_manager"
     cause(world)
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
@@ -589,6 +594,7 @@ def test_a_question_reaches_the_expert_as_it_is(expert: World, question: str) ->
 
 @pytest.mark.parametrize("arguments, stdin", [(("",), ""), ((" \n",), ""), (("-",), " \n")])
 def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...], stdin: str) -> None:
+    expert.asker = "tools_manager"
     code, output = expert.ask(*arguments, stdin=stdin)
     assert (code, expert.commands) == (2, [])
     assert "blank" in " ".join(output["reasons"])
@@ -762,10 +768,11 @@ def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> N
     for citations in (both, both, (cite(), cite("README.md", "Readme"))):
         expert.answer = answer("docs-conflict", *citations, conflict="They disagree.")
         expert.ask("q")
-    expert.answer = answer()
+    expert.answer, expert.asker = {**answer(), "answer": 'Two "lines":\n caf\u00e9'}, "tools_manager"
     expert.ask("the last one")
     lines = (expert.home / "asks.jsonl").read_text().splitlines()
-    assert len(lines) == 4 and "the last one" in json.loads(lines[-1]).values()
+    last = json.loads(lines[-1])
+    assert (len(lines), last["question"], last["asker"], last["answer"]) == (4, "the last one", "tools_manager", 'Two "lines":\n caf\u00e9')
     assert len((expert.home / "conflicts.jsonl").read_text().splitlines()) == 2
 
 
