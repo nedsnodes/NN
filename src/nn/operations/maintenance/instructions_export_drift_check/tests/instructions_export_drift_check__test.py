@@ -1029,7 +1029,7 @@ def _behind_when_parked(tmp_path, capsys, name, *, gh=None, session=False):
             return subprocess.CompletedProcess(argv, 0 if session else 1, stdout="", stderr="" if session else f"can't find session: {name}\n")
         if argv[0] == "gh":
             assert gh is not None, "gh was asked about a commit that origin/main has"
-            assert argv[:-1] == ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls", "--jq"]
+            assert argv == ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls"]
             assert Path(kwargs["cwd"]) == worktree
             if isinstance(gh, Exception):
                 raise gh
@@ -1049,17 +1049,21 @@ def test_a_branch_without_a_commit_of_its_own_is_left_out_if_its_agent_is_parked
     assert _behind_when_parked(tmp_path, capsys, "plain", session=session) is reported
 
 
+OPEN_PULL = {"number": 7, "merged_at": None, "base": {"ref": "main"}}
+MERGED_PULL = {"number": 8, "merged_at": "2026-12-01T09:00:00Z", "base": {"ref": "main"}}
+
+
 @pytest.mark.parametrize("name", ["plain", "detached"])
 @pytest.mark.parametrize(
     ("gh", "reported"),
     [
-        ((0, "true\n"), False),
-        ((0, "false\n"), True),
+        ((0, json.dumps([OPEN_PULL, MERGED_PULL])), False),
+        ((0, json.dumps([OPEN_PULL])), True),
+        ((0, "[]"), True),
         ((1, ""), True),
-        (FileNotFoundError("gh"), True),
         (subprocess.TimeoutExpired("gh", 15), True),
     ],
-    ids=["merged", "not-merged", "fails", "missing", "times-out"],
+    ids=["merged", "open", "no-pull-request", "fails", "times-out"],
 )
 def test_a_commit_that_main_lacks_counts_as_merged_only_if_gh_says_so(tmp_path, capsys, name, gh, reported):
     worktree = _worktrees(tmp_path) / name
