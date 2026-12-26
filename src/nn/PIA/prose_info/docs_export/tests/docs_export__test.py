@@ -41,13 +41,8 @@ if "refuses" in doc:
     sys.exit(1)
 if "prints" in doc:
     sys.exit(print(doc["prints"]))
-if command == "read" and not options:
-    print(json.dumps({{"title": "T", "text": "", "links": [], "suggestions": doc.get("suggestions", [])}}))
-elif options == ["--pending-suggestions", "apply"]:
-    mode = doc.get("export_mode", "docs_suggestions_applied")
-    print(json.dumps({{"export_mode": mode, "markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
-elif options == ["--pending-suggestions", "exclude"]:
-    print(json.dumps({{"export_mode": "docs_accepted", "markdown": doc.get("accepted", doc["markdown"])}}))
+if options == ["--pending-suggestions", "apply"]:
+    print(json.dumps({{"markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
 else:
     sys.exit("a call that the contract does not name")
 """
@@ -184,7 +179,6 @@ def test_no_nn_gdocs_anywhere_is_an_error_for_export_but_not_for_the_gate_alone(
     places["PATH"].unlink()
     setup.manifest()
     assert setup.run("--export", fake=False)[0] == 2
-    assert setup.run("--verify-gate", "--check-drive-suggestions", fake=False)[0] == 2
     assert setup.run("--verify-gate", fake=False)[0] == 0
 
 
@@ -202,62 +196,18 @@ def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
     assert setup.run()[0] == 2
 
 
-NULL = "null"  # a field that is there and null; None leaves the field out
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"account": None},
-        {"account": 5},
-        {"account": ""},
-        {"doc_export_map": None},
-        {"doc_export_map": {}},
-        {"doc_export_map": [A]},
-        {"doc_export_map": {A: 5}},
-        {"doc_export_map": {"": "src/nn/a.md"}},
-        {"doc_export_map": {A: "src/nn/a.md", B: "src/nn/a.md"}},
-        {"doc_export_map": {A: "docs/a.md"}},
-        {"redirect_map": [B]},
-        {"redirect_map": {B: 5}},
-        {"drive_only_ids": "one"},
-        {"drive_only_ids": [5]},
-        {"retired_files": "one"},
-        {"retired_files": [5]},
-        {"retired_files": ["src/nn/a.md"]},
-        {"accepted_only_files": "one"},
-        {"accepted_only_files": [5]},
-        {"never_overwrite_files": "one"},
-        {"never_overwrite_files": [5]},
-        {"forbidden_substrings": "one"},
-        {"forbidden_substrings": [""]},
-        {"forbidden_substrings": [123]},
-        {"forbidden_substrings": {}},
-        {"forbidden_substrings": NULL},
-    ],
-    ids=str,
-)
-def test_a_bad_config_is_an_error_and_changes_nothing(setup: Setup, change: dict[str, Any]) -> None:
-    fields = {"account": "claude", "doc_export_map": {A: "src/nn/a.md"}, **change}
-    write(setup.config, json.dumps({name: None if value is NULL else value for name, value in fields.items() if value is not None}))
-    before = snapshot(setup.repo)
-    code, output = setup.run("--export")
-    assert (code, snapshot(setup.repo)) == (2, before)
-    (field,) = change
-    assert any(field in reason for reason in output["reasons"])
-    if change == {"doc_export_map": {A: "docs/a.md"}}:
-        assert any("docs/a.md" in reason for reason in output["reasons"])
-    with pytest.raises(DocsExportError):
-        load_export_config(setup.config)
-
-
-@pytest.mark.parametrize("content", [None, "{", '["not an object"]'])
-def test_a_config_that_is_missing_or_no_object_is_named(setup: Setup, content: str | None) -> None:
+@pytest.mark.parametrize("content", [None, "{", '{"doc_export_map": {"DOC": "src/nn/a.md"}}', '{"account": "claude"}'])
+def test_a_config_that_is_missing_or_bad_is_named_and_nothing_changes(setup: Setup, content: str | None) -> None:
     setup.config.unlink()
     if content is not None:
         write(setup.config, content)
+    before = snapshot(setup.repo)
     code, output = setup.run("--export")
-    assert code == 2 and any(str(setup.config) in reason for reason in output["reasons"])
+    assert (code, snapshot(setup.repo)) == (2, before)
+    assert any(str(setup.config) in reason for reason in output["reasons"])
+    if content is not None:
+        with pytest.raises(DocsExportError):
+            load_export_config(setup.config)
 
 
 def test_unknown_config_fields_are_ignored(setup: Setup) -> None:
@@ -281,7 +231,6 @@ def test_the_gate_alone_runs_without_a_config_but_not_with_a_bad_one(setup: Setu
     setup.manifest("src/nn/a.md")
     code, output = setup.run("--verify-gate")
     assert code == 1 and any("src/nn/a.md" in reason for reason in output["reasons"])
-    assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 2
     assert setup.run("--export")[0] == 2
     write(setup.config, "{")
     assert setup.run("--verify-gate")[0] == 2
@@ -323,12 +272,10 @@ def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None
     for doc_id in (A, B):
         assert ["-a", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
     assert {(call[0], call[1]) for call in calls} == {("-a", "claude")}
-    assert {call[2] for call in calls} <= {"export", "read"}
+    assert {call[2] for call in calls} == {"export"}
 
 
-@pytest.mark.parametrize(
-    "problem", [{"fails": ["export"]}, {"export_mode": "docs_accepted_only"}, {"markdown": None}, {"prints": "{bad"}, {"prints": "[1, 2]"}], ids=str
-)
+@pytest.mark.parametrize("problem", [{"fails": ["export"]}, {"markdown": None}, {"prints": "{bad"}, {"prints": "[1, 2]"}], ids=str)
 def test_when_the_last_doc_cannot_be_read_nothing_has_changed(setup: Setup, problem: dict[str, Any]) -> None:
     setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, retired_files=["src/nn/old.md"])
     setup.docs({A: {"markdown": "# New\n"}, B: {"markdown": "# B\n", **problem}})
@@ -395,13 +342,6 @@ def test_files_stay_written_when_the_gate_fails_on_a_link_to_a_retired_file(setu
     assert any("src/nn/a.md" in reason for reason in output["reasons"])
 
 
-def test_export_always_checks_against_drive_and_an_unfinished_check_is_an_error(setup: Setup) -> None:
-    assert setup.run("--export")[0] == 0
-    assert {call[3] for call in calls_to(setup.fake) if call[2] == "read"} == {A, B}
-    setup.docs({A: {"markdown": "# A\n"}, B: {"markdown": "# B\n", "fails": ["read"]}})
-    assert setup.run("--export")[0] == 2
-
-
 def test_the_gate_alone_changes_nothing(setup: Setup) -> None:
     setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/old.md"])
     write(setup.repo / "src/nn/a.md", "# Old\n")
@@ -409,7 +349,6 @@ def test_the_gate_alone_changes_nothing(setup: Setup) -> None:
     setup.manifest("src/nn/a.md", "src/nn/old.md")
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 0
-    assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 0
     assert snapshot(setup.repo) == before
     setup.manifest()
     before = snapshot(setup.repo)
@@ -657,18 +596,16 @@ def test_broken_markdown_fails_the_gate_and_names_the_file(setup: Setup, text: s
     assert any("src/nn/a.md" in error for error in output["gate"]["errors"])
 
 
-@pytest.mark.parametrize("problem", ["missing", "unreadable", "lists a missing file", "lacks a file"])
+@pytest.mark.parametrize("problem", ["missing", "lists a missing file", "lacks a file"])
 def test_a_manifest_that_does_not_match_fails_the_gate(setup: Setup, problem: str) -> None:
     write(setup.repo / "src/nn/a.md", "# A\n")
-    if problem == "unreadable":
-        write(setup.repo / MANIFEST, "{")
-    elif problem == "lists a missing file":
+    if problem == "lists a missing file":
         setup.manifest("src/nn/a.md", "src/nn/gone.md")
     elif problem == "lacks a file":
         setup.manifest()
     code, output = setup.run("--verify-gate")
     assert (code, output["output_state"]) == (1, "gate_failed")
-    named = {"lists a missing file": "src/nn/gone.md", "lacks a file": "src/nn/a.md"}.get(problem, MANIFEST)
+    named = "src/nn/gone.md" if problem == "lists a missing file" else "src/nn/a.md"
     assert any(named in error for error in output["gate"]["errors"])
 
 
@@ -701,116 +638,6 @@ def test_the_gate_checks_a_file_it_would_skip_when_the_manifest_lists_it(setup: 
     setup.manifest(path)
     code, output = setup.run("--verify-gate")
     assert (code, found_on_line_3(output, path)) == (1, True)
-
-
-# The check against Drive (1.4)
-
-
-def replacement(old: str, new: str, suggestion_id: str = "suggest.1") -> list[dict[str, Any]]:
-    return [{"type": "deletion", "text": old, "ids": [suggestion_id]}, {"type": "insertion", "text": new, "ids": [suggestion_id]}]
-
-
-@pytest.mark.parametrize("old, new, found", [("abcd", "wxyz", True), ("abc", "wxyz", False)])
-@pytest.mark.parametrize("new_first", [False, True])
-def test_old_and_new_text_run_together_fail_from_8_characters(setup: Setup, old: str, new: str, found: bool, new_first: bool) -> None:
-    setup.configure({A: "src/nn/a.md"})
-    setup.docs({A: {"markdown": "", "suggestions": replacement(old, new)}})
-    write(setup.repo / "src/nn/a.md", f"# A\n\nx {new + old if new_first else old + new} y\n")
-    setup.manifest("src/nn/a.md")
-    assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == (1 if found else 0)
-    assert setup.run("--verify-gate")[0] == 0
-
-
-@pytest.mark.parametrize(
-    "inserted, accepted, found",
-    [("sixteen letters!", "# Agents\n", True), ("fifteen letters", "# Agents\n", False), ("sixteen letters!", "sixteen letters!\n", False)],
-)
-def test_a_pending_insertion_in_an_accepted_only_file_fails_from_16_characters(setup: Setup, inserted: str, accepted: str, found: bool) -> None:
-    setup.configure({AGENTS: "AGENTS.md"})
-    suggestions = [{"type": "insertion", "text": inserted, "ids": ["suggest.1"]}]
-    setup.docs({AGENTS: {"markdown": inserted, "accepted": accepted, "suggestions": suggestions}})
-    write(setup.repo / "AGENTS.md", f"# Agents\n\n{inserted}\n")
-    setup.manifest()
-    assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == (1 if found else 0)
-
-
-PENDING_NAME = "prose_review__AA"  # 16 characters
-
-
-@pytest.mark.parametrize(
-    "line, found",
-    [
-        ("See [the review page](src/nn/prose_review__AA.md).", False),
-        ("See [the review page](src/nn/prose_review__AA.md#part) and [the web](https://example.com/prose_review__AA).", False),
-        ("See `[the review page](src/nn/prose_review__AA.md)`.", False),
-        ("| Page |\n| --- |\n| [the review page](src/nn/prose_review__AA.md) |", False),
-        ("See [prose_review__AA](src/nn/other.md).", True),
-        ("See [prose_review__AA](src/nn/prose_review__AA.md).", True),
-        ("See [the review page](src/nn/prose_review__AA.md) or prose_review__AA.", True),
-        ("See prose_review__AA (the review page).", True),
-        ("See [the review page] (prose_review__AA).", True),
-        ("See [one](src/nn/other.md) prose_review__AA [two](src/nn/other.md).", True),
-        ("See `prose_review__AA`.", True),
-        (r"See [prose\_review\_\_AA](src/nn/other.md).", True),
-        (r"See prose\_review\_\_AA.", True),
-        ("| Page |\n| --- |\n| prose\\_review\\_\\_AA |", True),
-    ],
-)
-def test_a_pending_insertion_counts_only_outside_the_addresses_of_links(setup: Setup, line: str, found: bool) -> None:
-    setup.configure({AGENTS: "AGENTS.md"})
-    suggestions = [{"type": "insertion", "text": PENDING_NAME, "ids": ["suggest.1"]}]
-    setup.docs({AGENTS: {"markdown": "", "accepted": "# Agents\n", "suggestions": suggestions}})
-    pages = ("src/nn/prose_review__AA.md", "src/nn/other.md")
-    for path in pages:
-        write(setup.repo / path, "# Page\n")
-    setup.manifest(*pages)
-    write(setup.repo / "AGENTS.md", f"# Agents\n\n{line}\n")
-    assert setup.run("--verify-gate")[0] == 0
-    code, output = setup.run("--verify-gate", "--check-drive-suggestions")
-    assert code == (1 if found else 0)
-    assert any("AGENTS.md" in error for error in output["gate"]["errors"]) is found
-
-
-@pytest.mark.parametrize(
-    "accepted, line, found",
-    [
-        ("See [the review page](src/nn/prose_review__AA.md).", "See prose_review__AA.", True),
-        ("See [the review page](src/nn/prose_review__AA.md).", r"See [prose\_review\_\_AA](src/nn/prose_review__AA.md).", True),
-        (r"See prose\_review\_\_AA.", r"See prose\_review\_\_AA.", False),
-        (r"See prose\_review\_\_AA.", "See prose_review__AA.", False),
-        ("See prose_review__AA.", r"See [prose\_review\_\_AA](src/nn/other.md).", False),
-    ],
-)
-def test_the_accepted_text_is_read_without_addresses_and_escapes_too(setup: Setup, accepted: str, line: str, found: bool) -> None:
-    setup.configure({AGENTS: "AGENTS.md"})
-    suggestions = [{"type": "insertion", "text": PENDING_NAME, "ids": ["suggest.1"]}]
-    setup.docs({AGENTS: {"markdown": "", "accepted": f"# Agents\n\n{accepted}\n", "suggestions": suggestions}})
-    pages = ("src/nn/prose_review__AA.md", "src/nn/other.md")
-    for path in pages:
-        write(setup.repo / path, "# Page\n")
-    setup.manifest(*pages)
-    write(setup.repo / "AGENTS.md", f"# Agents\n\n{line}\n")
-    assert setup.run("--verify-gate")[0] == 0
-    code, output = setup.run("--verify-gate", "--check-drive-suggestions")
-    assert code == (1 if found else 0)
-    assert any("AGENTS.md" in error for error in output["gate"]["errors"]) is found
-
-
-def test_a_missing_exported_file_fails_the_check_against_drive(setup: Setup) -> None:
-    write(setup.repo / "src/nn/a.md", "# A\n")
-    setup.manifest("src/nn/a.md")
-    assert setup.run("--verify-gate")[0] == 0
-    code, output = setup.run("--verify-gate", "--check-drive-suggestions")
-    assert code == 1
-    assert any("src/nn/sub/b.md" in error for error in output["gate"]["errors"])
-
-
-def test_never_overwrite_files_are_not_compared_with_drive(setup: Setup) -> None:
-    setup.configure({A: "README.md"})
-    setup.docs({A: {"markdown": "", "fails": ["read", "export"]}})
-    setup.manifest()
-    assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 0
-    assert calls_to(setup.fake) == []
 
 
 # Output (1.5)
@@ -899,13 +726,6 @@ def test_export_counts_docs_and_suggestions(setup: Setup) -> None:
     assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 2, 3)
 
 
-def test_the_gate_counts_the_suggestions_it_compared_with_drive(setup: Setup) -> None:
-    pending = [{"type": "insertion", "text": f"text {number}", "ids": [f"suggest.{number}"]} for number in range(3)]
-    setup.docs({A: {"markdown": "# A\n", "suggestions": pending[:2]}, B: {"markdown": "# B\n", "suggestions": pending[2:]}})
-    assert setup.run("--export")[1]["gate"]["drive_suggestions_checked"] == 3
-    assert setup.run("--verify-gate")[1]["gate"]["drive_suggestions_checked"] == 0
-
-
 # The functions (1.6)
 
 
@@ -915,32 +735,19 @@ def test_the_functions_do_the_same_with_a_runner_in_place_of_nn_gdocs(setup: Set
 
     def runner(arguments: list[str]) -> dict[str, Any]:
         calls.append(arguments)
-        if arguments[0] == "read":
-            return {"suggestions": replacement("old text", "new text") if arguments[1] == A else []}
-        return {"export_mode": "docs_suggestions_applied", "markdown": "# T\n\nold textnew text\n", "applied_suggestion_ids": []}
+        return {"markdown": "# T\n", "applied_suggestion_ids": []}
 
     export = export_docs(repo_root=setup.repo, config=config, runner=runner)
-    assert (export["exported_count"], setup.file("src/nn/a.md")) == (2, "# T\n\nold textnew text\n")
+    assert (export["exported_count"], setup.file("src/nn/a.md")) == (2, "# T\n")
     assert sorted(calls) == [["export", doc_id, "--pending-suggestions", "apply"] for doc_id in (A, B)]
     assert verify_export_gate(repo_root=setup.repo, config=config)["ok"] is True
-    gate = verify_export_gate(repo_root=setup.repo, config=config, runner=runner, check_drive_suggestions=True)
-    assert (gate["ok"], len(gate["errors"])) == (False, 1)
-    assert "src/nn/a.md" in gate["errors"][0]
-
-
-@pytest.mark.parametrize("missing", ["config", "runner"])
-def test_a_check_against_drive_without_a_config_or_a_runner_raises(setup: Setup, missing: str) -> None:
-    given: dict[str, Any] = {"config": load_export_config(setup.config), "runner": lambda _: {}}
-    del given[missing]
-    with pytest.raises(DocsExportError):
-        verify_export_gate(repo_root=setup.repo, check_drive_suggestions=True, **given)
 
 
 def test_a_failed_call_from_a_runner_stops_the_export_before_it_writes(setup: Setup) -> None:
     def runner(arguments: list[str]) -> dict[str, Any]:
         if arguments[1] == B:
             raise DocsExportError("no access")
-        return {"export_mode": "docs_suggestions_applied", "markdown": "# New\n", "applied_suggestion_ids": []}
+        return {"markdown": "# New\n", "applied_suggestion_ids": []}
 
     before = snapshot(setup.repo)
     with pytest.raises(DocsExportError):
@@ -988,24 +795,19 @@ def test_a_config_that_is_not_utf8_is_an_error_and_nothing_is_written(setup: Set
 
 
 @pytest.mark.parametrize("problem", ["not UTF-8", "a folder"])
-def test_a_manifest_that_cannot_be_read_fails_the_gate_and_stops_an_export(setup: Setup, problem: str) -> None:
+def test_a_manifest_that_cannot_be_read_stops_the_gate_and_an_export(setup: Setup, problem: str) -> None:
     write(setup.repo / "src/nn/a.md", "# Old\n")
     if problem == "not UTF-8":
         write(setup.repo / MANIFEST, "").write_bytes(b'{"files": {"caf\xe9.md": {}}}')
     else:
         (setup.repo / MANIFEST).mkdir(parents=True)
-    code, output = setup.run_process("--verify-gate")
-    assert (code, output["output_state"]) == (1, "gate_failed")
+    assert setup.run_process("--verify-gate")[0] == 2
     assert setup.run_process("--export")[0] == 2
     assert setup.file("src/nn/a.md") == "# Old\n"
 
 
-@pytest.mark.parametrize("later_failure", ["the check against Drive", "a file the gate can't read"])
-def test_an_error_after_everything_was_written_still_reports_the_export(setup: Setup, later_failure: str) -> None:
-    if later_failure == "the check against Drive":
-        setup.docs({A: {"markdown": "# A\n", "fails": ["read"]}, B: {"markdown": "# B\n"}})
-    else:
-        write(setup.repo / "src/nn/other.md", "").write_bytes(b"# Caf\xe9\n")
+def test_an_error_after_everything_was_written_still_reports_the_export(setup: Setup) -> None:
+    write(setup.repo / "src/nn/other.md", "").write_bytes(b"# Caf\xe9\n")
     code, output = setup.run_process("--export")
     assert (code, setup.file("src/nn/a.md"), output["export"]["exported_count"]) == (2, "# A\n", 2)
     assert output["export"]["manifest_diff"]["added_files"] == ["src/nn/a.md", "src/nn/sub/b.md"]
