@@ -562,10 +562,12 @@ def sweep_comment_threads(
             )
             if kind == "ignore":
                 continue
-            human_open_threads += _author_user_id(comment.get("headPost") or {}) in config.human_user_ids
+            starter = _author_user_id(comment.get("headPost") or {})
+            human_open_threads += starter in config.human_user_ids
             if kind == "skipped":
                 skipped.append(record)
-                if comment.get("text_gone") is True and _why_open_on_gone_text(comment, config) == ASKS_ON_GONE_TEXT:
+                in_scope = comment.get("text_gone") is True and starter in config.human_user_ids | config.agent_user_ids
+                if in_scope and _why_open_on_gone_text(comment, config) == ASKS_ON_GONE_TEXT:
                     questions_on_gone_text.append(build_question_on_gone_text(doc, doc_id, effective_title, comment, _sorted_posts(comment)[-1]))
                 continue
             if len(candidates) < max_close:
