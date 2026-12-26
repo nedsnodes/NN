@@ -167,6 +167,8 @@ def group_by_author(stuck: list[dict[str, Any]], config: Path) -> dict[str, list
     """The stuck PRs of each author, which is the agent its branch (AGENT/TASK) is named for, since several agents share
     a GitHub account. RECIPIENT gets those whose branch names no agent that can be messaged."""
     agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
+    if not isinstance(agents, dict) or not agents:
+        raise ValueError("its agents is not a non-empty JSON object")
     by_author: dict[str, list[dict[str, Any]]] = {}
     for pr in stuck:
         name, slash, _ = pr["branch"].partition("/")
