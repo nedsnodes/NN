@@ -16,6 +16,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -141,12 +142,20 @@ class _Version:
     text: str = ""
     changes: list[_Change] = field(default_factory=list)
 
-    def list_suggestions(self, start: int, end: int) -> list[Spot]:
+    def list_suggestions(self, start: int, end: int, *, at_the_ends: bool = False) -> list[Spot]:
+        """The suggestions among the words from start to end; with at_the_ends, also those right before or after them."""
         touched: dict[tuple[str, tuple[str, ...]], str] = {}
         for c in self.changes:
-            if start < c.start < end if c.start == c.end else c.start < end and start < c.end:
+            is_among = start < c.start < end if c.start == c.end else c.start < end and start < c.end
+            if is_among or (at_the_ends and c.start <= end and start <= c.end):
                 touched[c.kind, c.ids] = touched.get((c.kind, c.ids), "") + c.text
-        return [{"ids": list(ids), "type": kind, "text": words} for (kind, ids), words in touched.items() if words.strip()]
+        return [{"ids": list(ids), "type": kind, "text": words} for (kind, ids), words in touched.items()]
+
+
+def build_marker_pattern(kind: str, words: str) -> str:
+    """What nn-gdocs read shows for a suggestion of this kind: its marker with the words, which may be a link or have an escaped bar."""
+    spelled = "|".join(dict.fromkeys([re.escape(words), re.escape(words.replace("|", r"\|"))]))
+    return rf"{_MARKER_PATTERNS[kind]}(\[\[(?:{spelled})\]\]|\[(?:{spelled})\]\([^\n]*?\)(?=\])|(?:{spelled}))\]"
 
 
 def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Version, _Version]:
@@ -156,14 +165,16 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
     """
     now, accepted = _Version(), _Version()
     done = 0
+    patterns: Counter[str] = Counter()
     for index, entry in enumerate(suggestions):
         kind, words = entry["type"], entry["text"].removesuffix("\n")
         following = suggestions[index + 1] if index + 1 < len(suggestions) else {}
         is_deleted_insertion = kind == "insertion" and following.get("type") == "deletion" and following.get("start") == entry.get("start")
         if not words or is_deleted_insertion:  # such an entry has no marker of its own
             continue
-        spelled = "|".join({re.escape(words): None, re.escape(words.replace("|", r"\|")): None})
-        found = re.compile(rf"{_MARKER_PATTERNS[kind]}(\[\[(?:{spelled})\]\]|\[(?:{spelled})\]\([^\n]*?\)(?=\])|(?:{spelled}))\]").search(text, done)
+        pattern = build_marker_pattern(kind, words)
+        patterns[pattern] += 1
+        found = re.compile(pattern).search(text, done)
         if found is None:
             raise CitationCheckError(f"the pending suggestion {', '.join(entry['ids'])} couldn't be found in the text that nn-gdocs read gave")
         previous = suggestions[index - 1] if index else {}
@@ -175,6 +186,9 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
             if kind != "style":  # it changes only a link's address
                 version.changes.append(_Change(start, len(version.text), kind, tuple(entry["ids"]), words))
         done = found.end()
+    for pattern, count in patterns.items():
+        if len(re.findall(pattern, text)) > count:
+            raise CitationCheckError("the doc's own text has the same words in a suggestion marker as a pending suggestion, so the two can't be told apart")
     for version in (now, accepted):
         version.text += text[done:]
     return now, accepted
@@ -195,7 +209,7 @@ def search_tab(doc: dict[str, Any], quote: str, link: str, tab_title: str | None
         findings.spots.append(spot)
     if not findings.spots:
         for start, end in find_quote(quote, accepted.text, is_prose=True)[:MAX_SPOTS]:
-            findings.if_accepted.append({**place, "pending_suggestions": accepted.list_suggestions(start, end)})
+            findings.if_accepted.append({**place, "pending_suggestions": accepted.list_suggestions(start, end, at_the_ends=True)})
     return findings
 
 
