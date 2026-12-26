@@ -188,6 +188,7 @@ def post_entry(
         "document_id": res.document_id,
         "write_mode": res.write_mode,
         "revision_id": res.revision_id,
+        "last_edit": res.last_edit.model_dump() if res.last_edit else None,
         "url": res.url,
     }
 
