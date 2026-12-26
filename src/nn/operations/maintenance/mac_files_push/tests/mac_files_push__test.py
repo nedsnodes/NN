@@ -36,6 +36,14 @@ PROGRAM_FILES = {
 KEPT = "2026/12/25/rollout-keptprivate.jsonl"  # the session that a test expects to stay on the Mac
 CHOSEN = "2026/12/25/rollout-chosen.jsonl"
 CONTENT = "contentmarker"  # in every file, and never in the output
+GIT_COMMANDS = [
+    ["fetch", "--quiet", "origin", "main"],
+    ["diff", "--name-only", "HEAD", "origin/main"],
+    ["merge", "--quiet", "--ff-only", "origin/main"],
+    ["rev-parse", "HEAD"],
+]
+GIT_ENVIRONMENT = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+GIT_ENVIRONMENT |= {f"GIT_{role}_{field}": "t@t" for role in ("AUTHOR", "COMMITTER") for field in ("NAME", "EMAIL")}
 Failure = int | Exception
 
 
@@ -62,13 +70,15 @@ class Mac:
         self.box = root / "box"
         self.capsys = capsys
         self.commands: list[list[str]] = []
-        self.failures: dict[str, Failure] = {}  # program, or "delete" for an ssh that is given paths
+        self.failures: dict[str, Failure] = {}  # program, a git command such as "git fetch", or "delete" for an ssh that is given paths
         self.failure_stderr = ""
         self.on_command: Callable[[str], None] = lambda program: None
         self.after_rsync: Callable[[], None] = lambda: None
         self.quick_copy = False  # copy in place of rsync, which takes most of a test's time
         self.keeps_source_modes = False  # as the Mac's own rsync does, which ignores the receiver's umask
         self.rsync_exit: int | None = None  # given in place of rsync's own, after it has copied
+        self.real_git = False  # HOME/NN is a real repository. Otherwise there is never anything to update
+        self.processes: list[str] = []  # the command lines that ps gives
         self.box_path = os.environ["PATH"]
         self.platform = "darwin"
         self.stderr = ""
@@ -115,7 +125,8 @@ class Mac:
         program = Path(command[0]).name
         self.on_command(program)
         paths = options.get("input") or ""
-        failure = self.failures.get("delete" if program == "ssh" and paths and "delete" in self.failures else program, 0)
+        special = f"git {command[3]}" if program == "git" else "delete" if program == "ssh" and paths else program
+        failure = self.failures.get(special, self.failures.get(program, 0))
         if isinstance(failure, subprocess.TimeoutExpired):
             assert options.get("timeout"), f"{program} hung, and the command gave it no time limit"
         if isinstance(failure, Exception):
@@ -123,8 +134,14 @@ class Mac:
         if failure:
             return subprocess.CompletedProcess(command, failure, "", self.failure_stderr)
         if program == "git":
-            assert command[1:] == ["-C", str(self.home / "NN"), "rev-parse", "HEAD"]
-            return subprocess.CompletedProcess(command, 0, COMMIT + "\n", "")
+            assert command[1:3] == ["-C", str(self.home / "NN")] and command[3:] in GIT_COMMANDS
+            if self.real_git:
+                return subprocess.run(command, check=False, capture_output=True, text=True, timeout=60, env=GIT_ENVIRONMENT)
+            assert command[3] != "merge", "merged when nothing had changed"
+            return subprocess.CompletedProcess(command, 0, COMMIT + "\n" if command[3] == "rev-parse" else "", "")
+        if program == "ps":
+            assert command[1:] == ["-axww", "-o", "command="]
+            return subprocess.CompletedProcess(command, 0, "".join(f"{line}\n" for line in ["/sbin/launchd", *self.processes]), "")
         if program == "launchctl":
             assert command[1:] == ["list"]
             jobs = "PID\tStatus\tLabel\n-\t0\tcom.nedsnodes.mac-files\n812\t0\tcom.apple.otherjob\n77\t1\tcom.nedsnodes.tabs\n"
@@ -179,7 +196,7 @@ class Mac:
         assert CONTENT not in self.raw
         assert "settingssecret" not in self.raw
         assert "Traceback" not in self.stderr
-        return code, json.loads(captured.out)
+        return code, json.loads(captured.out) if "--quiet" not in argv or captured.out else {}
 
     def push(self) -> dict[str, Any]:
         code, output = self.run("--apply")
@@ -675,7 +692,7 @@ def test_logs_instructions_and_status(mac: Mac) -> None:
 
 
 @pytest.mark.parametrize("failure", [1, OSError("missing"), subprocess.TimeoutExpired("x", 1)], ids=["exit 1", "missing", "hangs"])
-@pytest.mark.parametrize("program", ["git", "launchctl"])
+@pytest.mark.parametrize("program", ["git rev-parse", "launchctl"])
 def test_status_says_unknown(mac: Mac, program: str, failure: Failure) -> None:
     mac.quick_copy = True
     mac.failures[program] = failure
@@ -683,7 +700,7 @@ def test_status_says_unknown(mac: Mac, program: str, failure: Failure) -> None:
     mac.push()
     status = (mac.box / STATE / "mac-state/mac-status.txt").read_text()
     assert "unknown" in status
-    assert (COMMIT in status) == (program != "git")
+    assert (COMMIT in status) == (program != "git rev-parse")
     assert ("com.nedsnodes.tabs" in status) == (program != "launchctl")
     assert mac.on_box("mac-codex-sessions") == {CHOSEN}
 
@@ -896,7 +913,8 @@ def test_without_apply_nothing_changes(mac: Mac) -> None:
     code, output = mac.run()
     assert (code, output["output_state"], output["dry_run"]) == (0, "pushed", True)
     assert (_tree(mac.home), _tree(mac.box)) == before
-    assert not [command for command in mac.commands if Path(command[0]).name == "rsync"]
+    assert not [command for command in mac.commands if Path(command[0]).name == "rsync" or "fetch" in command]
+    assert "nn_update" not in output
     assert output["planned_actions"]
     sources = output["sources"]
     assert set(sources) == {"claude", "codex", "instructions_and_status", "logs"}
@@ -957,3 +975,185 @@ def test_help(mac: Mac) -> None:
         mac.run("--help")
     assert stopped.value.code == 0
     assert mac.commands == []
+
+
+# ---- The update of HOME/NN
+
+
+PARK = "nn.agent_systems.named_agents.named_agent_park"
+TOKEN_STORE = "nn.identity_and_security.github_account_token_store"
+PYTHON = "/Users/x/NN/.venv/bin/python3"
+OLD, NEW = "x = 1\n", "x = 2\n"
+
+
+def _git(folder: Path, *arguments: str) -> str:
+    command = ["git", "-C", str(folder), *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True, env=GIT_ENVIRONMENT).stdout.strip()
+
+
+def _commit(repo: Path, *files: str, text: str = NEW) -> str:
+    for file in files:
+        (repo / file).parent.mkdir(parents=True, exist_ok=True)
+        (repo / file).write_text(text)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "--quiet", "-m", "change")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class Repository:
+    """HOME/NN as a real clone, and another clone that pushes changes to its origin's main."""
+
+    def __init__(self, mac: Mac) -> None:
+        self.mac, self.nn, self.other = mac, mac.home / "NN", mac.home.parent / "other"
+        origin = mac.home.parent / "origin.git"
+        _git(mac.home, "init", "--quiet", "--bare", "-b", "main", str(origin))
+        _git(mac.home, "clone", "--quiet", str(origin), str(self.other))
+        self.first = _commit(self.other, "a.py", "b.py", text=OLD)
+        _git(self.other, "push", "--quiet", "origin", "HEAD:main")
+        _git(mac.home, "clone", "--quiet", str(origin), str(self.nn))
+        mac.real_git = mac.quick_copy = True
+        mac.session(CHOSEN)
+
+    def change_main(self, *files: str) -> str:
+        commit = _commit(self.other, *(files or ("a.py",)))
+        _git(self.other, "push", "--quiet", "origin", "HEAD:main")
+        return commit
+
+    def head(self) -> str:
+        return _git(self.nn, "rev-parse", "HEAD")
+
+    def ran(self, *words: str) -> bool:
+        return any(all(word in command for word in words) for command in self.mac.commands)
+
+    def assert_copied(self) -> None:
+        """The copying was done, and mac-status.txt has the commit that HOME/NN is at now."""
+        assert self.mac.on_box("mac-codex-sessions") == {CHOSEN}
+        assert self.head() in (self.mac.box / STATE / "mac-state/mac-status.txt").read_text()
+
+
+@pytest.fixture
+def repository(mac: Mac) -> Repository:
+    return Repository(mac)
+
+
+def test_nn_is_updated_once(mac: Mac, repository: Repository) -> None:
+    newest = repository.change_main()
+    (repository.nn / "b.py").write_text("mine")  # a change that isn't in the way
+    assert mac.push()["nn_update"] == "updated"
+    assert (repository.head(), (repository.nn / "a.py").read_text(), (repository.nn / "b.py").read_text()) == (newest, NEW, "mine")
+    repository.assert_copied()
+    assert mac.push()["nn_update"] == "up_to_date"
+    assert not repository.ran("ps") and not repository.ran("merge")
+
+
+SECURITY_FILE = "src/nn/identity_and_security/a.py"
+
+
+@pytest.mark.parametrize(
+    ("module", "files"),
+    [
+        (PARK, ["README.md"]),
+        (TOKEN_STORE, [SECURITY_FILE]),
+        (TOKEN_STORE, ["src/nn/common/deep/a.sh", "a.py"]),
+        (TOKEN_STORE, ["pyproject.toml"]),
+        (TOKEN_STORE, ["uv.lock"]),
+    ],
+)
+def test_update_waits_for_a_program_that_could_load_mixed_code(mac: Mac, repository: Repository, module: str, files: list[str]) -> None:
+    newest = repository.change_main(*files)
+    mac.processes = [f"{PYTHON} -m {module} tester"]
+    output = mac.push()
+    assert (output["nn_update"], output["warnings"], repository.head()) == ("waiting", [], repository.first)
+    assert _git(repository.nn, "status", "--porcelain") == ""
+    repository.assert_copied()
+    mac.processes = []
+    assert mac.push()["nn_update"] == "updated" and repository.head() == newest
+
+
+@pytest.mark.parametrize(
+    "file", ["src/nn/tools/a.py", "src/nn/common_things/a.py", "src/nn/common/a.md", "src/nn/identity_and_security/tests/a.py", "src/nn/tools/uv.lock"]
+)
+def test_the_token_store_delays_only_changes_to_what_it_loads(mac: Mac, repository: Repository, file: str) -> None:
+    newest = repository.change_main(file)
+    mac.processes = [f"{PYTHON} -m {TOKEN_STORE}"]
+    assert mac.push()["nn_update"] == "updated" and repository.head() == newest
+
+
+def test_a_command_line_that_only_mentions_a_module_delays_nothing(mac: Mac, repository: Repository) -> None:
+    repository.change_main(SECURITY_FILE)
+    for module in (PARK, TOKEN_STORE):
+        mac.processes += [
+            f"claude --append-system-prompt As your last act, run uv run python -m {module} tester",
+            f"/bin/zsh -c uv run python -m {module} tester",
+            f"{PYTHON} -m nn.tools.a_tool {module}",
+            f"{PYTHON} -m nn.tools.a_tool python -m {module}",
+            f"{PYTHON} -m {module}_other",
+            f"vim {module}",
+        ]
+    assert mac.push()["nn_update"] == "updated"
+
+
+@pytest.mark.parametrize("name", ["python", "/opt/homebrew/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"])
+def test_other_names_of_python_count(mac: Mac, repository: Repository, name: str) -> None:
+    repository.change_main()
+    mac.processes = [f"{name} -m {PARK} tester"]
+    assert mac.push()["nn_update"] == "waiting"
+
+
+@pytest.mark.parametrize(("program", "failure"), [("git fetch", 128), ("git fetch", subprocess.TimeoutExpired("git", 60)), ("ps", 1)], ids=str)
+def test_update_that_fails_is_an_error_and_the_files_are_still_copied(mac: Mac, repository: Repository, program: str, failure: Failure) -> None:
+    newest = repository.change_main()
+    mac.failures[program] = failure
+    mac.failure_stderr = "fatal: unable to access the remote"
+    output = mac.fail("--apply")
+    assert (output["nn_update"], repository.head()) == ("failed", repository.first)
+    assert failure != 128 or mac.failure_stderr in " ".join(output["reasons"])
+    repository.assert_copied()
+    mac.failures.clear()
+    assert mac.push()["nn_update"] == "updated" and repository.head() == newest
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_own_work_in_the_way_is_an_error_and_is_kept(mac: Mac, repository: Repository, committed: bool) -> None:
+    repository.change_main()
+    if committed:
+        _commit(repository.nn, "b.py", text="mine")
+    else:
+        (repository.nn / "a.py").write_text("mine")
+    before = repository.head(), (repository.nn / "a.py").read_text(), (repository.nn / "b.py").read_text()
+    output = mac.fail("--apply")
+    assert output["nn_update"] == "failed"
+    assert ("fast-forward" if committed else "a.py") in " ".join(output["reasons"])
+    assert (repository.head(), (repository.nn / "a.py").read_text(), (repository.nn / "b.py").read_text()) == before
+    repository.assert_copied()
+
+
+@pytest.mark.parametrize("before_choosing", [False, True])
+def test_nn_is_updated_even_if_the_copying_fails(mac: Mac, repository: Repository, before_choosing: bool) -> None:
+    newest = repository.change_main()
+    if before_choosing:
+        (mac.home / ".claude/settings.json").chmod(0)
+    else:
+        mac.failures["ssh"] = 255
+    output = mac.fail("--apply")
+    assert (output["nn_update"], repository.head(), mac.on_box()) == ("updated", newest, set())
+    assert not before_choosing or set(output) == {"output_state", "reasons", "nn_update"}
+
+
+def test_quiet_prints_only_an_update_an_error_or_a_warning(mac: Mac, repository: Repository) -> None:
+    assert mac.run("--quiet") == mac.run("--apply", "--quiet") == (0, {}) and mac.raw == ""
+    repository.assert_copied()
+    repository.change_main()
+    mac.processes = [f"{PYTHON} -m {PARK} tester"]
+    assert mac.run("--apply", "--quiet") == (0, {}) and mac.raw == ""  # it waits
+    mac.processes = []
+    code, output = mac.run("--apply", "--quiet")
+    assert (code, output["output_state"], output["nn_update"]) == (0, "pushed", "updated")
+    mac.failures["git fetch"] = 128
+    assert mac.fail("--apply", "--quiet")["nn_update"] == "failed"
+    mac.failures = {"rsync": 23}
+    assert mac.fail("--apply", "--quiet")["nn_update"] == "up_to_date"
+    mac.failures = {}
+    (mac.home / STATE / LOGS[0]).unlink()
+    code, output = mac.run("--apply", "--quiet")
+    assert code == 0 and len(output["warnings"]) == 1
