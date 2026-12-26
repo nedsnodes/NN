@@ -1007,6 +1007,11 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
 ChangeMode = Literal["auto", "edit", "suggest"]
 _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
+# Ends the mode_reason of a write in which the doc's tag made a suggestion.
+CHECK_FOR_PAC = (
+    "If a change is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, withdraw its suggestion with delete-suggestion "
+    "and make the change with --mode edit."
+)
 
 
 def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None, tab_id_only: bool) -> tuple[str, str]:
@@ -1020,7 +1025,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     if tab_id is not None and not _SUGGEST_TAG_RE.search(text):
         text = _tab_header_text(select_tab(raw)[0])  # the first tab's tag covers the whole doc
     if _SUGGEST_TAG_RE.search(text):
-        return "SUGGEST", "the doc's header carries #suggest"
+        return "SUGGEST", f"the doc's header carries #suggest. {CHECK_FOR_PAC}"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
 
 

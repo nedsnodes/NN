@@ -34,6 +34,7 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
+    CHECK_FOR_PAC,
     ChangeMode,
     TextAround,
     TextRange,
@@ -883,7 +884,7 @@ def apply_doc_changes(
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",
-        "mode_reason": "the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits",
+        "mode_reason": f"the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits. {CHECK_FOR_PAC}",
         "revision_id": edited.get("revision_id", suggested["revision_id"]),
         "last_edit": edited["last_edit"] or suggested["last_edit"],
         "changes": results,
