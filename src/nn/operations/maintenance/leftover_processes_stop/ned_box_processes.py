@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -29,7 +30,9 @@ def _read_stat(pid: int, proc: Path = PROC) -> list[str]:
 
 
 def _read_process(pid: int, uptime_s: float, proc: Path) -> Process | None:
-    """None for a kernel thread or an ended process, which have no command line, and for a PID that was used again meanwhile."""
+    """None for a kernel thread or an ended process, which have no command line.
+
+    The start is read first: if the PID is used again meanwhile, send_stop_signal refuses the mixed record."""
     stat = _read_stat(pid, proc)
     folder = proc / str(pid)
     argv = (folder / "cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
@@ -39,8 +42,6 @@ def _read_process(pid: int, uptime_s: float, proc: Path) -> Process | None:
     kilobytes = sum(int(status.get(name, "0").split()[0]) for name in ("VmRSS", "VmSwap"))
     age = timedelta(seconds=max(0.0, uptime_s - int(stat[19]) / os.sysconf("SC_CLK_TCK")))
     unit = (folder / "cgroup").read_text(encoding="utf-8", errors="replace").strip().rpartition("/")[2]
-    if _read_stat(pid, proc)[19] != stat[19]:
-        return None
     return Process(pid, int(stat[1]), stat[19], int(status["Uid"].split()[0]), tuple(argv), kilobytes / 1000, age, unit)
 
 
@@ -81,3 +82,8 @@ def send_stop_signal(process: Process) -> None:
         signal.pidfd_send_signal(handle, signal.SIGTERM)
     finally:
         os.close(handle)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("leftover_processes_stop: Run the package instead: uv run python -m nn.operations.maintenance.leftover_processes_stop\n")
+    sys.exit(2)

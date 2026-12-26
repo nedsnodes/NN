@@ -89,8 +89,7 @@ class LeftoverPaths:
 
 def _first_word(argv0: str) -> str:
     """The program's file name. Some programs replace their command line with a title, such as "postgres: writer" or "-bash"."""
-    path = argv0.partition(" --")[0]
-    return path.rpartition("/")[2] if path.startswith("/") else "".join(path.split()[:1]).strip("-:").rpartition("/")[2]
+    return "".join(argv0.split()[:1]).strip("-:").rpartition("/")[2]
 
 
 @dataclass(frozen=True)
@@ -245,7 +244,7 @@ def is_gdocs_helper(target: PythonTarget) -> bool:
         return target.name == "nn-gdocs-mcp"
     arguments = list(target.arguments)
     while arguments and arguments[0].startswith("-"):
-        arguments = arguments[2 if arguments[0] == "--account" else 1 :]
+        arguments = arguments[2 if arguments[0] in ("-a", "--account") else 1 :]
     return arguments[:1] in (["watch"], ["human-edits-watch"])
 
 
@@ -351,7 +350,7 @@ def describe_due(rule: str, process: Process, table: ProcessTable) -> dict[str, 
 def stop_processes(
     due: list[tuple[str, Process]], processes: ProcessReader, signaler: Callable[[Process], None], sleep: Callable[[float], None], reasons: list[str]
 ) -> tuple[list[tuple[str, Process]], list[Process]]:
-    """Send each a stop signal and wait. Returns those that stopped, and those that ignored it."""
+    """Send each a stop signal and wait. Returns those that stopped, and those that ignored it; neither if that can't be seen."""
     signaled: list[tuple[str, Process]] = []
     for rule, process in due:
         try:
@@ -364,7 +363,12 @@ def stop_processes(
         signaled.append((rule, process))
     running: set[tuple[int, str]] = set()
     for look in range(STOP_WAIT_S + 1 if signaled else 0):
-        running = {(process.pid, process.start) for process in processes.list()}
+        try:
+            running = {(process.pid, process.start) for process in processes.list()}
+        except OSError as error:
+            pids = ", ".join(str(process.pid) for _, process in signaled)
+            reasons.append(f"sent a stop signal to {pids}, but couldn't see whether they stopped ({type(error).__name__}: {error})")
+            return [], []
         if not any((process.pid, process.start) in running for _, process in signaled):
             break
         if look < STOP_WAIT_S:
@@ -374,7 +378,9 @@ def stop_processes(
 
 
 def build_message(reports: list[dict[str, Any]]) -> str:
-    lines = ["Programs on ned-box that someone should look at. Nothing was done about them:"]
+    lines = [
+        "Programs on ned-box that someone should look at. Nothing was done about them, except that ignored_stop ones were sent a stop signal and still run:"
+    ]
     for report in reports:
         if report["kind"] == "swap_high":
             lines.append(f"- swap_high: {report['percent']}% of swap is in use")
@@ -387,7 +393,7 @@ def build_message(reports: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def read_reported(path: Path, warnings: list[str]) -> set[tuple[str, str]]:
+def read_reported(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
     try:
@@ -396,8 +402,7 @@ def read_reported(path: Path, warnings: list[str]) -> set[tuple[str, str]]:
         pairs = None
     if isinstance(pairs, list) and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(item, str) for item in pair) for pair in pairs):
         return {(kind, program) for kind, program in pairs}
-    warnings.append(f"{path} wasn't a list of pairs, so every report counts as new")
-    return set()
+    raise ValueError(f"{path} isn't a list of pairs; nothing was stopped. Delete it, and every report counts as new")
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
@@ -416,10 +421,12 @@ def run_leftover_processes_stop(
     sleep: Callable[[float], None],
     apply: bool,
 ) -> dict[str, Any]:
+    # Everything that can fail to be read comes before the first signal, so that an error can't hide what was stopped.
+    before = read_reported(paths.reported_file)
+    swap = round(processes.swap_percent(), 1)
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
     reasons = findings.reasons
-    warnings: list[str] = []
     stopped = findings.due
     if apply:
         first = [(rule, process) for rule, process in findings.due if process.pid not in findings.started_by]
@@ -431,16 +438,14 @@ def run_leftover_processes_stop(
         stopped += stopped_after
         findings.reports += [("ignored_stop", process) for process in ignored + ignored_after]
     reports = summarize_reports(findings.reports, table)
-    swap = round(processes.swap_percent(), 1)
     if swap > SWAP_MAX_PERCENT:
         reports.append({"kind": "swap_high", "program": "swap", "count": 1, "mb": 0, "days": 0, "percent": swap})
+    new = [report for report in reports if (report["kind"], report["program"]) not in before]
+    current = {(report["kind"], report["program"]) for report in reports}
 
-    changed = False
+    changed = bool(stopped or current != before)
     if apply:
         changed = bool(stopped)
-        before = read_reported(paths.reported_file, warnings)
-        current = {(report["kind"], report["program"]) for report in reports}
-        new = [report for report in reports if (report["kind"], report["program"]) not in before]
         if new:
             outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new), run)
             if outcome.reached:
@@ -448,7 +453,7 @@ def run_leftover_processes_stop(
             else:
                 reasons.append(f"couldn't send the reports to {RECIPIENT} ({outcome.problem}); the next run will retry")
                 current &= before
-        if current != before or warnings:
+        if current != before:
             try:
                 write_reported(paths.reported_file, current)
                 changed = True
@@ -462,14 +467,12 @@ def run_leftover_processes_stop(
         "changed": changed,
         "stopped": [describe_due(rule, process, table) for rule, process in stopped],
         "reports": reports,
-        "warnings": warnings,
     }
     if reasons:
         result["reasons"] = reasons
     if not apply:
         result["planned_actions"] = [f"stop {item['program']} ({item['rule']}, PID {item['pid']})" for item in result["stopped"]]
-        if reports:
-            result["planned_actions"].append(f"message {RECIPIENT} about the reports that the last run didn't have")
+        result["planned_actions"] += [f"message {RECIPIENT} about {report['kind']}: {report['program']}" for report in new]
     return result
 
 
