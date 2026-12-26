@@ -326,7 +326,7 @@ class DocNameLinker:
         """The new text with each [[TITLE]] as [TITLE](address); in Markdown for Drive, code stays as it is.
 
         Raises ValueError if the titles can't be loaded or not exactly one doc has that title, because the brackets would then land in the doc.
-        Brackets stay if the replaced text of the doc has them too, or if they are in code.
+        Brackets stay if the replaced text of the doc has them too, as many times, or if they are in code.
         """
         if not SHORT_LINK_RE.search(text):
             return text
@@ -348,7 +348,7 @@ class DocNameLinker:
             if len(doc_ids) == 1:
                 return f"[{match[1]}]({_address(doc_ids[0])})"
             found = f"{len(doc_ids)} docs in the NN folder have" if doc_ids else "no doc in the NN folder has"
-            if match[0] in replaced or _overlaps_any(*match.span(), _code_spans(text, TextAround())):
+            if text.count(match[0]) <= replaced.count(match[0]) or _overlaps_any(*match.span(), _code_spans(text, TextAround())):
                 self._warn_once(f"{match[0]} stays as typed, because {found} that title. For a link, write [WORDS](ADDRESS).")
                 return match[0]
             raise ValueError(
