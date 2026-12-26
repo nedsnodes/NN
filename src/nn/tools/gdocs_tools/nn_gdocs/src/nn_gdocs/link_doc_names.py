@@ -79,7 +79,8 @@ def _links_in_paragraph(
             index += width
         if _must_stay(run) and len(indices) > first_unit:
             kept.append(InlineLinkSpan(first_unit, len(indices), ""))
-    for link in names.at(TextAround(fence=fence))(text, kept):
+    # A soft line break also ends a line of code, and is as long as a real one.
+    for link in names.at(TextAround(fence=fence))(text.replace("\x0b", "\n"), kept):
         start, end = indices[link.utf16_start], indices[link.utf16_end - 1] + 1
         if end - start != link.utf16_end - link.utf16_start:  # a picture or a code block's edge is in the middle
             continue
@@ -109,7 +110,10 @@ def link_doc_names(client: GoogleDocsClient, doc_id_or_url: str, *, tab_id: str 
     raw = client.get_raw_doc(doc_id, include_comments=False)
     where: dict[str, Any] = {"tab_id": effective_tab, "tab_id_only": tab_id_only}
     if resolve_write_mode(raw, "auto", effective_tab, tab_id_only)[0] == "SUGGEST":
-        raise SuggestTagRefusedError(f"Refusing to link names in {doc_id}: the doc's header carries #suggest, and this command only makes direct edits.")
+        raise SuggestTagRefusedError(
+            f"Refusing to link names in {doc_id}: the doc's header carries #suggest, and this command only makes direct edits. "
+            f"To suggest a link for one name, run nn-gdocs edit-link {doc_id} --text NAME --url ADDRESS."
+        )
     if nn_folder() is None:
         raise ValueError("No NN folder is set (NN_GDOCS_DEFAULT_FOLDER, or folder_id in ~/.config/nn-agents/nn-agents.json), so no names are known.")
     doc_tab, resolved_tab_id = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
