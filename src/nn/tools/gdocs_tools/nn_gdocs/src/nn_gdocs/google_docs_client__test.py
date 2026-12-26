@@ -3300,7 +3300,7 @@ def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypat
         assert res.mode_reason == "the doc's header carries #suggest"
         assert res.last_edit is None
     assert [body["writeControl"]["writeMode"] for body in sent] == ["SUGGEST"] * 3
-    # An explicit EDIT is the user-approved override: it stays direct on a #suggest doc and has no mode_reason.
+    # An explicit EDIT, for PAC, overrides the tag: it stays direct on a #suggest doc and has no mode_reason.
     res = client.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
     assert res.mode_reason is None
     assert res.last_edit is not None and res.last_edit.action == "stamp"
@@ -3733,7 +3733,7 @@ def test_link_text_follows_the_tag() -> None:
     assert edit_client.link_text("DOC12345678901234567", dry_run=True, **link).write_mode == "EDIT"
 
 
-def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_replace_all_is_refused_on_a_suggest_doc_unless_mode_is_edit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(GoogleDocsClient, "_verify_sole_editor", lambda *_a, **_kw: None)
     sent: list[dict[str, Any]] = []
     doc = _build_header_doc("Owner: alice · #suggest\n")
@@ -3746,7 +3746,7 @@ def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(mon
     assert len(sent) == 1
 
 
-def test_format_tables_is_refused_on_a_suggest_doc_unless_the_user_approved_it() -> None:
+def test_format_tables_is_refused_on_a_suggest_doc_unless_mode_is_edit() -> None:
     sent: list[dict[str, Any]] = []
     client = _tag_client(_build_header_doc("Owner: alice · #suggest\n", with_table=True, pageless=False), sent)
     for dry_run in (True, False):

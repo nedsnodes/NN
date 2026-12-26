@@ -320,6 +320,7 @@ def gdocs_change_list_apply(
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
     unless it touches the #edit or #suggest tag, and the rest are Suggested Edits. A list with both kinds takes two
     writes, and the result has write_mode "MIXED" plus a write_mode on each change.
+    On a #suggest doc, pass mode "edit" only for PAC (NN_glossary).
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
     A change list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
@@ -350,8 +351,8 @@ def gdocs_edit_replace(
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
-    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
-    user approved on a #suggest doc.
+    ``write_mode`` and ``mode_reason`` in the result say which. On a #suggest doc, pass ``mode="edit"``
+    only for PAC (NN_glossary).
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
@@ -385,8 +386,8 @@ def gdocs_edit_insert(
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
-    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
-    user approved on a #suggest doc.
+    ``write_mode`` and ``mode_reason`` in the result say which. On a #suggest doc, pass ``mode="edit"``
+    only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.insert_after(
@@ -412,8 +413,8 @@ def gdocs_edit_append(
     """Append text to the end of a doc/tab (live edit stamps header ``#last_edit`` when present; ``as_suggestion=True`` leaves it untouched).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
-    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. Pass ``mode="edit"`` only
-    for a direct edit the user approved on a #suggest doc.
+    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. On a #suggest doc,
+    pass ``mode="edit"`` only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.append_text(
@@ -434,7 +435,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -476,7 +477,7 @@ def gdocs_edit_link(
     """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last_edit`` when present, unless only the header changes).
 
     mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
-    one header line. Pass mode="edit" only for a direct edit the user approved on a #suggest doc.
+    one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.link_text(
@@ -674,7 +675,7 @@ def gdocs_format_tables(
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
     pin the revision before applying. On a #suggest doc a change, or its dry run, is refused unless ``mode="edit"``,
-    which is only for one the user approved there.
+    which is only for PAC (NN_glossary), such as a cosmetic_change.
     """
     with _client() as client:
         return client.format_tables(
