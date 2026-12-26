@@ -210,6 +210,15 @@ def test_a_config_that_is_missing_or_bad_is_named_and_nothing_changes(setup: Set
             load_export_config(setup.config)
 
 
+@pytest.mark.parametrize("forbidden", ["one", ["one", ""], [123], {}, None], ids=str)
+@pytest.mark.parametrize("command", ["--export", "--verify-gate"])
+def test_forbidden_substrings_must_be_a_list_of_non_empty_texts(setup: Setup, command: str, forbidden: Any) -> None:
+    setup.manifest()
+    setup.configure({A: "src/nn/a.md"}, forbidden_substrings=forbidden)
+    before = snapshot(setup.repo)
+    assert (setup.run(command)[0], snapshot(setup.repo)) == (2, before)
+
+
 def test_unknown_config_fields_are_ignored(setup: Setup) -> None:
     setup.configure({A: "src/nn/a.md"}, something_new=[1])
     assert setup.run("--export")[0] == 0
