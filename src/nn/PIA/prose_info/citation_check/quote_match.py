@@ -20,6 +20,11 @@ _CODE_TOKEN_RE = re.compile(r"(?P<space>\s+)|\S+")
 _SAME_IN_PROSE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "İ": "i"})
 
 
+def show_links_as_text(source: str) -> str:
+    """The text with each [text](address) as its text alone. [[TITLE]] stays."""
+    return _LINK_RE.sub(lambda link: link["text"] or link[0], source)
+
+
 class VisibleText(NamedTuple):
     """The text as it is compared, and where each of its characters stands in the source."""
 
@@ -65,9 +70,11 @@ def find_quote(quote: str, source: str, *, is_prose: bool) -> list[tuple[int, in
         return []
     visible = show_visible_text(source, is_prose=is_prose)
     # 5 and 50 aren't whole words in 5.50, nor in prose 5 and 000 in 5,000, and "you can" isn't in "you can't".
-    joined = r"\w|\.\d|,\d|'t\b" if is_prose else r"\w|\.\d"
-    start = (r"(?<!\w)(?<!\d[.,])" if is_prose else r"(?<!\w)(?<!\d\.)") if re.match(r"\w", wanted) else ""
-    end = rf"(?!{joined})" if re.search(r"\w$", wanted) else ""
+    separator = "[.,]" if is_prose else r"\."
+    start = (r"(?<!\w)" if re.match(r"\w", wanted) else "") + (rf"(?<!\d{separator})" if re.match(r"\d", wanted) else "")
+    end = (r"(?!\w)" if re.search(r"\w$", wanted) else "") + (rf"(?!{separator}?\d)" if re.search(rf"\d{separator}?$", wanted) else "")
+    if is_prose and wanted[-1].isalpha():
+        end += r"(?!'t\b)"
     return [(visible.positions[m.start()], visible.positions[m.end() - 1] + 1) for m in re.finditer(f"{start}{re.escape(wanted)}{end}", visible.text)]
 
 

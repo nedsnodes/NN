@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -448,7 +449,8 @@ def normalize_for_match(text: str) -> str:
 def file_contains_quote(quote: str, path: str, text: str) -> bool:
     """Whether the file holds the quote as whole words. The dots may stand for what the expert left out at either end."""
     is_prose = path.endswith(".md")
-    return bool(find_quote(quote.strip("*`\\.… \n"), text, is_prose=is_prose))
+    left_out = r"[\s.…*`\\]+" if is_prose else r"[\s.…]+"
+    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=is_prose))
 
 
 def list_headings(text: str) -> list[str]:
@@ -468,7 +470,7 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
         return [f"cites {doc or 'no doc'}, which is not in the corpus"]
     text = path.read_text(encoding="utf-8")
     quote = str(citation.get("quote", ""))
-    if normalize_for_match(quote).strip(".… "):
+    if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
         return [] if file_contains_quote(quote, doc, text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
     if path.suffix != ".md":
         return [f"the citation of {doc} has no quote to check"]

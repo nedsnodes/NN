@@ -32,7 +32,7 @@ from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agen
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import TOOL_NAME as SEND_TOOL_NAME
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.PIA.prose_info.citation_check.quote_match import find_quote
+from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_links_as_text
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import OWNER_RE, normalize_agent_name
 from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH, DRIVE_ONLY_SUFFIX, DocsExportError, load_export_config, resolve_nn_gdocs_bin
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
@@ -69,7 +69,6 @@ MAX_TRIES = 3
 REPEAT_AFTER = timedelta(days=60)
 FINDING_TEXTS = ("doc", "quote", "other_doc", "other_quote", "problem", "fix")
 STATUSES = ("waiting", "posted", "messaged", "dropped", "failed")
-_LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^()\s]*\)")
 _CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 _LINE_MARK_RE = re.compile(r"^(?:(?:#+|[-*]|\d+\.)\s+)+")
 _SUGGESTION_RE = re.compile(r"\[[+-]SUGGESTED_(INS|DEL):(.*?)\]", re.DOTALL)
@@ -84,10 +83,6 @@ class _FailedCheckError(DocumentationExpertError):
 
 
 # --- Finding a quote in a live Google Doc ---
-
-
-def show_links_as_text(text: str) -> str:
-    return _LINK_RE.sub(r"\1", text)
 
 
 def split_quote(quote: str) -> list[list[tuple[str, bool]]]:
