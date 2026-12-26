@@ -39,10 +39,10 @@ def _read_process(pid: int, uptime_s: float, proc: Path) -> Process | None:
     if argv == [""]:
         return None
     status = dict(line.split(":", 1) for line in (folder / "status").read_text(encoding="utf-8", errors="replace").splitlines() if ":" in line)
-    kilobytes = sum(int(status.get(name, "0").split()[0]) for name in ("VmRSS", "VmSwap"))
+    kibibytes = sum(int(status.get(name, "0").split()[0]) for name in ("VmRSS", "VmSwap"))
     age = timedelta(seconds=max(0.0, uptime_s - int(stat[19]) / os.sysconf("SC_CLK_TCK")))
     unit = (folder / "cgroup").read_text(encoding="utf-8", errors="replace").strip().rpartition("/")[2]
-    return Process(pid, int(stat[1]), stat[19], int(status["Uid"].split()[0]), tuple(argv), kilobytes / 1000, age, unit)
+    return Process(pid, int(stat[1]), stat[19], int(status["Uid"].split()[0]), tuple(argv), kibibytes * 1024 / 1_000_000, age, unit)
 
 
 class NedBoxProcesses:

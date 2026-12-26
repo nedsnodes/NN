@@ -39,6 +39,7 @@ LARGE_MB = 500
 LARGE_MIN_AGE = timedelta(days=3)
 COPIES_MIN_AGE = timedelta(days=1)
 MAX_EXTRA_COPIES = 5
+MAX_STOPS = 40  # a run; an idle session and what it started are never split
 SWAP_MAX_PERCENT = 50
 STOP_WAIT_S = 20
 
@@ -134,7 +135,7 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
             argument = arguments.pop(0)
             if argument in ("-e", "--eval", "-p", "--print", "-pe", "-") or argument.startswith(("--eval=", "--print=")):
                 break
-            if argument in ("-r", "--require", "--import", "-C", "--conditions"):
+            if argument in ("-r", "--require", "--import", "-C", "--conditions", "--loader", "--experimental-loader"):
                 arguments = arguments[1:]
             elif not argument.startswith("-"):
                 return argument.rpartition("/")[2]
@@ -170,7 +171,9 @@ class ProcessTable:
 
     def is_kept(self, process: Process) -> bool:
         """Never stopped, whatever started it."""
-        return process.pid in self.own_line or self.program(process) in SYSTEM or self.is_kept_and_reported(process)
+        target = find_python_target(process.argv)
+        runs_agents = target is not None and target.is_module and target.name.startswith("nn.agent_systems.named_agents")
+        return runs_agents or process.pid in self.own_line or self.program(process) in SYSTEM or self.is_kept_and_reported(process)
 
     def is_kept_and_reported(self, process: Process) -> bool:
         program = self.program(process)
@@ -181,7 +184,7 @@ class ProcessTable:
         for parent in self.list_ancestors(process.pid):
             wrapper = _first_word(parent.argv[0])
             if parent.pid == 1 or (wrapper == "systemd" and "--user" in parent.argv):
-                return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-.*\.scope", process.unit) is not None
+                return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-c?\d+\.scope", process.unit) is not None
             if not (wrapper in SHELLS or wrapper == "uv" or is_python(wrapper)):
                 return False
             process = parent
@@ -259,8 +262,7 @@ def find_single_rule(process: Process, table: ProcessTable) -> str | None:
         return None
     if is_gdocs_helper(target):
         return "gdocs_helper_orphaned" if process.age >= GDOCS_HELPER_MIN_AGE and table.is_orphaned(process) else None
-    nn_module = target.is_module and target.name.startswith("nn.") and not target.name.startswith("nn.agent_systems.named_agents")
-    ours = target.name == "pytest" or nn_module
+    ours = target.name == "pytest" or (target.is_module and target.name.startswith("nn."))
     return "nn_leftover" if ours and process.age >= NN_LEFTOVER_MIN_AGE and table.is_orphaned(process) else None
 
 
@@ -330,6 +332,19 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
         if len(extra) > MAX_EXTRA_COPIES:
             findings.reports += [("many_copies", process) for process in extra]
     return findings
+
+
+def split_at_cap(findings: Findings) -> tuple[list[tuple[str, Process]], list[tuple[str, Process]]]:
+    """What this run may stop, by PID and with each session before what it started, and what is left for the next run."""
+    groups: dict[int, list[tuple[str, Process]]] = defaultdict(list)
+    for rule, process in findings.due:
+        groups[findings.started_by.get(process.pid, process.pid)].append((rule, process))
+    now: list[tuple[str, Process]] = []
+    later: list[tuple[str, Process]] = []
+    for _root, group in sorted(groups.items()):
+        fits = not later and (not now or len(now) + len(group) <= MAX_STOPS)
+        (now if fits else later).extend(group)
+    return now, later
 
 
 def summarize_reports(reports: Iterable[tuple[str, Process]], table: ProcessTable) -> list[dict[str, Any]]:
@@ -432,23 +447,24 @@ def run_leftover_processes_stop(
 ) -> dict[str, Any]:
     # Everything that can fail to be read comes before the first signal, so that an error can't hide what was stopped.
     before = read_reported(paths.reported_file)
-    swap = round(processes.swap_percent(), 1)
+    swap = processes.swap_percent()
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
     reasons = findings.reasons
-    stopped = findings.due
+    due, deferred = split_at_cap(findings)
+    stopped = due
     if apply:
-        first = [(rule, process) for rule, process in findings.due if process.pid not in findings.started_by]
+        first = [(rule, process) for rule, process in due if process.pid not in findings.started_by]
         stopped, ignored = stop_processes(first, processes, signaler, sleep, reasons)
         gone = {process.pid for _, process in stopped}
         # What a session started is left alone while the session itself still runs.
-        rest = [(rule, process) for rule, process in findings.due if findings.started_by.get(process.pid) in gone]
+        rest = [(rule, process) for rule, process in due if findings.started_by.get(process.pid) in gone]
         stopped_after, ignored_after = stop_processes(rest, processes, signaler, sleep, reasons)
         stopped += stopped_after
         findings.reports += [("ignored_stop", process) for process in ignored + ignored_after]
     reports = summarize_reports(findings.reports, table)
     if swap > SWAP_MAX_PERCENT:
-        reports.append({"kind": "swap_high", "program": "swap", "count": 1, "pids": [], "mb": 0, "days": 0, "percent": swap})
+        reports.append({"kind": "swap_high", "program": "swap", "count": 1, "pids": [], "mb": 0, "days": 0, "percent": round(swap, 1)})
     new = [report for report in reports if (report["kind"], report["program"]) not in before]
     current = {(report["kind"], report["program"]) for report in reports}
 
@@ -475,6 +491,7 @@ def run_leftover_processes_stop(
         "dry_run": not apply,
         "changed": changed,
         "stopped": [describe_due(rule, process, table) for rule, process in stopped],
+        "deferred": [describe_due(rule, process, table) for rule, process in deferred],
         "reports": reports,
     }
     if reasons:
@@ -502,7 +519,9 @@ def run_leftover_processes_stop_cli(
         ),
         allow_abbrev=False,
     )
-    parser.add_argument("--apply", action="store_true", help="stop what is due, message maintenance_manager about new reports, and log the run")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="stop what is due, message maintenance_manager about new reports, and log the run")
+    mode.add_argument("--dry-run", action="store_true", help="only say what it would do; the default")
     args = parser.parse_args(argv)
     paths = paths or LeftoverPaths()
     time_now = now()
