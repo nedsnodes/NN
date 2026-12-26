@@ -986,14 +986,15 @@ def test_only_the_answers_that_changed_in_the_gap_are_marked(state_file: Path) -
 
 
 @pytest.mark.parametrize("changed_again", ["no", "in_run_2", "in_the_next_gap", "in_run_3"])
-def test_a_marked_answer_keeps_its_mark_and_first_gap_until_it_settles(state_file: Path, changed_again: str) -> None:
+def test_a_marked_answer_keeps_its_mark_until_it_settles(state_file: Path, changed_again: str) -> None:
     _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
     steps = [_typed(5020.0, ans1="Final")] if changed_again == "in_run_2" else [{"at": 5020.0}]
     assert _watch(state_file, 5000, _user_tasks_doc(ans1="First"), *steps) == []
     at_start_3 = "First" if changed_again in ("no", "in_run_3") else "Final"
     steps = [_typed(9010.0, ans1="Final")] if changed_again == "in_run_3" else []
     events = _watch(state_file, 9000, _user_tasks_doc(ans1=at_start_3), *steps, {"at": 9300.0})
-    assert _answers(events) == [("First" if changed_again == "no" else "Final", (True, 1010, 5000))]
+    gap = (True, 5020, 9000) if changed_again == "in_the_next_gap" else (True, 1010, 5000)
+    assert _answers(events) == [("First" if changed_again == "no" else "Final", gap)]
 
 
 def test_the_mark_ends_when_the_answer_is_reported(state_file: Path) -> None:
