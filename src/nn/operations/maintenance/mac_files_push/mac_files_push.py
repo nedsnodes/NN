@@ -55,8 +55,6 @@ PROGRAM_INSTRUCTIONS = {
 }
 CODEX_FOLDER_KEYS = ("cwd", "workdir", "workingdirectory", "runtimeworkspaceroots")  # as simplify_name gives them
 PARK = "nn.agent_systems.named_agents.named_agent_park"
-TOKEN_STORE = "nn.identity_and_security.github_account_token_store"
-TOKEN_STORE_CODE = ("src/nn/identity_and_security/", "src/nn/common/", "pyproject.toml", "uv.lock")
 URI_START = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)  # also a Windows drive
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 COMMAND_TIMEOUT_S = 60
@@ -382,7 +380,7 @@ def is_module_running(module: str, commands: str) -> bool:
 
 
 def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
-    """Fast-forward ~/NN to origin/main, unless a program that is running would load a mix of old and new code.
+    """Fast-forward ~/NN to origin/main, unless named_agent_park runs: it starts more of ~/NN's code later.
     Returns updated, up_to_date, waiting or failed, and why it failed."""
 
     def read(command: list[str]) -> str:
@@ -394,12 +392,9 @@ def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
     git = ["git", "-C", str(home / "NN")]
     try:
         read([*git, "fetch", "--quiet", "origin", "main"])
-        changed = read([*git, "diff", "--name-only", "--no-renames", "HEAD...origin/main"]).splitlines()
-        if not changed:
+        if not read([*git, "rev-list", "HEAD..origin/main"]):
             return "up_to_date", None
-        commands = read(["ps", "-axww", "-o", "command="])
-        needs_token_store_code = any(path.startswith(TOKEN_STORE_CODE) and "/tests/" not in path and not path.endswith(".md") for path in changed)
-        if is_module_running(PARK, commands) or (needs_token_store_code and is_module_running(TOKEN_STORE, commands)):
+        if is_module_running(PARK, read(["ps", "-axww", "-o", "command="])):
             return "waiting", None
         read([*git, "merge", "--quiet", "--ff-only", "origin/main"])
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -450,7 +445,9 @@ def run_mac_files_push_cli(
         allow_abbrev=False,
     )
     parser.add_argument("--apply", action="store_true", help=f"copy the files, delete codex sessions on {NED_BOX} that no longer qualify, and update ~/NN")
-    parser.add_argument("--quiet", action="store_true", help="print nothing if ~/NN didn't change and there is no error or warning")
+    parser.add_argument(
+        "--quiet", action="store_true", help="print only output_state, time and nn_update if ~/NN didn't change and there is no error or warning"
+    )
     args = parser.parse_args(argv)
     paths = paths or MacFilesPushPaths()
     nn_update, problem = None, None
@@ -469,8 +466,9 @@ def run_mac_files_push_cli(
         result.setdefault("reasons", []).append(problem)
     if result["output_state"] == "error":
         sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
-    if not args.quiet or result["output_state"] == "error" or result["warnings"] or nn_update == "updated":
-        print(json.dumps(result, indent=None if args.apply else 2, ensure_ascii=False))
+    if args.quiet and result["output_state"] != "error" and not result["warnings"] and nn_update != "updated":
+        result = {name: result[name] for name in ("output_state", "time", "nn_update") if name in result}
+    print(json.dumps(result, indent=None if args.apply else 2, ensure_ascii=False))
     return 2 if result["output_state"] == "error" else 0
 
 
