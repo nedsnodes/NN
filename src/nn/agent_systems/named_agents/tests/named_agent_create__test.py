@@ -1,5 +1,6 @@
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -108,8 +109,8 @@ def paths(tmp_path):
     return paths
 
 
-def run_main(capsys, paths, world, *extra, name="docs-manager"):
-    code = main([name, "mac-claude", "--instructions-md", str(paths.config.parent / "instructions.md"), *extra], paths, run=world)
+def run_main(capsys, paths, world, *extra, name="docs-manager", **fakes):
+    code = main([name, "mac-claude", "--instructions-md", str(paths.config.parent / "instructions.md"), *extra], paths, run=world, **fakes)
     captured = capsys.readouterr()
     output = json.loads(captured.out)
     assert code == {"created": 0, "not_in_roster": 1}.get(output["output_state"], 2)
@@ -539,3 +540,12 @@ def test_a_bad_folder_key_is_an_error_when_only_its_doc_is_missing(paths, capsys
     code, output = run_main(capsys, paths, world)
     assert code == 2 and key in output["reasons"][0]
     assert world.writes() == []
+
+
+def test_a_new_handoff_doc_says_in_utc_when_it_was_created(paths, capsys):
+    now = datetime(2026, 12, 24, 23, 59, 59, tzinfo=timezone(timedelta(hours=-8)))
+    world = FakeWorld(paths)
+    code, _ = run_main(capsys, paths, world, "--no-start", now=lambda: now)
+    assert code == 0
+    header = next(line for line in world.doc(HANDOFF_TITLE).splitlines() if line.strip())
+    assert "#last_edit: 2026-12-25T07:59Z" in header
