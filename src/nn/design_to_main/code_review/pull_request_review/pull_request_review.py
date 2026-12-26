@@ -141,9 +141,6 @@ class PullRequestReviewResult:
     reviewers: list[ReviewerOutcome] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
 
-    def to_json(self) -> dict:
-        return asdict(self)
-
 
 def run_gh(args: list[str]) -> bytes:
     """Run gh and return its raw stdout; raise PullRequestReviewError on failure."""
