@@ -254,7 +254,7 @@ def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Seq
     if (options.since or options.only_user) and not is_session:
         raise CitationCheckError("--since and --only_user work only with a session ID or an agent's name; leave them out")
     if google_doc:
-        account = os.environ.get("NN_GDOCS_ACCOUNT") or "claude"
+        account = os.environ.get("NN_GDOCS_ACCOUNT", "claude")
         return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run)
     if is_file:
         return search_file(path, quote, options.commit, run)
@@ -302,7 +302,10 @@ def check_citation(
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
         if findings.is_session:
-            output["reasons"].append("The tool doesn't search messages that a session received but never read.")
+            output["reasons"].append(
+                "In a session the tool doesn't search the user's answers to the question tool, their reasons for rejecting a tool call, "
+                "what the agent sent with SendMessage, or messages that the session never read."
+            )
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")

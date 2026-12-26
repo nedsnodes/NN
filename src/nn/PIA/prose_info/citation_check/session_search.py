@@ -33,6 +33,7 @@ AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
 _APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?(?:</pasted_content(?P=id)>|\Z)", re.DOTALL)  # a paste can hold another
+_PEER_MESSAGE_RE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
 _COMMAND_RE = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
 _MESSAGE_MARKS = (b'"type":"user"', b'"type":"assistant"', b'"queued_command"')
@@ -129,6 +130,10 @@ def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | Non
             text = text[reminder.end() :]
         speaker = "named_agent_start" if _LAUNCH_TEXT_RE.match(text) else "user"
     elif origin == "peer":
+        if text.startswith("<agent-message"):  # a subagent's report
+            return None
+        if element := _PEER_MESSAGE_RE.search(text):  # Claude Code puts its own notices before and after it
+            text = element[0]
         sender = _SENDER_RE.search(text)
         speaker = sender[1] if sender else "another agent"
     elif entry.get("type") == "assistant":
@@ -146,6 +151,8 @@ def read_messages(record: Path, agent: str, findings: Findings) -> Iterator[_Mes
                 if is_whole and not any(mark in line for mark in _MESSAGE_MARKS):  # reading every line as JSON would be slow
                     continue
                 try:
+                    if not is_whole:
+                        raise ValueError("not a JSON object")
                     entry = json.loads(line.decode())
                 except ValueError:
                     if line.endswith(b"\n"):  # otherwise the session is writing it now
