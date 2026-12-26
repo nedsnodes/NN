@@ -85,6 +85,41 @@ def test_an_answer_that_is_written_in_two_parts_is_read_whole(mac: Mac) -> None:
     assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
 
 
+DAMAGED = {
+    "cut off": answer()[:-9].encode(),
+    "not text": b"\xff\xfe",
+    "a list": b"[]",
+    "no time": b'{"output_state": "opened", "bridge_session_id": "", "reasons": [], "start_tried": true}',
+}
+
+
+def add_damaged_line(mac: Mac, damage: str) -> str:
+    """A script for the fake launchctl that adds the damaged line to the job's answers."""
+    line = mac.folder / "damaged-line"
+    line.write_bytes(DAMAGED[damage] + b"\n")
+    mac.leader_answers.parent.mkdir(parents=True)
+    return f"cat {shlex.quote(str(line))} >> {shlex.quote(str(mac.leader_answers))}"
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_damaged_last_line_is_no_answer(mac: Mac, damage: str) -> None:
+    mac.leader_timeout = 1.0
+    mac.launchctl_with(add_damaged_line(mac, damage))
+    result = mac.run(REQUEST)
+    assert (result.returncode, result.stdout) == (8, "")
+    assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines())
+    assert mac.outcomes() == ["accepted", "open-failed"]
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_good_answer_after_a_damaged_line_counts(mac: Mac, damage: str) -> None:
+    line, file = answer("already_open"), shlex.quote(str(mac.leader_answers))
+    mac.launchctl_with(f"{add_damaged_line(mac, damage)}\n(sleep 1; printf '%s\\n' {shlex.quote(line)} >> {file}) >/dev/null 2>&1 &")
+    result = mac.run(REQUEST)
+    assert (result.returncode, result.stdout.splitlines()[-1:]) == (0, [ACKNOWLEDGEMENT]), result.stderr
+    assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
+
+
 @pytest.mark.parametrize("failure", ["not_opened", "no answer", "only an old answer", "launchctl exits 1", "launchctl is missing"])
 def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
     mac.leader_timeout = 1.0
@@ -103,6 +138,19 @@ def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
     assert failure != "not_opened" or "a reason from the job" in result.stderr
     assert mac.outcomes() == ["accepted", "open-failed"]
     assert len(mac.launchctl_calls()) == (0 if failure == "launchctl is missing" else 1)
+
+
+def test_a_launchctl_that_takes_too_long_is_a_failure_even_with_an_answer(mac: Mac) -> None:
+    mac.open_timeout = 1.0  # launchctl's limit too
+    mac.leader_answers.parent.mkdir(parents=True)
+    mac.launchctl_with(f"printf '%s\\n' {shlex.quote(answer())} >> {shlex.quote(str(mac.leader_answers))}\nexec sleep 20")
+    started = time.monotonic()
+    result = mac.run(REQUEST)
+    assert time.monotonic() - started < 15
+    assert (result.returncode, result.stdout) == (8, "")
+    assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines())
+    assert mac.outcomes() == ["accepted", "open-failed"]
+    assert len(mac.launchctl_calls()) == 1
 
 
 def test_the_accepted_line_is_written_before_launchctl_runs(mac: Mac) -> None:
