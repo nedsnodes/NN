@@ -1,0 +1,443 @@
+"""Stop programs on ned-box that were left running for nothing, and report others that a person should look at.
+
+Only an exact rule stops a program: a Claude app session unused for 3 days with what it started; an orphaned Google Docs
+server or watcher; gvfsd-http grown over 300 MB; an orphaned test or NN tool that is a day old. Each gets SIGTERM, never
+SIGKILL. Everything else that looks wrong is only reported. maintenance__contract, section 13, has the rules.
+
+Without --apply it stops, sends and writes nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Protocol
+
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
+
+_TOOL_NAME = "leftover_processes_stop"
+SENDER = "leftover-processes-stop"
+RECIPIENT = "maintenance_manager"
+SESSION_UNUSED_FOR = timedelta(days=3)
+GDOCS_HELPER_MIN_AGE = timedelta(hours=1)
+NN_LEFTOVER_MIN_AGE = timedelta(hours=24)
+GVFSD_HTTP = "/usr/libexec/gvfsd-http"
+GVFSD_HTTP_MAX_MB = 300
+LARGE_MB = 500
+LARGE_MIN_AGE = timedelta(days=3)
+COPIES_MIN_AGE = timedelta(days=1)
+MAX_EXTRA_COPIES = 5
+SWAP_MAX_PERCENT = 50
+STOP_WAIT_S = 20
+
+SHELLS = {"bash", "sh"}
+CONTAINERS = {"docker", "dockerd", "containerd", "podman"}  # and containerd-shim-*
+DATABASES = {"postgres", "mysqld", "mariadbd", "mongod", "redis-server"}
+EDITORS = {"gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", "nano", "emacs", "soffice.bin"}
+SYSTEM = {"tmux", "sshd", "sshd-session", "systemd"}
+APP_SESSION = "claude-app-session"
+SESSIONS = {"claude", "codex", APP_SESSION}
+_SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class ProcessReader(Protocol):
+    own_uid: int
+    own_pid: int
+
+    def list(self) -> list[Process]: ...
+    def swap_percent(self) -> float: ...
+
+
+@dataclass
+class LeftoverPaths:
+    home: Path = field(default_factory=Path.home)
+
+    @property
+    def claude(self) -> Path:
+        return self.home / ".claude"
+
+    @property
+    def app_sessions_program(self) -> str:
+        return f"{self.claude}/remote/ccd-cli/"
+
+    @property
+    def _state(self) -> Path:
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager"
+
+    @property
+    def log(self) -> Path:
+        return self._state / "leftover-processes-stop.jsonl"
+
+    @property
+    def reported_file(self) -> Path:
+        return self._state / "leftover-processes-reported.json"
+
+
+def _first_word(argv0: str) -> str:
+    """The program's file name. Some programs replace their command line with a title, such as "postgres: writer" or "-bash"."""
+    path = argv0.partition(" --")[0]
+    return path.rpartition("/")[2] if path.startswith("/") else path.split()[0].strip("-:").rpartition("/")[2]
+
+
+def name_program(process: Process, paths: LeftoverPaths) -> str:
+    """A short name: for python and node, the script or module they run."""
+    if process.argv[0].startswith(paths.app_sessions_program):
+        return APP_SESSION
+    name = _first_word(process.argv[0])
+    if not (is_python(name) or name == "node"):
+        return name
+    arguments = list(process.argv[1:])
+    while arguments:
+        argument = arguments.pop(0)
+        if argument == "-m" and arguments and name != "node":
+            return arguments[0]
+        if argument in ("-c", "-e", "-"):
+            break
+        if not argument.startswith("-"):
+            return argument.rpartition("/")[2]
+    return name
+
+
+def is_python(name: str) -> bool:
+    return re.fullmatch(r"python[\d.]*", name) is not None
+
+
+class ProcessTable:
+    """One reading of all processes, with the questions the rules ask about them."""
+
+    def __init__(self, processes: list[Process], own_uid: int, own_pid: int, paths: LeftoverPaths) -> None:
+        self.paths = paths
+        self.own_uid = own_uid
+        self.by_pid = {process.pid: process for process in processes}
+        self.programs = {process.pid: name_program(process, paths) for process in processes}
+        self.children: dict[int, list[Process]] = defaultdict(list)
+        for process in processes:
+            self.children[process.parent].append(process)
+        self.own_line = {own_pid, *(process.pid for process in self.list_ancestors(own_pid))}
+
+    def list_ancestors(self, pid: int) -> list[Process]:
+        found: list[Process] = []
+        process = self.by_pid.get(pid)
+        while process and (process := self.by_pid.get(process.parent)) and process not in found:
+            found.append(process)
+        return found
+
+    def program(self, process: Process) -> str:
+        return self.programs[process.pid]
+
+    def is_kept(self, process: Process) -> bool:
+        """Never stopped, whatever started it."""
+        return process.pid in self.own_line or self.program(process) in SYSTEM or self.is_kept_and_reported(process)
+
+    def is_kept_and_reported(self, process: Process) -> bool:
+        program = self.program(process)
+        named_agent = program == "claude" and any(argument == "--name" or argument.startswith("--name=") for argument in process.argv)
+        return named_agent or program in CONTAINERS | DATABASES | EDITORS or program.startswith("containerd-shim")
+
+    def is_orphaned(self, process: Process) -> bool:
+        while (parent := self.by_pid.get(process.parent)) is not None:
+            if parent.pid == 1 or (_first_word(parent.argv[0]) == "systemd" and "--user" in parent.argv):
+                return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-.*\.scope", process.unit) is not None
+            wrapper = _first_word(parent.argv[0])
+            if not (wrapper in SHELLS or wrapper == "uv" or is_python(wrapper)):
+                return False
+            process = parent
+        return False
+
+    def find_session(self, process: Process) -> int | None:
+        return next((parent.pid for parent in self.list_ancestors(process.pid) if self.program(parent) in SESSIONS), None)
+
+
+@dataclass
+class Findings:
+    due: list[tuple[str, Process]] = field(default_factory=list)  # rule and process; a session comes before what it started
+    started_by: dict[int, int] = field(default_factory=dict)  # PID to the PID of the session being stopped that started it
+    reports: list[tuple[str, Process]] = field(default_factory=list)  # kind and process
+
+
+def is_session_unused(process: Process, paths: LeftoverPaths, now: datetime) -> bool | None:
+    """Whether nobody used the app session for SESSION_UNUSED_FOR; None if its transcript can't be matched for sure."""
+    try:
+        session = json.loads((paths.claude / "sessions" / f"{process.pid}.json").read_text(encoding="utf-8"))
+        if session["entrypoint"] != "claude-desktop" or str(session["procStart"]) != process.start or not _SESSION_ID.fullmatch(session["sessionId"]):
+            return None
+        transcripts = list((paths.claude / "projects").glob(f"*/{session['sessionId']}.jsonl"))
+        if not transcripts:
+            return None
+        for transcript in list(transcripts):
+            transcripts += transcript.with_suffix("").glob("subagents/*.jsonl")
+        last_used = max(transcript.stat().st_mtime for transcript in transcripts)
+    except (OSError, ValueError, KeyError, TypeError) as _:
+        return None
+    return now - datetime.fromtimestamp(last_used, UTC) >= SESSION_UNUSED_FOR
+
+
+def find_single_rule(process: Process, table: ProcessTable) -> str | None:
+    """The rule, other than app_session_idle, by which this process should stop."""
+    program = table.program(process)
+    if process.argv[0] == GVFSD_HTTP:
+        return "gvfsd_http_large" if process.mb > GVFSD_HTTP_MAX_MB else None
+    if not is_python(_first_word(process.argv[0])):
+        return None
+    watches = program == "nn-gdocs" and not {"watch", "human-edits-watch"}.isdisjoint(process.argv)
+    if program == "nn-gdocs-mcp" or watches:
+        return "gdocs_helper_orphaned" if process.age >= GDOCS_HELPER_MIN_AGE and table.is_orphaned(process) else None
+    ours = program == "pytest" or (program.startswith("nn.") and not program.startswith("nn.agent_systems.named_agents"))
+    return "nn_leftover" if ours and process.age >= NN_LEFTOVER_MIN_AGE and table.is_orphaned(process) else None
+
+
+def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
+    findings = Findings()
+    own = [process for process in table.by_pid.values() if process.uid == table.own_uid]
+    taken: set[int] = set()
+
+    def take_descendants(session: Process, parent: Process) -> None:
+        for child in table.children[parent.pid]:
+            if child.pid in taken:
+                continue
+            if table.is_kept(child) or child.uid != table.own_uid:
+                if table.is_kept_and_reported(child):
+                    findings.reports.append(("kept_child", child))
+                continue
+            taken.add(child.pid)
+            findings.started_by[child.pid] = session.pid
+            findings.due.append(("app_session_idle", child))
+            take_descendants(session, child)
+
+    for process in own:
+        if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process) or process.pid in taken:
+            continue
+        unused = is_session_unused(process, table.paths, now)
+        if unused:
+            taken.add(process.pid)
+            findings.due.append(("app_session_idle", process))
+            take_descendants(process, process)
+        elif unused is None:
+            findings.reports.append(("unmatched_session", process))
+    for process in own:
+        if process.pid not in taken and not table.is_kept(process) and (rule := find_single_rule(process, table)):
+            taken.add(process.pid)
+            findings.due.append((rule, process))
+    findings.reports = [(kind, process) for kind, process in findings.reports if process.pid not in taken]
+
+    findings.reports += [
+        ("large_old", process) for process in table.by_pid.values() if process.mb > LARGE_MB and process.age > LARGE_MIN_AGE and process.pid not in taken
+    ]
+    copies: dict[str, list[Process]] = defaultdict(list)
+    for process in own:
+        program = table.program(process)
+        if process.age >= COPIES_MIN_AGE and process.pid not in taken and program not in SHELLS | SYSTEM | SESSIONS:
+            copies[program].append(process)
+    for same in copies.values():
+        with_session: set[int] = set()
+        extra = []
+        for process in same:
+            session = table.find_session(process)
+            if session is None or session in with_session:
+                extra.append(process)
+            else:
+                with_session.add(session)
+        if len(extra) > MAX_EXTRA_COPIES:
+            findings.reports += [("many_copies", process) for process in extra]
+    return findings
+
+
+def summarize_reports(reports: Iterable[tuple[str, Process]], table: ProcessTable) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str], list[Process]] = defaultdict(list)
+    for kind, process in reports:
+        grouped[kind, table.program(process)].append(process)
+    return [
+        {
+            "kind": kind,
+            "program": program,
+            "count": len(same),
+            "mb": round(max(process.mb for process in same)),
+            "days": round(max(process.age for process in same) / timedelta(days=1), 1),
+        }
+        for (kind, program), same in sorted(grouped.items())
+    ]
+
+
+def describe_due(rule: str, process: Process, table: ProcessTable) -> dict[str, Any]:
+    days = round(process.age / timedelta(days=1), 1)
+    return {"rule": rule, "program": table.program(process), "pid": process.pid, "mb": round(process.mb), "days": days}
+
+
+def stop_processes(
+    due: list[tuple[str, Process]], processes: ProcessReader, signaler: Callable[[Process], None], sleep: Callable[[float], None], reasons: list[str]
+) -> tuple[list[tuple[str, Process]], list[Process]]:
+    """Send each a stop signal and wait. Returns those that stopped, and those that ignored it."""
+    signaled: list[tuple[str, Process]] = []
+    for rule, process in due:
+        try:
+            signaler(process)
+        except ProcessLookupError:
+            pass
+        except OSError as error:
+            reasons.append(f"couldn't stop process {process.pid} ({type(error).__name__}: {error})")
+            continue
+        signaled.append((rule, process))
+    running: set[tuple[int, str]] = set()
+    for look in range(STOP_WAIT_S + 1 if signaled else 0):
+        running = {(process.pid, process.start) for process in processes.list()}
+        if not any((process.pid, process.start) in running for _, process in signaled):
+            break
+        if look < STOP_WAIT_S:
+            sleep(1)
+    stopped = [(rule, process) for rule, process in signaled if (process.pid, process.start) not in running]
+    return stopped, [process for _, process in signaled if (process.pid, process.start) in running]
+
+
+def build_message(reports: list[dict[str, Any]]) -> str:
+    lines = ["Programs on ned-box that someone should look at. Nothing was done about them:"]
+    for report in reports:
+        if report["kind"] == "swap_high":
+            lines.append(f"- swap_high: {report['percent']}% of swap is in use")
+        else:
+            lines.append(f"- {report['kind']}: {report['program']}, {report['count']} running, the largest {report['mb']} MB, the oldest {report['days']} days")
+    lines.append(
+        "maintenance__contract, section 13, says what each kind means. Tell the owner if you know the cause, and nn-leader what needs a decision. "
+        "You'll hear about the same one again only after a run that didn't find it."
+    )
+    return "\n".join(lines)
+
+
+def read_reported(path: Path, warnings: list[str]) -> set[tuple[str, str]]:
+    if not path.exists():
+        return set()
+    try:
+        return {(str(kind), str(program)) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
+    except (ValueError, TypeError) as error:
+        warnings.append(f"{path} was unusable ({error}), so every report counts as new")
+        return set()
+
+
+def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+        tmp.write(json.dumps(sorted(reported), indent=1))
+    os.replace(tmp.name, path)
+
+
+def run_leftover_processes_stop(
+    paths: LeftoverPaths,
+    processes: ProcessReader,
+    signaler: Callable[[Process], None],
+    run: Runner,
+    now: datetime,
+    sleep: Callable[[float], None],
+    apply: bool,
+) -> dict[str, Any]:
+    table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
+    findings = find_leftovers(table, now)
+    reasons: list[str] = []
+    warnings: list[str] = []
+    stopped = findings.due
+    if apply:
+        first = [(rule, process) for rule, process in findings.due if process.pid not in findings.started_by]
+        stopped, ignored = stop_processes(first, processes, signaler, sleep, reasons)
+        gone = {process.pid for _, process in stopped}
+        # What a session started is left alone while the session itself still runs.
+        rest = [(rule, process) for rule, process in findings.due if findings.started_by.get(process.pid) in gone]
+        stopped_after, ignored_after = stop_processes(rest, processes, signaler, sleep, reasons)
+        stopped += stopped_after
+        findings.reports += [("ignored_stop", process) for process in ignored + ignored_after]
+    reports = summarize_reports(findings.reports, table)
+    swap = round(processes.swap_percent(), 1)
+    if swap > SWAP_MAX_PERCENT:
+        reports.append({"kind": "swap_high", "program": "swap", "count": 1, "mb": 0, "days": 0, "percent": swap})
+
+    changed = False
+    if apply:
+        changed = bool(stopped)
+        before = read_reported(paths.reported_file, warnings)
+        current = {(report["kind"], report["program"]) for report in reports}
+        new = [report for report in reports if (report["kind"], report["program"]) not in before]
+        if new:
+            outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new), run)
+            if outcome.reached:
+                changed = True
+            else:
+                reasons.append(f"couldn't send the reports to {RECIPIENT} ({outcome.problem}); the next run will retry")
+                current &= before
+        if current != before or warnings:
+            try:
+                write_reported(paths.reported_file, current)
+                changed = True
+            except OSError as error:
+                reasons.append(f"couldn't write {paths.reported_file} ({type(error).__name__}: {error})")
+
+    found = bool(stopped or reports)
+    result: dict[str, Any] = {
+        "output_state": "error" if reasons else "nothing_found" if not found else "done" if apply else "found",
+        "dry_run": not apply,
+        "changed": changed,
+        "stopped": [describe_due(rule, process, table) for rule, process in stopped],
+        "reports": reports,
+        "warnings": warnings,
+    }
+    if reasons:
+        result["reasons"] = reasons
+    if not apply:
+        result["planned_actions"] = [f"stop {item['program']} ({item['rule']}, PID {item['pid']})" for item in result["stopped"]]
+        if reports:
+            result["planned_actions"].append(f"message {RECIPIENT} about the reports that the last run didn't have")
+    return result
+
+
+def run_leftover_processes_stop_cli(
+    argv: list[str] | None = None,
+    paths: LeftoverPaths | None = None,
+    processes: ProcessReader | None = None,
+    signaler: Callable[[Process], None] = send_stop_signal,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.operations.maintenance.leftover_processes_stop",
+        description=(
+            "Stop programs on ned-box that were left running for nothing, and report others that look wrong. Without --apply, only say what it "
+            "would do. Exit 0 if that worked, 2 if something couldn't be read, stopped, sent or written."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--apply", action="store_true", help="stop what is due, message maintenance_manager about new reports, and log the run")
+    args = parser.parse_args(argv)
+    paths = paths or LeftoverPaths()
+    time_now = now()
+    try:
+        result = run_leftover_processes_stop(paths, processes or NedBoxProcesses(), signaler, run, time_now, sleep, args.apply)
+    except Exception as exc:  # noqa: BLE001
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    if args.apply:
+        try:
+            paths.log.parent.mkdir(parents=True, exist_ok=True)
+            with paths.log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
+        except OSError as error:
+            result["output_state"] = "error"
+            result.setdefault("reasons", []).append(f"couldn't write {paths.log} ({type(error).__name__}: {error})")
+    if result["output_state"] == "error":
+        sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 2 if result["output_state"] == "error" else 0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.operations.maintenance.leftover_processes_stop\n")
+    sys.exit(2)
