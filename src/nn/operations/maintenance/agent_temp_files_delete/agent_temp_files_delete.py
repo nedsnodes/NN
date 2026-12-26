@@ -163,8 +163,11 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         else:
             due.append(name)
 
+    leftovers = unfinished if backed_up else []
     deleted: list[str] = []
+    changed = closed != before or bool(leftovers or due)
     if not dry_run:
+        changed = closed != before
         # Saved before anything is deleted: if this fails, nothing is.
         if closed != before:
             write_closed(paths.closed_file, closed)
@@ -173,26 +176,40 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             try:
                 if moved.exists():
                     delete_folder(moved)
-                    unfinished = [folder for folder in unfinished if folder != moved]
+                    changed = True
+                    leftovers = [folder for folder in leftovers if folder != moved]
                 if session_runs(name, run):  # started since the check above
                     continue
                 # Moved first, so that a session that starts during the deletion makes a new folder and loses nothing.
                 (paths.claude_tmp / name).rename(moved)
+                changed = True
                 delete_folder(moved)
                 deleted.append(name)
             except (OSError, subprocess.TimeoutExpired) as error:
                 reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); the next run will retry")
-        for folder in unfinished if backed_up else []:
+        for folder in leftovers:
             try:
+                changed = True
                 delete_folder(folder)
+                deleted.append(folder.name.removeprefix(DELETING_PREFIX))
             except OSError as error:
                 reasons.append(f"couldn't delete {folder} ({type(error).__name__}: {error}); the next run will retry")
 
+        remaining = {name: time for name, time in closed.items() if name in waiting or name not in deleted}
+        if remaining != closed:  # else a deleted agent's next session would count as closed since then
+            try:
+                write_closed(paths.closed_file, remaining)
+            except OSError as error:
+                reasons.append(f"couldn't update {paths.closed_file} ({type(error).__name__}: {error})")
+    else:
+        deleted = [*due, *(folder.name.removeprefix(DELETING_PREFIX) for folder in leftovers)]
+
     result: dict[str, Any] = {
-        "output_state": "error" if reasons else "deleted" if (due if dry_run else deleted) else "nothing_due",
+        "output_state": "error" if reasons else "deleted" if deleted else "nothing_due",
         "dry_run": dry_run,
+        "changed": changed,
         "newest_snapshot_start": snapshot.isoformat() if snapshot else None,
-        "deleted": due if dry_run else deleted,
+        "deleted": sorted(set(deleted)),
         "waiting": waiting,
         "running": running,
     }
@@ -200,8 +217,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         result["reasons"] = reasons
     if dry_run:
         result["planned_actions"] = [f"delete everything in {paths.claude_tmp / name}" for name in due]
-        if backed_up:
-            result["planned_actions"] += [f"delete {folder}, left by an unfinished run" for folder in unfinished]
+        result["planned_actions"] += [f"delete {folder}, left by an unfinished run" for folder in leftovers]
     return result
 
 
