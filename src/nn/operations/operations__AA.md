@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/operations/operations\_\_AA.md · Owner: operations\_manager, with setup\_manager, maintenance\_manager and efficiency\_manager for their parts · Status: #raw · #edit · #last\_edit: 2026-12-25T07:02Z · #last\_fast\_review: 2026-12-25T07:02Z · #last\_full\_review: pending
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/operations/operations\_\_AA.md · Owner: operations\_manager, with setup\_manager, maintenance\_manager and efficiency\_manager for their parts · Status: #raw · #edit · #last\_edit: 2026-12-26T06:42Z · #last\_fast\_review: 2026-12-26T06:42Z · #last\_full\_review: 2026-12-26T06:42Z
 
 ---
 
@@ -8,10 +8,11 @@ When something breaks or costs too much, message the agent that owns it:
 
 - Setting up, upgrading or removing NN on a machine, or a setup that later breaks: setup\_manager.
 - An agent session that crashes or doesn't restart: agent\_systems\_manager.
-- A tool that fails during a task: follow its error message first. If the tool needs a fix, message its owner, listed in tools\_\_list.
-- A mistake or stale state that no running task is handling, including one that wastes tokens: maintenance\_manager, who fixes it or passes it to the owner of what needs fixing.
-- Work that costs too much with no mistake behind it: efficiency\_manager.
-- A machine that goes down, along with any agent sessions that crash with it, or anything not listed here: operations\_manager.
+- A tool that fails during a task: follow its error message first. If there is none, it doesn't help, or the tool needs a fix, message the tool's owner (operations\_manager if none is listed). Owners are in [tools\_\_list](../tools/tools__list.md).
+- A mistake or stale state that no running task is fixing, or that a task tried to fix and couldn't, including one that wastes tokens: maintenance\_manager, who fixes it or passes it to the owner of what needs fixing.
+- Work that costs too much with no mistake behind it: efficiency\_manager. If you don't know the cause: operations\_manager.
+- A machine that goes down, along with any agent sessions that crash with it, or anything not listed here: operations\_manager. If ned-box itself is down, tell nn-leader on the Mac instead, because operations\_manager runs on ned-box.
+- ned-box's operating system settings (systemd, /etc, updates and restarts), even when NN's setup made the setting that broke: operations\_manager, until there is an ubuntu-manager, which the agents roster plans. Only operations\_manager restarts ned-box, so message it if you want a restart. The steps are in [ned\_box\_restart\_\_runbook](./docs/ned_box_restart__runbook.md).
 
 | **Doc** | **What it covers** |
 | --- | --- |

@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-25T07:04Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-26T11:21Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
 
 `PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -25,7 +25,7 @@ When a page passes about 4,000 words, move the longest section that the table gi
 
 A small subsystem needs no page, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it. Only the home page, NN\_\_AA, has none.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ## Find Something
 
@@ -52,13 +52,15 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
 | A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now and why |
-| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. user\_tasks\_\_list (Drive only) also needs an item: a few words on what it is, with a link to the comment. Send the item to nn-leader, who alone edits the list ([user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md)). If no doc fits, put the question or job itself in the item |
+| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only). Send the item to nn-leader, who alone edits that list, in the format that section 2 of [user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) gives. If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
-| What a named agent must remember between sessions | Its handoff doc, named NN AGENT\_\_handoff |
+| A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
+| What a named agent must remember between sessions | Its handoff doc, named AGENT\_\_handoff |
 | A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |
 | Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
-| A doc we no longer use | The archived/ directory at the top of the NN folder in Google Drive, under the same path the doc had: a doc from PIA/docs/ goes in archived/PIA/docs/ |
+| A doc we no longer use, but may want to look up | The archived/ directory at the top of the NN folder in Google Drive, under the same path the doc had: a doc from PIA/docs/ goes in archived/PIA/docs/ |
+| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first |
 
 If you still can't tell, ask documentation\_expert.
 
-To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md).
+To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md). Once you have handled a doc's comments and suggestions, delete the dead threads: in your worktree, run uv run python -m nn.PIA.prose\_info.dead\_thread\_sweep --account ACCOUNT --doc DOC\_ID to see which would go, and again with --apply to delete them. A daily job catches those that agents started with the claude account and nobody deleted.
