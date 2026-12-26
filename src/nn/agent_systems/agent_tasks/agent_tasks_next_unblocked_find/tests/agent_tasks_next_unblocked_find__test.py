@@ -67,7 +67,7 @@ def find(tmp_path, capsys):
         assert output["output_state"] == {0: "found", 1: "none", 2: "error"}[code]
         assert isinstance(output["warnings"], list) and (output["reasons"] or code == 0)
         if code == 2:
-            assert "next_task_id" not in output and len(printed.err.strip().splitlines()) == 1
+            assert "next_task_id" not in output and len(printed.err.strip().splitlines()) == 1 and output["reasons"][0] in printed.err
         else:
             assert output["next_task_id"] == (output["tasks"][0]["id"] if output["tasks"] else None) and bool(output["tasks"]) is (code == 0)
         return Answer(code, output, printed.err, commands)
@@ -133,8 +133,9 @@ def test_the_header_may_be_in_any_case(find, change):
     ],
     ids=["$state", "#blocked-by", "another order", "a column less"],
 )
-def test_any_other_header_is_no_task_table(find, columns):
-    assert find(header(columns) + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1", "x"][: len(columns)])).code == 2
+def test_any_other_header_is_no_task_table_and_the_reason_names_every_column(find, columns):
+    answer = find(header(columns) + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1", "x"][: len(columns)]))
+    assert answer.code == 2 and all(column.lower() in answer.reason.lower() for column in COLUMNS)
 
 
 def test_pending_suggestions_are_ignored(find):
@@ -152,37 +153,52 @@ def test_pending_suggestions_are_ignored(find):
 # --- the rules for a row
 
 
-@pytest.mark.parametrize("task_id", ["Bad", "a_b", "a--b", "-a", "a-", "a b", "á", "", "user"])
+ABOVE = "Index: x\n\n" + header() + row("fine")  # 5 lines, so that a row added to it is line 6
+
+
+@pytest.mark.parametrize("task_id", ["Bad", "a_b", "a--b", "-a", "a-", "a b", "á", ""])
 def test_an_unusable_id_is_an_error_that_names_the_line(find, task_id):
-    answer = find(header() + row("fine") + row(task_id))
-    assert answer.code == 2 and re.search(r"\buser\b" if task_id == "user" else r"\bline \d+", answer.reason, re.IGNORECASE)
+    answer = find(ABOVE + row(task_id))
+    assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
 
 
-def test_an_id_that_is_used_twice_is_an_error(find):
+@pytest.mark.parametrize("cells", [["2", "1"], ["2", "1", "x", "y"]], ids=["too few", "too many"])
+def test_a_row_with_another_number_of_cells_is_an_error_that_names_the_line(find, cells):
+    answer = find(ABOVE + line(["a", "A", "agy", "$agent_task_priced", "none", *cells]))
+    assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
+
+
+def test_a_task_called_user_is_an_error_that_names_blocked_by(find):
+    answer = find(ABOVE + row("user"))
+    assert answer.code == 2 and re.search(r"\buser\b", answer.reason) and "#blocked_by" in answer.reason
+
+
+def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
     answer = find(header() + row("twice") + row("fine") + row("twice"))
-    assert answer.code == 2 and "twice" in answer.reason
+    assert answer.code == 2 and "twice" in answer.reason and "fine" not in answer.reason
+
+
+PRICE = ("Benefit $/day", "Cost $/day")
 
 
 @pytest.mark.parametrize(
-    "cells",
+    ("columns", "cells"),
     [
-        {"owner": ""}, {"state": "$agent_task_started"}, {"state": "agent_task_priced"}, {"state": "$priced"}, {"state": ""},
-        {"blocked_by": "missing"}, {"blocked_by": "the-task"}, {"blocked_by": "fine, missing"}, {"blocked_by": "fine; user"},
-        {"benefit": "lots"}, {"benefit": ""}, {"cost": ""}, {"cost": "0"}, {"cost": "-1"}, {"cost": "roughly 1"}, {"benefit": "", "cost": ""},
-        *({"benefit": "", "cost": "", "state": f"$agent_task_{state}"} for state in ("researched", "tested", "vetted", "done", "dropped")),
-        {"state": "$agent_task_proposed", "benefit": ""}, {"state": "$agent_task_proposed", "cost": ""},
+        (["Owner"], {"owner": ""}),
+        *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
+        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
+        (["Benefit $/day"], {"benefit": "lots"}),
+        *((["Cost $/day"], {"cost": cost}) for cost in ("0", "-1", "roughly 1")),
+        *((PRICE, {"benefit": "", "cost": "", "state": f"$agent_task_{state}"}) for state in ("priced", "researched", "tested", "vetted", "done", "dropped")),
+        *((PRICE, {blank: "", "state": f"$agent_task_{state}"}) for blank in ("benefit", "cost") for state in ("proposed", "priced")),
     ],
     ids=str,
-)  # fmt: skip
-def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_even_if_it_would_not_be_listed(find, cells):
+)
+def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_and_the_column_even_if_it_would_not_be_listed(find, columns, cells):
     text = header() + row("fine", owner="codex") + row("the-task", **cells)
     for options in ([], ["--owner", "codex"]):
         answer = find(text, *options)
-        assert answer.code == 2 and "the-task" in answer.reason and "the-task" in answer.stderr
-
-
-def test_a_row_with_a_cell_too_few_is_an_error(find):
-    assert find(header() + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1"])).code == 2
+        assert answer.code == 2 and "the-task" in answer.reason and any(column in answer.reason for column in columns)
 
 
 @pytest.mark.parametrize("price", [("8", 8, False), ("$8", 8, False), ("about 8", 8, True), ("about $0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
@@ -307,12 +323,16 @@ def test_without_a_usable_config_only_a_doc_id_helps(find, content):
     if content:
         find.config.write_text(content)
     answer = find(header() + row("a"))
-    assert answer.code == 2 and answer.commands == []
+    assert answer.code == 2 and answer.commands == [] and str(find.config) in answer.reason
+    if content in (None, "[]", "{}"):  # the file or its agent_tasks_id is missing
+        assert "agent_tasks_id" in answer.reason and "--doc-id" in answer.reason
     assert find(header() + row("a"), "--doc-id", "OTHER").code == 0
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError("nn-gdocs"), PermissionError("nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 120)], ids=repr)
-def test_an_nn_gdocs_that_cannot_be_run_or_hangs_is_an_error(find, error):
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("nn-gdocs"), PermissionError("nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 120), RuntimeError("boom")], ids=repr
+)
+def test_an_nn_gdocs_that_cannot_be_run_or_hangs_or_any_other_exception_is_an_error(find, error):
     def run(command):
         raise error
 
@@ -322,14 +342,16 @@ def test_an_nn_gdocs_that_cannot_be_run_or_hangs_is_an_error(find, error):
 @pytest.mark.parametrize(("exit_code", "stdout"), [(1, "table"), (0, ""), (0, "not JSON"), (0, "[]"), (0, "{}"), (0, '{"text": null}')])
 def test_an_nn_gdocs_that_fails_or_prints_no_text_is_an_error(find, exit_code, stdout):
     stdout = json.dumps({"text": header() + row("a")}) if stdout == "table" else stdout
-    assert find("", run=lambda command: subprocess.CompletedProcess(command, exit_code, stdout, "it failed")).code == 2
+    answer = find("", run=lambda command: subprocess.CompletedProcess(command, exit_code, stdout, f"{'A long traceback. ' * 200}\nno such doc\n"))
+    assert answer.code == 2 and (exit_code == 0 or "no such doc" in answer.reason)
 
 
 # --- arguments
 
 
 def test_owner_and_pickable_by_together_are_an_error(find):
-    assert find(header() + row("a"), "--owner", "agy", "--pickable-by", "agy").code == 2
+    answer = find(header() + row("a"), "--owner", "agy", "--pickable-by", "agy")
+    assert answer.code == 2 and "--owner" in answer.reason and "--pickable-by" in answer.reason
 
 
 @pytest.mark.parametrize("arguments", [["--unknown"], ["extra"], ["--owner"]])
