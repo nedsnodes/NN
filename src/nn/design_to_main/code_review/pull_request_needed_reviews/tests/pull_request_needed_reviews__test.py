@@ -40,6 +40,7 @@ MARKERS = {
 OLD, OLDER = OTHER_SHA, "c" * 40
 YES, NO = "approve", "request_changes"
 FAILS = "fails"  # exit 2
+NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
 SILENT = "silent"  # says that it approved, but GitHub has no such review
 
@@ -85,7 +86,7 @@ class FakeLauncher:
             assert self.finished[self.wait_for[reviewer]].wait(timeout=20)
         code, result = self.review(reviewer, does)
         self.finished[reviewer].set()
-        out = json.dumps(result)
+        out = "" if result is None else json.dumps(result)
         is_text = options.get("text") or options.get("encoding") or options.get("universal_newlines")
         return subprocess.CompletedProcess(argv, code, out if is_text else out.encode(), "" if is_text else b"")
 
@@ -93,11 +94,13 @@ class FakeLauncher:
         with self.lock:
             self.github.reviews.append(review | {"submitted_at": time_of(len(self.github.reviews))})
 
-    def review(self, reviewer: str, does: str | tuple[int, dict, dict]) -> tuple[int, dict]:
+    def review(self, reviewer: str, does: str | tuple[int, dict, dict]) -> tuple[int, dict | None]:
         if isinstance(does, tuple):
             code, result, review = does
             self.post(review)
             return code, result
+        if does == NO_JSON:
+            return 1, None
         head, base = self.github.head, self.github.base
         result = {"output_state": does, "repo": REPO, "number": NUMBER, "head_sha": head, "base_ref": base, "changed": False}
         result |= {"summary": None, "findings": [], "review_url": None, "body": None, "reasons": [], "dry_run": False}
@@ -143,6 +146,10 @@ WHO_MUST_REVIEW = {
     "first round": ([], ["claude", "codex", "agy"]),
     "first round, partly done": ([posted("claude", YES), posted("codex", NO)], ["agy"]),
     "new commit, nobody had requested changes": ([posted("claude", YES, OLD), posted("codex", YES, OLD), posted("agy", YES, OLD)], ["claude", "codex"]),
+    "new commit, nobody had requested changes, and agy stood in for codex": (
+        [posted("claude", YES, OLD), posted("codex", YES, OLD), posted("claude", YES), posted("agy", YES)],
+        [],
+    ),
     "new commit, only claude had": ([posted("claude", NO, OLD), posted("codex", YES, OLD), posted("agy", YES, OLD)], ["claude", "codex"]),
     "new commit, codex had": ([posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", YES, OLD)], ["claude", "codex"]),
     "new commit, agy had": ([posted("claude", YES, OLD), posted("codex", YES, OLD), posted("agy", NO, OLD)], ["claude", "agy"]),
@@ -235,9 +242,10 @@ def test_a_review_that_stood_already_is_listed_without_a_summary(run):
     assert all(review["summary"] is None and review["verdict"] == YES and review["review_url"] for review in result["reviews"])
 
 
+@pytest.mark.parametrize("fails", [FAILS, NO_JSON])
 @pytest.mark.parametrize("reviewer", ["claude", "codex", "agy"])
-def test_a_review_that_fails_is_run_once_more(run, reviewer):
-    code, result, launcher = run(**{reviewer: [FAILS, YES]})
+def test_a_review_that_fails_is_run_once_more(run, reviewer, fails):
+    code, result, launcher = run(**{reviewer: [fails, YES]})
     assert (code, result["output_state"], launcher.ran.count(reviewer), len(launcher.ran)) == (0, YES, 2, 4)
     assert not result["couldnt_review"]
 
@@ -249,6 +257,16 @@ def test_the_other_reviewer_replaces_one_that_fails_twice(run, fails, other):
     assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == sorted(["claude", fails, fails, other])
     (failed,) = result["couldnt_review"]
     assert failed["reviewer"] == fails and any("no usable answer" in reason for reason in failed["reasons"])
+
+
+@pytest.mark.parametrize(("fails", "other"), [("codex", "agy"), ("agy", "codex")])
+def test_one_who_had_to_review_anyway_does_not_replace_one_that_fails_twice(run, fails, other):
+    earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)]
+    for on_head, ran in (([], ["claude", other]), ([posted("claude", YES), posted(other, YES)], [])):
+        code, result, launcher = run(*earlier, *on_head, **{fails: FAILS})
+        assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == sorted([*ran, fails, fails])
+        assert [failed["reviewer"] for failed in result["couldnt_review"]] == [fails]
+        assert_says(result, "nn-leader")
 
 
 def test_when_both_codex_and_agy_fail_the_result_is_incomplete(run):
@@ -396,7 +414,7 @@ def assert_says(result: dict, *promised: str) -> None:
 
 
 def test_after_an_approval_the_next_step_is_to_merge(run):
-    assert_says(run()[1], "merge")
+    assert_says(run()[1], "decline", "merge", "run this command again")
     for fails in ("codex", "agy"):
         assert_says(run(**{fails: FAILS})[1], "merge", fails)
 
@@ -443,6 +461,9 @@ def test_when_the_tie_break_does_not_approve_nn_leader_decides(run, repeats, oth
 
 def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
     assert_says(run(claude=FAILS)[1], "code_review_system_manager")
+    _, result, _ = run(claude=FAILS, codex=NO)
+    assert result["output_state"] == NO and not says(result, "nn-leader")
+    assert_says(result, "push", "run this command again", "code_review_system_manager")
 
 
 NEITHER_CODEX_NOR_AGY = {
