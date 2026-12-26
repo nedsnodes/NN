@@ -6,8 +6,10 @@ Usage (from .claude/settings.json; stdin is the hook's JSON input):
 When an agent finishes a reply, it:
   1. does nothing unless this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), the session's project
      folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks and test folders stay silent);
-  2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. That command compares the doc
-     with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs are exempt;
+  2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. It leaves out a link on a line that
+     mentions a suggestion, because agents link those only so that the user can accept or reject it. The command compares
+     the doc with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs
+     are exempt;
   3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. It leaves out a
      __list, which agents link to point at an item, and a doc that already blocked this agent at the same revision.
@@ -139,6 +141,11 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
         os.replace(new_file.name, snapshot_file)
 
 
+def docs_linked_for_reading(reply: str) -> list[str]:
+    """The ID of each doc that the reply links, leaving out links on a line that mentions a suggestion."""
+    return list(dict.fromkeys(doc_id for line in reply.splitlines() if "suggestion" not in line.lower() for doc_id in DOC_LINK.findall(line)))
+
+
 def describe_due_doc(doc_id: str, result: dict) -> str:
     since = "no cold read on record" if result["output_state"] == "never" else "more than 30 words changed since its last cold read"
     return f'"{result.get("title") or doc_id}" ({doc_id}: {since})'
@@ -162,7 +169,7 @@ def block_reason_or_none(
     if hook_input.get("stop_hook_active"):
         log_block_ending(hook_input, project_dir.name, snapshots_folder, state_folder)
         return None
-    linked = list(dict.fromkeys(DOC_LINK.findall(hook_input.get("last_assistant_message") or "")))
+    linked = docs_linked_for_reading(hook_input.get("last_assistant_message") or "")
     if not linked:
         return None
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
