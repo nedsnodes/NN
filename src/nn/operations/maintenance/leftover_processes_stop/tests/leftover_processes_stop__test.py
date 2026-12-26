@@ -561,8 +561,10 @@ def test_an_idle_sessions_database_editor_or_agent_and_all_above_it_are_left_alo
 
 
 @pytest.mark.parametrize("argv", [["/usr/bin/postgres"], ["claude"], [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"]], ids=str)
-def test_an_orphan_above_a_process_that_is_kept_is_left_alone(box: FakeProcesses, argv: list[str]) -> None:
-    box.chain([PYTHON, "-m", "pytest"], ["bash"], argv)
+@pytest.mark.parametrize("above", [[PYTHON, "-m", "pytest"], WATCHER, ["/usr/libexec/gvfsd-http"]], ids=" ".join)
+def test_what_a_rule_matches_above_a_process_that_is_kept_is_left_alone(box: FakeProcesses, above: list[str], argv: list[str]) -> None:
+    box.table[box.chain(above)]["mb"] = 400
+    box.chain(["bash"], argv, parent=box.next_pid)
     assert box.stopped() == []
 
 
@@ -851,7 +853,7 @@ def test_high_swap(box: FakeProcesses, percent: float, reported: int) -> None:
     box.swap = percent
     reports = box.reports("swap_high")
     assert [(r["program"], r["count"], r["mb"], r["days"]) for r in reports] == [("swap", 1, 0, 0)] * reported
-    assert all(report["percent"] == pytest.approx(percent, abs=1) for report in reports)
+    assert [report["percent"] for report in reports] == [round(percent, 1)] * reported
 
 
 # --- messages and files ---
