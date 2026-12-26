@@ -318,7 +318,7 @@ def test_a_term_directly_after_such_a_character_stays_plain(google, terms, run_o
     assert shown(doc) == f"Text. See {before}test plan and {{tester}}.\n"
 
 
-@pytest.mark.parametrize("after", ["a", "é", "7", "_", "/", "-", ".md", ".7", "._"])
+@pytest.mark.parametrize("after", ["a", "é", "7", "_", "/", "-", ".md", ".7", "._", "@example.com", "@é", "@7", "@_"])
 def test_a_term_directly_before_such_a_character_stays_plain(google, terms, run_ok, after) -> None:
     doc = google.add(google.text("Text.\n"))
     run_ok("edit-append", "--text", f" See test plan{after} and tester.")
@@ -341,6 +341,9 @@ def test_a_term_directly_before_such_a_character_stays_plain(google, terms, run_
         ("~", "~"),
         ("", "."),
         ("", "..."),
+        ("", " @ noon"),
+        ("", "@"),
+        ("", "@(here)"),
     ],
 )
 def test_a_term_beside_other_marks_becomes_green(google, terms, run_ok, before, after) -> None:
@@ -356,11 +359,21 @@ def test_a_term_beside_other_marks_becomes_green(google, terms, run_ok, before, 
         ("Our row now.\n", "Our", " tester, test plan", "Our {tester}, test plan row now.\n"),
         ("In src/ now.\n", "src/", "test plan, tester", "In src/test plan, {tester} now.\n"),
         ("In s now.\n", "In ", "tester, test plan", "In {tester}, test plans now.\n"),
+        ("Ask @example.com now.\n", "Ask ", "tester, test plan", "Ask {tester}, test plan@example.com now.\n"),
         ("`run it` now.\n", "run ", "test plan`, tester, `", "`run test plan`, {tester}, `it` now.\n"),
         ("```\nuv sync\n```\nEnd.\n", "uv sync", "\ntest plan", "```\nuv sync\ntest plan\n```\nEnd.\n"),
         ("\ue907uv sync\n\ue907\nEnd.\n", "uv sync", "\ntest plan", "\ue907uv sync\ntest plan\n\ue907\nEnd.\n"),
     ],
-    ids=["starts_in_the_doc", "longer_one_ends_in_the_doc", "slash_before", "letter_after", "backticks_around", "typed_block", "googles_block"],
+    ids=[
+        "starts_in_the_doc",
+        "longer_one_ends_in_the_doc",
+        "slash_before",
+        "letter_after",
+        "address_after",
+        "backticks_around",
+        "typed_block",
+        "googles_block",
+    ],
 )
 def test_text_already_in_the_doc_counts(google, terms, insert, run_ok, old, after, new, expected) -> None:
     doc = google.add(google.text(old))
@@ -466,6 +479,7 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("NN Glossary, tools\\_\\_contract", f"{LINKS['NN Glossary']}, {LINKS['tools__contract']}"),
         ("[[test plan]] https://example.com/?q=(tester)", "[[test plan]] https://example.com/?q=(tester)"),
         ("Testers, src/tester.md", "Testers, src/tester.md"),
+        ("tester@example.com, tester @ noon", "tester@example.com, {tester} @ noon"),
         ("HTTPS://example.com/?q=tester or Http://example.com/?q=tester", "HTTPS://example.com/?q=tester or Http://example.com/?q=tester"),
     ],
     ids=[
@@ -483,6 +497,7 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         "names",
         "brackets_and_address",
         "other_words",
+        "email_address",
         "address_in_capitals",
     ],
 )
@@ -1252,7 +1267,17 @@ def test_an_append_after_a_suggested_replacement_of_a_green_term_is_ordinary(goo
     assert shown(doc, accepted=False) == f"{SUGGEST}A {{tester}}\n"
 
 
-@pytest.mark.parametrize(
+def _partly_deleted(google, before: str, kept: str, after: str):
+    """A doc with green words, of which those before and after the kept ones are pending deletion."""
+    doc = google.add(google.text(f"{SUGGEST}A "), green(google, before + kept + after), google.text(" now\n"))
+    start = len(f"{SUGGEST}A ") + 1
+    for token in [*doc.tokens[start : start + len(before)], *doc.tokens[start + len(before + kept) :][: len(after)]]:
+        token["deleted_by"] = ["suggest.old"]
+    assert shown(doc) == f"{SUGGEST}A {{{kept}}} now\n"
+    return doc
+
+
+PARTLY_DELETED = pytest.mark.parametrize(
     ("before", "kept", "after", "is_term"),
     [
         ("", "tester", ", #edit", True),
@@ -1265,19 +1290,21 @@ def test_an_append_after_a_suggested_replacement_of_a_green_term_is_ordinary(goo
     ],
     ids=["end_of_a_list", "start_of_a_list", "longer_term", "code_before_a_term", "code_after_a_term", "no_term_left", "no_term_left_of_a_list"],
 )
-@pytest.mark.parametrize("way", ["insert", "replace"])
-def test_text_at_green_words_that_are_partly_pending_deletion(google, terms, insert, replace, way, before, kept, after, is_term) -> None:
-    doc = google.add(google.text(f"{SUGGEST}A "), green(google, before + kept + after), google.text(" now\n"))
-    start = len(f"{SUGGEST}A ") + 1
-    for token in [*doc.tokens[start : start + len(before)], *doc.tokens[start + len(before + kept) :][: len(after)]]:
-        token["deleted_by"] = ["suggest.old"]
-    assert shown(doc) == f"{SUGGEST}A {{{kept}}} now\n"
-    if way == "insert":
-        insert(kept, " in tools__contract")
-        expected = f"{{{kept}}}{IN_CONTRACT}" if is_term else f"{{{kept} in tools__contract}}"
-    else:
-        replace(kept, "one in tools__contract")
-        expected = f"one{IN_CONTRACT}" if is_term else "{one in tools__contract}"
+
+
+@PARTLY_DELETED
+def test_text_after_green_words_that_are_partly_pending_deletion(google, terms, insert, before, kept, after, is_term) -> None:
+    doc = _partly_deleted(google, before, kept, after)
+    insert(kept, " in tools__contract")
+    expected = f"{{{kept}}}{IN_CONTRACT}" if is_term else f"{{{kept} in tools__contract}}"
+    assert shown(doc) == f"{SUGGEST}A {expected} now\n"
+
+
+@PARTLY_DELETED
+def test_text_that_replaces_green_words_that_are_partly_pending_deletion(google, terms, replace, before, kept, after, is_term) -> None:
+    doc = _partly_deleted(google, before, kept, after)
+    replace(kept, "one in tools__contract")
+    expected = f"one{IN_CONTRACT}" if is_term else "{one in tools__contract}"
     assert shown(doc) == f"{SUGGEST}A {expected} now\n"
 
 
@@ -1336,6 +1363,44 @@ def test_text_that_replaces_a_term_that_is_half_deleted(half_deleted, replace, d
     look = half_deleted("A ", deleted)
     replace("tester", new)
     assert look() == f"A {expected}"
+
+
+# Section 4: an insertion into one pending suggestion, which its green term and its link split into parts with different looks.
+
+
+@pytest.fixture(params=["inserted_by", "deleted_by", "style_changes"])
+def pending(request, google):
+    """A doc with one pending insertion, deletion or change of format that holds a green term, a link and a line break."""
+
+    def make(header: str):
+        link = google.text("tools__contract", link=LINKS["tools__contract"].split("(")[1][:-1])
+        words = [*google.text(" See "), *green(google, "tester"), *google.text(" now, or "), *link, *google.text("\nand work too.")]
+        for token in words:
+            token[request.param] = {"suggest.old": {**token["text_style"], "bold": True}} if request.param == "style_changes" else ["suggest.old"]
+        doc = google.add(google.text(f"{header}First words here."), words, google.text(" Last words there.\nNext.\n"))
+        doc.add_thread("suggestion", "suggest.old", "The user")
+        return doc
+
+    make.kind = request.param
+    return make
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("find", "is_inside"),
+    [("See ", True), ("See tester", True), ("now, or ", True), ("tools__contract", True), ("and work", True), ("First words", False), ("Last words", False)],
+)
+def test_only_an_insertion_inside_a_pending_suggestion_is_refused(google, terms, run_mcp_tool, pending, header, find, is_inside) -> None:
+    doc = pending(header)
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": find, "text": " more"}])
+    status = out["changes"][0]["status"]
+    if not is_inside or pending.kind == "style_changes":
+        assert status == "applied" and f"{find} more" in doc.text(), out
+    else:  # words that are pending deletion aren't there to be found, nor, for a direct edit, are words that are only suggested
+        is_found = pending.kind == "inserted_by" and header == SUGGEST
+        assert status in (["overlaps_pending_suggestion"] if is_found else ["overlaps_pending_suggestion", "not_found"]), out
+        assert google.writes_received == 0 and doc.snapshot() == before
 
 
 def _table_with_a_term(google, header: str, term: list[dict]):
