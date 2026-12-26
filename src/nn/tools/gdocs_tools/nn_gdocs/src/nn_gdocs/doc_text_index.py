@@ -464,7 +464,8 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     in_heading: bool = False
-    puts_line_above_heading: bool = False  # this starts a heading's text, so a line written here with its line break goes above that heading
+    named_style: str = ""  # of the paragraph, such as HEADING_2
+    first_line_style: str | None = None  # the style that a line written here with its own line break needs, if not the paragraph's
     in_table: bool = False
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
@@ -486,13 +487,15 @@ def paragraph_at(
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 continue
             in_table = "table" in block
-            in_heading = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType")) in _HEADING_STYLES
+            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
+            in_heading = named_style in _HEADING_STYLES
             return ParagraphPlace(
                 at_start=start == index,
                 at_text_end=index == end - 1,
                 bulleted=isinstance(el["paragraph"].get("bullet"), dict),
                 in_heading=in_heading,
-                puts_line_above_heading=in_heading and start == index < end - 1,
+                named_style=named_style,
+                first_line_style="NORMAL_TEXT" if in_heading and start == index < end - 1 else None,
                 in_table=in_table,
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in _code_block_ranges(body)),
                 fence=_open_fence_at(body, index),

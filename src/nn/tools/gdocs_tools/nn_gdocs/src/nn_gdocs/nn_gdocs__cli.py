@@ -1095,8 +1095,8 @@ def build_parser() -> argparse.ArgumentParser:
         "delete-dead-threads",
         help="Delete dead threads that your account started, for good.",
         description=(
-            "Delete dead threads from one doc: closed comment threads, open ones whose text_gone is true (see read), each with every "
-            "reply in it, and the records of accepted or rejected suggestions. "
+            "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
+            "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
             "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
             "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account. "
             "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
