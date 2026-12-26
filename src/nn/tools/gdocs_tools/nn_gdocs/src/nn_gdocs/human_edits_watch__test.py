@@ -902,3 +902,13 @@ def test_one_human_saving_twice_before_the_flush_is_still_named() -> None:
         init_doc=_user_tasks_doc(),
     )
     assert [e["author"] for e in events if e["kind"] == "text"] == ["Human Reviewer"]
+
+
+def test_an_answer_under_a_heading_3_has_that_heading_as_its_title() -> None:
+    def doc(answer: str) -> dict[str, Any]:
+        item = [_para("Buy a disk", style="HEADING_3"), _para("We recommend: yes."), _para(f"Answer: {answer}".rstrip())]
+        return _user_tasks_doc(extra_elements=item)
+
+    steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": doc("Yes")}, {"at": 300.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=doc(""))
+    assert [(e["kind"], e["item_title"], e["answer"]) for e in events] == [("answer", "Buy a disk", "Yes")]

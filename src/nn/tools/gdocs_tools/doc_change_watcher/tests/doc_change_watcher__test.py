@@ -454,6 +454,16 @@ def test_docs_that_changed_first_come_first_in_one_call_of_the_header_check(worl
     assert [call.docs for call in world.checks()] == [[C, A, B]] and world.linked() == [C, A, B]
 
 
+def test_a_run_takes_all_docs_that_are_ready(world) -> None:
+    many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(25)]
+    for doc_id in many:
+        world.edit(doc_id)
+        world.now += timedelta(milliseconds=10)
+    world.header_check = lambda ids: reply(written=[{"doc": "NN Some page", "doc_id": doc_id} for doc_id in ids], reasons=[])
+    world.run_ok(10 * MINUTE)
+    assert [call.docs for call in world.checks()] == [many] and world.linked() == many and world.messages == []
+
+
 def test_the_checks_run_at_most_once_a_minute(world) -> None:
     world.edit(A)
     world.after(15 * SECOND, lambda: world.edit(B))
@@ -620,131 +630,6 @@ def test_a_doc_with_a_conflict_stays_due_and_has_not_failed(world) -> None:
     reports = world.run_ok(HOUR)
     assert [call.docs for call in world.checks()] == [[A, B], *[[A]] * 4]
     assert all(result["failed"] == [] for report in reports for result in report["results"])
-
-
-# The limits on writes.
-
-
-def let_the_checks_write(world: World, *, header: bool = True, link: bool = True, header_exit: int = 0) -> list[tuple[datetime, str]]:
-    """From now on the checks write in every doc that they get. Gives the list that each write is added to."""
-    writes: list[tuple[datetime, str]] = []
-
-    def write(ids: list[str]) -> list[dict]:
-        for doc_id in ids:
-            writes.append((world.now, doc_id))
-            world.edit(doc_id)
-        return [{"doc": "NN Some page", "doc_id": doc_id} for doc_id in ids]
-
-    if header:
-        world.header_check = lambda ids: reply(header_exit, written=write(ids), reasons=[])
-    if link:
-        world.link = lambda doc_id: reply(changed=bool(write([doc_id])), link_state="linked")
-    return writes
-
-
-def most_in_an_hour(writes: list[tuple[datetime, str]]) -> int:
-    return max(sum(timedelta() <= at - start < HOUR for at, _ in writes) for start, _ in writes)
-
-
-RESTARTS = pytest.mark.parametrize("part", [None, 4 * MINUTE], ids=["one_run", "with_restarts"])
-
-
-@RESTARTS
-@pytest.mark.parametrize(("header", "link", "runs_in_an_hour"), [(True, True, 3), (True, False, 5), (False, True, 5)], ids=["both", "header", "link"])
-def test_a_doc_gets_at_most_6_writes_in_an_hour(world, part, header, link, runs_in_an_hour) -> None:
-    """A run may write twice, so a doc with 5 writes has to wait like one with 6."""
-    writes = let_the_checks_write(world, header=header, link=link)
-    world.edit(A)
-    world.after(5 * MINUTE, lambda: world.edit(B, mime_type="application/pdf"))
-    world.run_in_parts(3 * HOUR, part)
-    assert most_in_an_hour(writes) == runs_in_an_hour * (header + link)
-    runs = [call.at for call in world.checks()]
-    # The next run comes as soon as the oldest writes are an hour old.
-    assert is_soon(runs[runs_in_an_hour] - runs[0] - HOUR), runs
-    assert len(world.messages) == 1 and world.messages[0][0] < runs[runs_in_an_hour]
-
-
-def test_a_doc_that_has_to_wait_does_not_hold_up_others(world) -> None:
-    let_the_checks_write(world)
-    world.edit(A)
-    world.run_ok(20 * MINUTE)
-    assert len(world.checks()) == 3
-    edited = world.now
-    world.edit(B)
-    world.run_ok(3 * MINUTE)
-    assert world.checks()[3].docs == [B] and is_soon(world.checks()[3].at - edited - QUIET)
-
-
-@pytest.mark.parametrize(("written_before", "taken"), [(0, 10), (1, 9), (2, 9), (3, 8), (19, 0)])
-@pytest.mark.parametrize("header_exit", [0, 1, 2])
-@RESTARTS
-def test_a_run_takes_half_as_many_docs_as_there_are_writes_left_of_20(world, written_before, taken, header_exit, part) -> None:
-    """Writes before the run are counted whatever the header check's exit code was."""
-    first = [f"IdFirst{number:02}_0123456789-abcdefg" for number in range(written_before)]
-    world.header_check = lambda ids: reply(header_exit, written=[{"doc": "NN Some page", "doc_id": doc_id} for doc_id in ids], reasons=[])
-    for doc_id in first:
-        world.edit(doc_id)
-    if header_exit == 2:  # these docs have failed, so they would come again
-        world.after(8 * MINUTE, lambda: [world.edit(doc_id, trashed=True) for doc_id in first])
-    world.run_ok(9 * MINUTE)  # 19 docs take 5 runs
-    assert sorted(doc_id for call in world.checks() for doc_id in call.docs) == first
-    world.calls.clear()
-    world.messages.clear()
-    world.header_check = World.header_check
-    many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(12)]
-    for doc_id in many:
-        world.edit(doc_id)
-        world.now += timedelta(milliseconds=10)
-    world.run_in_parts(QUIET + 2 * ROUND, part and MINUTE)
-    assert [call.docs for call in world.checks()] == ([many[:taken]] if taken else [])
-    assert len(world.messages) == (0 if taken else 1)  # only when fewer than 2 writes are left
-    assert world.linked() == many[:taken]
-
-
-def test_docs_that_wait_only_for_the_next_run_give_no_message(world) -> None:
-    many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(11)]
-    for doc_id in many:
-        world.edit(doc_id)
-        world.now += timedelta(milliseconds=10)
-    world.run_ok(10 * MINUTE)
-    first, second = world.checks()
-    assert (first.docs, second.docs) == (many[:10], many[10:]) and is_soon(second.at - first.at - MINUTE)
-    assert world.messages == []
-
-
-@RESTARTS
-def test_all_docs_together_get_at_most_20_writes_in_an_hour(world, part) -> None:
-    writes = let_the_checks_write(world)
-    many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(15)]
-    for doc_id in many:
-        world.edit(doc_id)
-        world.now += timedelta(milliseconds=10)
-    world.run_in_parts(3 * HOUR, part)
-    assert most_in_an_hour(writes) == 20
-    first, second = world.checks()[:2]
-    assert first.docs == many[:10] and second.docs[:5] == many[10:] and is_soon(second.at - first.at - HOUR)
-    assert len(world.messages) == 1
-
-
-def test_a_write_is_counted_although_the_watcher_was_stopped_in_the_next_check(world) -> None:
-    writes = let_the_checks_write(world, link=False)
-    world.link = stops
-    world.edit(A)
-    world.run_in_parts(55 * MINUTE, 5 * MINUTE)
-    assert len(writes) == 5
-
-
-@pytest.mark.parametrize("error", [None, RuntimeError("no such agent")], ids=["delivered", "undelivered"])
-@pytest.mark.parametrize("part", [None, 2 * HOUR], ids=["one_run", "with_restarts"])
-def test_waiting_docs_give_one_message_in_24_hours(world, part, error) -> None:
-    let_the_checks_write(world)
-    world.message_error = error
-    world.edit(A)
-    if error and not part:
-        assert "no such agent" in world.run(HOUR, "--interval_s", "60").stderr
-    world.run_in_parts(30 * HOUR, part, "--interval_s", "60")
-    first, second = (at for at, _, _ in world.messages)
-    assert timedelta(hours=24) <= second - first <= timedelta(hours=26)
 
 
 # Google out of reach.
@@ -950,20 +835,6 @@ def test_a_dry_run_is_an_error_when_list_changes_fails_and_sends_no_message(worl
     assert report["reasons"] and world.checks() == [], report
     world.run_ok(MINUTE)
     assert len(world.messages) == 1  # the watcher itself still sends it
-
-
-def test_a_dry_run_leaves_a_doc_at_its_limit_alone_and_sends_no_message(world, run_dry) -> None:
-    let_the_checks_write(world)
-    world.edit(A)
-    while len(world.checks()) < 3:
-        world.run_ok(MINUTE)
-        assert world.now < START + HOUR
-    assert world.messages == []
-    world.now += 3 * MINUTE
-    report = run_dry()
-    assert (report["changed"], report["docs"]) == (False, []) and len(world.checks()) == 3
-    world.run_ok(MINUTE)
-    assert len(world.messages) == 1
 
 
 def test_a_dry_run_works_beside_a_running_watcher(world) -> None:
