@@ -970,6 +970,7 @@ def test_a_failed_message_is_tried_again_and_the_other_owner_is_told_once(comman
     assert (code, output["output_state"], output["changed"], thread_ids(output["told"])) == (2, "error", True, [f"for_{arrived}"])
     assert len(command.messages) == 2
     assert failed in json.dumps(output["errors"]) and arrived not in json.dumps(output["errors"])
+    assert [set(entry) for entry in output["errors"]] == [{"error"}] and output["counts"]["errors"] == 1
     assert thread_ids(command.alerts()) == [f"for_{arrived}"]
     command.unreachable = set()
     code, output = command.tell(after=timedelta(minutes=5))

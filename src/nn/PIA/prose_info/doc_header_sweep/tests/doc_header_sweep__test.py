@@ -1022,6 +1022,15 @@ def test_at_most_20_docs_are_written_and_the_rest_by_the_next_run(sweep: Sweep, 
     assert all(sweep.drive.texts[name] == page(edited=tag(times[name]), text="New.") for name in names)
 
 
+def test_docs_are_written_in_order_of_folder_and_then_title(sweep: Sweep) -> None:
+    order = [(folder, f"{letter}{number:02}__HLD") for folder, letter in (("tools", "c"), ("tools/docs", "b"), ("tools/tests", "a")) for number in range(7)]
+    for folder, title in order[::-2] + order[1::2]:  # neither the order of the list nor its reverse
+        sweep.drive.add(title, page("tools-manager"), folder)
+    output = sweep.run("--apply", "--field", "owner")[1]
+    assert sweep.drive.called("write") == [title for _, title in order[:20]]
+    assert titles(output["left_over"]) == [order[20][1]]
+
+
 def test_a_write_that_may_have_landed_counts_toward_the_20(sweep: Sweep) -> None:
     names = [f"doc_{number}__HLD" for number in range(21)]
     for name in names:
@@ -1392,7 +1401,7 @@ def test_the_report_names_each_doc_it_could_not_read(sweep: Sweep) -> None:
 
 def test_apply_names_a_doc_it_could_not_read_and_says_it_is_tried_again(sweep: Sweep) -> None:
     sweep.drive.failures["get", "a__HLD"] = ["no access"] * 9
-    assert "The next run tries again" in reason_with(sweep.run(*LAST_EDIT)[1], "Not read: a__HLD")
+    assert "The next run tries again" in reason_with(sweep.run(*LAST_EDIT)[1], "Not read: a__HLD (id-a__HLD)")
 
 
 @pytest.mark.parametrize("error", ["nn-gdocs ran past 120 seconds", "nn-gdocs exited 1 for x: unverified"])
@@ -1403,7 +1412,7 @@ def test_a_write_that_may_have_landed_is_named_as_not_confirmed(sweep: Sweep, er
     sweep.drive.failures["write", "a__HLD"] = [error]
     code, output = sweep.run(*LAST_EDIT)
     assert (code, output["refused"]) == (2, [])
-    reason_with(output, "Not confirmed as written: a__HLD")
+    reason_with(output, "Not confirmed as written: a__HLD (id-a__HLD)")
     assert not any("Not confirmed as written: tools__AA" in reason for reason in output["reasons"])
 
 

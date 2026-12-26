@@ -554,6 +554,21 @@ def test_only_the_first_five_findings_count(world: World) -> None:
     assert len(world.posted) == len(world.recorded()) == 5
 
 
+def test_the_cut_to_five_comes_before_any_finding_is_dropped(world: World) -> None:
+    head = world.git("rev-parse", "HEAD")
+    world.answer = [*(finding(f"Nobody wrote rule {number}.") for number in range(5)), finding()]
+    code, output = world.check("--apply")
+    assert (code, statuses(output), world.posted, world.checks()["checked_commit"]) == (0, ["dropped"] * 5, [], head)
+    assert world.check("--apply")[1]["output_state"] == "current"
+
+
+def test_the_fields_of_findings_after_the_fifth_are_checked_too(world: World) -> None:
+    first = world.checks()["checked_commit"]
+    world.answer = [*(finding(f"Nobody wrote rule {number}.") for number in range(5)), without("fix")]
+    code, output = world.check("--apply")
+    assert (code, output["findings"], world.recorded(), world.checks()["checked_commit"]) == (2, [], [], first)
+
+
 def test_the_prompt_names_the_findings_of_the_last_60_days(world: World) -> None:
     world.answer = [finding(problem="An old problem.")]
     world.check("--apply")
@@ -1055,6 +1070,19 @@ def test_a_waiting_finding_is_posted_before_the_expert_is_asked_again(world: Wor
     code, output = world.check("--apply")
     assert (code, statuses(output), len(world.comments()), world.checks()["checked_commit"]) == (0, ["posted", "posted"], 2, head)
     assert world.log.index("comment DOC_RULES") < world.log.index("claude")
+
+
+@pytest.mark.parametrize("broken_now", [False, True])
+@pytest.mark.parametrize("case", ["the quote is gone", "the other quote is gone"])
+def test_a_waiting_finding_is_dropped_if_the_live_doc_was_corrected_meanwhile(world: World, case: str, broken_now: bool) -> None:
+    world.answer, world.lands, world.message_exit = [finding(broken_now=broken_now)], False, 1
+    assert statuses(world.check("--apply")[1]) == ["waiting"]
+    tried = (len(world.posted), len(world.messages))
+    doc_id, text, _ = LIVE[case]
+    world.docs[doc_id]["text"] = live(text)
+    world.lands, world.message_exit = True, 0
+    assert_dropped(world, "changed_in_live_doc")
+    assert (len(world.posted), len(world.messages), world.comments()) == (*tried, [])
 
 
 def test_a_waiting_finding_alone_is_dealt_with_without_a_question(world: World) -> None:

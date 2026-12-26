@@ -360,6 +360,15 @@ def test_accepted_only_and_never_overwrite_files_are_never_written(setup: Setup)
     assert list(json.loads(setup.file(MANIFEST))["files"]) == ["src/nn/a.md"]
 
 
+@pytest.mark.parametrize("field", ["accepted_only_files", "never_overwrite_files"])
+def test_a_retired_file_is_deleted_even_if_another_list_has_it(setup: Setup, field: str) -> None:
+    setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/old.md"], **{field: ["src/nn/old.md"]})
+    write(setup.repo / "src/nn/old.md", "# Retired\n")
+    code, output = setup.run("--export")
+    assert (code, output["export"]["removed_retired_files"]) == (0, ["src/nn/old.md"])
+    assert not (setup.repo / "src/nn/old.md").exists()
+
+
 def test_the_same_docs_give_the_same_manifest(setup: Setup) -> None:
     assert setup.run("--export")[0] == 0
     first = snapshot(setup.repo)
@@ -666,6 +675,17 @@ def test_the_gate_checks_the_promised_files(setup: Setup, path: str, checked: bo
     setup.manifest()
     code, output = setup.run("--verify-gate")
     assert (code, found_on_line_3(output, path)) == ((1, True) if checked else (0, False))
+
+
+@pytest.mark.parametrize("path, fails", [*((path, path != "AGENTS.md") for path in CHECKED), *((path, False) for path in SKIPPED)])
+@pytest.mark.parametrize("field", [None, "accepted_only_files", "never_overwrite_files"])
+def test_a_file_by_hand_where_exports_go_fails_the_gate_whatever_list_it_is_in(setup: Setup, path: str, fails: bool, field: str | None) -> None:
+    setup.configure({A: "src/nn/a.md"}, **({field: [path]} if field else {}))
+    write(setup.repo / "src/nn/a.md", "# A\n")
+    write(setup.repo / path, "# Nothing is wrong with the text\n")
+    setup.manifest("src/nn/a.md")
+    code, output = setup.run("--verify-gate")
+    assert (code, any(path in error for error in output["gate"]["errors"])) == (int(fails), fails)
 
 
 @pytest.mark.parametrize("path", ["src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p/x__instructions.md"])
