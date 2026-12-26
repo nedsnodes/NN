@@ -4,7 +4,8 @@
 # Install it once on each machine: ln -s ~/NN/src/nn/PIA/prose_info/documentation_expert/ask_docs.sh ~/.local/bin/ask_docs
 if [ "$(hostname -s)" = ned-box ]; then
     export PATH="$HOME/.local/bin:$PATH" # the ask starts claude and uv by name
-    exec ~/.local/bin/uv run --directory ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "$@"
+    # -P: without it, python would load the nn package of the folder it is started in, if there is one.
+    exec ~/.local/bin/uv run --project ~/NN python -P -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "$@"
 fi
 
 # ssh hands the remote shell one string, so quote each argument, or that shell would run a question's $ and backticks.

@@ -134,11 +134,13 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
     if right_folder is not None and doc.folder != right_folder:
         moved = replace(doc, folder=right_folder)
-        expected_page = replace(tree, docs={**tree.docs, doc.doc_id: moved}).find_expected_parent(moved)
+        moved_tree = replace(tree, docs={**tree.docs, doc.doc_id: moved})
+        parent_fits = parent and not compare_parent(moved, header, moved_tree)
+        expected_page = parent if parent_fits else moved_tree.find_expected_parent(moved)
         expected = expected_page.name if expected_page else ""
         missing = (
             f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "
-            "move the doc there, or correct the path if that is what's wrong. After a move, its Parent must be the page named next, and that page must link to it"
+            "move the doc there, or correct the path if that is what's wrong"
         )
     elif difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
         expected = difference.get("should_be") or difference["best_guess"]
