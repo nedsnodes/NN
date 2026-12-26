@@ -212,11 +212,13 @@ def list_other_token_files(token_folder: Path, account: str, old_token: str | No
         return holding, unreadable
     own = (token_folder / f"{account}.token").resolve()
     for path in sorted(token_folder.glob("*.token*")):
-        if not path.is_file() or path.resolve() == own:
+        if path.resolve() == own:
             continue
         try:
-            if old_token.encode() in path.read_bytes():
+            if stat.S_ISREG(path.stat().st_mode) and old_token.encode() in path.read_bytes():
                 holding.append(path.name)
+        except FileNotFoundError:  # a link to nothing
+            continue
         except OSError:
             unreadable.append(path.name)
     return holding, unreadable
@@ -245,7 +247,7 @@ def store_token(
     if old_token != token:
         actions.append(f"replace the token in {token_file}")
     elif stat.S_IMODE(token_file.stat().st_mode) != 0o600:
-        actions.append(f"make {token_file} readable by its owner only")
+        actions.append(f"set the mode of {token_file} to 600")
     write_file = bool(actions)
     if saved_login not in (None, token):
         actions.append(f"replace gh's saved login of {account}")
