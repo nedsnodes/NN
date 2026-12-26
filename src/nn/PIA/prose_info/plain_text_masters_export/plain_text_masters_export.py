@@ -50,6 +50,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
     "NN named_agent_start__opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start__opening__prompt.md",
     "NN named_agent_start__provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start__provenance__prompt.md",
+    "NN named_agent_start__without_preload__prompt": "src/nn/agent_systems/named_agents/named_agent_start__without_preload__prompt.md",
     "NN named_agent_start_context__preloaded__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__preloaded__prompt.md",
     "NN named_agent_start_context__skip_hello__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__skip_hello__prompt.md",
     "NN named_agent_start_context__entries__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__entries__prompt.md",
