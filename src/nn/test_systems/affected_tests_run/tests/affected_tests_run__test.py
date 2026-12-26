@@ -355,8 +355,8 @@ def test_how_both_pytests_are_started(repo, start):
     assert (out["output_state"], out["test_files"], out["nn_gdocs_tests"]) == ("passed", _names("named", "whole"), True)
     assert out["results"] == {"nn": "passed", "nn_gdocs": "passed"}
     assert fake.started == ["nn", "gdocs"]
-    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "2", "--tb=line", "-x", *_names("named", "whole")]
-    assert fake.commands["gdocs"] == ["uv", "run", "--frozen", "pytest", "-q", "--tb=line", "-x"]
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "2", *_names("named", "whole"), "--tb=line", "-x"]
+    assert fake.commands["gdocs"] == ["uv", "run", "--frozen", "pytest", "-q", "src", "tests", "--tb=line", "-x"]
     assert fake.folders == {"nn": repo.top, "gdocs": repo.top / GDOCS}
     assert fake.temporary["nn"] != fake.temporary["gdocs"]
     assert not any(path.exists() for path in fake.temporary.values())
@@ -370,7 +370,7 @@ def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo
     _, out = start("--", path, fake=fake)
     assert fake.started == ["nn"]
     assert out["results"] == {"nn": "passed"}
-    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6", path, "src"]
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6", "src", path]
 
 
 def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
