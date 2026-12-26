@@ -186,6 +186,7 @@ class World:
         doc = self.docs[doc_id]
         self.log.append(f"{command} {doc_id}")
         if command == "read":
+            assert "--link-addresses" in words, "without it, a read shows links to NN docs without their addresses"
             if self.unreadable(doc_id):
                 return 2, ""
             comments = [comment for comment in doc["comments"] if "--include-closed" in words or comment["status"] == "OPEN"]

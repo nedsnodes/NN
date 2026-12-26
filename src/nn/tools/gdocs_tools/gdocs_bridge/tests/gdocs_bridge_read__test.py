@@ -155,3 +155,18 @@ def test_fetch_doc_maps_timeout_to_bridge_error(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(GdocsBridgeError, match="timed out"):
         fetch_doc_via_nn_gdocs_cli("DOC1", nn_gdocs_bin="/usr/bin/true")
+
+
+def test_fetch_doc_asks_for_the_addresses_of_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import fetch_doc_via_nn_gdocs_cli
+
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout='{"output_state": "ok", "text": "Hi"}', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    fetch_doc_via_nn_gdocs_cli("DOC1", nn_gdocs_bin="/usr/bin/true")
+    (command,) = commands
+    assert "read" in command and "--link-addresses" in command

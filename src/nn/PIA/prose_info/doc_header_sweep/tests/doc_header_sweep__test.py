@@ -76,6 +76,7 @@ class Drive:
             self.calls.append(("get", title))
             self._fail_if_told("get", title)
             pending = self.with_suggestions.get(title, self.texts[title])
+            assert arguments[0] == "export" or "--link-addresses" in arguments, "without it, a read shows links to NN docs without their addresses"
             if arguments[0] == "export":
                 return {"export_mode": "x", "markdown": pending if arguments[-1] == "apply" else self.texts[title], "applied_suggestion_ids": []}
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
@@ -1095,7 +1096,7 @@ def write_fake_program(program: Path, drive: Drive) -> None:
     """An nn-gdocs that shows the drive as it is now, and refuses every change."""
     outputs = {"list-folder": drive(["list-folder", "F"])}
     for title in drive.texts:
-        outputs[f"id-{title}"] = {**drive(["read", f"id-{title}"]), **drive(["export", f"id-{title}", "--pending-suggestions", "apply"])}
+        outputs[f"id-{title}"] = {**drive(["read", f"id-{title}", "--link-addresses"]), **drive(["export", f"id-{title}", "--pending-suggestions", "apply"])}
     program.parent.mkdir(parents=True, exist_ok=True)
     program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, outputs=outputs))
     program.chmod(0o755)

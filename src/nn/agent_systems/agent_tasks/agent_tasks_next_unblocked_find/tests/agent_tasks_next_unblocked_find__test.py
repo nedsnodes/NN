@@ -325,9 +325,9 @@ def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
 @pytest.mark.parametrize(
     ("options", "command"),
     [
-        ([], ["/bin/fake", "read", "DOC"]),
-        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC"]),
-        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER"]),
+        ([], ["/bin/fake", "read", "DOC", "--link-addresses"]),
+        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC", "--link-addresses"]),
+        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER", "--link-addresses"]),
     ],
 )
 def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):

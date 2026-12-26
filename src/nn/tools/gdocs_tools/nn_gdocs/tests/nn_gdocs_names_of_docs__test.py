@@ -1,4 +1,5 @@
-"""tools__contract, sections 2, 4 and 9: names of NN docs in new text become links, which names stay plain text, and the kept list of titles.
+"""tools__contract, sections 2, 4, 8 and 9: names of NN docs in new text become links, which names stay plain text, the kept list of titles, and the short
+form [[TITLE]] of such a link, in new text, in text to find and in a read.
 
 In the expected text of these tests, <TITLE> stands for a link to the doc with that title.
 """
@@ -109,8 +110,8 @@ def _argv(options: dict[str, str]) -> list[str]:
 def write(request, google, run_command, run_mcp_tool):
     """Run one of COMMANDS on the doc, as the command or as the MCP tool."""
 
-    def run(name: str) -> dict:
-        options, _ = COMMANDS[name]
+    def run(name: str, new: str = NEW) -> dict:
+        options = {key: value.replace(NEW, new) for key, value in COMMANDS[name][0].items()}
         if request.param == "command":
             return run_command(name, google.doc_id, *_argv(options)).out
         tool = "gdocs_overwrite_body_below_rule" if name == "edit-replace-all" else f"gdocs_{name.replace('-', '_')}"
@@ -857,3 +858,513 @@ def test_without_the_folder_variable_nothing_is_linked_or_listed(google, folder,
     out = write(name)
     assert out.get("output_state") == "ok" and out["warnings"] == [] and google.lists_received == 0, out
     assert doc.view() == re.sub(r"[<>]", "", COMMANDS[name][1])
+
+
+# Section 2: the short form [[TITLE]] in new text. A doc with a title like PROMPT gets no links from plain names, so there each link comes from the short form.
+
+PROMPT = "some__prompt"
+SHORT = "[[tools__contract]], or [[NN Glossary]]."  # becomes the same links as the names in NEW
+CONTRACT_URL = address(next(iter(TITLES)))
+
+
+def with_warnings(out: dict) -> str:
+    return "\n".join(out["warnings"])
+
+
+@each_command
+def test_short_links_in_new_text_become_links(google, titles, write, name) -> None:
+    old = "🎉 Start old end.\n"
+    doc = google.add(google.text(old), title=PROMPT)
+    out = write(name, SHORT)
+    assert out.get("output_state") == "ok" and doc.view() == real(COMMANDS[name][1]) and out["warnings"] == [], out
+    if name.startswith("suggest"):
+        assert out["write_mode"] == "SUGGEST" and doc.view(accepted=False) == old
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", "Owner: x · #suggest\n"], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("op", CHANGES)
+def test_short_links_in_a_change_list_become_links(google, titles, apply, op, header) -> None:
+    doc = google.add(google.text(header + "🎉 Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=PROMPT)
+    before = doc.view()
+    change, old, new = CHANGES[op]
+    out = apply(json.loads(json.dumps(change).replace(NEW, SHORT)))
+    assert doc.view() == real(before.replace(old, new)) and out["warnings"] == []
+    assert doc.view(accepted=False) == (before if "#suggest" in header else doc.view())
+
+
+@pytest.fixture(params=["command", "mcp"])
+def post_entry(request, google, run_command, run_mcp_tool):
+    """Post an entry to the doc, as the command or as the MCP tool."""
+
+    def run(words: str) -> dict:
+        if request.param == "command":
+            return run_command("entry-post", google.doc_id, "--to", "agy", words).out
+        return run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text=words)
+
+    return run
+
+
+def test_short_links_in_an_entry_become_links_but_names_do_not(google, titles, post_entry) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = post_entry(f"{SHORT} tools__contract")
+    assert out.get("output_state") == "ok" and out["warnings"] == [], out
+    assert doc.view().endswith(real("→ agy] <tools__contract>, or <NN Glossary>. tools__contract\n"))
+
+
+def test_a_short_link_to_the_doc_itself_becomes_a_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", f" [[{OWN_TITLE}]]")
+    assert doc.view() == f"Text. [{OWN_TITLE}]({address(google.doc_id)})\n"
+
+
+@pytest.mark.parametrize("code", ["`cat {}`", "```\n{}\n```", "~~~\n{}\n~~~", "src/{}.md"], ids=["backticks", "backtick_block", "tilde_block", "path"])
+def test_short_links_become_links_where_names_stay_plain(google, titles, run_ok, code) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", "\n" + code.format("[[tools__contract]]"))
+    assert doc.view() == real("Text.\n" + code.format("<tools__contract>") + "\n")
+
+
+def test_a_short_link_in_monospaced_text_becomes_a_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("uv sync now\n", font="Courier New"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "uv sync", "--text", " [[tools__contract]]")
+    assert doc.view() == real("uv sync <tools__contract> now\n")
+
+
+def test_short_links_in_headings_and_bullets_become_links(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", "\n# About [[tools__contract]]\n- 🙂 [[NN Glossary]]\nEnd")
+    assert doc.view() == real("Text.\nAbout <tools__contract>\n🙂 <NN Glossary>\nEnd\n")
+    assert [kind for kind, _ in doc.lines()] == ["text", "h1", "bullet", "text"]
+
+
+@pytest.mark.parametrize("way", ["command", "mcp", "change_list"])
+def test_comments_and_replies_keep_a_short_link_as_typed(google, titles, run_ok, run_mcp_tool, apply, way) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    doc.add_thread("comment", "comment.a", "The user")
+    if way == "command":
+        run_ok("comment", "--quote", "Text", "--text", SHORT)
+        run_ok("reply", "--comment-id", "comment.a", "--text", SHORT)
+    elif way == "mcp":
+        run_mcp_tool("gdocs_comment", doc_id_or_url=google.doc_id, quote="Text", text=SHORT)
+        run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, comment_id="comment.a", text=SHORT)
+    else:
+        apply({"op": "comment", "find": "Text", "text": SHORT}, {"op": "reply", "comment_id": "comment.a", "text": SHORT})
+    assert doc.comments[0]["replies"][0]["content"] == SHORT and doc.comments[1]["headPost"]["content"] == SHORT
+
+
+# Double square brackets that aren't a short link.
+
+NOT_SHORT = {
+    "no_doc": ("[[no__page]]", "no__page"),
+    "no_doc_after_nn": ("[[NN nothing]]", "NN nothing"),
+    "other_letter_case": ("[[Tools__contract]]", "Tools__contract"),
+    "two_docs": (f"[[{TWIN}]]", TWIN),
+    "title_that_does_not_count": ("[[Meeting notes]]", None),
+    "plain_words": ("[[plain words]]", None),
+    "shell_test": ("if [[ -f a_b ]]; then", None),
+    "spaces_around_a_title": ("[[ tools__contract ]]", None),
+}
+
+
+@pytest.mark.parametrize(("words", "warned_of"), NOT_SHORT.values(), ids=NOT_SHORT)
+@pytest.mark.parametrize("way", ["append", "entry", "change_list"])
+def test_other_words_in_double_brackets_stay_as_typed(google, titles, run_ok, post_entry, apply, way, words, warned_of) -> None:
+    doc = google.add(google.text("Text.\n"), title=PROMPT)
+    new = f"See {words} and [[{CONTROL}]]."
+    if way == "append":
+        out = run_ok("edit-append", "--text", f" {new}")
+    else:
+        out = post_entry(new) if way == "entry" else apply({"op": "append", "text": f" {new}"})
+    assert doc.view().endswith(real(f" See {words} and <{CONTROL}>.\n"))
+    assert out["warnings"] == [] if warned_of is None else warned_of in with_warnings(out), out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("See [[tools__contract]] here", "See <tools__contract> here"),
+        ("See `cat [[tools__contract]]`", None),
+        ("```\n[[tools__contract]]\n```", None),
+        ("~~~\n[[tools__contract]]\n~~~", None),
+        ("See [[Meeting notes]]", None),
+    ],
+    ids=["link", "backticks", "backtick_block", "tilde_block", "no_title"],
+)
+@pytest.mark.parametrize("title", ["Fresh page", "fresh__prompt"])
+def test_create_makes_short_links_outside_code(google, titles, create, title, line, expected) -> None:
+    doc, out = create(f"{line}\n\nThen [[{CONTROL}]].\n", title=title)
+    assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
+
+
+@pytest.mark.parametrize("words", ["no__page", TWIN])
+def test_create_warns_of_a_short_link_without_one_doc(google, titles, create, words) -> None:
+    doc, out = create(f"See [[{words}]] and [[{CONTROL}]].\n")
+    assert doc.view() == real(f"See [[{words}]] and <{CONTROL}>.\n") and words in with_warnings(out), out
+
+
+# A possible short link when the list of titles can't be read, or no folder is set.
+
+
+def is_error(out: dict) -> bool:
+    return "raised" in out or out.get("output_state") == "error"
+
+
+@each_command
+@pytest.mark.parametrize("title", [OWN_TITLE, PROMPT])
+def test_a_short_link_is_not_written_without_a_readable_list(google, folder, write, title, name) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), title=title)
+    before = doc.snapshot()
+    google.list_failure = 503
+    assert is_error(write(name, SHORT))
+    assert doc.snapshot() == before and google.writes_received == 0
+    google.list_failure = None
+    assert write(name, SHORT)["output_state"] == "ok" and doc.view() == real(COMMANDS[name][1])
+
+
+@pytest.mark.parametrize("failure", NO_LIST, ids=lambda failure: getattr(failure, "__name__", str(failure)))
+def test_neither_a_dry_run_nor_an_entry_nor_an_old_list_hides_an_unreadable_list(google, folder, run_command, post_entry, failure) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    keep_titles(google, TITLES, age=timedelta(hours=2))
+    google.list_failure = failure
+    assert run_command("edit-append", google.doc_id, "--text", SHORT, "--dry-run").state == "error"
+    assert is_error(post_entry(SHORT))
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+def test_only_the_change_with_a_short_link_is_invalid_without_a_readable_list(google, folder, run_mcp_tool) -> None:
+    doc = google.add(google.text("Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=PROMPT)
+    google.list_failure = 503
+    changes = [json.loads(json.dumps(CHANGES[op][0]).replace(NEW, SHORT)) for op in ("replace", "append", "table_row_insert", "table_cell_set")]
+    changes += [{"op": "append", "text": " More."}, {"op": "comment", "find": "Start", "text": SHORT}]
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert out.get("output_state") == "partly_applied", out
+    assert [change["status"] for change in out["changes"]] == ["invalid"] * 4 + ["applied"] * 2, out
+    assert doc.text() == "Start old end.\nName\nMeaning\none\nfirst\nEnd. More.\n" and doc.comments[0]["headPost"]["content"] == SHORT
+
+
+def test_create_makes_no_doc_for_a_short_link_without_a_readable_list(google, folder, run_command, run_mcp_tool, tmp_path) -> None:
+    google.list_failure = 503
+    docs = set(google.docs)
+    page = tmp_path / "page.md"
+    page.write_text(f"{SHORT}\n")
+    assert run_command("create", "--title", "Fresh page", "--from-md", str(page)).state == "error"
+    assert "raised" in run_mcp_tool("gdocs_create", title="Fresh page", markdown=f"{SHORT}\n")
+    assert set(google.docs) == docs and google.writes_received == 0
+
+
+@pytest.mark.parametrize("words", ["[[Meeting notes]]", "[[plain words]]", "if [[ -f a_b ]]; then", "[[ tools__contract ]]"])
+def test_brackets_that_cannot_be_a_short_link_need_no_list(google, folder, run_ok, post_entry, words) -> None:
+    doc = google.add(google.text("Text.\n"), title=PROMPT)
+    google.list_failure = 503
+    run_ok("edit-append", "--text", f" {words}")
+    assert post_entry(words)["output_state"] == "ok"
+    assert doc.view().startswith(f"Text. {words}\n") and doc.view().endswith(f"] {words}\n")
+
+
+@each_command
+def test_without_the_folder_variable_a_short_link_stays_as_typed(google, folder, write, name, monkeypatch) -> None:
+    keep_titles(google, TITLES)
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    out = write(name, SHORT)
+    assert out.get("output_state") == "ok" and out["warnings"] == [] and google.lists_received == 0, out
+    assert doc.view() == re.sub(r"<([^<>]+)>", r"[[\1]]", COMMANDS[name][1])
+
+
+# Section 2: the short form in text to find.
+
+
+def add_links(google, line: str, title: str = OWN_TITLE):
+    """Add a doc with this text, in which <TITLE> stands for a link."""
+    by_title = {name: doc_id for doc_id, name in TITLES.items()}
+    parts = re.split(r"<([^<>]+)>", line)
+    return google.add(*(google.text(part, link=address(by_title[part]) if i % 2 else None) for i, part in enumerate(parts) if part), title=title)
+
+
+@pytest.mark.parametrize("line", ["See <tools__contract> now.\n", "See tools__contract now.\n"], ids=["linked", "plain"])
+def test_every_command_finds_the_short_form(google, titles, run_ok, line) -> None:
+    def run(name: str, *argv: str):
+        doc = add_links(google, line)
+        run_ok(name, *argv)
+        return doc
+
+    for command in ("edit", "suggest"):
+        assert run(f"{command}-replace", "--find", "See [[tools__contract]] now", "--replace", "Gone").view() == "Gone.\n"
+        assert run(f"{command}-insert", "--after", "[[tools__contract]]", "--text", " right").view() == real(line.replace(" now", " right now"))
+    assert run("edit-link", "--text", "[[tools__contract]]", "--url", OTHER).view() == f"See [tools__contract]({OTHER}) now.\n"
+    assert run("comment", "--quote", "[[tools__contract]] now", "--text", "Why?").comments[0]["quoted"] == "tools__contract now"
+
+
+@pytest.mark.parametrize("line", ["<tools__contract>", "tools__contract"], ids=["linked", "plain"])
+def test_every_change_finds_the_short_form(google, titles, apply, line) -> None:
+    def run(change: dict):
+        named = "tools__contract"
+        tokens = [google.text(f"See {named} now.\n"), google.table(["Name", named], [f"{named} row", f"{named} cell"]), google.text("End.\n")]
+        doc = google.add(*tokens, title=PROMPT)
+        if line.startswith("<"):
+            for words in (f"{named} now", f"{named}\n", f"{named} row", f"{named} cell"):
+                style_words(doc, words, link={"url": CONTRACT_URL})
+        apply(change)
+        return [words for _, words in doc.lines()], doc
+
+    assert run({"op": "replace", "find": "See [[tools__contract]] now", "text": "Gone"})[0][0] == "Gone."
+    assert run({"op": "insert_after", "find": "[[tools__contract]] now", "text": " and then"})[0][0] == "See tools__contract now and then."
+    assert run({"op": "comment", "find": "See [[tools__contract]]", "text": "Why?"})[1].comments[0]["quoted"] == "See tools__contract"
+    assert run({"op": "table_row_insert", "find": "[[tools__contract]] row", "cells": ["two", "three"]})[0][5:7] == ["two", "three"]
+    cell = {"op": "table_cell_set", "row_key": "[[tools__contract]] row", "column": "[[tools__contract]]", "expect": "[[tools__contract]] cell", "text": "new"}
+    assert run(cell)[0][4] == "new"
+
+
+def test_any_words_in_double_brackets_are_found_as_typed_first(google, titles, replace) -> None:
+    doc = google.add(google.text("Some words and [[some words]], then Some more.\n"), title=OWN_TITLE)
+    replace("[[some words]]", "typed")
+    assert doc.view() == "Some words and typed, then Some more.\n"
+    doc = google.add(google.text("Some words and some words, then more.\n"), title=OWN_TITLE)
+    replace("[[Some words]] and [[some words]]", "found")
+    assert doc.view() == "found, then more.\n"
+
+
+def test_words_found_without_their_brackets_can_still_be_missing_or_there_twice(google, titles, run_command, run_ok) -> None:
+    doc = add_links(google, "One <tools__contract>, two tools__contract.\n")
+    before = doc.snapshot()
+    assert run_command("edit-replace", google.doc_id, "--find", "[[lost__page]]", "--replace", "x").state == "not_found"
+    assert run_command("edit-replace", google.doc_id, "--find", "[[tools__contract]]", "--replace", "x").state == "refused"
+    assert doc.snapshot() == before
+    run_ok("edit-replace", "--find", "[[tools__contract]]", "--replace", "x", "--occurrence", "2")
+    assert doc.view() == real("One <tools__contract>, two x.\n")
+
+
+# Section 4: the short form in a replacement with the same text, and with the link of the old text.
+
+
+def test_a_short_link_replaced_with_itself_is_not_written(google, titles, replace) -> None:
+    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nSee "), google.text("tools__contract", link=CONTRACT_URL), google.text(" now.\n"))
+    before = doc.snapshot()
+    for text in ("[[tools__contract]]", "See [[tools__contract]] now"):
+        assert replace(text, text)["changed"] is False
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
+def test_a_short_link_replaced_with_its_name_alone_loses_the_link(google, titles, replace, around) -> None:
+    doc = add_links(google, "See <tools__contract> now, stop.\n")
+    assert replace(around.format("[[tools__contract]]"), around.format("tools__contract"), preserve_link=False)["changed"] is True
+    assert doc.view() == "See tools__contract now, stop.\n"
+
+
+@pytest.mark.parametrize(
+    ("find", "new", "expected"),
+    [
+        ("[[tools__contract]]", "new words", f"See [new words]({CONTRACT_URL}) now.\n"),
+        ("[[tools__contract]]", "all of [[NN Glossary]]", "See all of <NN Glossary> now.\n"),
+        ("[[tools__contract]] now", "[[NN Glossary]], [[tools__contract]]", "See <NN Glossary>, <tools__contract>.\n"),
+    ],
+    ids=["kept", "a_link_of_its_own", "partly_a_link"],
+)
+def test_the_old_link_and_a_short_link(google, titles, replace, find, new, expected) -> None:
+    doc = add_links(google, "See <tools__contract> now.\n", title=PROMPT)
+    replace(find, new)
+    assert doc.view() == real(expected)
+
+
+@pytest.mark.parametrize(("link", "changed"), [(CONTRACT_URL, False), (OTHER, True)], ids=["same_link", "another_link"])
+def test_a_cell_set_to_a_short_link_it_already_has_is_not_written(google, titles, apply, link, changed) -> None:
+    doc = google.add(google.table(["Name", "Meaning"], ["one", "See tools__contract."]), google.text("End.\n"), title=OWN_TITLE)
+    style_words(doc, "tools__contract", link={"url": link})
+    assert apply({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": "See [[tools__contract]]."})["changed"] is changed
+    assert google.writes_received == changed and doc.view() == real("Name\nMeaning\none\nSee <tools__contract>.\nEnd.\n")
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", "Owner: x · #suggest\n"], ids=["edit_doc", "suggest_doc"])
+def test_an_empty_cell_gets_a_name_and_a_typed_link(google, titles, apply, header) -> None:
+    doc = google.add(google.text(header), google.table(["Name", "Meaning"], ["one", ""]), google.text("End.\n"), title=OWN_TITLE)
+    apply({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": f"tools__contract and [this]({OTHER})"})
+    assert doc.view() == header + real(f"Name\nMeaning\none\n<tools__contract> and [this]({OTHER})\nEnd.\n")
+
+
+# Section 8: which links a read shows in the short form.
+
+LONG_ONLY = {
+    "other_address": ("tools__contract", OTHER),
+    "with_a_tab": ("tools__contract", f"{CONTRACT_URL}?tab=t.1"),
+    "with_a_heading": ("tools__contract", f"{CONTRACT_URL}#heading=h.1"),
+    "without_edit": ("tools__contract", CONTRACT_URL.removesuffix("/edit")),
+    "another_docs_address": ("tools__contract", address(list(TITLES)[1])),
+    "more_words": ("all of tools__contract", CONTRACT_URL),
+    "title_of_two_docs": (TWIN, address(list(TITLES)[6])),
+    "title_that_does_not_count": ("Meeting notes", address(list(TITLES)[4])),
+}
+
+
+@pytest.fixture(params=["command", "mcp"])
+def read(request, google, run_command, run_mcp_tool):
+    """Read the doc, as the command or as the MCP tool. An option's name is the MCP tool's."""
+
+    def run(**options) -> dict:
+        if request.param == "mcp":
+            return run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **options)
+        argv = [part for name, value in options.items() for part in (f"--{name.replace('_', '-')}", *([] if value is True else [str(value)]))]
+        return run_command("read", google.doc_id, *argv).out
+
+    return run
+
+
+@pytest.mark.parametrize(("words", "url"), LONG_ONLY.values(), ids=LONG_ONLY)
+def test_a_read_shows_only_links_to_a_docs_own_address_by_its_title_in_the_short_form(google, titles, read, words, url) -> None:
+    google.add(google.text("See "), google.text(words, link=url), google.text(" or "), google.text(CONTROL, link=address(list(TITLES)[1])), google.text(".\n"))
+    out = read()
+    assert out["text"].rstrip("\n") == f"See [{words}]({url}) or [[{CONTROL}]].", out
+
+
+def test_a_read_shows_a_link_to_the_doc_itself_and_one_in_a_table_a_heading_or_a_suggestion_in_the_short_form(google, titles, read) -> None:
+    contract = google.text("tools__contract", link=CONTRACT_URL)
+    doc = google.add(
+        google.text(OWN_TITLE, link=address(google.doc_id)),
+        google.text("\nAbout "),
+        contract,
+        google.text(" here\n", style="HEADING_2"),
+        google.table(["Name", "tools__contract"]),
+        google.text("New: "),
+        google.text(CONTROL, link=address(list(TITLES)[1]), inserted_by="suggest.a"),
+        google.text(".\n"),
+        title=OWN_TITLE,
+    )
+    style_words(doc, "tools__contract\n", link={"url": CONTRACT_URL})
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    text = read()["text"]
+    assert text.startswith(f"[[{OWN_TITLE}]]\n## About [[tools__contract]] here\n"), text
+    assert text.count("[[tools__contract]]") == 2 and f"[[{CONTROL}]]" in text and "https://" not in text, text
+
+
+def _mixed(google):
+    """A doc with a link that has a short form, one that hasn't, a comment, and suggestions."""
+    doc = google.add(
+        google.text("Owner: x · #edit · See "),
+        google.text("tools__contract", link=CONTRACT_URL),
+        google.text("\n"),
+        google.horizontal_line(),
+        google.text("🎉 Go to "),
+        google.text("this", link=OTHER),
+        google.text(" page"),
+        google.text(" soon", inserted_by="suggest.a"),
+        google.text(".\n"),
+    )
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    doc.comment_on("page", "comment.a", "The user")
+    return doc
+
+
+def test_links_leaves_out_the_short_ones_and_two_options_give_every_address(google, titles, run_command, run_mcp_tool) -> None:
+    _mixed(google)
+
+    def run(*options: str) -> dict:
+        return run_command("read", google.doc_id, *options).out
+
+    every = [{"text": "tools__contract", "url": CONTRACT_URL}, {"text": "this", "url": OTHER}]
+    long, short = f"See [tools__contract]({CONTRACT_URL})", "See [[tools__contract]]"
+    plain = run()
+    assert short in plain["text"] and plain["links"] == every[1:], plain
+    for out in (run("--include-links"), run("--link-addresses"), run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_links=True)):
+        assert long in out["text"] and "[[" not in out["text"] and out["links"] == every, out
+
+
+@pytest.mark.parametrize(
+    "options",
+    [[], ["--include-comments"], ["--include-suggestions"], ["--include-closed"], ["--outline-only"]],
+    ids=lambda options: "".join(options) or "none",
+)
+def test_link_addresses_changes_nothing_else_in_the_output(google, titles, run_command, options) -> None:
+    _mixed(google)
+    short, long = (run_command("read", google.doc_id, *options, *more).out for more in ([], ["--link-addresses"]))
+    changed = {name for name in {*short, *long} if short.get(name) != long.get(name)}
+    whole = {"text", "header_before_first_hr"} | (set() if options and options != ["--include-closed"] else {"links"})
+    assert changed <= whole and short.keys() == long.keys(), changed
+    if "--outline-only" not in options:
+        assert "text" in changed
+
+
+def test_a_section_is_found_by_its_heading_as_a_read_shows_it(google, titles, read) -> None:
+    heading = google.text("About ") + google.text("tools__contract", link=CONTRACT_URL) + google.text(" here\n", style="HEADING_1")
+    google.add(google.text("First.\n"), heading, google.text("Last.\n"))
+    out = read(section="About [[tools__contract]] here")
+    assert out.get("output_state") == "ok" and out["text"].rstrip("\n") == "# About [[tools__contract]] here\nLast.", out
+
+
+def test_code_blocks_and_the_header_fit_a_text_with_short_links(google, titles, run_command, run_mcp_tool) -> None:
+    contract = google.text("tools__contract", link=CONTRACT_URL)
+    google.add(
+        google.text("Owner: 😀 · See "),
+        contract,
+        google.text("\n"),
+        google.horizontal_line(),
+        google.text("Go to "),
+        google.text("tools__contract", link=CONTRACT_URL),
+    )
+    google.docs[google.doc_id].tokens.extend(
+        [*google.text(".\n\ue907run "), *google.text("tools__contract", link=CONTRACT_URL), *google.text("\n\ue907\nBetween.\n\ue907uv sync\n\ue907\nEnd.\n")]
+    )
+    for options, shown in (([], "[[tools__contract]]"), (["--link-addresses"], f"[tools__contract]({CONTRACT_URL})")):
+        out = run_command("read", google.doc_id, *options).out
+        assert [out["text"][start:end] for start, end in out["code_blocks"]] == [f"run {shown}\n", "uv sync\n"], out
+        assert out["header_before_first_hr"].startswith(f"Owner: 😀 · See {shown}") and out["text"].startswith(out["header_before_first_hr"]), out
+    out = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)
+    assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["run [[tools__contract]]\n", "uv sync\n"], out
+
+
+def test_a_read_gets_the_list_only_for_a_link_that_could_be_short(google, folder, read) -> None:
+    google.add(
+        google.text("See tools__contract, "),
+        google.text("this", link=OTHER),
+        google.text(" and "),
+        google.text("Meeting notes", link=CONTRACT_URL),
+        google.text(".\n"),
+    )
+    assert f"[Meeting notes]({CONTRACT_URL})" in read()["text"] and google.lists_received == 0
+    add_links(google, "See <tools__contract>.\n")
+    assert read()["text"].rstrip("\n") == "See [[tools__contract]]." and google.lists_received > 0
+
+
+@pytest.mark.parametrize("failure", [*NO_LIST, None], ids=lambda failure: getattr(failure, "__name__", str(failure)))
+def test_a_read_without_the_titles_shows_every_address(google, folder, read, failure, monkeypatch) -> None:
+    add_links(google, "See <tools__contract>.\n")
+    google.list_failure = failure
+    if not failure:
+        monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    out = read()
+    assert out.get("output_state") == "ok" and out["text"].rstrip("\n") == real("See <tools__contract>."), out
+    assert failure or google.lists_received == 0
+
+
+# Text copied from a read and written into another doc gives the same links.
+
+SOURCE = [
+    ("🎉 See ", None),
+    ("tools__contract", CONTRACT_URL),
+    ("(https://example.com/x) and ", None),
+    (OWN_TITLE, address("IdSource_0123456789-abcdefghijklmnopqrstuvwx")),
+]
+SOURCE += [(", ", None), *(part for pair in LONG_ONLY.values() for part in (pair, ("; ", None))), ("NN Glossary Words, plain [[Meeting notes]]", None)]
+WRITERS = [*COMMANDS, *CHANGES, "entry-post", "create"]
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_text_copied_from_a_read_gives_the_same_links(google, titles, run_command, apply, tmp_path, name) -> None:
+    source_id = "IdSource_0123456789-abcdefghijklmnopqrstuvwx"
+    source = google.add(*(google.text(words, link=url) for words, url in SOURCE), google.text("\n"), doc_id=source_id, title=OWN_TITLE)
+    keep_titles(google, {**TITLES, source_id: OWN_TITLE})
+    copied = run_command("read", source_id).out["text"].rstrip("\n")
+    assert copied.startswith("🎉 See [[tools__contract]]") and f"[[{OWN_TITLE}]]" in copied, copied
+    doc = google.add(google.text("Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=PROMPT)
+    if name == "create":
+        page = tmp_path / "page.md"
+        page.write_text(f"{copied}\n")
+        doc = google.docs[run_command("create", "--title", "fresh__prompt", "--from-md", str(page)).out["document_id"]]
+    elif name == "entry-post":
+        assert run_command(name, google.doc_id, "--to", "agy", copied).state == "ok"
+    elif name in CHANGES:
+        apply(json.loads(json.dumps(CHANGES[name][0]).replace(NEW, json.dumps(copied)[1:-1])))
+    else:
+        options = {key: value.replace(NEW, copied) for key, value in COMMANDS[name][0].items()}
+        assert run_command(name, google.doc_id, *_argv(options)).state == "ok"
+    assert source.view().rstrip("\n") in doc.view()

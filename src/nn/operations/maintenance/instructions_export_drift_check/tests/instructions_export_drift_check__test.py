@@ -43,6 +43,7 @@ class _NnGdocs:
         command = argv[3]
         if command == "list-folder":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"output_state": "ok", "files": self.files + self.pages}), stderr="")
+        assert command != "read" or "--link-addresses" in argv, "without it, a read shows links to NN docs without their addresses"
         if command == "read" and self.fail_read:
             return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")
         if command == "read":
