@@ -710,7 +710,7 @@ def test_no_terms_are_colored_in_a_doc_with_such_a_title(google, terms, run_mcp_
 
 
 def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) -> None:
-    configure(glossary_id=GLOSSARY_ID, docs_without_green=["another", google.doc_id])
+    configure(glossary_id=GLOSSARY_ID, published_docs=["another", google.doc_id])
     google.add(google.text("Text.\n"))
     assert _append_to_both(google, run_mcp_tool) == "Text. tester\nText. {tester}\n"
 
@@ -721,7 +721,7 @@ def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) ->
     ids=repr,
 )
 def test_a_damaged_list_of_published_docs_stops_all_color(google, terms, run_mcp_tool, value, is_green) -> None:
-    configure(glossary_id=GLOSSARY_ID, docs_without_green=value)
+    configure(glossary_id=GLOSSARY_ID, published_docs=value)
     google.add(google.text("Text.\n"))
     assert _append_to_both(google, run_mcp_tool) == ("Text. {tester}\n" if is_green else "Text. tester\n") * 2
 
