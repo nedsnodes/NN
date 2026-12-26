@@ -287,6 +287,7 @@ def assert_posted_review_holds(body: str, verdict: str, summary: str, findings: 
     """The review names the verdict, the summary and every finding, with the blocking ones first and the minor ones last."""
     body = "\n".join(body.splitlines()[:-1])  # without the marker, which names the verdict too
     assert summary in body and verdict in body.lower().replace(" ", "_").replace("changes_requested", "request_changes")
+    assert "None" not in body  # a finding without a line names none
     places = []
     for wanted in sorted(findings, key=lambda f: ["blocking", "important", "minor"].index(f["severity"])):
         assert wanted["file"] in body and wanted["summary"] in body and (wanted["line"] is None or f"{wanted['line']}" in body)
