@@ -154,7 +154,8 @@ nn-gdocs -a agy list-folder <FOLDER_ID>
 # Read doc (text, clickable links, inline suggestions, open comments and suggestion threads; --include-closed adds the closed ones):
 nn-gdocs -a agy read <DOC_ID>
 
-# Delete closed threads that this account started, for good (Google keeps no copy, so save one first):
+# Delete finished threads that this account started, for good (closed ones, and open comments whose text is gone and that end in an agent's Done).
+# Google keeps no copy, so save one first, and pass its newest time as --not-newer-than:
 nn-gdocs -a claude delete-dead-threads <DOC_ID> --comment-id <ID> --dry-run
 
 # Lightweight Drive version/author probe (omits comments unless --since-modified-time or --include-comments is passed):
