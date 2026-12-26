@@ -225,11 +225,11 @@ def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_and_the_column
 
 
 @pytest.mark.parametrize("price", [("8", 8, False), ("about 8", 8, True), ("about 0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
-@pytest.mark.parametrize("column", ["savings", "cost"])
-def test_a_price_may_have_a_decimal_point_and_about(find, column, price):
+@pytest.mark.parametrize(("cell", "field"), [("savings", "nn_savings"), ("cost", "nn_cost")])
+def test_a_price_may_have_a_decimal_point_and_about(find, cell, field, price):
     text, number, is_estimate = price
-    [task] = find(header() + row("a", **{column: text})).output["tasks"]
-    assert (task[f"nn_{column}"], task["price_is_estimate"]) == (number, is_estimate)
+    [task] = find(header() + row("a", **{cell: text})).output["tasks"]
+    assert (task[field], task["price_is_estimate"]) == (number, is_estimate)
 
 
 @pytest.mark.parametrize("blocked_by", ["", "none", "-", "—"])
