@@ -7,7 +7,7 @@ The changes are everything that differs from the commit where the branch left --
 
 A test file is selected if it changed, or if it reaches a changed file through any chain of these links, which are read from the text of
 NN's Python files:
-  - it imports a module, or names one, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
+  - it imports a module, or names one in full, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
   - it names a file, such as "judge__prompt.md", in whatever directory;
   - a conftest.py stands in its directory or above it.
 
@@ -38,7 +38,7 @@ AFFECTED_TESTS_LIMIT_S = 1200
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
-FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", re.MULTILINE)
+FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*|\.[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", re.MULTILINE)
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -71,18 +71,25 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         by_name[PurePosixPath(path).name].add(path)
         if path.endswith(".py"):
             modules[path.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")] = path
+    unusual_names = [name for name in by_name if "." in name and not FILE_NAME.fullmatch(name)]  # such as one with a space
     links = {}
     for path, text in sources.items():
         found = {f"{folder}/conftest.py" for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
         names = set(MODULE_NAME.findall(text))
         for package, imported in FROM_IMPORT.findall(text):
+            if package.startswith("."):  # one dot is the file's own package, and each further dot the one above
+                name = package.lstrip(".")
+                above = PurePosixPath(path.removeprefix("src/")).parts[: -(len(package) - len(name))]
+                package = ".".join([*above, *filter(None, [name])])
             names |= {f"{package}.{name}" for name in re.findall(r"\w+", imported)}
         for name in names:
             while name:
                 found |= {modules[module] for module in (name, f"{name}.__main__") if module in modules}
                 name = name.rpartition(".")[0]
         for name in set(FILE_NAME.findall(text)) - {"__init__.py", "__main__.py", "conftest.py"}:  # each of many packages has one
-            if name in by_name:
+            found |= by_name.get(name, set())
+        for name in unusual_names:
+            if name in text:
                 found |= by_name[name]
         links[path] = found - {path}
     return links
@@ -120,6 +127,11 @@ def git(root: Path, run: Runner, *arguments: str) -> list[str]:
     if completed.returncode != 0:
         raise AffectedTestsError(f"git {' '.join(arguments)} in {root} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
     return [part for part in completed.stdout.replace("\n", "\0").split("\0") if part]
+
+
+def is_code_of(root: Path, code: Path) -> bool:
+    """Whether code belongs to the checkout at root, and not to another one inside its folder."""
+    return next((folder for folder in code.resolve().parents if (folder / ".git").exists()), None) == root
 
 
 def run_pytest(command: list[str], folder: Path, run: Runner) -> bool:
@@ -188,7 +200,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
     options = build_affected_tests_run_parser().parse_args(arguments)
     try:
         root = Path(git(folder or Path.cwd(), run, "rev-parse", "--show-toplevel")[0]).resolve()
-        if not (code or Path(__file__)).resolve().is_relative_to(root):
+        if not is_code_of(root, code or Path(__file__)):
             raise AffectedTestsError(f"this code isn't the one in {root}, so its tests would check another checkout: run it from {root} without --project")
         output = run_affected_tests(root, options.base, options.pytest_options, run, dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
