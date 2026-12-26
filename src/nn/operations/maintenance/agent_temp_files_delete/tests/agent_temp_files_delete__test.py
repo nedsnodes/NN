@@ -21,7 +21,7 @@ NO_SESSION = [
     "no server running on /tmp/tmux-1000/default",
     "error connecting to /tmp/tmux-1000/default (No such file or directory)",
 ]
-OUTPUT_FIELDS = {"output_state", "dry_run", "newest_snapshot_start", "deleted", "waiting", "running"}
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "newest_snapshot_start", "deleted", "waiting", "running"}
 
 # Python tells an audit hook of each deletion just before it happens. A hook can't be removed, so one hook serves every test.
 _at_deletion: list[Callable[[str], None]] = []
@@ -119,20 +119,37 @@ class NedBox:
         self.other_commands.append(command)
         raise FileNotFoundError(command[0])
 
+    def _paths(self) -> set[str]:
+        return {os.path.join(folder, name) for folder, inner, files in os.walk(self.claude_tmp) for name in inner + files}
+
+    def closed_since(self) -> dict[str, datetime]:
+        return {name: datetime.fromisoformat(at) for name, at in json.loads(self.state_file.read_text()).items()}
+
     def check(self, minutes: float, *arguments: str) -> tuple[int, dict[str, Any]]:
-        """Run the command at this minute, and return its exit code and its JSON."""
+        """Run the command at this minute, and return its exit code and its JSON. After a real run, changed must be true to the facts."""
         paths = AgentTempFilesPaths(home=self.home, timeshift_logs=self.logs)
+        files, state = self._paths(), self.state_file.read_bytes() if self.state_file.exists() else None
         code = run_agent_temp_files_delete_cli(list(arguments), paths=paths, run=self._run, now=lambda: self.at(minutes))
         printed = self.capsys.readouterr()
         self.stderr = printed.err
-        return code, json.loads(printed.out)
+        output = json.loads(printed.out)
+        if set(output) != {"output_state", "reasons"}:
+            assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--dry-run" in arguments)
+            if not arguments:
+                state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
+                assert output["changed"] is (bool(files - self._paths()) or state_changed)
+        return code, output
 
     def deleted(self, minutes: float) -> list[str]:
-        """Run the command without an error, and return the agents whose folders were deleted, sorted."""
+        """Run the command without an error, and return the agents whose folders were deleted, sorted. A dry run first says the same."""
+        before = _fingerprint(self.home)
+        dry_code, dry = self.check(minutes, "--dry-run")
+        assert _fingerprint(self.home) == before
         code, output = self.check(minutes)
         assert (code, output["output_state"]) == (0, "deleted" if output["deleted"] else "nothing_due")
-        assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is False
-        assert not any((self.claude_tmp / name).exists() for name in output["deleted"])
+        same = ("output_state", "changed", "deleted")
+        assert (dry_code, [dry[field] for field in same]) == (code, [output[field] for field in same])
+        assert not any((self.claude_tmp / f".deleting-{name}").exists() for name in output["deleted"])
         assert all(reason and isinstance(reason, str) for reason in output["waiting"].values())
         return sorted(output["deleted"])
 
@@ -167,7 +184,7 @@ def test_closed_session_is_deleted_and_the_others_are_kept(box: NedBox) -> None:
     box.sessions = {"Busy-1"}
     code, output = box.check(100)
     assert (code, output["output_state"], output["dry_run"]) == (0, "deleted", False)
-    assert set(output) >= OUTPUT_FIELDS
+    assert output["changed"] is True
     assert (output["deleted"], list(output["waiting"]), output["running"]) == (["done"], ["fresh_2"], ["Busy-1"])
     assert box.left() == ["Busy-1", "fresh_2"]
     assert (box.claude_tmp / "Busy-1/work/file").exists() and (box.claude_tmp / "fresh_2/work/file").exists()
@@ -177,8 +194,7 @@ def test_90_minutes_count_from_the_run_that_first_found_the_session_closed(box: 
     box.folder("one", changed=-300)
     box.snapshot(-60)
     assert box.deleted(0) == []
-    recorded = json.loads(box.state_file.read_text())
-    assert {name: datetime.fromisoformat(at) for name, at in recorded.items()} == {"one": box.base}
+    assert box.closed_since() == {"one": box.base}
     assert box.deleted(45) == box.deleted(89.99) == []
     _, output = box.check(89.99)
     assert list(output["waiting"]) == ["one"]
@@ -336,7 +352,7 @@ def _add_leftover_and_running(box: NedBox) -> None:
 
 def test_snapshot_of_6_hours_ago_is_new_enough(box: NedBox) -> None:
     _add_leftover_and_running(box)
-    assert box.deleted(30 + 360) == ["one"]
+    assert box.deleted(30 + 360) == ["old", "one"]
     assert box.left() == ["busy"]
 
 
@@ -367,7 +383,7 @@ def test_no_folders(box: NedBox, claude_tmp: str, has_snapshot: bool) -> None:
         box.snapshot(30)
     code, output = box.check(100)
     assert (code, output["output_state"], output["newest_snapshot_start"]) == (0, "nothing_due", None)
-    assert (output["deleted"], output["waiting"], output["running"]) == ([], {}, [])
+    assert (output["changed"], output["deleted"], output["waiting"], output["running"]) == (False, [], {}, [])
     if claude_tmp == "only-a-file":
         assert box.left() == ["one"]
 
@@ -568,18 +584,46 @@ def test_folder_with_another_kind_of_name_is_left_alone(box: NedBox) -> None:
 # Deletions that fail or were left unfinished
 
 
-@pytest.mark.parametrize("session", ["none", "closed", "running"])
-def test_folder_left_from_an_unfinished_run_is_deleted(box: NedBox, session: str) -> None:
-    box.snapshot(30)
+@pytest.mark.parametrize("folder_of_one", ["none", "due", "waiting", "running"])
+def test_folder_left_from_an_unfinished_run_is_deleted(box: NedBox, folder_of_one: str) -> None:
+    box.snapshot(60)
     folder = box.folder(".deleting-one", changed=99)  # neither its age nor the snapshot's matters
     (folder / "work").chmod(0o500)
-    if session != "none":
-        box.folder("one")
+    if folder_of_one != "none":
+        box.folder("one", changed=50 if folder_of_one == "waiting" else 0)
         box.closed("one")
-    box.sessions = {"one"} if session == "running" else set()
-    code, output = box.check(100)
-    assert (code, "reasons" in output) == (0, False)
-    assert box.left() == (["one"] if session == "running" else [])
+    box.sessions = {"one"} if folder_of_one == "running" else set()
+    assert box.deleted(100) == ["one"]  # once, also if both folders were deleted
+    assert box.left() == (["one"] if folder_of_one in ("waiting", "running") else [])
+    if folder_of_one == "waiting":
+        assert box.closed_since() == {"one": box.base}
+        assert box.deleted(140) == ["one"]
+
+
+@pytest.mark.parametrize("first_deletion_fails", [False, True])
+def test_next_session_gets_the_full_90_minutes(box: NedBox, at_deletion: list[Callable[[str], None]], first_deletion_fails: bool) -> None:
+    def refuse(_: str) -> None:
+        if (box.claude_tmp / ".deleting-one").exists():
+            raise PermissionError(1, "Operation not permitted")
+
+    box.folder("one", changed=-30)
+    box.snapshot(-10)
+    assert box.deleted(0) == []
+    if first_deletion_fails:
+        at_deletion.append(refuse)
+        box.assert_error(*box.check(120), "one")
+        at_deletion.clear()
+        assert box.left() == [".deleting-one"]
+    else:
+        assert box.deleted(120) == ["one"]
+        assert box.closed_since() == {}
+    box.folder("one", changed=126)  # of a session that no run sees, from minute 125 to 178
+    box.snapshot(170)
+    assert box.deleted(180) == (["one"] if first_deletion_fails else [])
+    assert box.closed_since() == {"one": box.at(180)}
+    assert box.deleted(240) == box.deleted(269.99) == []
+    assert (box.claude_tmp / "one/work/file").exists()
+    assert box.deleted(270) == ["one"]
 
 
 def test_folder_that_cannot_be_deleted_is_an_error_and_the_next_run_tries_again(box: NedBox, at_deletion: list[Callable[[str], None]]) -> None:
@@ -648,7 +692,7 @@ def test_unusable_file_stops_the_run(box: NedBox, state: bytes, arguments: list[
     assert set(output) == {"output_state", "reasons"}
     assert _fingerprint(box.home) == before
     box.state_file.unlink()
-    assert box.deleted(110) == []  # the 90 minutes start again
+    assert box.deleted(110) == ["old"]  # the 90 minutes of "one" start again
     assert box.deleted(200) == ["one"]
 
 
@@ -674,10 +718,11 @@ def test_dry_run_deletes_and_writes_nothing(box: NedBox) -> None:
     box.folder("new", changed=80)
     before = _fingerprint(box.home)
     code, output = box.check(100, "--dry-run")
-    assert (code, output["dry_run"], output["deleted"], list(output["waiting"]), output["running"]) == (0, True, ["one"], ["new"], ["busy"])
+    assert (code, output["output_state"], output["changed"]) == (0, "deleted", True)
+    assert (sorted(output["deleted"]), list(output["waiting"]), output["running"]) == (["old", "one"], ["new"], ["busy"])
     assert output["planned_actions"] and all(isinstance(action, str) for action in output["planned_actions"])
     assert _fingerprint(box.home) == before
-    assert box.deleted(100) == ["one"]
+    assert box.deleted(100) == ["old", "one"]
 
 
 def test_dry_run_creates_no_file(box: NedBox) -> None:
