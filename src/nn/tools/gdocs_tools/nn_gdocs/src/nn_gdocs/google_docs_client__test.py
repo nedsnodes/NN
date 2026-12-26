@@ -1359,7 +1359,7 @@ def test_build_replace_all_requests_handles_headings_fences_links_and_empty_body
     assert heading_ops[0]["range"] == {"startIndex": 1, "endIndex": 1 + len("1. Status") + 1, "tabId": "t.0"}
 
     # Link span for "NN Home" starts after "1. Status\nSee "
-    link_ops = [r["updateTextStyle"] for r in reqs[5:] if "updateTextStyle" in r]
+    link_ops = [r["updateTextStyle"] for r in reqs[5:] if "link" in r.get("updateTextStyle", {}).get("textStyle", {})]
     assert len(link_ops) == 1
     expected_start = 1 + len("1. Status\nSee ")
     assert link_ops[0]["range"] == {"startIndex": expected_start, "endIndex": expected_start + len("NN Home"), "tabId": "t.0"}

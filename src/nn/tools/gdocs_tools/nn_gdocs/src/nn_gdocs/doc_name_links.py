@@ -1,4 +1,4 @@
-"""Find the names of NN docs in new text, so that a write can link each one to its doc.
+"""Find the names of NN docs and NN's glossary terms in new text, so that a write can link the names and show the terms in green.
 
 A name is the exact title of a Google Doc in the NN folder. The titles come from one Drive listing, kept on disk for an hour.
 Names in code, paths and links stay plain text; tools__contract, section 2, has the rules.
@@ -13,26 +13,48 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
-from nn_gdocs.doc_text_index import SHORT_LINK_RE, TextAround, fence_after, utf16_len
+from nn_gdocs.doc_text_index import (
+    SHORT_LINK_RE,
+    TextAround,
+    _has_deletion_marker,
+    build_char_index_map,
+    fence_after,
+    header_lines_in_text,
+    select_tab,
+    utf16_len,
+)
 
-KEPT_TITLES_MAX_AGE = timedelta(hours=1)
+KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
 _TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
-_BARE_URL_RE = re.compile(r"https?://[^\s|<>]+")
+_TERM_NOT_AFTER = r"(?<![\w/.\-#$])"
+_TERM_NOT_BEFORE = r"(?![\w/\-]|[.@]\w)"
+# In Markdown a term stays plain beside a backtick, and beside asterisks with a letter on their other side: backticks there would spoil either mark.
+_TERM_NOT_AFTER_IN_MARKDOWN = _TERM_NOT_AFTER + r"(?<![`\\])(?<!\w\*)(?<!\w\*\*)(?<!\w\*\*\*)"
+_TERM_NOT_BEFORE_IN_MARKDOWN = r"(?!`|\*+\w|\\?[\w/\-]|\\?[.@]\w)"
+_MARKDOWN_HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$|^[^\n]*\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
+_BARE_URL_RE = re.compile(r"https?://[^\s|<>]+", re.IGNORECASE)
 _BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
 # In Markdown: [words], with the (address) or [reference] after them, and <address> or an HTML tag.
 _MARKDOWN_BRACKETS_RE = re.compile(
     r"\[(?:[^\[\]\n]|\n(?!\s*\n)|\[[^\[\]\n]*\])*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])?"
     r"|<[^<>\n]*>"
 )
+
+
+_MARKDOWN_UNDERSCORE_BOLD_RE = re.compile(r"(?<![\w\\])__(?=[^\s_])[^\n]*?[^\s_]__(?!\w)")
+# One word or a list such as "tester, #tester". No path or address, and no "tester.", whose period isn't part of a term.
+_WORD_OR_LIST_RE = re.compile(r"[#$]?\w(?:[\w.-]*\w)?(?:,[ \t]*[#$]?\w(?:[\w.-]*\w)?)*")
+_MARKDOWN_PARAGRAPH_RE = re.compile(r"(?:^[^\n]*\S[^\n]*(?:\n|\Z))+", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -44,42 +66,78 @@ class InlineLinkSpan:
     url: str
 
 
-# Given the plain text of a write and the links typed in it, returns the links for the names in it.
-NameFinder = Callable[[str, list[InlineLinkSpan]], list[InlineLinkSpan]]
+@dataclass(frozen=True)
+class NamesFound:
+    """What a write does to the names and glossary terms in its new text."""
+
+    links: list[InlineLinkSpan] = field(default_factory=list)
+    green: list[tuple[int, int]] = field(default_factory=list)  # UTF-16 ranges
+    clears_font: bool = False  # the text would take the font of a green term, and must not
+
+    def __bool__(self) -> bool:
+        return bool(self.links or self.green or self.clears_font)
 
 
-def find_no_names(_text: str, _typed_links: list[InlineLinkSpan]) -> list[InlineLinkSpan]:
-    """The NameFinder for text whose names stay plain."""
-    return []
+# Given the plain text of a write, the links typed in it and the numbers of its lines that will be in a heading or title, says what to do with its names.
+NameFinder = Callable[[str, list[InlineLinkSpan], Collection[int]], NamesFound]
+
+
+def find_no_names(_text: str, _typed_links: list[InlineLinkSpan], _headings: Collection[int]) -> NamesFound:
+    """The NameFinder for text whose names and terms stay plain."""
+    return NamesFound()
+
+
+def _state_folder() -> Path:
+    return Path.home() / ".local" / "state" / "nn-gdocs"
 
 
 def _kept_titles_path(folder_id: str) -> Path:
-    return Path.home() / ".local" / "state" / "nn-gdocs" / "doc-titles" / f"{folder_id}.json"
+    return _state_folder() / "doc-titles" / f"{folder_id}.json"
 
 
-def _read_kept_titles(path: Path) -> dict[str, str] | None:
-    """The kept titles by doc ID, or None if there are none that can be used."""
-    try:
+def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Callable[[], Any]) -> Any:
+    """The value kept at ``path``, or else a newly loaded one, which is then kept for an hour."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
         kept = json.loads(path.read_text(encoding="utf-8"))
-        docs = kept["docs"]
-        is_fresh = timedelta(0) <= datetime.now(UTC) - datetime.fromisoformat(kept["saved_at"]) <= KEPT_TITLES_MAX_AGE
-        return docs if is_fresh and all(isinstance(title, str) for title in docs.values()) else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+        is_fresh = timedelta(0) <= datetime.now(UTC) - datetime.fromisoformat(kept["saved_at"]) <= KEPT_MAX_AGE
+        if is_fresh and is_usable(kept[key]):
+            return kept[key]
+    value = load()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
+        json.dump({"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value}, new_file, ensure_ascii=False)
+    Path(new_file.name).replace(path)
+    return value
 
 
 def load_doc_titles(folder_id: str, list_doc_titles: Callable[[], dict[str, str]]) -> dict[str, str]:
-    """The title of each Google Doc in the folder, by doc ID: the kept ones, or else a new listing, which is then kept."""
-    path = _kept_titles_path(folder_id)
-    kept = _read_kept_titles(path)
-    if kept is not None:
-        return kept
-    docs = list_doc_titles()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
-        json.dump({"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "docs": docs}, new_file, ensure_ascii=False)
-    Path(new_file.name).replace(path)
-    return docs
+    """The title of each Google Doc in the folder, by doc ID."""
+    titles: dict[str, str] = _load_kept(_kept_titles_path(folder_id), "docs", lambda docs: all(isinstance(t, str) for t in docs.values()), list_doc_titles)
+    return titles
+
+
+def load_glossary_terms(glossary_id: str, read_glossary: Callable[[], dict[str, Any]]) -> list[str]:
+    """The terms of the glossary, whose raw doc ``read_glossary`` gives."""
+    path = _state_folder() / "glossary-terms" / f"{glossary_id}.json"
+    terms: list[str] = _load_kept(
+        path, "terms", lambda kept: isinstance(kept, list) and all(isinstance(t, str) and t for t in kept), lambda: glossary_terms(read_glossary())
+    )
+    return terms
+
+
+def glossary_terms(raw_glossary: dict[str, Any]) -> list[str]:
+    """The comma-separated terms in the first column of each table in the glossary's first tab, as they read with its suggestions accepted."""
+    doc_tab, _ = select_tab(raw_glossary)
+    terms: set[str] = set()
+    for element in doc_tab.get("body", {}).get("content", []):
+        table = element.get("table") or {}
+        for row in table.get("tableRows", [])[1:]:
+            first_cell = (row.get("tableCells") or [{}])[0]
+            if any(_has_deletion_marker(part) for part in (table, row, first_cell)):
+                continue
+            cell, *_ = build_char_index_map(first_cell.get("content", []))
+            terms.update(term.strip() for term in re.split(r"[,\n\x0b]", cell))
+    return sorted(terms - {""})
 
 
 def delete_kept_titles(folder_id: str) -> None:
@@ -109,8 +167,38 @@ def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
     return spans
 
 
+def _paragraphs_with_lone_backtick(markdown: str, code: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
+    """The paragraphs with a backtick outside the code found on one line: backticks added there could pair with it."""
+    for paragraph in _MARKDOWN_PARAGRAPH_RE.finditer(markdown):
+        if any(not _overlaps_any(at, at + 1, code) for at in (paragraph.start() + tick.start() for tick in re.finditer("`", paragraph[0]))):
+            yield paragraph.span()
+
+
+def _parts_outside(text: str, spans: list[tuple[int, int]]) -> list[str]:
+    """The parts of the text that are in none of the spans, which may overlap or lie partly outside it."""
+    parts, at = [], 0
+    for start, end in [*sorted(spans), (len(text), len(text))]:
+        if start > at:
+            parts.append(text[at:start])
+        at = max(at, end)
+    return parts
+
+
 def _overlaps_any(start: int, end: int, spans: Iterable[tuple[int, int]]) -> bool:
     return any(start < span_end and span_start < end for span_start, span_end in spans)
+
+
+def _spelled(name: str, *, markdown: bool) -> str:
+    """A pattern for the name; in Markdown, a punctuation mark in it may have a backslash before it."""
+    return "".join(("" if c.isalnum() or c.isspace() or not markdown else r"\\?") + re.escape(c) for c in name)
+
+
+def _longest_first(names: Iterable[str], *, markdown: bool) -> str:
+    return "|".join(_spelled(name, markdown=markdown) for name in sorted(names, key=len, reverse=True))
+
+
+def _without_backslashes(markdown: str) -> str:
+    return re.sub(r"\\(\W|_)", r"\1", markdown)
 
 
 def _may_be_title(text: str) -> bool:
@@ -122,17 +210,27 @@ def _address(doc_id: str) -> str:
 
 
 class DocNameLinker:
-    """Finds the names of NN docs in the new text that one command writes to one doc.
+    """Finds the names of NN docs and the glossary terms in the new text that one command writes to one doc.
 
-    The titles are loaded at most once, and only when some text could hold a name. ``warnings`` then says what went wrong.
+    The titles and the terms are each loaded at most once, and only when some text could hold one. ``warnings`` then says what went wrong.
+    Without ``load_terms`` no term gets a color.
     """
 
-    def __init__(self, load_titles: Callable[[], dict[str, str]] | None, *, doc_id: str | None, doc_title: str) -> None:
+    def __init__(
+        self,
+        load_titles: Callable[[], dict[str, str]] | None,
+        *,
+        doc_id: str | None,
+        doc_title: str,
+        load_terms: Callable[[], list[str]] | None = None,
+    ) -> None:
         self.warnings: list[str] = []
         self._doc_id = doc_id
         self._doc_title = doc_title
         self._load_titles = load_titles
-        self._links_names = load_titles is not None and not doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
+        is_left_alone = doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
+        self._links_names = load_titles is not None and not is_left_alone
+        self._load_terms = None if is_left_alone else load_terms
         self.load_error: str | None = None
 
     @functools.cached_property
@@ -152,11 +250,29 @@ class DocNameLinker:
 
     def _name_pattern(self, *, markdown: bool) -> re.Pattern[str] | None:
         """Matches any title, the longest first. In Markdown, a punctuation mark in it may have a backslash before it."""
-        titles = sorted(self._doc_ids_by_title, key=len, reverse=True)
-        if not titles:
+        titles = self._doc_ids_by_title
+        return re.compile(f"{_NOT_AFTER}(?:{_longest_first(titles, markdown=markdown)}){_NOT_BEFORE}") if titles else None
+
+    @functools.cached_property
+    def _terms(self) -> frozenset[str]:
+        if self._load_terms is None:
+            return frozenset()
+        try:
+            return frozenset(self._load_terms())
+        except Exception as exc:  # noqa: BLE001 - a missing color is no reason to lose the caller's write
+            why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
+            self.warnings.append(
+                f"The glossary couldn't be read ({why}), so its terms in the new text may not be green, and text put beside a green term may look like code. "
+                "Leave the text as it is; if the next writes warn too, check that glossary_id in nn-agents.json names a doc you can read."
+            )
+            return frozenset()
+
+    def _term_pattern(self, text: str, code: list[tuple[int, int]], *, markdown: bool = False) -> re.Pattern[str] | None:
+        """Matches any glossary term, the longest first; None if the text outside ``code`` can't hold one."""
+        if self._load_terms is None or not any(c.isalpha() for part in _parts_outside(text, code) for c in part) or not self._terms:
             return None
-        spelled = ["".join(("" if c.isalnum() or c.isspace() else r"\\?") + re.escape(c) for c in t) if markdown else re.escape(t) for t in titles]
-        return re.compile(f"{_NOT_AFTER}(?:{'|'.join(spelled)}){_NOT_BEFORE}")
+        not_after, not_before = (_TERM_NOT_AFTER_IN_MARKDOWN, _TERM_NOT_BEFORE_IN_MARKDOWN) if markdown else (_TERM_NOT_AFTER, _TERM_NOT_BEFORE)
+        return re.compile(f"{not_after}(?:{_longest_first(self._terms, markdown=markdown)}){not_before}")
 
     def _url_of(self, title: str) -> str | None:
         """The address a name links to, or None if it stays plain: the doc's own title, or one that several docs share."""
@@ -192,7 +308,7 @@ class DocNameLinker:
         code = _code_spans(text, TextAround()) if markdown else []
 
         def as_link(match: re.Match[str]) -> str:
-            title = re.sub(r"\\(\W|_)", r"\1", match[1]) if markdown else match[1]
+            title = _without_backslashes(match[1]) if markdown else match[1]
             if not _may_be_title(title) or _overlaps_any(*match.span(), code):
                 return match[0]
             if self._load_titles is None:
@@ -216,33 +332,70 @@ class DocNameLinker:
         """Whether the text outside ``code``, whose spans are in order, could hold a name, so that the titles are worth loading."""
         if not self._links_names:
             return False
-        starts, ends = [0, *(end for _, end in code)], [*(start for start, _ in code), len(text)]
-        return any("_" in text[start:end] or "NN " in text[start:end] for start, end in zip(starts, ends, strict=True) if start < end)
+        return any("_" in part or "NN " in part for part in _parts_outside(text, code))
 
     def at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text that lands at one place in the doc."""
         return functools.partial(self._find_names, around)
 
-    def _find_names(self, around: TextAround, text: str, typed_links: list[InlineLinkSpan]) -> list[InlineLinkSpan]:
+    def without_links_at(self, around: TextAround) -> NameFinder:
+        """The NameFinder for text whose names stay plain, because its link is being taken off; its terms are still green."""
+        return functools.partial(self._find_names, around, links_names=False)
+
+    def _takes_green(self, around: TextAround) -> bool:
+        """Whether text there would take the font of a green term, rather than of code, which has the same one."""
+        if not around.green_run:  # an empty paragraph, such as a new cell below a green one, shows no term to tell
+            return around.green_run is not None and bool(self._terms)
+        return all(part in self._terms for part in re.split(r",\s*", around.green_run))
+
+    def only_font_at(self, around: TextAround) -> NameFinder:
+        """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
+        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self._takes_green(around))
+
+    def _find_names(
+        self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], in_headings: Collection[int], *, links_names: bool = True
+    ) -> NamesFound:
+        takes_green = self._takes_green(around)
+        if around.is_code and not takes_green:
+            return NamesFound()
         code = _code_spans(text, around)
-        pattern = self._name_pattern(markdown=False) if not around.is_code and self._may_link(text, code) else None
-        if pattern is None:
-            return []
-        typed = [(link.utf16_start, link.utf16_end) for link in typed_links]
-        found: list[InlineLinkSpan] = []
-        shift = len(around.before)
         whole = around.before + text + around.after
+        shift = len(around.before)
         plain = [*code, *((m.start() - shift, m.end() - shift) for regex in (_BARE_URL_RE, SHORT_LINK_RE) for m in regex.finditer(whole))]
-        for match in pattern.finditer(whole, shift):
-            start, end = match.start() - shift, match.end() - shift
-            utf16_start = utf16_len(text[:start])
-            utf16_end = utf16_start + utf16_len(match[0])
-            if end > len(text) or _overlaps_any(start, end, plain) or _overlaps_any(utf16_start, utf16_end, typed):
-                continue
-            url = self._url_of(match[0])
-            if url:
-                found.append(InlineLinkSpan(utf16_start, utf16_end, url))
-        return found
+        typed = [(link.utf16_start, link.utf16_end) for link in typed_links]
+
+        def matches(pattern: re.Pattern[str] | None, plain: list[tuple[int, int]], links: list[tuple[int, int]]) -> Iterator[tuple[int, int, str]]:
+            """The UTF-16 range of each match that is wholly in the new text and touches nothing that stays as it is."""
+            for match in pattern.finditer(whole, shift) if pattern else ():
+                start, end = match.start() - shift, match.end() - shift
+                utf16_start = utf16_len(text[:start])
+                utf16_end = utf16_start + utf16_len(match[0])
+                if end <= len(text) and not _overlaps_any(start, end, plain) and not _overlaps_any(utf16_start, utf16_end, links):
+                    yield utf16_start, utf16_end, match[0]
+
+        names = matches(self._name_pattern(markdown=False) if links_names and self._may_link(text, code) else None, plain, typed)
+        links = [InlineLinkSpan(start, end, url) for start, end, title in names if (url := self._url_of(title))]
+        is_word_or_list = _WORD_OR_LIST_RE.fullmatch(text) is not None
+        if takes_green and around.replaces_green_run and is_word_or_list and not links and not typed and not in_headings:
+            return NamesFound()
+        plain += self._lines_without_color(text, around, in_headings)
+        terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
+        return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green)
+
+    @staticmethod
+    def _lines_without_color(text: str, around: TextAround, in_headings: Collection[int]) -> Iterator[tuple[int, int]]:
+        """The headings, titles and header lines of the new text."""
+        lines = text.split("\n")
+        header: Collection[int] = ()
+        if around.is_whole_text:
+            header = header_lines_in_text(lines)
+        elif around.in_header:
+            header = {*header_lines_in_text(lines, in_header=True), *([0] if around.before or len(lines) == 1 else [])}
+        offset = 0
+        for n, line in enumerate(lines):
+            if n in header or n in in_headings:
+                yield offset, offset + len(line)
+            offset += len(line) + 1
 
     def link_names_in_markdown(self, markdown: str) -> str:
         """The Markdown with each name written as a link, for Drive to import."""
@@ -254,11 +407,22 @@ class DocNameLinker:
 
         def as_link(match: re.Match[str]) -> str:
             typed = match[0]
-            title = typed if typed in self._doc_ids_by_title else re.sub(r"\\(\W|_)", r"\1", typed)
+            title = typed if typed in self._doc_ids_by_title else _without_backslashes(typed)
             url = None if _overlaps_any(*match.span(), taken) else self._url_of(title)
             return f"[{typed}]({url})" if url else typed
 
         return pattern.sub(as_link, markdown)
+
+    def color_terms_in_markdown(self, markdown: str) -> str:
+        """The Markdown with backticks around each glossary term, which Drive imports as green text. Names must be links already."""
+        code = _code_spans(markdown, TextAround())
+        regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE, _MARKDOWN_UNDERSCORE_BOLD_RE)
+        header = self._lines_without_color(markdown, TextAround(is_whole_text=True), ())
+        taken = [*header, *code, *_paragraphs_with_lone_backtick(markdown, code), *(m.span() for regex in regexes for m in regex.finditer(markdown))]
+        pattern = self._term_pattern(markdown, taken, markdown=True)
+        if pattern is None:
+            return markdown
+        return pattern.sub(lambda m: m[0] if _overlaps_any(*m.span(), taken) else f"`{_without_backslashes(m[0])}`", markdown)
 
 
 if __name__ == "__main__":
