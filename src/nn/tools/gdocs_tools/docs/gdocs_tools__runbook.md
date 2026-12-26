@@ -6,7 +6,7 @@ Related: [coordination\_\_AA](../../../agent_systems/coordination/coordination__
 
 How to work in NN's Google Docs: the steps and rules for agents
 
-For an ordinary edit, suggestion or comment, read sections 1, 2 and 4 and the gotchas. Read the rest before you create, trash or export a doc, ask the user to review one, or change a header, list, table or layout.
+For an ordinary edit, suggestion or comment, read sections 1, 2 and 4 and the gotchas. Read the rest before you create, trash or export a doc, ask the user to review one, or change a header, list, table or layout. Claude agents on ned-box have no gdocs\_ MCP tools: they run the command nn-gdocs. Where this page names a tool, the command has the same name without gdocs\_ and with hyphens, so gdocs\_edit\_replace is nn-gdocs edit-replace. Two differ: gdocs\_overwrite\_body\_below\_rule is edit-replace-all, and gdocs\_whoami is auth whoami. A plain nn-gdocs read already gives the open comments and suggestion threads; add --include-closed for the closed ones.
 
 ## 1. Edit Mode: #edit or #suggest
 
