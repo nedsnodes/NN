@@ -256,6 +256,41 @@ def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style
     assert doc.lines() == [(f"h{level}", "New"), ("h1", "Top"), ("text", "End.")]
 
 
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [(None, "HEADING_2"), ("HEADING_2", None), ("HEADING_3", "HEADING_1")],
+    ids=["text_and_heading", "heading_and_text", "two_headings"],
+)
+@pytest.mark.parametrize("between", [[], ["Mid"], ["Mid", "Mid 2"]], ids=["two_lines", "three_lines", "four_lines"])
+@pytest.mark.parametrize(("find", "start"), [("Old\nLast", ""), ("d\nLast", "Ol")], ids=["whole_lines", "from_inside_the_first"])
+def test_a_replacement_over_several_paragraphs_keeps_the_style_of_the_first_and_the_last(google, write, first, last, between, find, start) -> None:
+    doc = google.add(google.text("Old\n", style=first), google.text("Last\n", style=last), google.text("End.\n"))
+    write("replace", find, "\n".join(["New", *between, "New last"]))
+    kinds = [style.replace("HEADING_", "h") if style else "text" for style in (first, last)]
+    assert doc.lines() == [(kinds[0], f"{start}New"), *(("text", words) for words in between), (kinds[1], "New last"), ("text", "End.")]
+
+
+def test_a_whole_heading_line_replaced_by_two_lines_leaves_the_text_below_alone(google, write) -> None:
+    doc = google.add(google.text("Old\n", style="HEADING_2"), google.text("Text.\nEnd.\n"))
+    write("replace", "Old\n", "New\nPlain\n")
+    assert doc.lines() == [("h2", "New"), ("text", "Plain"), ("text", "Text."), ("text", "End.")]
+
+
+@pytest.mark.parametrize("above", [None, "Owner: x · #edit\n"], ids=["whole_tab", "below_a_line"])
+def test_overwriting_a_body_that_ends_in_a_list_item_leaves_an_indent_only_on_list_items(google, run_ok, above) -> None:
+    parts = [google.text(above), google.horizontal_line()] if above else []
+    doc = google.add(*parts, google.text("Text.\n"), google.text("one\nlast\n", bullet=True))
+    run_ok("edit-replace-all", "--text", "# Title\nPlain\n- new\nTail", "--expected-revision-id", doc.revision_id)
+    assert doc.lines()[-4:] == [("h1", "Title"), ("text", "Plain"), ("bullet", "new"), ("text", "Tail")]
+    assert doc.indented_lines() == ["new"]
+
+
+def test_a_plain_line_after_a_heading_that_is_also_a_list_item_is_normal_text(google, write) -> None:
+    doc = google.add(google.text("Top\n", style="HEADING_2", bullet=True), google.text("End.\n"))
+    write("insert", "Top", "\nPlain")
+    assert doc.lines() == [("h2 bullet", "Top"), ("text", "Plain"), ("text", "End.")] and doc.indented_lines() == ["Top"]
+
+
 def test_lines_that_take_a_list_items_place_lose_its_bullet_and_indent(google, write) -> None:
     doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
     write("replace", "two", "# Title\nPlain")
