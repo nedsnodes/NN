@@ -7,14 +7,14 @@ description: Find why a problem could happen, in code or prose, and fix that ins
 
 A problem is anything that really went wrong: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted.
 
-**Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, and stop. A plain slip, such as a typo, needs no more than that either.
+**Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, check it (step 5), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
 
 If no, or if you can't tell:
 
 1. **Show the problem.** Reproduce it, or quote the passage and say what it made someone do. A report is evidence, not the diagnosis.
 2. **Ask why it could happen**, and ask again of each answer, until one change would have prevented this problem and the others like it. "The agent made a mistake" is never the cause: find the instruction, default or missing check that let it happen. Back each answer with something you saw.
 3. **Try to prove yourself wrong.** Name the likeliest other cause, and what rules it out.
-4. **Fix the cause in the one place that covers all the cases.** Prefer a better default or a check in code to a line of prose. In prose, cut or reword before you add. If you fix only this case, say so and name the cause you left (root_cause, src/nn/common/docs/root_cause.md, sections 1 and 2).
+4. **Fix the cause in the one place that covers all the cases**, then correct any copies of the fault. Prefer a better default or a check in code to a line of prose. In prose, cut or reword before you add. If you fix only this case, say so and name the cause you left (root_cause, src/nn/common/docs/root_cause.md, sections 1 and 2).
 5. **Check it.** Code: a test that fails before the fix and passes after. Prose: reread it as the person it misled.
 
 After three fixes that didn't work, your diagnosis is probably wrong. Go back to step 1 with another kind of evidence, or give a fresh agent the evidence without your theory.
