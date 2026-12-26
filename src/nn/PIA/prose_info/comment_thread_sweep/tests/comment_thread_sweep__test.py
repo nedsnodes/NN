@@ -580,12 +580,18 @@ class Command:
         self.agents_config.write_text(json.dumps({"agents": {name: {} for name in AGENTS}}))
         self.messages: list[str] = []
         self.unreachable: set[str] = set()  # agents that no message reaches
+        self.arriving = 99  # how many messages of each run may arrive, from the first on
         self.now = datetime.now(UTC)
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         assert any("send_named_agent_message" in str(part) for part in command)
         self.messages.append(" ".join([*map(str, command), str(options.get("input", ""))]))
-        return subprocess.CompletedProcess(command, int(option(command, "--to") in self.unreachable), stdout="{}", stderr="")
+        fails = option(command, "--to") in self.unreachable or len(self.messages) > self.arriving
+        return subprocess.CompletedProcess(command, int(fails), stdout="{}", stderr="")
+
+    def order(self) -> list[str]:
+        """The agents that got a message in the last run, in order."""
+        return [message.partition("--to ")[2].split()[0] for message in self.messages]
 
     def tell(self, *arguments: str, after: timedelta = timedelta(0)) -> tuple[int, dict[str, Any]]:
         """A run that tells the owners, some time after the one before."""
@@ -762,12 +768,31 @@ def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, 
 # Threads nobody has answered (4.4)
 
 
+DELETED = "a deleted post"
+
+
 def waiting(
     thread_id: str, hours: float | None = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?", by: tuple[str, ...] = (HUMAN,)
 ) -> dict[str, Any]:
-    """An entry of threads_awaiting_agent. by has the author of each post in the thread, for add_waiting."""
+    """An entry of threads_awaiting_agent. by has the author of each post in the thread, or DELETED, for add_waiting."""
     time = "" if hours is None else ago(hours, now)
     return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": time, "by": by}
+
+
+def posts_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The thread's posts. The last one that isn't deleted has the entry's words and time, and a deleted one has no author or words, and a later time."""
+    last = max((number for number, user in enumerate(entry["by"]) if user != DELETED), default=-1)
+    posts = []
+    for number, user in enumerate(entry["by"]):
+        if user == DELETED:
+            posts.append(post("", "", -1, f"post_{number}", deleted=True))
+        elif number == last:
+            words = {"content": entry["last_message"]} if entry["last_message"] else {}
+            made = post(user, "", 0, f"post_{number}", createTime=entry["time"], updateTime=entry["time"])
+            posts.append({**{name: value for name, value in made.items() if name != "content"}, **words})
+        else:
+            posts.append(post(user, "Earlier words.", 900, f"post_{number}"))
+    return posts
 
 
 def add_waiting(drive: Drive, doc_id: str, owner: str, *threads: dict[str, Any], finished: tuple[dict[str, Any], ...] = ()) -> None:
@@ -776,7 +801,7 @@ def add_waiting(drive: Drive, doc_id: str, owner: str, *threads: dict[str, Any],
     for entry in threads:
         if not entry["by"]:
             continue
-        first, *replies = [post(user, entry["last_message"], 5, f"post_{number}") for number, user in enumerate(entry["by"])]
+        first, *replies = posts_of(entry)
         posts = {"status": "OPEN", "headPost": first, "replies": replies}
         if entry["kind"] == "comment":
             comments.append({"commentId": entry["id"], "plainTextQuote": entry["on"], "text_gone": False, **posts})
@@ -824,6 +849,21 @@ def test_a_thread_is_listed_only_if_its_last_post_is_the_users(drive: Drive, kin
     assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
 
 
+@pytest.mark.parametrize("kind", ["comment", "suggestion"])
+@pytest.mark.parametrize(
+    "by, listed",
+    [((HUMAN, DELETED), True), ((HUMAN, CLAUDE, HUMAN, DELETED, DELETED), True), ((DELETED, HUMAN), True)]
+    + [((HUMAN, CLAUDE, DELETED), False), ((HUMAN, STRANGER, DELETED), False), ((DELETED,), False), ((DELETED, DELETED), False)],
+)
+def test_a_deleted_post_is_not_the_last_post(drive: Drive, kind: str, by: tuple[str, ...], listed: bool) -> None:
+    entry = waiting("AAAA", kind=kind, by=by)
+    add_waiting(drive, "DOC", "tools_manager", entry)
+    if by[-1] == DELETED:
+        drive.docs["DOC"]["threads_awaiting_agent"][0] |= {"last_message": "", "author": "", "time": ago(-1)}
+    found = [(found["id"], found["last_message"], datetime.fromisoformat(found["time"])) for found in drive.sweep()["unanswered"]]
+    assert found == ([("AAAA", entry["last_message"], datetime.fromisoformat(entry["time"]))] if listed else [])
+
+
 def test_a_thread_whose_time_cannot_be_read_is_listed(drive: Drive) -> None:
     add_waiting(drive, "DOC", "tools_manager", *({**waiting(f"T{number}"), "time": time} for number, time in enumerate(["soon", "2026-13-45T10:00Z"])))
     assert thread_ids(drive.sweep()["unanswered"]) == ["T0", "T1"]
@@ -844,13 +884,15 @@ def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
 
 
-def test_docs_whose_read_has_a_warning_are_errors_and_the_others_are_listed(drive: Drive) -> None:
+def test_docs_whose_read_has_a_warning_are_errors_and_only_the_users_threads_are_listed(drive: Drive) -> None:
     for number in range(7):
-        add_waiting(drive, f"W{number}", "tools_manager", waiting(f"in_W{number}"), finished=(thread(f"OLD_{number}", hours=60),))
+        threads = (waiting(f"in_W{number}"), waiting("by_an_agent", by=(HUMAN, CLAUDE)), waiting("an_agents", by=(AGY,)))
+        add_waiting(drive, f"W{number}", "tools_manager", *threads, finished=(thread(f"OLD_{number}", hours=60),))
         drive.docs[f"W{number}"]["threads_awaiting_agent_warning"] = "another warning" if number == 6 else "agents are unknown"
     add_waiting(drive, "DOC", "tools_manager", waiting("AAAA"))
     output = drive.sweep(dry_run=False)
-    assert (output["output_state"], thread_ids(output["unanswered"]), len(output["closed"])) == ("error", ["AAAA"], 7)
+    assert (output["output_state"], len(output["closed"])) == ("error", 7)
+    assert thread_ids(output["unanswered"]) == ["AAAA", *(f"in_W{number}" for number in range(7))]
     one, many = sorted((json.dumps(entry) for entry in output["errors"]), key=lambda text: text.count("Page W"))
     assert "Page W6" in one and "Page W6" not in many
     named = set(re.findall(r"Page W\d", many))
@@ -935,6 +977,51 @@ def test_a_failed_message_is_tried_again_and_the_other_owner_is_told_once(comman
     code, output = command.tell(after=timedelta(minutes=5))
     assert (code, thread_ids(output["told"]), len(command.messages)) == (0, [f"for_{failed}"], 1)
     assert f"--to {failed}" in command.messages[0]
+
+
+def test_the_owners_who_have_waited_longest_are_told_first(command: Command) -> None:
+    for number, owner in enumerate(("tools_manager", "pia_manager", "efficiency_manager", "nn-leader"), start=1):
+        add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", now=command.now))
+    command.arriving = 2
+    first, second = ["agent_systems_manager", "efficiency_manager"], ["pia_manager", "tools_manager"]
+    for expected in (first, second, first, second):
+        code, output = command.tell(after=timedelta(days=1))
+        assert (code, command.order()[:2], [entry["to"] for entry in output["told"]]) == (2, expected, expected)
+
+
+def test_an_owner_with_a_thread_that_was_never_reported_comes_first(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    add_waiting(command.drive, "DOC_2", "efficiency_manager", waiting("BBBB", now=command.now))
+    command.tell()
+    assert command.order() == ["efficiency_manager", "tools_manager"]
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), waiting("CCCC", now=command.now))
+    command.tell(after=timedelta(days=1))
+    assert command.order() == ["tools_manager", "efficiency_manager"]
+
+
+def test_the_time_of_a_report_is_kept_for_30_days(command: Command) -> None:
+    old, other = waiting("AAAA", now=command.now), waiting("BBBB", now=command.now)
+    add_waiting(command.drive, "DOC_1", "tools_manager", old)
+    add_waiting(command.drive, "DOC_2", "efficiency_manager")
+    command.tell()
+    add_waiting(command.drive, "DOC_2", "efficiency_manager", other)
+    command.tell("--doc", "DOC_2", after=timedelta(days=1))
+    assert command.order() == ["efficiency_manager"]
+    command.unreachable = {"tools_manager"}
+    command.tell(after=timedelta(days=28))
+    assert command.order() == ["tools_manager", "efficiency_manager"]
+    assert "AAAA" in command.unanswered_state.read_text()
+    add_waiting(command.drive, "DOC_1", "tools_manager")
+    command.tell(after=timedelta(days=2))
+    assert "AAAA" not in command.unanswered_state.read_text() and "BBBB" in command.unanswered_state.read_text()
+
+
+def test_a_suggested_edit_without_words_is_shown_as_one(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("suggest.a", now=command.now, kind="suggestion", words=""))
+    add_waiting(command.drive, "DOC_2", "efficiency_manager", waiting("BBBB", now=command.now, words=""))
+    assert command.tell()[0] == 0
+    of_comment, of_suggestion = command.messages
+    assert "suggested edit" in of_suggestion and "suggested edit" not in of_comment
 
 
 @pytest.mark.parametrize("finished", [True, False])
