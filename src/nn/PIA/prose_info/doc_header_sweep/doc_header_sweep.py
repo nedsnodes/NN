@@ -22,7 +22,7 @@ Run via:
     uv run python -m nn.PIA.prose_info.doc_header_sweep [--field FIELD ...]
     uv run python -m nn.PIA.prose_info.doc_header_sweep --apply --field owner --field last_edit [--dry_run]
 
-IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id) and ~/.config/nedsnodes/docs-export.json.
+IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id, agents) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
@@ -119,6 +119,7 @@ class DocHeaderSweepConfig:
     scratchpad_id: str
     export: ExportConfig
     settled_owners: dict[str, str]  # doc name -> owner
+    named_agents: frozenset[str]  # the agents that can be sent a message
 
 
 @dataclass
@@ -328,7 +329,14 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_o
     ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
-    return DocHeaderSweepConfig(*ids, export=load_export_config(export_path), settled_owners={name: entry["owner"] for name, entry in settled.items()})
+    if not isinstance(agents.get("agents"), dict) or not agents["agents"]:
+        raise DocHeaderSweepError(f"{agents_path} must hold agents, an object with a key for each named agent")
+    return DocHeaderSweepConfig(
+        *ids,
+        export=load_export_config(export_path),
+        settled_owners={name: entry["owner"] for name, entry in settled.items()},
+        named_agents=frozenset(agents["agents"]),
+    )
 
 
 def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader]:
