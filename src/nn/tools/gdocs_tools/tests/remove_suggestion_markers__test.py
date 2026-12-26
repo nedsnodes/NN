@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from nn.tools.gdocs_tools.suggestion_markers_remove import remove_suggestion_markers
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 
 @pytest.mark.parametrize(

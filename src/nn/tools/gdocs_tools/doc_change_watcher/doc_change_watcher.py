@@ -23,6 +23,7 @@ HEADER_CHECK = "doc_header_sweep"
 LINK_CHECK = "link_doc_names"
 QUIET_TIME = timedelta(minutes=2)
 TIME_BETWEEN_RUNS = timedelta(minutes=1)
+MAX_DOCS_PER_RUN = 20  # doc_header_sweep writes no more docs than this in one call
 RETRY_AFTER = timedelta(minutes=10)
 MAX_FAILURES = 3
 UNREACHABLE_FOR = timedelta(hours=1)
@@ -217,6 +218,8 @@ class DocChangeWatcher:
             return []
         docs: list[str] = []
         for doc_id, due in sorted(self._state.due.items(), key=lambda item: parse_time(item[1].modified_time)):
+            if len(docs) == MAX_DOCS_PER_RUN:
+                break
             if not self._is_ready(due):
                 continue
             try:

@@ -75,7 +75,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.tools.gdocs_tools.suggestion_markers_remove import remove_suggestion_markers
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}

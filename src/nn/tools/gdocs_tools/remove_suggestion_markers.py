@@ -44,5 +44,5 @@ def remove_suggestion_markers(text: str) -> str:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("suggestion_markers_remove is a module for other programs; it has no command.\n")
+    sys.stderr.write("remove_suggestion_markers is a module for other programs; it has no command.\n")
     sys.exit(2)
