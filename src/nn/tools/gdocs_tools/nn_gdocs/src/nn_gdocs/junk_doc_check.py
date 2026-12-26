@@ -18,13 +18,15 @@ if TYPE_CHECKING:
 
 QUIET_DAYS = 7  # a person's edit or comment within this time means that they may still want the doc
 ARCHIVE_FOLDER = "archived"
-_READS_AT_ONCE = 2  # all the Claude agents share one read quota
+_EXPORTS_AT_ONCE = 8
 
 
-def titles_of_docs_that_hold(client: GoogleDocsClient, doc_id: str, folder_id: str) -> list[str]:
-    """The titles of the folder's docs that hold this doc's ID anywhere: links, chips, pending suggestions, every tab.
+def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: str) -> list[str]:
+    """The titles of the folder's docs that link to this doc, in any tab.
 
-    Leaves out the scratchpad and what is in a folder named archived. One read that fails raises, so that no link is missed.
+    Reads Drive's exports, because reading every doc with the Docs API uses up the quota that all the Claude agents share.
+    An export leaves out a link that is only a pending suggestion.
+    Leaves out the scratchpad and what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
     """
     left_out = {doc_id, scratchpad_id()}
     docs = [
@@ -33,11 +35,14 @@ def titles_of_docs_that_hold(client: GoogleDocsClient, doc_id: str, folder_id: s
         if file["mimeType"] == "application/vnd.google-apps.document" and file["id"] not in left_out and ARCHIVE_FOLDER not in file["folder"].split("/")
     ]
 
-    def holds(file: dict[str, Any]) -> bool:
-        return doc_id in json.dumps(client.get_raw_doc(file["id"], include_comments=False))
+    def links_to_it(file: dict[str, Any]) -> bool:
+        try:
+            return doc_id in client.export_html(file["id"])
+        except RuntimeError:  # Drive doesn't export a doc with big pictures
+            return doc_id in json.dumps(client.get_raw_doc(file["id"], include_comments=False))
 
-    with ThreadPoolExecutor(_READS_AT_ONCE) as pool:
-        return [file["name"] for file, found in zip(docs, pool.map(holds, docs), strict=True) if found]
+    with ThreadPoolExecutor(_EXPORTS_AT_ONCE) as pool:
+        return [file["name"] for file, found in zip(docs, pool.map(links_to_it, docs), strict=True) if found]
 
 
 def _holds_pending_suggestion(node: Any) -> bool:
@@ -58,10 +63,10 @@ def _times_of_people(client: GoogleDocsClient, doc_id: str, agents: IgnoredAccou
 def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents: IgnoredAccounts) -> list[str]:
     """Every reason not to trash the doc as junk, each a sentence; none if it may go.
 
-    The doc's own threads and history are read last, because reading the other docs takes about a minute.
+    The doc's own threads and history are read last, because looking through the other docs takes about half a minute.
     """
     reasons = []
-    if titles := titles_of_docs_that_hold(client, doc_id, folder_id):
+    if titles := titles_of_docs_linking_to(client, doc_id, folder_id):
         reasons.append(f"These docs still link to it, so fix their links first: {', '.join(sorted(titles))}.")
     raw = client.get_raw_doc(doc_id, include_comments=True)
     if waiting := threads_awaiting_agent({"comments": raw.get("comments")}, agents.matches):

@@ -61,7 +61,7 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
-from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, published_docs
+from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -2807,6 +2807,10 @@ class GoogleDocsClient:
             update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings if names else []}
         )
 
+    def export_html(self, doc_id: str) -> str:
+        """Drive's HTML export of a doc: all its tabs with their links, without pending suggestions."""
+        return self._request_text("GET", f"{DRIVE_API}/{doc_id}/export", operation="drive.files.export", params={"mimeType": "text/html"})
+
     def list_revisions(self, doc_id: str) -> list[dict[str, Any]]:
         """Drive's history of a doc: each revision's id, modifiedTime and lastModifyingUser.
 
@@ -3058,7 +3062,7 @@ class GoogleDocsClient:
         if not folder or not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
             raise SoleEditorRefusedError(f"{refusing}: --junk is only for docs in the NN folder.")
         try:
-            is_published = doc_id in published_docs()
+            is_published = doc_id in website_docs()
         except ValueError as exc:
             raise SoleEditorRefusedError(f"{refusing}: it can't tell whether the doc is published on a website, because {exc}.") from exc
         if is_published:

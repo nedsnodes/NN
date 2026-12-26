@@ -1091,7 +1091,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--junk",
         metavar="REASON",
         help=(
-            "Why nobody needs the doc any more. Needs no approval by the user, and takes about a minute. First make sure that what is still "
+            "Why nobody needs the doc any more. Needs no approval by the user, and takes about half a minute. First make sure that what is still "
             "useful in the doc is where it belongs. Goes with --expect-title. Skips the throwaway-title and sole-editor rules, but refuses a doc "
             "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
             "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. The trash is logged to "
