@@ -1577,7 +1577,7 @@ def test_what_comes_after_the_last_text_of_the_agent_itself_is_not_the_note(park
     assert "NOT THE NOTE" not in text
 
 
-@pytest.mark.parametrize("match", [is_gh, is_gdocs], ids=["gh", "nn-gdocs"])
+@pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
 def test_an_agent_with_notes_starts_after_an_unexpected_failure_and_is_sent_to_its_transcript(parked, start_and_read_prompt, match):
     _, healthy = start_and_read_prompt()
     parked.tmux.clear()
