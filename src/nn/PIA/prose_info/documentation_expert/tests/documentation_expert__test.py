@@ -823,6 +823,15 @@ def test_help_exits_0_and_a_bad_argument_2_with_no_json(
     assert bool(captured.out) is (code == 0) and not captured.out.startswith("{")
 
 
+@pytest.mark.parametrize("argument", ["--help", "--no-such-option"])
+def test_the_usage_line_and_the_help_name_ask_docs_instead_of_the_long_command(argument: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        documentation_expert_ask.main([argument])
+    shown = "".join(capsys.readouterr())
+    (usage,) = [line for line in shown.splitlines() if line.startswith("usage:")]
+    assert "ask_docs" in usage and "documentation_expert_ask" not in usage and "python -m" not in shown
+
+
 FAKE_CLAUDE = """#!{python}
 import json, os, pathlib, re, sys
 sys.stdin.read()

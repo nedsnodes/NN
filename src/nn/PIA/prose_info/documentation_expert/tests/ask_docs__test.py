@@ -23,9 +23,14 @@ import os, sys
 print(os.environ["FAKE_HOST"] + ("" if sys.argv[1:] == ["-s"] else ".local"))
 """
 
-# Both the uv on ned-box and the ask_docs that ssh reaches: it prints what it was given.
+# Both the uv on ned-box and the ask_docs that ssh reaches: it prints what it was given. Like the real uv, it changes folder only for --directory.
 REPORTER = """
 import json, os, sys
+for option, value in zip(sys.argv, [*sys.argv[1:], ""]):
+    if option == "-m":
+        break
+    if option.startswith("--directory"):
+        os.chdir(option.partition("=")[2] or value)
 print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "path": os.environ["PATH"], "stdin": sys.stdin.read()}))
 print("a warning", file=sys.stderr)
 sys.exit(int(os.environ["FAKE_EXIT"]))
@@ -112,7 +117,7 @@ def test_on_ned_box_it_runs_the_command_with_uv(machine: Machine, exits: int) ->
     assert (got["program"], got["stdin"]) == (str(machine.home / ".local/bin/uv"), "typed")
     assert got["arguments"][0] == "run" and got["arguments"][place + 1 :] == AWKWARD
     assert got["path"].split(":")[0] == str(machine.home / ".local/bin")  # the PATH it was started with lacks that folder
-    assert str(machine.home / "NN") in (got["folder"], *got["arguments"][:place])
+    assert got["folder"] == str(machine.home / "NN")  # it was started in another folder, whose own nn package Python would import
 
 
 @pytest.mark.parametrize("exits", [0, 1, 2])
@@ -140,5 +145,6 @@ def test_when_ssh_fails_the_asker_is_told_to_search_the_docs(machine: Machine) -
     output = json.loads(done.stdout)
     (reason,) = output["reasons"]
     assert (done.returncode, output["output_state"]) == (2, "error")
+    assert (output["passed_on"], output["refresh_started"]) == (None, None)
     assert "ssh to ned-box failed" in reason and "Search the docs yourself" in reason and SEARCH in reason
     assert f"ask_docs: {reason}" in done.stderr

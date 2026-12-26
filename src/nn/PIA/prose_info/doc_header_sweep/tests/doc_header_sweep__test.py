@@ -1604,7 +1604,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     (message,) = sweep.messages
     assert recipient(message) == "pia_manager" and "b__prompt" not in message
     assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
-    assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"]))
+    assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"], *RULE_PLACES))
     for _ in range(2):
         code, output = check(sweep, after=SETTLED)
         assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 0, "problems": []}, [])
@@ -1612,6 +1612,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
+RULE_PLACES = ("PIA__runbook", "What Is on a Subsystem's Page", "directory_structure__AA", "Inside the repo")
 HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
@@ -1677,6 +1678,7 @@ GIT_FOLDER = "the Git path in its header belongs to"
     [
         ("tools/docs", page(more=in_git(PIA_PATH)), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
         ("tools/docs", page(more=in_git(PIA_PATH, "master of")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
+        ("tools/docs", page(more=in_git(PIA_PATH, "Master of:")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
         ("tools/docs", page(more=in_git(PIA_PATH, "this doc exports to")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
         ("", page(more=in_git(PIA_PATH)), "the top of the NN Drive folder", "the Drive folder PIA/docs/", "PIA__AA"),
         (
@@ -1702,9 +1704,10 @@ def test_a_new_doc_in_another_folder_than_its_git_path_names_is_a_problem(
     (problem,) = output["new_docs"]["problems"]
     assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", parent)
     assert all(words in problem["missing"] for words in (GIT_FOLDER, is_in))
-    assert "move the doc there, or correct the path" in problem["missing"].partition(belongs_in)[2]
+    what_to_do = problem["missing"].partition(belongs_in)[2]
+    assert "move the doc there, or correct the path" in what_to_do and "that page must link to it" in what_to_do
     (message,) = sweep.messages
-    assert problem["missing"] in message and parent in message
+    assert all(words in message for words in (problem["missing"], parent, *RULE_PLACES))
 
 
 @pytest.mark.parametrize(
@@ -1729,7 +1732,7 @@ def test_a_new_doc_in_the_folder_of_its_git_path_or_without_such_a_path_is_no_pr
 
 
 def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> None:
-    """Each doc also has another problem, which is reported once the doc is in the right folder."""
+    """Each doc also has another problem. The second check reports it, if the doc is in the right folder by then. Only a doc whose author was told gets one."""
     add_pia(sweep.drive)
     git = in_git(PIA_PATH)
     docs = {
