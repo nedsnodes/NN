@@ -297,10 +297,10 @@ def create_named_agent(
 
     def add_worktree() -> None:
         run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
+        run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
         # A new agent never resumes an earlier one of the same name, nor gets its session note.
         paths.session_record(name).unlink(missing_ok=True)
         paths.session_list(name).unlink(missing_ok=True)
-        run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
 
     step(f"add worktree {worktree} on origin/main", not worktree.exists(), add_worktree)
     step(
