@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:30Z · #last\_fast\_review: 2026-12-26T14:19Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:55Z · #last\_fast\_review: 2026-12-26T22:55Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -14,7 +14,7 @@ Write plain code unless a step needs judgment. A meta-tool is one command that r
 
 ## 2. One Entry Point
 
-Each tool has one way to run it: uv run python -m nn.SUBSYSTEM.TOOL (a package with a \_\_main\_\_.py file) for NN, or, for a tool that only reads or writes Google Docs, a subcommand of nn-gdocs. Exception: a script that must still work when uv or Python is what's broken, such as job\_failure\_alert, may be a shell script. Every other module in the tool's package ends with a guard that, when the module is run directly, prints the right command on stderr and exits 2, so that running the wrong one never looks like success.
+Each tool has one way to run it: uv run python -m nn.SUBSYSTEM.TOOL (a package with a \_\_main\_\_.py file) for NN, or, for a tool that only reads or writes Google Docs, a subcommand of nn-gdocs. Exception: a script that must still work when uv or Python is what's broken, such as job\_failure\_alert, may be a shell script. A tool that agents run often may also have a short command, such as ask\_docs: a shell script linked into \~/.local/bin that only passes its arguments on to the entry point, if need be over ssh from the user's Mac to ned-box, and returns its output and exit code. Every other module in the tool's package ends with a guard that, when the module is run directly, prints the right command on stderr and exits 2, so that running the wrong one never looks like success.
 
 \--help (or -h) prints the help on stdout and exits 0. A call with missing or bad arguments prints the error and the usage line on stderr and exits 2. The argparse description states the question the exit code answers (section 3), for example "Exit 0 if merged, 1 if blocked, 2 if it could not tell."
 
@@ -62,17 +62,17 @@ A tool that changes anything outside itself (a doc, a repo, a file another progr
 - Doesn't write over a change it did not see: pin the version it read (a doc's revision ID, a PR's head SHA) and make the write fail if the target moved (exit 1, a state such as conflict, and nothing written to that target). When a run finishes with several targets, some written and others refused because they had moved, the state is partly\_applied, the exit code is 1, and the JSON gives each target's result. A tool that only appends, such as nn-gdocs entry-post, doesn't pin.
 - Writes nothing when there is nothing to change, reports "changed": false, and exits 0 with the output\_state a successful run would give. Timers run many tools again and again.
 - Deletes its temporary files as soon as it no longer needs them, even after a failure ([directory\_structure\_\_AA](../PIA/directory_structure/directory_structure__AA.md), section "Temporary files", says where they go).
-- Any other guard goes in only if the failure has happened, to this tool or to one that works the same way (section 6): a cap on how much one run changes, a check for a damaged state file, replacing files atomically, a key that stops a second post, a dry run as the default. A reviewer who asks for one names the case.
+- Any other guard goes in only if it passes the guard\_worth\_adding\_rule (section 6): the failure has happened, to this tool or to one that works the same way, or can be predicted, and its harm outweighs the added complexity. Examples: a cap on how much one run changes, a check for a damaged state file, replacing files atomically, a key that stops a second post, a dry run as the default. A reviewer who asks for one names the case that happened, or says why it is to be expected.
 
 ## 6. Guards and Secrets
 
-Add a check, retry or fallback only when it passes the guard\_worth\_adding\_rule: (1) the failure, or a similar one, has happened (search past commands and sessions to check), and (2) its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity the guard adds. Name the case in the PR that adds the guard, not in a doc or a code comment. Decline the rest as `#not_worth_checking`. The rule's home is [NN\_principles](../common/docs/NN_principles.md), section 2. Never hide a missing or corrupt input behind a silent default.
+Add a check, retry or fallback only when it passes the guard\_worth\_adding\_rule: (1) the failure, or a similar one, has happened (search past commands and sessions to check), or you can predict that it will, as you might for a new function or system, and say why, and (2) its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity the guard adds. In the PR that adds the guard, not in a doc or a code comment, name the case that happened, or say why you expect one. Decline the rest, such as a failure that you can only imagine, as `#not_worth_checking`. The rule's home is [NN\_principles](../common/docs/NN_principles.md), section 2. Never hide a missing or corrupt input behind a silent default.
 
 Never put a secret on a command line, in an argument list another process can see, in a shell or tmux environment shared with other programs, or in output or logs. Read a token from its file in the process that uses it. To hand it to a child process, put it in that child's own environment (for example GH\_TOKEN in the env argument of subprocess.run or os.execvpe), never in argv or a shared shell or tmux environment. Keep personal email addresses, local paths and private document IDs out of the repo.
 
 ## 7. Tests
 
-- Test each output\_state and each error path whose failure, or a similar one, has happened. Don't add any other error path, or a test for one (section 6).
+- Test each output\_state. Test an error path that this page doesn't require only if its failure, or a similar one, has happened or can be predicted; if neither is so, leave out the path too (section 6).
 - Inject the tool's paths, process runner, clock and API client, so that no test touches real state: never the real \~/.claude.json, a live Google Doc, GitHub, tmux or a model. Two things are not tests in this sense and do use the real ones: the trial run below, and an agent eval, which runs a prompt on its real model.
 - When two tools speak to each other (one writes what the other parses), add a round-trip test through both.
 - Assert the lines an agent must act on in each message, so rewording them away fails a test.
