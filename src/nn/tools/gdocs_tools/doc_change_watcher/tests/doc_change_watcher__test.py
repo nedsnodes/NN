@@ -454,14 +454,16 @@ def test_docs_that_changed_first_come_first_in_one_call_of_the_header_check(worl
     assert [call.docs for call in world.checks()] == [[C, A, B]] and world.linked() == [C, A, B]
 
 
-def test_a_run_takes_all_docs_that_are_ready(world) -> None:
+def test_a_run_takes_the_20_ready_docs_that_changed_first_and_the_next_run_the_others(world) -> None:
     many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(25)]
     for doc_id in many:
         world.edit(doc_id)
         world.now += timedelta(milliseconds=10)
     world.header_check = lambda ids: reply(written=[{"doc": "NN Some page", "doc_id": doc_id} for doc_id in ids], reasons=[])
     world.run_ok(10 * MINUTE)
-    assert [call.docs for call in world.checks()] == [many] and world.linked() == many and world.messages == []
+    first, second = world.checks()
+    assert (first.docs, second.docs) == (many[:20], many[20:]) and is_soon(second.at - first.at - MINUTE)
+    assert world.linked() == many and world.messages == []
 
 
 def test_the_checks_run_at_most_once_a_minute(world) -> None:
