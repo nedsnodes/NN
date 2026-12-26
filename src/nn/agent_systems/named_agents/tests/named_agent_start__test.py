@@ -931,6 +931,19 @@ def test_the_docs_are_read_as_claude(box, prompt):
     assert accounts and set(accounts) == {"claude"}
 
 
+@pytest.mark.parametrize("match", [is_gdocs, lambda command: is_gdocs(command) and command[-1] == SCRATCHPAD_ID], ids=["Google Docs", "the scratchpad"])
+def test_a_resumed_session_whose_prompt_fails_unexpectedly_is_told_to_read_the_scratchpad_itself(box, prompt, match):
+    resumed = SessionPlan(OLD_ID, is_resume=True)
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    healthy = prompt(session=resumed)
+    box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
+    text = prompt(session=resumed)
+    assert text.splitlines()[0] == healthy.splitlines()[0] and text.splitlines()[-1] == healthy.splitlines()[-1]
+    assert "crash" in text and "restarted" in text and not any(entry in text for entry in NEW)
+    told = [line for line in text.splitlines() if line not in healthy.splitlines()]
+    assert any(re.search(r"\bread\b", line, re.IGNORECASE) and "scratchpad" in line for line in told)
+
+
 def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, prompt):
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     last_line = prompt().splitlines()[-1]
