@@ -216,6 +216,52 @@ def test_nobody_may_change_the_folder_of_all_worktrees(refusal, command, cwd, ag
     assert refusal(command, cwd=cwd, agent=agent)
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf ~/NN-worktrees/*",
+        "rm -rf ~/NN-worktrees/*/",
+        "rm -f ~/NN-worktrees/*/x",
+        "rm -rf ~/NN-worktrees/*_manager",
+        "rm -rf ~/NN-worktrees/?ia_manager",
+        "rm -rf ~/NN-worktrees/[a-z]*",
+        "rm -rf ~/NN-worktrees/{a,b}",
+        "rm -rf ~/NN-worktrees/{a,b}/src",
+        'rm -rf "$HOME/NN-worktrees"/*',
+        'S=~/NN-worktrees; rm -rf "${S:?}"/*',
+        "cd ~/NN-worktrees && rm -rf *",
+        "cd ~/NN-worktrees && rm -rf ./*",
+        f"cd ~/{MINE} && rm -rf ../*",
+        "rm /tmp/a ~/NN-worktrees/* /tmp/b",
+        "sudo rm -rf ~/NN-worktrees/*",
+        "bash -c 'rm -rf ~/NN-worktrees/*'",
+        "mv ~/NN-worktrees/* /tmp/",
+        "chmod -R 700 ~/NN-worktrees/*",
+    ],
+)
+@pytest.mark.parametrize(("cwd", "agent"), [(MINE, ME), (MINE, None), ("elsewhere", "nn-leader"), ("elsewhere", None)])
+def test_nobody_may_change_a_path_among_the_worktrees_that_starts_with_a_wildcard_or_a_brace(refusal, command, cwd, agent):
+    assert refusal(command, cwd=cwd, agent=agent)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"rm -rf ~/NN-worktrees/{ME}-*",
+        f"rm -f ~/NN-worktrees/{ME}-*/f",
+        f"cd ~/NN-worktrees && rm -rf {ME}-*",
+        f"rm ~/{MINE}/src/*",
+        f"rm -r ~/{MINE}/{{a,b}}",
+        "ls ~/NN-worktrees/*",
+        "cat ~/NN-worktrees/*/f",
+        "cp ~/NN-worktrees/*/f /tmp/",
+    ],
+)
+@pytest.mark.parametrize("agent", [ME, None])
+def test_a_wildcard_after_the_agents_own_folder_name_or_in_a_command_that_only_reads_goes_through(refusal, command, agent):
+    assert refusal(command, agent=agent) is None
+
+
 def test_a_loose_file_and_a_worktree_that_does_not_exist_may_be_changed(refusal):
     assert refusal("rm ~/NN-worktrees/loose.md") is None
     assert refusal("touch ~/NN-worktrees/new.md") is None
@@ -730,6 +776,9 @@ def test_rm_with_a_wildcard_right_after_a_variable_is_refused_in_any_folder_and_
         "rm -rf $S",
         'rm -f "${S:?}"/*',
         'rm -f "${S:?}"/{a,b}',
+        "rm -f ${S:?}/*",
+        "rm -f ${S:-/tmp/y}/*",
+        "rm -f ${S:-}/*",
         "rm -f /tmp/x/*",
         'rm "$S/*"',
         'rm "$S"/"{a,b}"',
@@ -838,6 +887,7 @@ def test_the_refusal_of_git_in_the_shared_checkout_starts_a_branch_from_the_newe
         (f"git worktree remove ~/{THEIRS}", ["ask nn-leader"]),
         (f"git worktree move ~/{THEIRS} /tmp/x", ["ask nn-leader"]),
         ("rm -r ~/NN-worktrees", [MINE]),
+        ("rm -r ~/NN-worktrees/*", [MINE]),
         ("git commit --no-verify -m x", ["--no-verify", "-n", "core.hooksPath", "git_and_github_manager"]),
         ("git config --global core.hooksPath /x", ["core.hooksPath", "git_and_github_manager"]),
     ],
