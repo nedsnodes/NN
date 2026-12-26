@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from nn.identity_and_security.github_token_mint.github_token_mint import (
+    GITHUB_APP_FOLDER,
     GitHubToken,
     GitHubTokenMintError,
     GitHubUnavailableError,
@@ -160,6 +161,13 @@ def test_a_mint_makes_the_two_promised_calls(mint, function, narrowing):
     assert first.data is None
     assert (None if second.data is None else json.loads(second.data)) == (narrowing or None)
     assert len(mint.openssl.calls) == 1
+
+
+@both_mint_functions
+def test_the_functions_send_names_and_levels_to_github_as_they_are(mint, function):
+    narrowing = {"repositories": ["nedsnodes/N N", ""], "permissions": {"Contents ": "none"}}
+    getattr(mint, function)(**narrowing)
+    assert json.loads(mint.github.requests[1].data) == narrowing
 
 
 def decode(segment: str) -> bytes:
@@ -311,6 +319,10 @@ def test_a_bad_app_file_is_an_error(mint, metadata):
     with pytest.raises(GitHubTokenMintError):
         mint.uncached()
     assert mint.github.requests == []
+
+
+def test_the_default_folder_of_the_apps_files():
+    assert Path(GITHUB_APP_FOLDER) == Path.home() / ".config" / "nedsnodes" / "github-apps"
 
 
 def test_a_missing_app_file_lists_the_roles_this_machine_has(mint):
@@ -620,11 +632,6 @@ def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure)
         [ROLE, "--bogus"],
         *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN", "N N")),
         *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read", "contents= read")),
-        [ROLE, "--repos", "NN", "--repos", "nn-gdocs"],
-        [ROLE, "--repos=NN", "--repos", "NN"],
-        [ROLE, "--permissions", "contents=read", "--permissions", "issues=write"],
-        [ROLE, "--cache-file", "/nowhere/first", "--cache-file", "/nowhere/second"],
-        *([ROLE, "--permissions", f"contents=read,{again}"] for again in ("contents=write", "contents=read", "issues=read, contents=admin")),
     ],
     ids=repr,
 )
@@ -635,6 +642,29 @@ def test_bad_arguments_print_the_usage_and_ask_github_nothing(mint, capsys, argu
     assert (exited.value.code, result) == (2, None)
     assert "usage" in stderr.lower()
     assert mint.github.requests == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "named"),
+    [
+        (["--repos", "NN", "--repos", "nn-gdocs"], "--repos"),
+        (["--repos=NN", "--repos", "NN"], "--repos"),
+        (["--permissions", "contents=read", "--permissions", "issues=write"], "--permissions"),
+        (["--cache-file", "first", "--cache-file", "second"], "--cache-file"),
+        *((["--permissions", f"contents=read,{again}"], "contents") for again in ("contents=write", "contents=read", "issues=read, contents=admin")),
+    ],
+    ids=repr,
+)
+def test_what_is_given_twice_is_a_bad_argument_and_the_reason_names_it(mint, capsys, tmp_path, monkeypatch, arguments, named):
+    monkeypatch.chdir(tmp_path)  # where a cache file would be written
+    before = set(tmp_path.rglob("*"))
+    assert mint.cli(ROLE, "--bogus") == 2
+    usage = output(capsys)[1].splitlines()
+    assert mint.cli(ROLE, *arguments) == 2
+    result, stderr = output(capsys)
+    assert result is None and "usage" in stderr.lower()
+    assert named in "\n".join(line for line in stderr.splitlines() if line not in usage)
+    assert mint.github.requests == [] and set(tmp_path.rglob("*")) == before
 
 
 def test_spaces_and_line_breaks_around_a_whole_name_or_pair_are_ignored(mint):

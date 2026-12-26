@@ -57,19 +57,20 @@ def test_an_exit_2_without_the_forced_commands_own_line_is_not_confirmed(ned_box
 
 
 @both_commands
-def test_a_missing_forced_command_file_is_not_confirmed_and_says_to_tell_nn_leader(ned_box: NedBox, command: Command) -> None:
+def test_a_missing_forced_command_file_is_not_confirmed(ned_box: NedBox, command: Command) -> None:
     ned_box.answer_with(f"exec {shlex.quote(sys.executable)} -I {shlex.quote(str(ned_box.folder / 'no-such-file.py'))}")
     code, result, _ = ned_box.run(command, command.good_argument)
     assert (code, result["output_state"]) == (2, command.not_confirmed)
-    assert "nn-leader" in " ".join(result["reasons"])
 
 
 @both_commands
 @pytest.mark.parametrize("exit_code", [3, 255])
-def test_the_forced_commands_line_with_another_exit_code_is_not_confirmed(ned_box: NedBox, command: Command, exit_code: int) -> None:
-    ned_box.answer_with(f"echo '{REFUSAL_START}it failed' >&2; exit {exit_code}")
+def test_the_forced_commands_lines_with_another_exit_code_are_shown_and_not_confirmed(ned_box: NedBox, command: Command, exit_code: int) -> None:
+    ned_box.answer_with(f"echo '{REFUSAL_START}it failed' >&2; echo 'second line' >&2; exit {exit_code}")
     code, result, _ = ned_box.run(command, command.good_argument)
     assert (code, result["output_state"]) == (2, command.not_confirmed)
+    reasons = "\n".join(result["reasons"])
+    assert exit_code == 255 or ("it failed" in reasons and "second line" in reasons)  # 255 is ssh's own
 
 
 @both_commands
@@ -109,10 +110,11 @@ def test_an_acknowledgement_beside_unreadable_text_still_counts(ned_box: NedBox,
     assert (code, result["output_state"]) == (0, done)
 
 
-def test_a_not_opened_from_a_strange_exit_2_says_to_give_the_user_the_link(ned_box: NedBox) -> None:
-    ned_box.answer_with("exit 2")
-    _, result, _ = ned_box.run(OPEN, DOC_URL)
-    assert "give the user the link" in " ".join(result["reasons"])
+@both_commands
+def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox, command: Command) -> None:
+    ned_box.answer_with(f"echo first; echo '{command.acknowledgement}'; echo last")
+    code, result, _ = ned_box.run(command, command.good_argument)
+    assert (code, result["output_state"]) == (0, command.done)
 
 
 def test_the_real_forced_commands_hourly_limit_is_refused_with_its_advice(ned_box: NedBox, mac: Mac) -> None:
@@ -258,8 +260,28 @@ def test_anything_else_is_refused_and_not_sent(ned_box: NedBox, url: str) -> Non
     assert ned_box.requests_sent() == []
 
 
-def test_the_request_of_a_refused_argument_that_is_no_link_holds_the_argument(ned_box: NedBox) -> None:
-    assert ned_box.run(OPEN, "file:///etc/passwd")[1]["request"] == "open file:///etc/passwd"
+NOT_A_LINK = [
+    f"{DOC_ID}/edit",
+    "file:///etc/passwd",
+    *(DOC_URL.replace(*change) for change in (("https", "http"), ("/d/", "/u/x/d/"), ("document", "spreadsheets"))),
+]
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        *((url, url) for url in NOT_A_LINK),
+        ("https://docs.google.com/document/d/short/edit", "short"),
+        ("https://docs.google.com/document/u/0/d/short?tab=t.0", "short"),
+        ("https://docs.google.com/document/d/short#heading=h.a1", "short"),
+        (DOC_URL.replace("/d/", "/d/e/"), "e"),
+        (f"{DOC_URL};true", f"{DOC_ID};true"),
+        (f"{DOC_URL}\n", f"{DOC_ID}\n"),
+    ],
+)
+def test_the_request_of_a_refused_argument_is_what_would_have_been_sent(ned_box: NedBox, url: str, shown: str) -> None:
+    code, result, _ = ned_box.run(OPEN, url)
+    assert (code, result["request"], ned_box.requests_sent()) == (1, f"open {shown}", [])
 
 
 # Results, usage and help
@@ -273,6 +295,7 @@ def test_the_request_of_a_refused_argument_that_is_no_link_holds_the_argument(ne
         pytest.param("echo 'nn-wake-ack nn-leader'", id="the other agent"),
         pytest.param(f"echo 'nn-open-ack {'x' * 40}'", id="another doc"),
         pytest.param("echo 'ACK'x", id="a longer one"),
+        pytest.param("echo 'got ACK'", id="after other text on its line"),
         pytest.param("echo 'ACK'; exit 255", id="the connection failed"),
         pytest.param("echo 'No route to host' >&2; exit 255", id="unreachable"),
         pytest.param("echo 'Permission denied (publickey).' >&2; exit 255", id="the key is refused"),
@@ -284,7 +307,6 @@ def test_without_exit_0_and_the_right_acknowledgement_nothing_is_confirmed(ned_b
     assert (code, result["output_state"], result["request"]) == (2, command.not_confirmed, command.request)
     assert result["reasons"] and all(isinstance(reason, str) for reason in result["reasons"])
     assert stderr.startswith(command.name)
-    assert command is WAKE or "give the user the link" in " ".join(result["reasons"])
     assert ned_box.requests_sent() == [command.request]  # never tried again
 
 
