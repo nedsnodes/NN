@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T10:08Z · #last\_fast\_review: 2026-12-25T09:13Z · #last\_full\_review: 2026-12-26T04:41Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T11:45Z · #last\_fast\_review: 2026-12-25T09:13Z · #last\_full\_review: 2026-12-26T04:41Z
 
 ---
 
@@ -19,8 +19,7 @@ In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD
 | [meta\_tools\_\_HLD](./meta_tools/docs/meta_tools__HLD.md) | The design of meta-tools |
 | [meta\_tool\_adoption\_\_HLD](./meta_tools/docs/meta_tool_adoption__HLD.md) | How an agent finds and picks a meta-tool when it needs one |
 | [gdocs\_tools\_\_runbook](./gdocs_tools/docs/gdocs_tools__runbook.md) | How to edit our Google Docs |
-| [gdocs\_content\_bridge\_\_HLD](./gdocs_tools/docs/gdocs_content_bridge__HLD.md) | Separating what a Google Doc says from how Google stores it |
-| doc\_change\_watcher\_\_HLD (Drive only) | How our checks run on a Google Doc soon after it changes (design, not built) |
+| doc\_change\_watcher\_\_HLD (Drive only) | How our checks run on a Google Doc soon after it changes |
 | [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) | uv, ruff, pytest and the hooks |
 | [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) | How agents use a web browser |
 
