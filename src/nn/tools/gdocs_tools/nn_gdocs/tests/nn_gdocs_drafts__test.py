@@ -862,3 +862,12 @@ def test_a_line_stays_when_a_name_that_no_doc_has_is_in_what_replaces_it(google,
     _edit(file, ("Budget approved.\n", "Quite other words\nand see [[no_such_doc__AA]] for them\n"))
     result = run_command("doc_draft_apply", str(file))
     assert result.state != "applied" and "Budget approved." in doc.text(), (result, doc.text())
+
+
+def test_a_line_above_and_words_in_front_of_the_first_line_below_a_rule(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("\nBudget approved.\nEnd.\n"))
+    file = draft()
+    _edit(file, ("Budget approved.", "## Introduction\nNew Budget approved."))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Introduction\nNew Budget approved.\nEnd." in doc.text(), (result, doc.text())
+    assert ("h2", "Introduction") in doc.lines() and ("text", "New Budget approved.") in doc.lines(), doc.lines()

@@ -326,7 +326,8 @@ class _ChangeFinder:
         if op == "insert_after" and self.last_insert == end:  # new lines below a line that got new words at its end
             self.found.changes[-1] |= {"text": self.found.changes[-1]["text"] + more["text"], **{k: v for k, v in more.items() if k != "text"}}
             return
-        if op == "insert_before" and self.last_before == first:  # new lines above a line that got new words in front
+        is_right_behind = pos > 0 and self.last_insert == pos and self.starts[pos - 1] + utf16_len(self.text[pos - 1]) == first
+        if op == "insert_before" and (self.last_before == first or is_right_behind):  # new lines above a line that got new words in front
             self.found.changes[-1]["text"] += more["text"]
             return
         self.last_insert = self.last_before = None
