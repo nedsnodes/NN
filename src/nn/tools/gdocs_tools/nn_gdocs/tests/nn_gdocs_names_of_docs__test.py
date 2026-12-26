@@ -691,6 +691,27 @@ def test_a_linked_name_whose_doc_is_gone_is_not_replaced_by_brackets(google, tit
     assert doc.snapshot() == before and google.writes_received == 0
 
 
+def test_double_brackets_stay_only_as_many_times_as_the_replaced_text_has_them(google, titles, run_command) -> None:
+    doc = google.add(google.text("Old [[no__page]].\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+
+    def replace_all(new: str):
+        return run_command("edit-replace-all", google.doc_id, "--text", new, "--expected-revision-id", doc.revision_id)
+
+    result = replace_all("New [[no__page]], [[no__page]].")
+    assert result.state == "error" and "no__page" in result.reasons and doc.snapshot() == before and google.writes_received == 0, result
+    result = replace_all("New [[no__page]].")
+    assert result.state == "ok" and doc.view() == "New [[no__page]].\n" and "no__page" in with_warnings(result.out), result
+
+
+def test_a_linked_name_whose_doc_is_gone_does_not_count_as_brackets_in_the_doc(google, titles, run_command) -> None:
+    link = address("IdGone_0123456789-abcdefghijklmnopqrstuvwxyz")
+    doc = google.add(google.text("Old [[gone__page]] and "), google.text("gone__page", link=link), google.text(".\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    result = run_command("edit-replace", google.doc_id, "--find", "Old [[gone__page]] and gone__page", "--replace", "New [[gone__page]] and [[gone__page]]")
+    assert result.state == "error" and "gone__page" in result.reasons and doc.snapshot() == before and google.writes_received == 0, result
+
+
 @pytest.mark.parametrize("code", ["`cat [[no__page]]`", "\n```\n[[no__page]]\n```"], ids=["backticks", "fence"])
 def test_double_brackets_in_code_stay_with_a_warning(google, titles, run_ok, code) -> None:
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
