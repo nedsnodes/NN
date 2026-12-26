@@ -1,4 +1,4 @@
-"""Run the named-agent lifecycle end_to_end_test: start, crash and resume, park with a late entry, park, resume, hand off, park.
+"""Run the named-agent lifecycle end_to_end_test: start, crash and resume, park with a late message, park, resume, hand off, park.
 
 Usage (on ned-box):
     uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
@@ -11,23 +11,22 @@ steps or reads the results; the trial agent is only the subject, and its worktre
 must pin it to Haiku.
 
 Isolation (end_to_end_test__HLD, section 4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
-SHA under test (default: origin/main); the test config (--config) names a test Drive folder and test
-scratchpad, which the trial agent's park, its helper and the resume daemon all use; the resume daemon runs in
+SHA under test (default: origin/main); the test config (--config) lists only the trial agent, and its park, its
+helper and the resume daemon all use it; the resume daemon runs in
 tmux session NAME-resume-daemon with its own state file, so the real one never sees the test's requests; one run at
 a time (a lock file); teardown kills tmux sessions NAME, NAME-park and NAME-resume-daemon whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
-The driver plays nn-leader's part on the test scratchpad. Before each park or hand-off it rewrites the first
-line of the trial agent's handoff doc (Status and cursor) itself, then types the exact named_agent_park command
-into the agent's tmux session, so the agent only runs a command it was given and needs no scratchpad watcher.
+For each park or hand-off, the driver types the exact named_agent_park command into the agent's tmux session, so the
+agent only runs a command it was given. Messages reach the agent as real ones do, through send_named_agent_message.
 
 Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
 TEST_ALERT_RECIPIENT. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
-code or setup is wrong), "no_answer" (something outside was unavailable, such as Drive or git fetch, so no
+code or setup is wrong), "no_answer" (something outside was unavailable, such as claude or git fetch, so no
 verdict), "busy" (another run holds the lock; nothing was done) or "error" (bad inputs, or the driver itself
 crashed). Exit 0 for pass, 1 for fail, 2 otherwise. --dry-run runs the preflight checks only, starts nothing
-and posts nothing.
+and sends nothing.
 """
 
 from __future__ import annotations
@@ -47,18 +46,15 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, wake_requests_folder
 from nn.agent_systems.named_agents.named_agent_park import (
-    HANDOFF_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_PARK_KILL_WAIT_S,
-    find_handoff_doc_ids,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.send_named_agent_message import SEND_COMMAND_TIMEOUT_S
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_KINDS,
-    read_alert_scratchpad_id,
     recorded_results_file,
     send_test_alert,
     write_test_result,
@@ -67,9 +63,6 @@ from nn.test_systems.test_run_record__common import (
 END_TO_END_TEST_TOOL_NAME = "named_agent_lifecycle_end_to_end_test"
 END_TO_END_TEST_SUITE = "named_agent_lifecycle"
 END_TO_END_TEST_SENDER = "named-agent-lifecycle-end-to-end-test"
-# Headers have minute resolution, so the late entry needs its own sender: with the request's sender, a late entry
-# posted in the same minute would have the same header as the cursor, and named_agent_park would never see it as late.
-END_TO_END_TEST_LATE_SENDER = "named-agent-lifecycle-end-to-end-test-late"
 END_TO_END_TEST_NAME_SUFFIX = "-trial"
 END_TO_END_TEST_DAEMON_SUFFIX = "-resume-daemon"
 END_TO_END_TEST_DAEMON_START_TIMEOUT_S = 60
@@ -111,10 +104,8 @@ class EndToEndTestPaths:
     worktrees_folder: Path = field(default_factory=lambda: Path.home() / "NN-worktrees")
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
     park_log_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
-    alert_config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
     instructions_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
-    nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def worktree(self, name: str) -> Path:
         return self.worktrees_folder / name
@@ -150,7 +141,6 @@ class EndToEndTestPaths:
 class EndToEndTestSettings:
     name: str
     account: str
-    docs_account: str
     config: Path
     sha: str | None
 
@@ -187,9 +177,6 @@ class EndToEndTestRun:
     paths: EndToEndTestPaths
     run: Runner
     clock: Clock
-    folder_id: str = ""
-    scratchpad_id: str = ""
-    handoff_doc_id: str = ""
     deadline: float = 0.0
     timings: dict[str, float] = field(default_factory=dict)
     step: str = "preflight"
@@ -209,17 +196,6 @@ class EndToEndTestRun:
     def nn_tool(self, module: str, arguments: list[str], *, timeout: float = 120) -> subprocess.CompletedProcess:
         """Run an NN tool from the checkout under test, never from ~/NN."""
         return self.command(["uv", "run", "--project", str(self.paths.checkout), "python", "-m", module, *arguments], timeout=timeout)
-
-    def nn_gdocs(self, arguments: list[str]) -> dict:
-        completed = self.command([str(self.paths.nn_gdocs), "--account", self.settings.docs_account, *arguments], timeout=120)
-        if completed.returncode == 1:  # not found or refused: the test setup is wrong, not an outage
-            raise EndToEndTestStepFailed(f"nn-gdocs {arguments[0]} found nothing or refused (exit 1): {completed.stderr.strip()[-300:]}")
-        if completed.returncode != 0:
-            raise EndToEndTestNoAnswer(f"nn-gdocs {arguments[0]} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
-        try:
-            return json.loads(completed.stdout)
-        except json.JSONDecodeError as error:
-            raise EndToEndTestNoAnswer(f"nn-gdocs {arguments[0]} printed no JSON") from error
 
     def session_pane(self, session: str) -> tuple[str, str] | None:
         """(pane PID, current command) of session's first pane, or None if the session doesn't exist."""
@@ -276,26 +252,6 @@ class EndToEndTestRun:
         with transcript.open("rb") as lines:
             return sum(is_delivered_text(line, text) for line in lines)
 
-    # --- scratchpad and handoff doc ------------------------------------------
-
-    def post(self, body: str, sender: str = END_TO_END_TEST_SENDER) -> str:
-        posted = self.nn_gdocs(["entry-post", self.scratchpad_id, "--from", sender, "--to", self.settings.name, body])
-        header = posted.get("header")
-        if not isinstance(header, str) or not header:
-            raise EndToEndTestNoAnswer("nn-gdocs entry-post printed no header")
-        return header
-
-    def write_state_line(self, status: str, cursor: str) -> None:
-        """Rewrite the trial agent's handoff doc so named_agent_park's checks pass for this step."""
-        revision = self.nn_gdocs(["read", self.handoff_doc_id]).get("revision_id", "")
-        stamp = time.strftime("%Y-%m-%d %H:%M %Z")
-        text = (
-            f"Index: test folder · Owner: {END_TO_END_TEST_SENDER} · Status: #placeholder · #edit\n\n"
-            f"Last updated: {stamp} · Status: {status} · Last scratchpad entry handled: {cursor}\n\n"
-            f"Written by {END_TO_END_TEST_TOOL_NAME}; the trial agent never edits it."
-        )
-        self.nn_gdocs(["edit-replace-all", self.handoff_doc_id, "--text", text, "--expected-revision-id", revision])
-
     # --- waiting ----------------------------------------------------------
 
     def wait_until(self, what: str, check: Callable[[], bool], timeout: float) -> float:
@@ -314,7 +270,7 @@ class EndToEndTestRun:
     def park_command(self, *, hand_off: bool) -> str:
         command = (
             f"uv run --project {self.paths.checkout} python -m nn.agent_systems.named_agents.named_agent_park "
-            f"{self.settings.name} {self.settings.account} --docs-account {self.settings.docs_account} --config {self.settings.config}"
+            f"{self.settings.name} {self.settings.account} --config {self.settings.config}"
         )
         return command + (" --hand-off" if hand_off else "")
 
@@ -358,22 +314,16 @@ def is_delivered_text(line: bytes, text: str) -> bool:
 # --- preflight ---------------------------------------------------------------
 
 
-def read_end_to_end_test_config(path: Path, name: str) -> dict:
+def check_end_to_end_test_config(path: Path, name: str) -> None:
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise EndToEndTestInputError(
-            f"can't read the test config {path} ({error}); it must be a JSON object with folder_id and scratchpad_id (the test Drive folder and test scratchpad) and an agents entry for {name}"
-        ) from error
+        raise EndToEndTestInputError(f"can't read the test config {path} ({error}); it must be a JSON object with an agents entry for {name}") from error
     if not isinstance(config, dict):
         raise EndToEndTestInputError(f"the test config {path} holds a JSON {type(config).__name__}, not an object")
-    missing = [key for key in ("folder_id", "scratchpad_id") if not isinstance(config.get(key), str) or not config[key]]
-    if missing:
-        raise EndToEndTestInputError(f"the test config {path} lacks {missing}; they name the test Drive folder and test scratchpad")
     agents = config.get("agents")
     if not isinstance(agents, dict) or name not in agents:
         raise EndToEndTestInputError(f"the test config {path} has no agents[{name!r}], so the resume daemon would never wake {name}")
-    return config
 
 
 def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> list[str]:
@@ -383,23 +333,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
         raise EndToEndTestInputError(
             f"{settings.name!r} doesn't end in {END_TO_END_TEST_NAME_SUFFIX!r}; end_to_end_tests only drive trial agents, never real ones"
         )
-    config = read_end_to_end_test_config(settings.config, settings.name)
-    live.folder_id, live.scratchpad_id = config["folder_id"], config["scratchpad_id"]
-    try:
-        alert_scratchpad = read_alert_scratchpad_id(paths.alert_config)
-    except (OSError, ValueError) as error:
-        raise EndToEndTestInputError(f"can't read the alert scratchpad from {paths.alert_config} ({error})") from error
-    if alert_scratchpad == live.scratchpad_id:
-        raise EndToEndTestInputError(f"the test config's scratchpad_id is the shared scratchpad from {paths.alert_config}; give the test its own scratchpad")
-    try:
-        instructions = paths.instructions(settings.name).read_text(encoding="utf-8")
-    except OSError as error:
-        raise EndToEndTestInputError(f"can't read the trial instructions {paths.instructions(settings.name)} ({error})") from error
-    if live.scratchpad_id not in instructions or alert_scratchpad in instructions:
-        raise EndToEndTestInputError(
-            f"{paths.instructions(settings.name)} must name the test scratchpad {live.scratchpad_id} and never the shared one "
-            f"{alert_scratchpad}: its start prompt mentions a scratchpad, and it must not use the shared one"
-        )
+    check_end_to_end_test_config(settings.config, settings.name)
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
         raise EndToEndTestInputError(f"no trial worktree {worktree}; create it as named_agent_lifecycle__HLD says")
@@ -437,18 +371,12 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
             f"named_agent_start would write ~/.claude.json for {settings.name}; unattended runs must never write it. "
             f"Start {settings.name} once by hand (named_agent_start {settings.name} {settings.account}), then kill it, and run again"
         )
-    ids = find_handoff_doc_ids(live.nn_gdocs(["list-folder", live.folder_id]).get("files", []), settings.name)
-    if len(ids) != 1:
-        raise EndToEndTestInputError(
-            f"found {len(ids)} docs titled {HANDOFF_DOC_TITLE_TEMPLATE.format(name=settings.name)!r} in the test folder {live.folder_id}; expected exactly one"
-        )
-    live.handoff_doc_id = ids[0]
     return [
         f"start {settings.name} on {live.sha[:12]} and wait for its first finished turn",
         "kill claude, start it again, and check that it resumes its session and finishes a turn",
-        "ask it to park, post a late entry while the park helper waits, and wait for the new session's first finished turn",
-        "ask it to park; check it stays parked",
-        "send it a message while named_agent_resume_daemon runs; check that it starts, gets the message once and finishes a turn",
+        "start named_agent_resume_daemon and ask it to park; send it a message while it closes; check that a new session starts, gets the message once and finishes a turn",
+        "ask it to park; check it stays parked while the daemon runs",
+        "send it a message; check that it starts, gets the message once and finishes a turn; end the daemon",
         "ask it to hand off; wait for the new session's first finished turn",
         "ask it to park; check it and its park helper are gone and it stays parked",
     ]
@@ -536,17 +464,12 @@ def check_end_to_end_test_claude_alive(live: EndToEndTestRun) -> str:
 
 
 def request_end_to_end_test_park(live: EndToEndTestRun, *, hand_off: bool, step: str) -> None:
-    """Post the cursor entry, write the state line, type the request, and wait until the agent has started its park helper."""
-    status = "active" if hand_off else "parked"
+    """Type the request, and wait until the agent has started its park helper."""
     verb = "Hand off" if hand_off else "Park"
     command = live.park_command(hand_off=hand_off)
-    # This entry is the cursor, so a park helper treats only entries after it as late.
-    header = live.post(f"{verb} request follows in your session. This entry needs no action.")
-    live.write_state_line(status, header)
     before = live.transcript_size()
     live.type_into_session(
-        f"{verb} now. Your handoff doc is already updated. Run exactly this command, then end your turn; if it prints "
-        f"not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
+        f"{verb} now. Run exactly this command, then end your turn; if it prints not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
     helper = f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"
 
@@ -593,18 +516,16 @@ def wait_for_end_to_end_test_restart(live: EndToEndTestRun, old_pid: int, what: 
     return round(ended + started, 1)
 
 
-def run_end_to_end_test_late_entry(live: EndToEndTestRun) -> None:
-    live.step = "late_entry"
+def run_end_to_end_test_late_message(live: EndToEndTestRun, folder: Path) -> None:
+    """Send NAME a message while its park is closing it; the hook must hold it until the daemon has started NAME again."""
+    live.step = "late_message"
+    start_end_to_end_test_daemon(live, folder)
     old_pid = check_end_to_end_test_claude_alive(live)
     offset = park_log_size(live)
-    request_end_to_end_test_park(live, hand_off=False, step="late_entry")
-    live.post("Late entry: this arrived after your park request. It should start you again, and needs no other action.", sender=END_TO_END_TEST_LATE_SENDER)
-    name = live.settings.name
-    live.timings["late_entry_restart_s"] = wait_for_end_to_end_test_restart(live, old_pid, f"a new {name} session after the late entry")
-    live.timings["late_entry_first_turn_s"] = live.wait_until(
-        f"a finished first turn from the restarted {name}", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
-    )
-    check_end_to_end_test_claude_alive(live)
+    request_end_to_end_test_park(live, hand_off=False, step=live.step)
+    if check_end_to_end_test_claude_alive(live) != old_pid:
+        raise EndToEndTestStepFailed(f"{live.settings.name} was restarted before its park had closed it")
+    send_end_to_end_test_message(live, folder, "This message arrived while you were parking. It needs no action.")
     check_end_to_end_test_park_log(live, offset)
 
 
@@ -622,37 +543,52 @@ def run_end_to_end_test_park(live: EndToEndTestRun, step: str) -> None:
     live.wait_until(f"park helper {helper} to finish", lambda: not live.session_exists(helper), END_TO_END_TEST_SESSION_END_TIMEOUT_S)
     live.clock.sleep(END_TO_END_TEST_STAYS_PARKED_S)
     if live.session_exists(name):
-        raise EndToEndTestStepFailed(f"{name} started again after a clean park, with no entry addressed to it")
+        raise EndToEndTestStepFailed(f"{name} started again after a clean park, with no message for it")
     check_end_to_end_test_park_log(live, offset)
 
 
 def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
     """Send the parked NAME a message, as a program does; the wake hook and the resume daemon must start NAME and deliver it once."""
     live.step = "resume"
-    name = live.settings.name
-    state_file = folder / "resume-daemon-state.json"
-    requests = wake_requests_folder(state_file)
-    log = folder / "resume-daemon.log"
-    daemon = f"{name}{END_TO_END_TEST_DAEMON_SUFFIX}"
+    send_end_to_end_test_message(live, folder, "This message woke you. It needs no action.")
+    live.command(["tmux", "kill-session", "-t", f"={live.settings.name}{END_TO_END_TEST_DAEMON_SUFFIX}"])
+
+
+def end_to_end_test_daemon_state_file(folder: Path) -> Path:
+    return folder / "resume-daemon-state.json"
+
+
+def end_to_end_test_daemon_log(folder: Path) -> Path:
+    return folder / "resume-daemon.log"
+
+
+def start_end_to_end_test_daemon(live: EndToEndTestRun, folder: Path) -> None:
+    """Start the test's own named_agent_resume_daemon in a tmux session, and wait until it takes requests."""
+    state_file, log = end_to_end_test_daemon_state_file(folder), end_to_end_test_daemon_log(folder)
+    daemon = f"{live.settings.name}{END_TO_END_TEST_DAEMON_SUFFIX}"
     command = ["uv", "run", "--project", str(live.paths.checkout), "python", "-m", "nn.agent_systems.named_agents.named_agent_resume_daemon"]
-    command += ["--config", str(live.settings.config), "--state-file", str(state_file), "--account", live.settings.docs_account]
-    # Not --once, with which the daemon serves no requests to start an agent.
+    command += ["--config", str(live.settings.config), "--state-file", str(state_file)]
     started = live.command(["tmux", "new-session", "-d", "-s", daemon, f"exec {shlex.join(command)} >{shlex.quote(str(log))} 2>&1"])
     if started.returncode != 0:
         raise EndToEndTestStepFailed(f"tmux couldn't start session {daemon}: {started.stderr.strip()[-300:]}")
 
     def is_daemon_ready() -> bool:
-        if (requests / DAEMON_PID_FILE_NAME).exists():
+        if (wake_requests_folder(state_file) / DAEMON_PID_FILE_NAME).exists():
             return True
         if not live.session_exists(daemon):
             raise EndToEndTestStepFailed(f"named_agent_resume_daemon ended at once: {read_end_to_end_test_log(log)}")
         return False
 
     live.wait_until("named_agent_resume_daemon to take requests", is_daemon_ready, END_TO_END_TEST_DAEMON_START_TIMEOUT_S)
+
+
+def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str) -> None:
+    """Send NAME a message that must start a new session; check that the session gets it exactly once and finishes a turn."""
+    name, log = live.settings.name, end_to_end_test_daemon_log(folder)
+    requests = wake_requests_folder(end_to_end_test_daemon_state_file(folder))
     sent = live.command(
         ["uv", "run", "--project", str(live.paths.checkout), "python", "-c", END_TO_END_TEST_SEND_CODE]
-        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name]
-        + ["This message woke you. It needs no action."],
+        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name, text],
         timeout=SEND_COMMAND_TIMEOUT_S,
     )
     try:
@@ -664,7 +600,7 @@ def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
         problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
         kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
-    live.timings["resume_first_turn_s"] = live.wait_until(
+    live.timings[f"{live.step}_first_turn_s"] = live.wait_until(
         f"a finished first turn from {name}, started by a message", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
     )
     file = output["message_file"]
@@ -672,9 +608,8 @@ def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
     live.clock.sleep(END_TO_END_TEST_STAYS_PARKED_S)  # time for a second copy to arrive
     received = live.count_received(file)
     if received != 1:
-        raise EndToEndTestStepFailed(f"{name} got the message that woke it {received} times, expected once; see session {live.session_id}")
+        raise EndToEndTestStepFailed(f"{name} got the message that started it {received} times, expected once; see session {live.session_id}")
     check_end_to_end_test_claude_alive(live)
-    live.command(["tmux", "kill-session", "-t", f"={daemon}"])
 
 
 def read_end_to_end_test_log(log: Path) -> str:
@@ -755,7 +690,7 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
             with tempfile.TemporaryDirectory(prefix="nn-lifecycle-resume-") as folder:
                 run_end_to_end_test_start(live)
                 run_end_to_end_test_crash(live)
-                run_end_to_end_test_late_entry(live)
+                run_end_to_end_test_late_message(live, Path(folder))
                 run_end_to_end_test_park(live, "park")
                 run_end_to_end_test_resume(live, Path(folder))
                 run_end_to_end_test_hand_off(live)
@@ -807,9 +742,8 @@ def build_named_agent_lifecycle_end_to_end_test_parser() -> argparse.ArgumentPar
     )
     parser.add_argument("--name", default="nn-lifecycle-trial", help="the trial agent's name; must end in -trial (default nn-lifecycle-trial)")
     parser.add_argument("--account", default="nn-claude", help="the trial agent's GitHub account (default nn-claude)")
-    parser.add_argument("--docs-account", default="claude", help="the Google Docs account (default claude)")
     parser.add_argument("--sha", help="the commit to test (default: origin/main)")
-    parser.add_argument("--dry-run", action="store_true", help="run the preflight checks only; start nothing, post nothing, record nothing")
+    parser.add_argument("--dry-run", action="store_true", help="run the preflight checks only; start nothing, send nothing, record nothing")
     return parser
 
 
@@ -824,7 +758,7 @@ def print_end_to_end_test_output(output: dict, summary: str | None = None) -> in
 def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: Runner = subprocess.run, clock: Clock | None = None) -> int:
     paths = paths or EndToEndTestPaths()
     args = build_named_agent_lifecycle_end_to_end_test_parser().parse_args(arguments)
-    settings = EndToEndTestSettings(name=args.name, account=args.account, docs_account=args.docs_account, config=args.config, sha=args.sha)
+    settings = EndToEndTestSettings(name=args.name, account=args.account, config=args.config, sha=args.sha)
     try:
         output = run_named_agent_lifecycle_end_to_end_test(settings, paths, run, clock or Clock(), dry_run=args.dry_run)
     except EndToEndTestBusy as error:
