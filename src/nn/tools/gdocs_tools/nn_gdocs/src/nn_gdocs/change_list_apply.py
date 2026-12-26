@@ -491,7 +491,6 @@ def _plan_table_row_insert(
     body: list[dict[str, Any]], at_index: int, cells: list[str], i: int, *, tab: str | None, char_starts: list[int], names: DocNameLinker | None
 ) -> _Located:
     """Plan a new table row below the row holding doc index at_index, with its cells filled, as one write."""
-    find_names = names.at(TextAround()) if names else find_no_names
     for el in body:
         for r, row in enumerate((el.get("table") or {}).get("tableRows") or []):
             if not row["startIndex"] <= at_index < row["endIndex"]:
@@ -510,6 +509,9 @@ def _plan_table_row_insert(
                 if not plain:
                     continue
                 idx = new_row + 2 + 2 * k
+                # Google gives a new cell the font of the cell above it.
+                above = int(row["tableCells"][k]["content"][0]["startIndex"])
+                find_names = names.at(TextAround(is_code=text_around(body, above, above).is_code)) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
                 reqs.extend(
                     _build_inline_link_style_requests(
