@@ -354,7 +354,8 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
                     capsys.readouterr()
                     codes["same", *argv] = run(tmp_path, argv, inner)
                     output = json.loads(capsys.readouterr().out)
-                    assert output["output_state"] == "error" and output["reasons"] and not any("-m" in call for call, _ in inner.calls)
+                    assert output["output_state"] == "error" and not any("-m" in call for call, _ in inner.calls)
+                    assert "is still going" in " ".join(output["reasons"])  # pull_request_needed_reviews looks for these words
                 for argv in others:
                     codes["other", *argv] = run(tmp_path, argv, FakeRunner(tool_exit=0))
             return super().__call__(cmd, **kwargs)
@@ -644,7 +645,7 @@ def test_only_one_agy_sign_in_check_runs_at_a_time_and_other_jobs_run_beside_it(
         def __call__(self, cmd, **kwargs):
             inner = GateWithAgy(tmp_path)
             code, output, _ = validate_agy_sign_in(tmp_path, capfd, inner)
-            assert (code, output["output_state"], inner.calls) == (2, "error", []) and output["reasons"]
+            assert (code, output["output_state"], inner.calls) == (2, "error", []) and "is still going" in " ".join(output["reasons"])
             codes.update({name: run(tmp_path, argv, FakeRunner()) for name, argv in ARGV.items()})
             capfd.readouterr()
             return super().__call__(cmd, **kwargs)
