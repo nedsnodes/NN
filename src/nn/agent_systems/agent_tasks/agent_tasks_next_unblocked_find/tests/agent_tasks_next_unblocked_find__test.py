@@ -295,6 +295,13 @@ def test_beside_an_id_that_is_not_in_the_table_the_other_blockers_still_block(fi
     assert any("gone-3" in warning and "waiting-5" in warning for warning in answer.output["warnings"])
 
 
+@pytest.mark.parametrize("option", ["--owner", "--pickable-by"])
+def test_no_warning_names_an_id_that_is_not_in_the_table_for_a_closed_task_or_one_that_the_options_leave_out(find, option):
+    closed = "".join(row(f"closed-{number}", state=state, blocked_by="gone-3") for number, state in enumerate(CLOSED_STATES))
+    answer = find(header() + row("mine") + closed + row("other", owner="codex", blocked_by="gone-3"), option, "agy")
+    assert answer.ids == ["mine"] and answer.output["warnings"] == []
+
+
 @pytest.mark.parametrize("word", ["user", "event"])
 def test_a_small_waiting_job_needs_no_price_and_blocks_others(find, word):
     text = header() + unpriced("job", blocked_by=word) + row("after-it", blocked_by="job") + row("free")
